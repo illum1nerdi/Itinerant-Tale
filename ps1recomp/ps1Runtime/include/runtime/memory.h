@@ -91,6 +91,15 @@ public:
         return cdrom_->readRegister(phys);
       return 0;
     }
+    // SIO (pad/memory card): JOY_DATA reads as its RX byte; the other
+    // registers are 16-bit, read by lane. libpad uses lbu on these.
+    if (phys >= 0x1F801040 && phys < 0x1F801050) {
+      if (!input_)
+        return 0;
+      if (phys == 0x1F801040)
+        return static_cast<uint8_t>(input_->readRegister(phys));
+      return static_cast<uint8_t>(input_->readRegister16(phys & ~1u) >> (8 * (phys & 1)));
+    }
     // DMA registers: byte lane of the 32-bit register
     if (phys >= 0x1F801080 && phys < 0x1F801100) {
       if (dma_)
@@ -252,6 +261,22 @@ public:
     if (phys >= 0x1F801800 && phys < 0x1F801804) {
       if (cdrom_)
         cdrom_->writeRegister(phys, val);
+      return;
+    }
+
+    // SIO: a byte to JOY_DATA sends it; other registers are 16-bit, so a
+    // byte write merges into its halfword.
+    if (phys >= 0x1F801040 && phys < 0x1F801050) {
+      if (!input_)
+        return;
+      if (phys == 0x1F801040) {
+        input_->writeRegister(phys, val);
+      } else {
+        const uint32_t reg = phys & ~1u;
+        const uint32_t sh = 8 * (phys & 1);
+        const uint16_t cur = static_cast<uint16_t>(input_->readRegister16(reg));
+        input_->writeRegister16(reg, static_cast<uint16_t>((cur & ~(0xFFu << sh)) | (val << sh)));
+      }
       return;
     }
 

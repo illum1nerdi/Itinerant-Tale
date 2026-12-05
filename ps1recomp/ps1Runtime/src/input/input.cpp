@@ -1,6 +1,16 @@
 #include "runtime/input/input.h"
 #include "runtime/metrics.h"
+#include <cstdlib>
 #include <fmt/format.h>
+
+namespace {
+// PS1_SIO_TRACE=1: log SIO register writes (first 400).
+bool sioTrace() {
+  static const bool on = std::getenv("PS1_SIO_TRACE") != nullptr;
+  return on;
+}
+int sioTraceLeft = 400;
+} // namespace
 
 namespace ps1::input {
 
@@ -349,6 +359,9 @@ PadType InputController::getPadType(int port) const {
 
 void InputController::writeRegister(uint32_t addr, uint32_t val) {
   uint32_t offset = addr - 0x1F801040;
+  if (sioTrace() && sioTraceLeft-- > 0)
+    fmt::print("[SIO] W32 +{:X} = {:02X} (state {})\n", offset, val & 0xFF,
+               static_cast<int>(sioState_));
   switch (offset) {
   case 0x00: // JOY_DATA
     joyData_ = val;
@@ -374,6 +387,8 @@ uint32_t InputController::readRegister(uint32_t addr) const {
 
 void InputController::writeRegister16(uint32_t addr, uint16_t val) {
   uint32_t offset = addr - 0x1F801040;
+  if (sioTrace() && sioTraceLeft-- > 0)
+    fmt::print("[SIO] W16 +{:X} = {:04X}\n", offset, val);
   switch (offset) {
   case 0x08:
     joyMode_ = val;

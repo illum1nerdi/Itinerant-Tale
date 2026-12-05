@@ -268,22 +268,12 @@ void RendererOpenGL::renderFrame() {
   // wide without ever sending GP1(0x08) (the GPUSTAT reset value of hres=0
   // means "256px" but those bits are meaningless until the game configures them).
   uint32_t stat = gpu_.readGPUSTAT();
-  int currentW = 320;
-  int currentH = 240;
-  if (gpu_.isDisplayModeSet()) {
-    currentH = (stat & (1u << 20)) ? 480 : 240;
-    int hres = (stat >> 17) & 3;
-    if (stat & (1u << 16))
-      currentW = 368;
-    else if (hres == 0)
-      currentW = 256;
-    else if (hres == 1)
-      currentW = 320;
-    else if (hres == 2)
-      currentW = 512;
-    else
-      currentW = 640;
-  }
+  // Shared with the display dump (vram_dump.cpp), including the vertical
+  // display range crop.
+  uint32_t dispW = 320, dispH = 240;
+  displaySize(gpu_, dispW, dispH);
+  const int currentW = static_cast<int>(dispW);
+  const int currentH = static_cast<int>(dispH);
 
   float uX = vramX / 1024.0f;
   float uY = vramY / 512.0f;
