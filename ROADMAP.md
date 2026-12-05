@@ -191,9 +191,24 @@ Order matters here. Reach gameplay first, then do controller support **before an
   - Which elements move by default is a design question for the user; see PROGRESS.md.
   - *Done when:* on a dual-screen device the map and status appear on the bottom screen and are gone from the top, the layout can be switched off in settings, and single-screen devices are unaffected.
 - [ ] **Faster loads.** Make CD reads instant (no seek/read timing), with an optional turbo during load screens.
-- [ ] Quality of life: rebindable controls, analog stick, borderless fullscreen, settings UI, quick save/load states (`save_state.cpp` exists).
+- [ ] **Settings menu on the title screen (user request, 2026-12-05).** A port-settings menu reached from the game's own title menu (NEW GAME / CONTINUE / SOUND), with every port feature in it.
+  - **Nested categories:** Audio, Video (presenter, scaling, filters, widescreen, frame generation), Gameplay (fast forward, faster loads, controls) and Modern/Classic features (clean or original geometry, widescreen UI layout, 60 fps, button prompts). Every later feature gets its entry here as it lands.
+  - **Fully controller-navigable:** D-pad or stick moves, Cross/Circle (or the device's confirm/back) enter and leave, L1/R1 switch category. Keyboard and mouse work too. It uses the button icons from the controller item.
+  - **How:**
+    - add the entry by patching TITLE's menu (guarded `configs/patches.txt` / entry hooks) and draw our own menu over the paused title. Don't build the menu out of the game's code.
+    - Its look can use the real menu frames and font built from the user's disc into `game_assets/` (see CLAUDE.md), with an original fallback.
+  - **Storage:** settings live in a config file next to the save data. Changes apply live where possible, otherwise on restart, with a note saying so.
+  - *Done when:* the title menu shows a Settings entry, every category opens and closes with only a controller, and a changed setting survives a restart.
+- [ ] **Fast forward (user request, 2026-12-05).** Run the game faster than real time while a button is held, or as a toggle, for example 2×, 4× or unlimited.
+  - **How:** stop pacing the host loop to 60 Hz and run several guest frames per presented frame. The guest's timers stay tied to guest frames, so the game logic doesn't notice.
+  - **Audio:** mute it, or play it sped up, while fast forward is active (a setting).
+  - **Bindings and settings:** a hotkey and a controller binding (rebindable), with the speed set in the Settings menu (Gameplay).
+  - *Done when:* holding the binding visibly speeds up a field scene and an FMV, releasing it returns to normal speed with audio back in sync, and turning it off in settings removes it.
+- [ ] Quality of life: rebindable controls, analog stick, borderless fullscreen, quick save/load states (`save_state.cpp` exists). The settings UI is the Settings menu item above.
 
 ## Known issues / parking lot
+- **Conditional branches into other functions** (review, 2026-12-05): `tools/gen_overlays.py` makes cross-function `j`/`b` targets into entry points. Its back-crossing check rejects any entry point that would split a loop. BATTLE still has 45 *conditional* branches into the middle of another function (e.g. 0x800B63D0 → 0x800B6424, 0x80082C08 → 0x80082C38). Each is a dispatch miss if taken, and some may point to bad symbol starts. Handle them the same way, with the same check, when the census shows one.
+- **`[[local_jumps]]` is overlay-only.** BOOT has the same rotation unpacker: `RotMatrixYXZ_gte` (0x80040F8C) and `func_80041200` share blocks at 0x80041104. The analyzer also split it at its resume points (`func_80040FC8`, `func_80040FE8`). Support the boot path when a census shows a miss there. Also, the overlay content hash doesn't cover blocks below a local_jumps entry.
 - CD controller gaps found in review (2026-12-05), not hit by Vagrant Story's boot so far:
   - Reads of the data port (1F801802) return 0 and don't consume the FIFO, so a game that copies sectors by polling status bit 6 would spin forever.
   - In native-IRQ mode nothing retries a CD DMA started while no sector was ready (`checkAndRunTransfers` only runs from `triggerCdromEvent`), so the game would wait on CHCR forever.

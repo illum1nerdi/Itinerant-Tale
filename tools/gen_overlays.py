@@ -13,6 +13,7 @@ Usage:  python -I tools/gen_overlays.py            # print the TOML
         (tools/regen.py appends it to the generated config)
 """
 import argparse
+import bisect
 import glob
 import os
 import struct
@@ -74,6 +75,69 @@ def jal_targets(data, base):
             yield ((pc + 4) & 0xF0000000) | ((w & 0x03FFFFFF) << 2)
 
 
+def tail_jumps(data, base):
+    """(source, target) of every `j` and unconditional branch (`b` = beq
+    zero,zero / bgez zero) in the module."""
+    n = len(data) // 4
+    for i, w in enumerate(struct.unpack_from(f"<{n}I", data)):
+        pc = base + i * 4
+        if w >> 26 == 2:
+            yield pc, ((pc + 4) & 0xF0000000) | ((w & 0x03FFFFFF) << 2)
+        elif w >> 16 in (0x1000, 0x0401):
+            off = w & 0xFFFF
+            off = off - 0x10000 if off & 0x8000 else off
+            yield pc, (pc + 4 + off * 4) & 0xFFFFFFFF
+
+
+def cross_function_jumps(data, base, funcs, inside):
+    """Targets of jumps that leave their own function for the middle of
+    another one: BATTLE's shared epilogues (0x800E72C8 `b 0x800DB888`,
+    0x800E7690 `j 0x800DB89C`). The recompiler turns such a jump into a tail
+    call, so its target must be a function entry; the function it lands in
+    then falls through into it."""
+    starts = sorted(funcs)
+
+    def owner(a):
+        k = bisect.bisect_right(starts, a) - 1
+        return starts[k] if k >= 0 else None
+
+    cands = {t for pc, t in tail_jumps(data, base)
+             if inside(pc) and inside(t) and t % 4 == 0 and t not in funcs
+             and owner(t) is not None and owner(pc) != owner(t)}
+
+    # A start is only safe if nothing after it jumps back above it inside the
+    # same function: such a branch (a loop) would leave its function and
+    # become a dispatch into the middle of another one. Rejected candidates
+    # are reported, so a bad start shows up at build time, not as a miss.
+    n = len(data) // 4
+    words = struct.unpack_from(f"<{n}I", data)
+    out = set()
+    for t in sorted(cands):
+        lo = owner(t)
+        k = bisect.bisect_right(starts, t)
+        hi = starts[k] if k < len(starts) else base + len(data)
+        back = None
+        for a in range(t, hi, 4):
+            w = words[(a - base) // 4]
+            op = w >> 26
+            if op == 2 or op == 3:
+                tgt = ((a + 4) & 0xF0000000) | ((w & 0x03FFFFFF) << 2)
+            elif op in (1, 4, 5, 6, 7, 0x14, 0x15, 0x16, 0x17):
+                off = w & 0xFFFF
+                tgt = (a + 4 + ((off - 0x10000) if off & 0x8000 else off) * 4) & 0xFFFFFFFF
+            else:
+                continue
+            if op != 3 and lo <= tgt < t:
+                back = (a, tgt)
+                break
+        if back:
+            print(f"# gen_overlays: not splitting at 0x{t:08X}: 0x{back[0]:08X} branches "
+                  f"back to 0x{back[1]:08X}", file=sys.stderr)
+        else:
+            out.add(t)
+    return out
+
+
 JR_RA = 0x03E00008
 
 
@@ -133,7 +197,9 @@ def overlay_tables(modules):
         # zero padding), or opens a code range.
         funcs |= {t for t in external if inside(t) and
                   (any(t == lo for lo, _ in ranges) or follows_return(data, base, t))}
-        funcs = sorted(a for a in funcs if a % 4 == 0)
+        funcs = {a for a in funcs if a % 4 == 0}
+        tails = cross_function_jumps(data, base, funcs, inside)
+        funcs = sorted(funcs | tails)
         rel = os.path.relpath(os.path.join(vsmap.EXTRACTED, path),
                               os.path.join(REPO, "generated")).replace("\\", "/")
         lines = [
@@ -150,7 +216,8 @@ def overlay_tables(modules):
         lines.append("]")
         out.append("\n".join(lines) + "\n")
         code = sum(hi - lo for lo, hi in ranges)
-        report.append(f"{mod}: {len(funcs)} functions, {code // 1024} KB code in {len(ranges)} range(s)")
+        report.append(f"{mod}: {len(funcs)} functions ({len(tails)} cross-function jump targets), "
+                      f"{code // 1024} KB code in {len(ranges)} range(s)")
     return "\n".join(out), report
 
 

@@ -535,6 +535,13 @@ std::string InstructionEmitter::emitFunction(const RecompFunction &func) const {
     }
   }
 
+  // [[local_jumps]] targets and a separate entry point need labels too.
+  for (uint32_t target : func.extraLabels)
+    classifyTarget(target);
+  const bool offsetEntry = func.entry != 0 && func.entry != func.address;
+  if (offsetEntry)
+    classifyTarget(func.entry);
+
   // Register jump table targets so labels are emitted for them.
   for (const auto &jt : func.jumpTables) {
     for (uint32_t target : jt.targets) {
@@ -573,6 +580,10 @@ std::string InstructionEmitter::emitFunction(const RecompFunction &func) const {
   // words as data comments until the next branch target label.
   bool reachable = true;
   int skipAfterJump = 0;
+
+  // Blocks below the entry are only reached through computed jumps.
+  if (offsetEntry)
+    result += fmt::format("    goto {};\n", label(func.entry));
 
   for (size_t i = 0; i < numInstr; ++i) {
     uint32_t addr = func.address + static_cast<uint32_t>(i * 4);

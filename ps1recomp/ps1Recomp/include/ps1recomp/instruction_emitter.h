@@ -44,6 +44,13 @@ struct RecompFunction {
   // [[entry_hooks]]: a runtime callback, by name, run on entry before the
   // translated body (psyq_entry_hook). Empty = none.
   std::string entryHook;
+  // [[local_jumps]]: hand-written asm that jumps between its own code and
+  // blocks outside it (BATTLE 0x800B17F0 runs 0x20-byte blocks just below
+  // its entry and comes back through `jr t9`). The body then starts at the
+  // lowest block (`address`), execution starts at `entry`, and `extraLabels`
+  // are the computed-jump targets, which `jr $rx` matches before dispatching.
+  uint32_t entry = 0; // 0 = address
+  std::vector<uint32_t> extraLabels;
 };
 
 // Function call resolver

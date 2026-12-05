@@ -33,6 +33,7 @@ HLE_OFF = os.path.join(REPO, "configs", "hle_disable.txt")
 HLE_ON = os.path.join(REPO, "configs", "hle_enable.txt")
 ENTRY_HOOKS = os.path.join(REPO, "configs", "entry_hooks.txt")
 PATCHES = os.path.join(REPO, "configs", "patches.txt")
+LOCAL_JUMPS = os.path.join(REPO, "configs", "local_jumps.txt")
 IDLE = os.path.join(REPO, "configs", "idle_loops.txt")
 JOBS = str(os.cpu_count() or 8)
 
@@ -221,6 +222,41 @@ def append_patches(toml_path, sets):
     print(f"patches: {n} (sets: {', '.join(sorted(enabled))})")
 
 
+def append_local_jumps(toml_path):
+    """Append configs/local_jumps.txt entries as [[local_jumps]].
+
+    Line format: <module> <entry> <body_start> <label>...  where a label is
+    an address or <addr>+<stride>*<count>. The recompiler fails if an entry
+    is not an overlay function or a label lies outside its body.
+    """
+    if not os.path.exists(LOCAL_JUMPS):
+        return
+    n = 0
+    with open(toml_path, "a", encoding="utf-8", newline="\n") as f:
+        f.write("\n# From configs/local_jumps.txt (tools/regen.py)\n")
+        for line in open(LOCAL_JUMPS, encoding="utf-8"):
+            parts = line.split("#")[0].split()
+            if not parts:
+                continue
+            if len(parts) < 4:
+                sys.exit(f"local_jumps: malformed line: {line.strip()}")
+            module, entry, start = parts[0], int(parts[1], 16), int(parts[2], 16)
+            labels = []
+            for tok in parts[3:]:
+                if "+" in tok:
+                    addr, rest = tok.split("+", 1)
+                    stride, count = rest.split("*", 1)
+                    a0, st, ct = int(addr, 16), int(stride, 16), int(count, 0)
+                    labels += [a0 + st * k for k in range(ct)]
+                else:
+                    labels.append(int(tok, 16))
+            f.write(f'[[local_jumps]]\nmodule = "{module}"\nentry = "0x{entry:08X}"\n'
+                    f'body_start = "0x{start:08X}"\nlabels = ['
+                    + ", ".join(f'"0x{x:08X}"' for x in labels) + "]\n\n")
+            n += 1
+    print(f"local_jumps: {n}")
+
+
 def addr_list(path):
     """Hex addresses from a configs/*.txt list ('#' comments allowed)."""
     if not os.path.exists(path):
@@ -294,6 +330,7 @@ def main():
     append_hle_enable(toml)
     append_entry_hooks(toml)
     append_patches(toml, [x for x in a.patches.split(",") if x])
+    append_local_jumps(toml)
     append_idle_loops(toml)
     append_overlays(toml)
     run([RECOMP, rel(toml), "generated/recompiled_out.cpp"],
