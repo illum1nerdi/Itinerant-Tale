@@ -1,0 +1,2 @@
+# Provenance log for every file under assets/. Format: see assets/README.md.
+# Enforced by tools/guard_game_data.py (pre-commit, pre-push and CI).

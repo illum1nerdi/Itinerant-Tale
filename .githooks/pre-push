@@ -1,0 +1,9 @@
+#!/bin/sh
+# Blocks copyrighted game data from being committed/pushed. See tools/guard_game_data.py.
+# Fails closed: if no Python is available, nothing gets through.
+PY=$(command -v python3 || command -v python || command -v py)
+if [ -z "$PY" ]; then
+    echo "game-data guard: Python not found; refusing to pre-push. Install Python 3.11+." >&2
+    exit 1
+fi
+exec "$PY" tools/guard_game_data.py pre-push "$@"

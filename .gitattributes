@@ -1,0 +1,4 @@
+# Hook scripts must keep LF endings or sh can't run them on checkout.
+.githooks/* text eol=lf
+*.sh text eol=lf
+*.py text eol=lf

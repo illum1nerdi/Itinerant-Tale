@@ -1,16 +1,40 @@
-# Game data -- never commit copyrighted material
+# ---------------------------------------------------------------------------
+# Game data: NEVER commit copyrighted material. tools/guard_game_data.py
+# (run by .githooks/ and CI) enforces this; these rules just keep it out of
+# `git status`.
+# ---------------------------------------------------------------------------
+# The user's own disc (bin/cue/boot exe) lives only on the local drive.
 ISO/
+# Disc images in any format, anywhere
 *.bin
 *.cue
 *.iso
 *.img
+*.ecm
+*.chd
+*.pbp
+*.mdf
+*.mds
+*.ccd
+*.sub
+# Files extracted from the disc
 extracted/
+# UI assets built at runtime from the user's own disc (never shipped)
+game_assets/
+# Memory-card saves
+*.mcr
+*.mcd
+*.gme
+*.vmp
+*.psv
 
 # Upstream reference clone (read-only)
 external/
 
-# Generated recompiled code (derived from the game binary)
-generated/
+# Recompiler output. The translated C++ is derived from the game binary and
+# stays local; the *.toml function/overlay metadata (addresses only) is committed.
+generated/*
+!generated/*.toml
 ps1recomp/ps1Runtime/src/recompiled_out.cpp
 
 # Build
@@ -25,3 +49,4 @@ __pycache__/
 *.pyc
 .vscode/
 .idea/
+runs/
