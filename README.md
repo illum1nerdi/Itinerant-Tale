@@ -29,8 +29,8 @@ Early development. The game is **not playable yet**.
 | Boot code runs (heap, CD init, first GPU draw) | ✅ Done |
 | Interrupts delivered to the game (VSync runs at 60 Hz) | ✅ Done |
 | CD reads through the game's streaming library (title program loads) | ✅ Done |
-| Overlays recompiled and dispatched (title and battle code) | 🔧 In progress |
-| Title screen | ⏳ Next |
+| Overlays recompiled and dispatched (title program runs from recompiled code) | ✅ Done |
+| Title screen (the screen is still black; the title code is in its movie path) | 🔧 In progress |
 | New Game → first area | ⏳ |
 | Controller support and device-matched button prompts | ⏳ Top priority once in-game |
 | Vulkan renderer, widescreen, 60 fps, filters, faster loading, HUD | ⏳ |
