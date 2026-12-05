@@ -46,7 +46,10 @@ void displaySize(const GPU &gpu, uint32_t &w, uint32_t &h) {
   if (!gpu.isDisplayModeSet())
     return;
   const uint32_t stat = gpu.readGPUSTAT();
-  h = (stat & (1u << 20)) ? 480 : 240;
+  // 480 lines need vertical resolution (bit 19) and interlace (bit 22);
+  // bit 20 is the video mode (PAL).
+  const bool lines480 = (stat & (1u << 19)) && (stat & (1u << 22));
+  h = lines480 ? 480 : 240;
   static constexpr uint32_t kWidths[4] = {256, 320, 512, 640};
   w = (stat & (1u << 16)) ? 368 : kWidths[(stat >> 17) & 3];
   // The vertical display range (GP1 07) sets how many scanlines show the
@@ -55,7 +58,7 @@ void displaySize(const GPU &gpu, uint32_t &w, uint32_t &h) {
   uint32_t x1, x2, y1, y2;
   gpu.getDisplayRange(x1, x2, y1, y2);
   if (y2 > y1) {
-    const uint32_t lines = (y2 - y1) * ((stat & (1u << 20)) ? 2u : 1u);
+    const uint32_t lines = (y2 - y1) * (lines480 ? 2u : 1u);
     if (lines >= 16 && lines < h)
       h = lines;
   }

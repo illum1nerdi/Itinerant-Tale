@@ -454,8 +454,11 @@ void GPU::writeGP1(uint32_t val) {
     // Bit 5   Vertical Interlace
     // Bit 6   Horizontal Resolution 2
     // Bit 7   Reverseflag (0=Normal, 1=Distorted)
-    // We update GPUSTAT bits 17-19 (Hres), 20 (Vres), etc.
-    gpuStat_ = (gpuStat_ & ~0x7F0000) | ((val & 0x7F) << 17);
+    // psx-spx: bits 0-5 -> GPUSTAT 17-22 (hres1, vres, PAL, 24-bit,
+    // interlace), bit 6 (hres2, 368 wide) -> GPUSTAT 16, bit 7 -> 14.
+    // Shifting all seven by 17 put hres2 on bit 23 (display disable).
+    gpuStat_ = (gpuStat_ & ~0x007F4000u) | ((val & 0x3F) << 17) |
+               (((val >> 6) & 1) << 16) | (((val >> 7) & 1) << 14);
     displayModeSet_ = true;
     break;
   case 0x10: // Get GPU Info
