@@ -125,6 +125,13 @@ Order matters here. Reach gameplay first, then do controller support **before an
 - [ ] **Hardware renderer.** Replace the VRAM-upload presenter with a GPU renderer that consumes GP0 primitives directly. This is required for widescreen and internal resolution scaling.
   - Phase 3a: internal resolution scaling (2x/4x/native), with VRAM kept in sync for readbacks.
   - Phase 3b: optional texture filtering, and a dithering toggle (the F2 hook exists).
+- [ ] **Geometry precision: original wobble and PGXP-style de-wobbling (user goal).** A setting with two modes; the clean mode is the default.
+  - **Original:** reproduce the PS1 look exactly. Vertices snap to whole pixels (the GTE's integer screen X/Y), and textures map affinely with no perspective correction. That gives the familiar texture warping and polygon jitter.
+  - **Clean (PGXP-style):** keep sub-pixel precision and depth for every vertex the GTE projects, carry it alongside the integer coordinates the game sees, and render with sub-pixel positions and perspective-correct texturing. That removes the jitter and the texture warping.
+    - Our own implementation of the technique. The idea is described publicly (PGXP in Beetle PSX/DuckStation); check docs/references.md licences before reading any code.
+    - Track precise values through the GTE (RTPS/RTPT results, SXY FIFO), the GTE register moves and the loads/stores that copy them into GPU packets. Then match each GP0 vertex back to its precise value, and fall back to the integer vertex when there's no match, so 2D/UI primitives stay pixel-exact.
+    - Needs the hardware renderer above. Watch for Vagrant Story's hand-written asm in BATTLE: it packs GTE results through the scratchpad and `$gp`/`$fp`, so tracking must follow those copies or fall back cleanly.
+  - *Done when:* the same scene captured in both modes shows the original's texture warping on large floor and wall polygons, and none in the clean mode. UI and text are identical in both. The setting can be switched at runtime.
 - [ ] **Widescreen (16:9 / 21:9).** Patch the game's GTE projection (H register / screen offset) and field-of-view culling, and widen the 2D layers. Needs mips-analyst work on the camera setup in BATTLE.PRG.
 - [ ] **60 fps.** Vagrant Story renders 3D at 30 or lower and drops under load. Options: unlock the VSync(n) divisor and fix up timing-dependent logic, or interpolate frames on the host. Investigate which game timers assume 30 fps.
 - [ ] **HUD/UI.** Reposition the HUD for widescreen, use crisper fonts and UI scaling. Real game art is built at runtime from the user's disc into `game_assets/` (see CLAUDE.md).
