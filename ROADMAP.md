@@ -133,6 +133,20 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - Needs the hardware renderer above. Watch for Vagrant Story's hand-written asm in BATTLE: it packs GTE results through the scratchpad and `$gp`/`$fp`, so tracking must follow those copies or fall back cleanly.
   - *Done when:* the same scene captured in both modes shows the original's texture warping on large floor and wall polygons, and none in the clean mode. UI and text are identical in both. The setting can be switched at runtime.
 - [ ] **Widescreen (16:9 / 21:9).** Patch the game's GTE projection (H register / screen offset) and field-of-view culling, and widen the 2D layers. Needs mips-analyst work on the camera setup in BATTLE.PRG.
+- [ ] **Screen filters (user goal).** Selectable output filters, applied to the final image after scaling:
+  - **Bilinear** (smooth scaling).
+  - **Scanlines** (simple dark-line overlay, adjustable strength).
+  - **Lottes-style CRT** (shadow mask, scanline beam shape, bloom, curvature; our own shader written from the published description of the technique).
+  - **LCD** (subpixel grid, as on a handheld screen).
+  - Settings UI with a live preview. Filters are post-process passes, so they work with the current presenter and later with the hardware renderer.
+  - *Done when:* each filter can be switched at runtime, and a screenshot of the same frame in each mode shows the expected look.
+- [ ] **Frame generation: DLSS / FSR (user goal).** Generate in-between frames on the host, for example to show Vagrant Story's 30 fps 3D at 60 fps or more.
+  - Needs the hardware renderer, plus motion vectors and depth from it. Both SDKs also need a Vulkan or D3D12 backend; the presenter is OpenGL 3.3 today.
+  - **FSR 3 frame generation** (AMD FidelityFX SDK, MIT) works on any modern GPU.
+  - **DLSS Frame Generation** (NVIDIA Streamline) works on RTX 40-series and later only. Its SDK is proprietary, which may not be compatible with our GPL-3.0 licence: see "Questions for the user" in PROGRESS.md.
+  - Mind the 2D layers: menus and the HUD should be composited after frame generation so text doesn't smear.
+  - Compare with the 60 fps item below: real 60 fps game logic gives lower latency than generated frames, and the two can be combined.
+  - *Done when:* frame generation can be switched on in settings and doubles the presented frame rate in the field, with the HUD and text unsmeared.
 - [ ] **60 fps.** Vagrant Story renders 3D at 30 or lower and drops under load. Options: unlock the VSync(n) divisor and fix up timing-dependent logic, or interpolate frames on the host. Investigate which game timers assume 30 fps.
 - [ ] **HUD/UI.** Reposition the HUD for widescreen, use crisper fonts and UI scaling. Real game art is built at runtime from the user's disc into `game_assets/` (see CLAUDE.md).
 - [ ] **Faster loads.** Make CD reads instant (no seek/read timing), with an optional turbo during load screens.

@@ -4,6 +4,9 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 
 ---
 
+## Questions for the user
+- **DLSS Frame Generation and the GPL (asked 2026-12-05).** NVIDIA's Streamline/DLSS SDK is proprietary. This project is GPL-3.0 (from ps1-recomp), and shipping a GPL program linked to a proprietary SDK is a licence problem; the GPL's system-library exception probably doesn't cover it. Options: (a) FSR 3 only (MIT, works on every vendor's GPU); (b) DLSS loaded as an optional plugin the user installs separately; (c) get ps1-recomp's authors to agree to a licence exception. Nothing is blocked yet: frame generation needs the hardware renderer first. Recommendation: (a) now, revisit (b) later.
+
 ## 2026-12-05: Loop 2, native interrupt delivery
 - **Root cause:** HookEntryInt (B(19h)) was routed by the PsyQ HLE to C(01h), so the game's handler buffer was never recorded. Nothing delivered I_STAT & I_MASK to the game. `v_wait`'s spin-count timeout ran out long before a 60 Hz VBlank.
 - **Fix** (opt-in with `[runtime] native_irq = true`; other games unchanged):
