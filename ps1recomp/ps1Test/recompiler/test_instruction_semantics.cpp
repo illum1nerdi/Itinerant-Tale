@@ -254,7 +254,10 @@ TEST(InstructionSemantics, JalrLinksIntoRdAndCallsThroughRs) {
 
 TEST(InstructionSemantics, SyscallAndBreakTrapToRuntime) {
   EXPECT_EQ(emit(encR(0, 0, 0, 0, 0, 0x0C)), "SYSCALL(ctx);");
-  EXPECT_EQ(emit(encR(0, 0, 0, 0, 0, 0x0D)), "BREAK(ctx);");
+  // BREAK records its own address first, so the exception names it.
+  auto brk = emit(encR(0, 0, 0, 0, 0, 0x0D));
+  EXPECT_TRUE(has(brk, "ctx->pc = 0x")) << brk;
+  EXPECT_TRUE(has(brk, "BREAK(ctx);")) << brk;
 }
 
 TEST(InstructionSemantics, Cop0MovesAddressTheNamedRegister) {
@@ -325,7 +328,7 @@ TEST(InstructionSemantics, SubEmittersReportMisroutedInstructions) {
   EXPECT_TRUE(has(e.emitJump(add, 0), "UNKNOWN JUMP: ADDU"));
   EXPECT_TRUE(has(e.emitCOP0(add), "UNKNOWN COP0: ADDU"));
   EXPECT_TRUE(has(e.emitGTEMove(add), "UNKNOWN GTE MOVE: ADDU"));
-  EXPECT_TRUE(has(e.emitSystem(add), "UNKNOWN SYSTEM: ADDU"));
+  EXPECT_TRUE(has(e.emitSystem(add, 0), "UNKNOWN SYSTEM: ADDU"));
 }
 
 TEST(InstructionSemantics, AssignToZeroEvaluatesButDiscards) {

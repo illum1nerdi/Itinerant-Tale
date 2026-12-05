@@ -386,12 +386,13 @@ std::string InstructionEmitter::emitGTEMove(const Instruction &inst) const {
 
 // System Emitter
 
-std::string InstructionEmitter::emitSystem(const Instruction &inst) const {
+std::string InstructionEmitter::emitSystem(const Instruction &inst, uint32_t pc) const {
   switch (inst.id) {
   case InstrId::SYSCALL:
     return "SYSCALL(ctx);";
   case InstrId::BREAK:
-    return "BREAK(ctx);";
+    // Record where: the exception handler only sees ctx->pc.
+    return fmt::format("ctx->pc = 0x{:08X}; BREAK(ctx);", pc);
   default:
     return fmt::format("// UNKNOWN SYSTEM: {}",
                        MipsDecoder::instrName(inst.id));
@@ -444,7 +445,7 @@ std::string InstructionEmitter::emitInstruction(const Instruction &inst,
   case InstrCategory::MulDiv:
     return emitMulDiv(inst);
   case InstrCategory::System:
-    return emitSystem(inst);
+    return emitSystem(inst, pc);
   case InstrCategory::COP0:
     return emitCOP0(inst);
   case InstrCategory::GTE: {

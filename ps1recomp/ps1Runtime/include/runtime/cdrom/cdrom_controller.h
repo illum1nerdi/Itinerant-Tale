@@ -114,11 +114,12 @@ public:
   }
   bool hasSectorReady() const {
     std::lock_guard<std::recursive_mutex> lk(mtx_);
-    return sectorReady_;
+    return sectorReady_ || fifoLoaded_;
   }
   void clearSectorReady() {
     std::lock_guard<std::recursive_mutex> lk(mtx_);
     sectorReady_ = false;
+    fifoLoaded_ = false;
   }
   uint32_t getCyclesPerSector() const {
     std::lock_guard<std::recursive_mutex> lk(mtx_);
@@ -199,9 +200,25 @@ private:
                      // bit3=xaAdpcm, bit2=wholeSector
 
   // Sector data
+  // The drive's sector buffer holds the sector announced by the last INT1.
+  // `sectorReady_` stays set until that sector is loaded into the data FIFO
+  // (request register BFRD, or the first DMA), and the drive holds the next
+  // sector back meanwhile, as hardware buffers it. Without the hold, the
+  // coarse per-frame tick could land sector N+1 between the game's INT1
+  // acknowledge and its DMA, and libds's header check then retried forever.
   std::array<uint8_t, 2352> sectorBuffer_;
   uint32_t sectorSize_ = 2048;
   bool sectorReady_ = false;
+  // The data FIFO: read sequentially, position kept across DMAs (libds takes
+  // the 12-byte header first, the game the 2048 data bytes after it).
+  std::array<uint8_t, 2352> fifoBuffer_;
+  uint32_t fifoSize_ = 0;  // bytes the FIFO holds (2048 or 2340)
+  uint32_t fifoOff_ = 24;  // raw-sector offset the FIFO starts at
+  uint32_t fifoPos_ = 0;   // bytes already read from the FIFO
+  bool fifoLoaded_ = false;
+  uint32_t fifoLba_ = 0;   // for logging
+  uint32_t holdCycles_ = 0; // cycles the next sector has been held back
+  void loadDataFifo();      // move the announced sector into the FIFO
 
   // Timing
   uint32_t cyclesUntilResponse_ = 0;

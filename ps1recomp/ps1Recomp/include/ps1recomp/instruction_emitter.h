@@ -82,7 +82,7 @@ public:
   std::string emitJump(const Instruction &inst, uint32_t pc) const;
   std::string emitCOP0(const Instruction &inst) const;
   std::string emitGTEMove(const Instruction &inst) const;
-  std::string emitSystem(const Instruction &inst) const;
+  std::string emitSystem(const Instruction &inst, uint32_t pc) const;
 
   // Helpers
 

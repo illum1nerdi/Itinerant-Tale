@@ -223,7 +223,9 @@ void DMA::executeBlockTransfer(uint32_t ch) {
   std::array<uint8_t, ps1::cdrom::SECTOR_SIZE_RAW> payload{};
   uint32_t payloadBytes = 0;
   if (ch == CDROM_CH && !fromRam && cdrom_)
-    payloadBytes = cdrom_->takeSectorPayload(payload.data(), payload.size());
+    payloadBytes = cdrom_->takeSectorPayload(
+        payload.data(),
+        static_cast<uint32_t>(std::min<uint64_t>(uint64_t(totalWords) * 4, payload.size())));
 
   for (uint32_t i = 0; i < totalWords; i++) {
     uint32_t physAddr = addr & 0x1FFFFC;

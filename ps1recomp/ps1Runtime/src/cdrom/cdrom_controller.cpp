@@ -51,6 +51,8 @@ void CdromController::reset() {
   sectorBuffer_.fill(0);
   sectorSize_ = 2048;
   sectorReady_ = false;
+  fifoLoaded_ = false;
+  holdCycles_ = 0;
   cyclesUntilResponse_ = 0;
   cyclesPerSector_ = 33868800 / 75; // ~451584 cycles per sector at 1x
   readCycleCounter_ = 0;
@@ -129,7 +131,17 @@ void CdromController::writeRegister(uint32_t addr, uint8_t val) {
         paramFifo_.push_back(val);
       break;
     case 3: // Request register
-      // bit5: want data (triggers data read)
+      // bit7 BFRD: load the announced sector into the data FIFO (no effect
+      // while the FIFO still holds data); clear: reset the FIFO.
+      if (val & 0x80) {
+        if (!fifoLoaded_)
+          loadDataFifo();
+        else if (sectorReady_)
+          CDROM_LOG("[CDROM] BFRD ignored: FIFO still holds {} bytes of lba {}\n",
+                    fifoSize_ - fifoPos_, fifoLba_);
+      } else {
+        fifoLoaded_ = false;
+      }
       break;
     }
     break;
@@ -202,7 +214,7 @@ uint8_t CdromController::readRegister(uint32_t addr) {
       stat |= (1 << 4); // Param fifo not full
     if (!responseFifo_.empty())
       stat |= (1 << 5); // Response fifo not empty
-    if (sectorReady_)
+    if (fifoLoaded_ || sectorReady_)
       stat |= (1 << 6); // Data fifo has data
     // bit 7: command/parameter busy
     if (commandPending_)
@@ -254,14 +266,35 @@ void CdromController::clearWaitingForAck() {
 // subheader and starts at +12.
 uint32_t CdromController::takeSectorPayload(uint8_t *dst, uint32_t maxBytes) {
   std::lock_guard<std::recursive_mutex> lk(mtx_);
-  if (!sectorReady_ || dst == nullptr || maxBytes == 0)
+  if (dst == nullptr || maxBytes == 0)
     return 0;
-  const uint32_t dataOff = (sectorSize_ == 2048) ? 24u : 12u;
-  const uint32_t avail = SECTOR_SIZE_RAW - dataOff;
-  const uint32_t n = std::min(maxBytes, avail);
-  std::memcpy(dst, sectorBuffer_.data() + dataOff, n);
-  sectorReady_ = false;
+  // A DMA without a BFRD request first still gets the announced sector.
+  if (!fifoLoaded_)
+    loadDataFifo();
+  if (!fifoLoaded_)
+    return 0;
+  const uint32_t n = std::min(maxBytes, fifoSize_ - fifoPos_);
+  if (s_cdVerbose && fifoPos_ == 0)
+    fmt::print("[CDROM] FIFO read lba={} hdr={:02X}:{:02X}:{:02X} mode={:02X} bytes={}\n",
+               fifoLba_, fifoBuffer_[12], fifoBuffer_[13], fifoBuffer_[14],
+               fifoBuffer_[15], n);
+  std::memcpy(dst, fifoBuffer_.data() + fifoOff_ + fifoPos_, n);
+  fifoPos_ += n;
+  if (fifoPos_ >= fifoSize_)
+    fifoLoaded_ = false;
   return n;
+}
+
+void CdromController::loadDataFifo() {
+  if (!sectorReady_)
+    return;
+  fifoBuffer_ = sectorBuffer_;
+  fifoSize_ = sectorSize_;
+  fifoOff_ = (sectorSize_ == 2048) ? 24u : 12u;
+  fifoPos_ = 0;
+  fifoLoaded_ = true;
+  fifoLba_ = currentLba_ - 1;
+  sectorReady_ = false;
 }
 
 void CdromController::tick(uint32_t cycles) {
@@ -294,6 +327,22 @@ void CdromController::tick(uint32_t cycles) {
 
   // Process ongoing reads -- deliver one sector at a time, wait for ACK
   if (state_ == CdromState::ReadingData && !waitingForAck_) {
+    // Hold the next sector while the announced one hasn't reached the data
+    // FIFO yet. A game that never takes it (e.g. a skipped sector) is let
+    // through after a few sector times, like a hardware buffer overrun; the
+    // stale sector is then dropped so the hold can't re-arm on it. XA-ADPCM
+    // reads (mode bit 6) are never held: their sectors go to the SPU on
+    // hardware and nothing loads them into the FIFO.
+    // The timeout counts drive ticks, which follow wall-clock VBlanks, so a
+    // very slow game thread can still overrun.
+    if (sectorReady_ && !(mode_ & 0x40)) {
+      holdCycles_ += cycles;
+      if (holdCycles_ < cyclesPerSector_ * 4)
+        return;
+      CDROM_LOG("[CDROM] overrun: lba {} never read, dropped\n", currentLba_ - 1);
+      sectorReady_ = false;
+    }
+    holdCycles_ = 0;
     readCycleCounter_ += static_cast<int32_t>(cycles);
     if (readCycleCounter_ >= static_cast<int32_t>(cyclesPerSector_)) {
       readCycleCounter_ -= static_cast<int32_t>(cyclesPerSector_);
@@ -310,6 +359,7 @@ void CdromController::tick(uint32_t cycles) {
           sectorSize_ = (mode_ & (1 << 5)) ? 2340 : 2048;
 
           // Deliver INT1 and wait for acknowledgement before next sector
+          CDROM_LOG("[CDROM] INT1 lba={}\n", currentLba_);
           waitingForAck_ = true;
           pushResponse(INT_DATA_READY, {buildStatusByte()});
         }
@@ -463,13 +513,22 @@ void CdromController::cmdReadN() {
   // Transition to reading data state, tick() will handle INT1
   state_ = CdromState::ReadingData;
   currentLba_ = seekTarget_;
+  // A new read discards the drive's buffered sector. The data FIFO is only
+  // reset by the request register, so a handler can still DMA the rest of
+  // the current sector after queueing the next read.
+  sectorReady_ = false;
+  holdCycles_ = 0;
+  CDROM_LOG("[CDROM] ReadN from lba={}\n", currentLba_);
   // Speed: bit7 of mode = double speed
   cyclesPerSector_ = (mode_ & 0x80) ? (33868800 / 150) : (33868800 / 75);
-  // Small startup delay: prevents first sector from being delivered in the
-  // same tick as ReadN, giving the game thread time to set remaining/destPtr.
-  // Half a sector's worth of cycles -- enough for the game thread to finish
-  // its writes, but not so long that the game sees a timeout.
-  readCycleCounter_ = -(static_cast<int32_t>(cyclesPerSector_) / 2);
+  // Seek delay before the first sector: 3 sector times (~20 ms at 2x), still
+  // shorter than a real drive's seek. The drive is ticked once per frame
+  // (~2.5 sectors at 2x), so the first INT1 lands two frames after ReadN.
+  // libds needs that: after ReadN's acknowledge it sends GetStat and only
+  // installs its sector handler once that completes, so a sector arriving in
+  // the very next tick was dropped and the handler then saw sector N+1 where
+  // it expected N, and restarted the read forever (Vagrant Story boot).
+  readCycleCounter_ = -3 * static_cast<int32_t>(cyclesPerSector_);
 }
 
 void CdromController::cmdReadS() {
