@@ -149,6 +149,18 @@ Order matters here. Reach gameplay first, then do controller support **before an
   - *Done when:* frame generation can be switched on in settings and doubles the presented frame rate in the field, with the HUD and text unsmeared.
 - [ ] **60 fps.** Vagrant Story renders 3D at 30 or lower and drops under load. Options: unlock the VSync(n) divisor and fix up timing-dependent logic, or interpolate frames on the host. Investigate which game timers assume 30 fps.
 - [ ] **HUD/UI.** Reposition the HUD for widescreen, use crisper fonts and UI scaling. Real game art is built at runtime from the user's disc into `game_assets/` (see CLAUDE.md).
+- [ ] **Android build.** Prerequisite for the dual-screen item below.
+  - Cross-compile the runtime and the generated code with the NDK (arm64-v8a); SDL already runs on Android.
+  - The disc image comes from a file the user picks with Android's storage picker; `game_assets/` is built on the device as on desktop.
+  - Touch and gamepad input; the presenter needs GLES 3 (or Vulkan once the hardware renderer exists).
+  - *Done when:* the game boots to the title screen on an arm64 Android handheld, from the user's own disc image.
+- [ ] **Dual-screen support (user goal).** On dual-screen Android handhelds such as the AYN Thor and the RG Pocket Duo, show UI such as the map on the bottom screen, so the top screen holds only the game.
+  - **Candidates for the bottom screen:** the area map, HP/MP/RISK and status, the equipment and inventory menus, the Chain/Defense ability gauges and the battle target info.
+  - **How:** draw the bottom screen as our own UI from game state read out of RAM (map data, character stats), not by cutting pieces out of the game's frame. Hide the same elements on the top screen by skipping their draw calls, which needs the hardware renderer and the HUD/UI item's map of which code draws what.
+  - **Android side:** find the second display with `DisplayManager`, then open a second window on it (a `Presentation`, or an activity started with `ActivityOptions.setLaunchDisplayId`). Touch on the bottom screen can drive the menus. Detect hot-plug, and fall back to the normal single-screen layout when there is only one display.
+  - The same layout works on desktop as an optional second window.
+  - Which elements move by default is a design question for the user; see PROGRESS.md.
+  - *Done when:* on a dual-screen device the map and status appear on the bottom screen and are gone from the top, the layout can be switched off in settings, and single-screen devices are unaffected.
 - [ ] **Faster loads.** Make CD reads instant (no seek/read timing), with an optional turbo during load screens.
 - [ ] Quality of life: rebindable controls, analog stick, borderless fullscreen, settings UI, quick save/load states (`save_state.cpp` exists).
 
