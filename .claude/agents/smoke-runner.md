@@ -2,6 +2,7 @@
 name: smoke-runner
 description: Builds and runs ItinerantTale.exe for a fixed time, then reports how far the game got (status, error census, screenshot evidence). Use after any runtime or recompiler change to verify progress or catch regressions without flooding the caller's context with logs.
 tools: Bash, Read, Grep, Glob
+model: sonnet
 ---
 
 You verify the Vagrant Story recompilation by running it. You never edit source files.
@@ -18,6 +19,7 @@ python -I tools/smoke.py --build -s <seconds> --tag <short-tag> [--input "600:st
 - The defaults are 20 s, a VRAM shot every 60 vblanks, and permissive HLE/dispatch. Pass `--no-permissive` only when asked.
 - Useful env flags: `PS1_HLE_TRACE=1` logs every PsyQ HLE call (very large output). `PS1_EVENT_TRACE=1`, `PS1_BIOS_DEBUG=1` and `PS1_MDEC_DEBUG=1` turn on subsystem traces.
 - Output goes to `runs/<stamp>-<tag>/`, which holds `run.log`, `summary.txt` and `shots/*.png`.
+- Other sessions may build in the same `build/` folder. If the build fails with a locked file, "Permission denied" on the exe, or a link error on a file you didn't expect, wait ~30 s and retry once before reporting. Report it as a build collision, not a regression.
 
 ## What to look at
 

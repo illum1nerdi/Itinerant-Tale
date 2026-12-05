@@ -50,6 +50,17 @@ Long sessions run under `/loop`. Each iteration does the following:
 5. Commit and push the checkpoint, following the rules above. Add a PROGRESS.md entry with evidence (run dir, census numbers, what's on screen). Tick or split the ROADMAP item.
 6. If you're blocked on a decision that is genuinely the user's (design or feel of a feature), write it under "Questions for the user" in PROGRESS.md. Then move to the next item instead of stopping.
 
+### Keep token use down
+
+The user wants the loop to be cheap. Send simple work to cheaper models and keep the expensive model for hard reasoning.
+
+- **The main loop session runs on Opus,** not Fable. Switch to Fable with `/model` only for a bug that Opus has failed on twice.
+- **Agent models are pinned in their frontmatter:** `smoke-runner` runs on Sonnet; `mips-analyst` and `reviewer` run on Opus. Don't override them upward.
+- **Other agents: pass `model` when you dispatch.** Use `haiku` for file or log searches (`Explore`), fetching a page (`web-fetch`) and mechanical summaries; use `sonnet` for small, well-specified edits or scripts. Use `opus` only for design, debugging and review.
+- **Don't spawn an agent for something that takes a few direct tool calls.** A grep, a short read or a single `smoke.py` run whose `summary.txt` is all you need is cheaper inline.
+- One `mips-analyst` at a time, with a narrow question (one function or one stall), not "explain this overlay".
+- Read screenshots sparingly: one or two per run, not the whole filmstrip.
+
 Tools (all `python -I tools/<name>.py --help`):
 - `regen`: extract, analyze, recompile, then configure/build
 - `smoke`: build, run, then census + PNG filmstrip into `runs/` (ignored)

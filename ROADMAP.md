@@ -2,6 +2,8 @@
 
 This is the work queue for long autonomous sessions. Take the **first unchecked item** in the current phase, unless something earlier has regressed. Each item has a *done when* line, so you can tell when to stop. Log every work session in [PROGRESS.md](PROGRESS.md).
 
+**Current phase: 0** (one item left: rood-reverse names), **then Phase 1.**
+
 Rules of thumb:
 - Verify with `tools/smoke.py` (or the `smoke-runner` agent) before ticking anything.
 - Split items that turn out larger than expected. Add the sub-items here rather than carrying them in your head.
@@ -10,17 +12,13 @@ Rules of thumb:
 
 ---
 
-## Phase 0: Infrastructure ✅
+## Phase 0: Infrastructure
 - [x] Vendor ps1-recomp (subtree) and get it building natively on Windows (MinGW)
 - [x] Disc extractor, overlay base finder, disassembler, regen and smoke tools
 - [x] Verified overlay memory map (`tools/vsmap.py`)
 - [x] Project agents: smoke-runner, mips-analyst, reviewer
-- [ ] Lockstep mode on Windows: `step_control` uses POSIX FIFOs. Port it to Windows named pipes or a localhost TCP socket, and add a Python client in `tools/step.py`.
-  *Done when:* a script can step N frames, press buttons, and take a shot, all deterministically.
 - [ ] Import rood-reverse names (CC0) into `tools/symbols/`. Use its `symbol_addrs.txt` (format `name = 0xADDR; // type:func`), plus the `func_XXXXXXXX`/`D_XXXXXXXX` names harvested from its sources. Make `disasm.py` print the names, and optionally use them for recompiled function names.
   *Done when:* `disasm.py 0x8001F6C4` shows `VSync`.
-- [ ] Unit tests build and pass on Windows (`-DPS1RECOMP_BUILD_TESTS=ON`, ctest).
-  *Done when:* ctest is green, or the failures are listed here as known issues.
 
 ## Phase 1: Boot to title screen
 Background for every item here is in [docs/references.md](docs/references.md), "Findings".
@@ -134,5 +132,9 @@ Order matters here. Reach gameplay first, then do controller support **before an
 - [ ] Quality of life: rebindable controls, analog stick, borderless fullscreen, settings UI, quick save/load states (`save_state.cpp` exists).
 
 ## Known issues / parking lot
+- Not needed yet. Lockstep mode on Windows: `step_control` uses POSIX FIFOs. Port it to Windows named pipes or a localhost TCP socket, and add a Python client in `tools/step.py`.
+  *Done when:* a script can step N frames, press buttons, and take a shot, all deterministically.
+- Not needed yet. Unit tests build and pass on Windows (`-DPS1RECOMP_BUILD_TESTS=ON`, ctest).
+  *Done when:* ctest is green, or the failures are listed here as known issues.
 - `ps1recomp` emits one giant `recompiled_out.cpp`. Builds take ~20 s for the boot EXE alone. Once BATTLE (577 KB) is added, split the emission per module or per N functions to keep builds parallel.
 - Running from Git Bash: put `/c/msys64/mingw64/bin` first on PATH (`tools/smoke.py` does this already).
