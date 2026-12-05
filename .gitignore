@@ -1,0 +1,59 @@
+# Build artifacts
+build/
+build_*/
+cmake-build-*/
+.cache/
+
+# Generated file
+ps1Runtime/src/recompiled_out.cpp
+configs/*.toml
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Compiled objects
+*.o
+*.a
+*.so
+*.dylib
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Game files
+test_roms/
+*.bin
+*.iso
+*.img
+*.cue
+*.ecm
+
+# cache
+__pycache__/
+*.pyc
+
+# PsyQ SDK files
+*.LIB
+*.OBJ
+
+# Local artifacts
+.venv/
+*.AppImage
+
+# psyq-obj-parser binary
+tools/psyq-obj-parser-bin/psyq-obj-parser
+
+# Emulated memory cards (per-machine save data, not source)
+memcards/
+
+# Local debugging scripts.
+tools/coverage_frontier.py
+tools/coverage_inject.py
+tools/diff_oracle.py
+tools/find_truncated_funcs.py
+tools/jpsxdec.sh
+tools/sp_sentry_inject.py
