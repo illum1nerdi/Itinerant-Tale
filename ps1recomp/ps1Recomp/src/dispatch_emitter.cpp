@@ -21,11 +21,16 @@ std::string emitDispatchBody() {
     recomp_func_t fn = recomp_lookup(addr);
     if (fn) { fn(rdram, ctx); return; }
 
+    // 2b. Overlay slots: the function of whichever overlay is resident.
+    fn = recomp_overlay_lookup(rdram, addr);
+    if (fn) { fn(rdram, ctx); return; }
+
     // 3. Address normalization (KSEG mirrors) and retry
     uint32_t phys = addr & 0x1FFFFFFFu;
     uint32_t normalized = phys | 0x80000000u;
     if (normalized != addr) {
         fn = recomp_lookup(normalized);
+        if (!fn) fn = recomp_overlay_lookup(rdram, normalized);
         if (fn) { fn(rdram, ctx); return; }
     }
 
@@ -89,6 +94,10 @@ std::string emitDispatchBody() {
                    "           RA is stale on direct-JAL paths -- trust the site and the stack.\n"
                    "           Set PS1_DISPATCH_PERMISSIVE=1 to log and continue instead.\n",
                    addr, phys, ps1LastIndirectSite(), ctx->r[31]);
+        if (int n = recomp_overlay_candidate_count((addr & 0x1FFFFFFFu) | 0x80000000u))
+            fmt::print(stderr,
+                       "           {} overlay function(s) start here, but none is resident:\n"
+                       "           RAM holds code the recompiler doesn't know at this address.\n", n);
         std::fflush(stderr);
         void* bt[24];
         int frames = backtrace(bt, 24);

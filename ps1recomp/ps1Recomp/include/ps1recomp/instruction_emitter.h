@@ -36,6 +36,11 @@ struct RecompFunction {
 
   /// Detected jump tables for indirect jumps within this function
   std::vector<JumpTableEntry> jumpTables;
+
+  /// Where execution continues if it runs off the end of the body (the next
+  /// function's start); 0 = return. Some code falls through into the next
+  /// function instead of jumping to it.
+  uint32_t fallThrough = 0;
 };
 
 // Function call resolver

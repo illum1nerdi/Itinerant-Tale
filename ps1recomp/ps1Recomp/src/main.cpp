@@ -1,11 +1,13 @@
 // ps1Recomp -- PS1 Static Recompiler
 // Translates MIPS I instructions to C++ code (1:1 literal translation)
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fmt/format.h>
 #include <fstream>
+#include <functional>
 #include <map>
 #include <set>
 #include <ps1recomp/dispatch_emitter.h>
@@ -43,9 +45,34 @@ using namespace ps1recomp;
 //
 // Returns a vector of target addresses (empty if pattern not found).
 
+// True if `inst` writes general-purpose register `reg`.
+static bool writesGpr(const Instruction &inst, uint8_t reg) {
+  if (reg == 0)
+    return false;
+  const uint32_t op = inst.raw >> 26;
+  if (op == 0x00) // SPECIAL: rd (0 for JR, MULT/DIV, MTHI/MTLO, SYSCALL...)
+    return inst.rd == reg;
+  if (op == 0x03) // JAL
+    return reg == 31;
+  if (op == 0x01) // REGIMM: BLTZAL / BGEZAL link
+    return reg == 31 && (inst.rt & 0x10);
+  if (op >= 0x08 && op <= 0x0F) // ADDI .. LUI
+    return inst.rt == reg;
+  if (op >= 0x20 && op <= 0x26) // loads
+    return inst.rt == reg;
+  if (op == 0x10 || op == 0x12) // MFC0 / MFC2 / CFC2 (rs = 0 or 2)
+    return (((inst.raw >> 21) & 0x1F) == 0 || ((inst.raw >> 21) & 0x1F) == 2) &&
+           inst.rt == reg;
+  return false;
+}
+
+// Reads one 32-bit word of the image the table lives in; false if `addr` is
+// outside it. The main binary reads its ELF sections, an overlay its own file.
+using WordReader = std::function<bool(uint32_t addr, uint32_t &word)>;
+
 static std::vector<uint32_t>
 detectJumpTable(const std::vector<uint32_t> &instrs, size_t jr_idx,
-                const ElfParser &parser) {
+                const WordReader &readWord) {
   if (jr_idx == 0)
     return {};
 
@@ -92,7 +119,7 @@ detectJumpTable(const std::vector<uint32_t> &instrs, size_t jr_idx,
   auto traceToLui = [&](uint8_t reg) {
     lui_val = 0;
     addiu_imm = 0;
-    for (int j = lw_idx - 1; j >= 0 && j >= (int)jr_idx - 20; j--) {
+    for (int j = addu_idx - 1; j >= 0 && j >= (int)jr_idx - 20; j--) {
       Instruction inst = MipsDecoder::decode(instrs[j]);
       if (inst.id == InstrId::LUI && inst.rt == reg) {
         lui_val = static_cast<uint32_t>(static_cast<uint16_t>(inst.imm16)) << 16;
@@ -101,7 +128,12 @@ detectJumpTable(const std::vector<uint32_t> &instrs, size_t jr_idx,
       if ((inst.id == InstrId::ADDIU || inst.id == InstrId::ADDI) &&
           inst.rt == reg && inst.rs == reg) {
         addiu_imm = inst.imm16;
+        continue;
       }
+      // Any other write ends the trace: an earlier LUI to the same register
+      // belongs to an unrelated value (e.g. `sll v1,v1,2` after `lui v1,...`).
+      if (writesGpr(inst, reg))
+        return false;
     }
     return false;
   };
@@ -143,19 +175,12 @@ detectJumpTable(const std::vector<uint32_t> &instrs, size_t jr_idx,
     }
   }
 
-  // Step 5: Read table entries from ELF data section
-  const Section *section = parser.findSectionByAddress(table_addr);
-  if (!section || section->data == nullptr)
-    return {};
-
-  uint32_t offset = table_addr - section->vaddr;
+  // Step 5: Read the table entries
   std::vector<uint32_t> targets;
   for (uint32_t i = 0; i < max_entries; i++) {
-    uint32_t entry_offset = offset + i * 4;
-    if (entry_offset + 4 > section->size)
+    uint32_t entry = 0;
+    if (!readWord(table_addr + i * 4, entry))
       break;
-    const uint8_t *ptr = section->data + entry_offset;
-    uint32_t entry = ptr[0] | (ptr[1] << 8) | (ptr[2] << 16) | (ptr[3] << 24);
     // Valid PS1 KSEG0 address range: stop at anything outside it
     if (entry < 0x80000000u || entry > 0x80400000u)
       break;
@@ -254,7 +279,32 @@ int main(int argc, char *argv[]) {
     result_cpp += "#include <runtime/psyq/psyq_hle.h>\n\n";
     result_cpp += "// Forward declaration for OOB dispatch\n";
     result_cpp += "void recomp_dispatch(uint8_t* rdram, recomp_context* ctx, "
-                  "uint32_t addr);\n\n";
+                  "uint32_t addr);\n";
+    // A call into an overlay slot is resolved at run time: several overlays
+    // can hold code at the same address, and recomp_dispatch checks which one
+    // is resident (see recomp_overlay_lookup below).
+    result_cpp += "template <uint32_t A>\n"
+                  "inline void recomp_dispatch_at(uint8_t* rdram, recomp_context* ctx) "
+                  "{ recomp_dispatch(rdram, ctx, A); }\n\n";
+
+    // Overlay address ranges, known before any code is emitted so that calls
+    // into them from the main binary go through dispatch instead of binding
+    // to a function that happens to share the address.
+    std::vector<std::pair<uint32_t, uint32_t>> ovlRanges;
+    if (config.contains("overlays")) {
+      for (const auto &ov :
+           toml::find<std::vector<toml::value>>(config, "overlays")) {
+        const auto b = static_cast<uint32_t>(toml::find<int64_t>(ov, "ram_base"));
+        const auto s = static_cast<uint32_t>(toml::find<int64_t>(ov, "size"));
+        ovlRanges.emplace_back(b, b + s);
+      }
+    }
+    auto inOverlayRange = [&ovlRanges](uint32_t a) {
+      for (const auto &[lo, hi] : ovlRanges)
+        if (a >= lo && a < hi)
+          return true;
+      return false;
+    };
 
     const auto &functions =
         toml::find<std::vector<toml::value>>(config, "functions");
@@ -337,11 +387,36 @@ int main(int argc, char *argv[]) {
     result_cpp += "\n";
 
     InstructionEmitter emitter;
-    emitter.setFuncResolver([&addr_to_name](uint32_t addr) {
-      if (addr_to_name.count(addr))
-        return addr_to_name[addr];
+    // While an overlay is being emitted, `curOverlayNames` maps its own
+    // function starts to their names: calls within an overlay bind directly
+    // (its code is resident while it runs). Everything else in an overlay
+    // range goes through dispatch.
+    const std::map<uint32_t, std::string> *curOverlayNames = nullptr;
+    emitter.setFuncResolver([&](uint32_t addr) -> std::string {
+      if (curOverlayNames) {
+        auto it = curOverlayNames->find(addr);
+        if (it != curOverlayNames->end())
+          return it->second;
+      }
+      auto it = addr_to_name.find(addr);
+      if (it != addr_to_name.end())
+        return it->second;
+      if (curOverlayNames || inOverlayRange(addr))
+        return fmt::format("recomp_dispatch_at<0x{:08X}u>", addr);
       return fmt::format("func_{:08X}", addr);
     });
+
+    const WordReader elfReader = [&parser](uint32_t addr, uint32_t &word) {
+      const Section *section = parser.findSectionByAddress(addr);
+      if (!section || section->data == nullptr)
+        return false;
+      const uint32_t off = addr - section->vaddr;
+      if (off + 4 > section->size)
+        return false;
+      const uint8_t *ptr = section->data + off;
+      word = ptr[0] | (ptr[1] << 8) | (ptr[2] << 16) | (ptr[3] << 24);
+      return true;
+    };
 
     // [[idle_loops]] address = "0x..." -- backward branches that close an
     // interrupt-driven wait loop (see InstructionEmitter::setIdleLoops).
@@ -411,7 +486,9 @@ int main(int argc, char *argv[]) {
             if (target_idx < num_instrs)
               rfunc.isLabelTarget[target_idx] = true;
           }
-          if (inst.id == InstrId::JAL) {
+          // A jal into an overlay range resolves to recomp_dispatch_at<>, so
+          // it needs no stub (an empty stub made the call a silent no-op).
+          if (inst.id == InstrId::JAL && !inOverlayRange(target)) {
             bool found = false;
             for (auto k : known_funcs) {
               if (k == target) {
@@ -431,7 +508,7 @@ int main(int argc, char *argv[]) {
           // Jump table auto-detection
           // Try to detect the LUI+ADDIU+ADDU+LW+JR pattern and resolve
           // the table entries from the ELF binary.
-          auto targets = detectJumpTable(rfunc.instructions, i, parser);
+          auto targets = detectJumpTable(rfunc.instructions, i, elfReader);
           const char *how = "table entries detected";
           if (targets.empty()) {
             // No table in memory: the target may be computed from a code
@@ -559,6 +636,23 @@ int main(int argc, char *argv[]) {
     // Parse [[overlays]] from config. Each overlay is a separate code segment
     // loaded from disc into RAM at a specific address. Functions are prefixed
     // with overlay name to avoid collisions when multiple overlays share RAM.
+    // [overlay_dispatch] verify_resident: pick among an address's overlay
+    // functions by checking RAM. Off by default for other games, whose
+    // loaders may relocate or patch overlays.
+    bool ovlVerify = false;
+    if (config.contains("overlay_dispatch")) {
+      const auto &od = toml::find(config, "overlay_dispatch");
+      if (od.contains("verify_resident"))
+        ovlVerify = toml::find<bool>(od, "verify_resident");
+    }
+    struct OverlayCandidate {
+      uint32_t addr = 0;
+      std::string name, overlay;
+      uint32_t len = 0;
+      uint64_t hash = 0;
+      uint32_t w0 = 0, w1 = 0, wl = 0; // first two words, last hashed word
+    };
+    std::vector<OverlayCandidate> ovlCandidates;
     OverlayHandler overlayHandler;
     if (config.contains("overlays")) {
       const auto &overlays =
@@ -648,16 +742,42 @@ int main(int argc, char *argv[]) {
                      ovl_funcs.size());
         }
 
-        // Determine function sizes (distance to next function)
-        std::sort(ovl_funcs.begin(), ovl_funcs.end());
+        // Code ranges (optional): [[lo, hi], ...] RAM addresses. A function
+        // ends at the next function or at the end of its code range, so the
+        // data that follows a range isn't compiled as code.
+        std::vector<std::pair<uint32_t, uint32_t>> codeRanges;
+        if (ov.contains("code_ranges")) {
+          for (const auto &r :
+               toml::find<std::vector<std::vector<int64_t>>>(ov, "code_ranges"))
+            if (r.size() == 2)
+              codeRanges.emplace_back(static_cast<uint32_t>(r[0]),
+                                      static_cast<uint32_t>(r[1]));
+        }
+        auto rangeEnd = [&](uint32_t a) -> uint32_t {
+          for (const auto &[lo, hi] : codeRanges)
+            if (a >= lo && a < hi)
+              return hi;
+          return codeRanges.empty() ? ovl_ramBase + ovl_codeSize : 0;
+        };
 
-        // Forward-declare overlay functions
-        for (size_t fi = 0; fi < ovl_funcs.size(); ++fi) {
-          uint32_t fAddr = ovl_funcs[fi];
-          std::string fName =
-              fmt::format("overlay_{}__{:08X}", ovl_name, fAddr);
-          addr_to_name[fAddr] = fName;
-          known_funcs.push_back(fAddr);
+        std::sort(ovl_funcs.begin(), ovl_funcs.end());
+        ovl_funcs.erase(std::unique(ovl_funcs.begin(), ovl_funcs.end()),
+                        ovl_funcs.end());
+        ovl_funcs.erase(std::remove_if(ovl_funcs.begin(), ovl_funcs.end(),
+                                       [&](uint32_t a) {
+                                         return (a & 3) || rangeEnd(a) == 0 ||
+                                                a < ovl_ramBase ||
+                                                a >= ovl_ramBase + ovl_codeSize;
+                                       }),
+                        ovl_funcs.end());
+
+        // This overlay's own names. They stay out of addr_to_name: several
+        // overlays share addresses, and the main dispatch table must not
+        // bind an address to whichever overlay was emitted last.
+        std::map<uint32_t, std::string> ovlNames;
+        for (uint32_t fAddr : ovl_funcs) {
+          std::string fName = fmt::format("overlay_{}__{:08X}", ovl_name, fAddr);
+          ovlNames[fAddr] = fName;
           result_cpp += fmt::format(
               "void {}(uint8_t* rdram, recomp_context* ctx);\n", fName);
         }
@@ -666,23 +786,61 @@ int main(int argc, char *argv[]) {
         if (!ovl_data.empty() &&
             ovl_codeOffset + ovl_codeSize <= ovl_data.size()) {
           const uint8_t *code = ovl_data.data() + ovl_codeOffset;
+          curOverlayNames = &ovlNames;
+          size_t ovlJumpTables = 0;
+          const WordReader ovlReader = [&](uint32_t a, uint32_t &word) {
+            if (a < ovl_ramBase || a + 4 > ovl_ramBase + ovl_codeSize)
+              return false;
+            const uint8_t *ptr = code + (a - ovl_ramBase);
+            word = ptr[0] | (ptr[1] << 8) | (ptr[2] << 16) | (ptr[3] << 24);
+            return true;
+          };
 
           for (size_t fi = 0; fi < ovl_funcs.size(); ++fi) {
             uint32_t fAddr = ovl_funcs[fi];
             uint32_t fEnd = (fi + 1 < ovl_funcs.size())
                                 ? ovl_funcs[fi + 1]
                                 : (ovl_ramBase + ovl_codeSize);
-            uint32_t fSize = fEnd - fAddr;
-
+            fEnd = std::min(fEnd, rangeEnd(fAddr));
             uint32_t localOff = fAddr - ovl_ramBase;
-            if (localOff + fSize > ovl_codeSize)
+            auto wordAt = [&](uint32_t a) {
+              const uint8_t *ptr = code + (a - ovl_ramBase);
+              return static_cast<uint32_t>(ptr[0] | (ptr[1] << 8) |
+                                           (ptr[2] << 16) | (ptr[3] << 24));
+            };
+            // Where control goes if it runs off the end: the next function,
+            // unless the code ends in an unconditional jump. A function that
+            // ends on a jump or branch keeps its delay slot, even when that
+            // word is also the next function's first instruction (hand-written
+            // asm enters through delay slots).
+            uint32_t fallThrough = 0;
+            if (fEnd > fAddr && fEnd + 4 <= ovl_ramBase + ovl_codeSize) {
+              const Instruction last = MipsDecoder::decode(wordAt(fEnd - 4));
+              if (last.hasBranchDelaySlot())
+                fEnd += 4;
+            }
+            {
+              // The control instruction is the one before the final delay
+              // slot; a one-word body has none and always falls through.
+              bool uncond = false;
+              if (fEnd >= fAddr + 8) {
+                const Instruction ctl = MipsDecoder::decode(wordAt(fEnd - 8));
+                uncond = ctl.id == InstrId::J || ctl.id == InstrId::JR ||
+                         (ctl.id == InstrId::BEQ && ctl.rs == 0 && ctl.rt == 0);
+              }
+              if (!uncond && fEnd > fAddr && fEnd < ovl_ramBase + ovl_codeSize)
+                fallThrough = fEnd;
+            }
+            uint32_t fSize = fEnd - fAddr;
+            if (fSize < 4 || localOff + fSize > ovl_codeSize)
               continue;
 
             uint32_t numInstrs = fSize / 4;
             RecompFunction rfunc;
-            rfunc.name = fmt::format("overlay_{}__{:08X}", ovl_name, fAddr);
+            rfunc.name = ovlNames[fAddr];
             rfunc.address = fAddr;
             rfunc.size = fSize;
+            rfunc.fallThrough = fallThrough;
             rfunc.instructions.resize(numInstrs);
             rfunc.isLabelTarget.resize(numInstrs, false);
 
@@ -711,19 +869,56 @@ int main(int argc, char *argv[]) {
                 }
               }
             }
+            // Switch jump tables, read from this overlay's own image.
+            for (uint32_t ii = 0; ii < numInstrs; ++ii) {
+              Instruction inst = MipsDecoder::decode(rfunc.instructions[ii]);
+              if (inst.id != InstrId::JR || inst.rs == 31)
+                continue;
+              auto targets = detectJumpTable(rfunc.instructions, ii, ovlReader);
+              if (targets.empty())
+                targets = ps1recomp::detectComputedCodeJump(rfunc.instructions, ii, fAddr);
+              if (targets.empty())
+                continue;
+              JumpTableEntry jt;
+              jt.jrInstrIdx = ii;
+              jt.targets = std::move(targets);
+              rfunc.jumpTables.push_back(std::move(jt));
+              ++ovlJumpTables;
+            }
 
             result_cpp += emitter.emitFunction(rfunc);
             result_cpp += "\n";
+
+            // Identify the function by its own bytes: the first two words
+            // for a cheap per-call check, and a hash of up to 256 bytes.
+            OverlayCandidate cand;
+            cand.addr = fAddr;
+            cand.name = rfunc.name;
+            cand.overlay = ovl_name;
+            // At least 8 bytes, so the two checked words are always covered;
+            // the bytes come from the image, not just this function.
+            cand.len = std::min<uint32_t>(std::max<uint32_t>(fSize, 8),
+                                          ovl_ramBase + ovl_codeSize - fAddr);
+            cand.len = std::min<uint32_t>(cand.len, 256);
+            cand.hash = 1469598103934665603ull; // FNV-1a 64
+            for (uint32_t b = 0; b < cand.len; ++b) {
+              cand.hash ^= code[localOff + b];
+              cand.hash *= 1099511628211ull;
+            }
+            cand.w0 = wordAt(fAddr);
+            cand.w1 = cand.len >= 8 ? wordAt(fAddr + 4) : 0;
+            cand.wl = wordAt(fAddr + ((cand.len - 4) & ~3u));
+            ovlCandidates.push_back(std::move(cand));
           }
+          curOverlayNames = nullptr;
+          fmt::print("  [{}] {} jump tables\n", ovl_name, ovlJumpTables);
         } else if (ovl_data.empty()) {
           // No binary data -- emit stubs for declared functions
           for (auto fAddr : ovl_funcs) {
-            std::string fName =
-                fmt::format("overlay_{}__{:08X}", ovl_name, fAddr);
             result_cpp +=
                 fmt::format("void {}(uint8_t* rdram, recomp_context* ctx) "
                             "{{ /* Overlay stub -- no binary data */ }}\n",
-                            fName);
+                            ovlNames[fAddr]);
           }
         }
 
@@ -738,6 +933,99 @@ int main(int argc, char *argv[]) {
         fmt::print("  Overlay [{}]: ram=0x{:08X}, size={}, {} functions\n",
                    ovl_name, ovl_ramBase, ovl_codeSize, ovl_funcs.size());
       }
+    }
+
+    // Overlay candidates: for each address, the overlay functions that can
+    // live there. recomp_overlay_lookup picks the one whose bytes are in RAM,
+    // and caches the choice until a CD DMA (ps1_code_epoch) or a change in
+    // the first two words says the slot may have been reloaded.
+    {
+      std::sort(ovlCandidates.begin(), ovlCandidates.end(),
+                [](const OverlayCandidate &a, const OverlayCandidate &b) {
+                  return a.addr < b.addr;
+                });
+      size_t ties = 0;
+      for (size_t i = 1; i < ovlCandidates.size(); ++i) {
+        const auto &a = ovlCandidates[i - 1], &b = ovlCandidates[i];
+        if (a.addr == b.addr && a.len == b.len && a.hash == b.hash) {
+          if (ties++ < 10)
+            fmt::print("  Warning: overlays {} and {} have identical code at "
+                       "0x{:08X}; dispatch takes the first\n",
+                       a.overlay, b.overlay, a.addr);
+        }
+      }
+      if (ties)
+        fmt::print("  {} overlay address(es) with identical candidates\n", ties);
+
+      result_cpp += "\n// Overlay candidates\n";
+      result_cpp += "#include <algorithm>\n#include <cstring>\n"
+                    "#include <unordered_map>\n\n";
+      result_cpp += "typedef void (*recomp_ovl_func_t)(uint8_t*, recomp_context*);\n";
+      result_cpp += "extern \"C\" uint32_t ps1_code_epoch();\n";
+      result_cpp += "struct RecompOvlCand { uint32_t addr; recomp_ovl_func_t fn; "
+                    "uint32_t len; uint64_t hash; uint32_t w0, w1, wl; const char* overlay; };\n";
+      result_cpp += "static const RecompOvlCand recomp_ovl_cands[] = {\n";
+      for (const auto &c : ovlCandidates)
+        result_cpp += fmt::format(
+            "    {{ 0x{:08X}u, {}, {}u, 0x{:016X}ull, 0x{:08X}u, 0x{:08X}u, 0x{:08X}u, \"{}\" }},\n",
+            c.addr, c.name, c.len, c.hash, c.w0, c.w1, c.wl, c.overlay);
+      if (ovlCandidates.empty())
+        result_cpp += "    { 0u, nullptr, 0u, 0ull, 0u, 0u, 0u, \"\" },\n";
+      result_cpp += "};\n";
+      result_cpp += fmt::format("static const size_t recomp_ovl_cand_count = {};\n",
+                                ovlCandidates.size());
+      result_cpp += fmt::format("static const bool recomp_ovl_verify = {};\n\n",
+                                ovlVerify ? "true" : "false");
+      result_cpp += R"CPP(static std::pair<const RecompOvlCand*, const RecompOvlCand*>
+recomp_ovl_range(uint32_t addr) {
+    const RecompOvlCand* b = recomp_ovl_cands;
+    const RecompOvlCand* e = recomp_ovl_cands + recomp_ovl_cand_count;
+    auto lo = std::lower_bound(b, e, addr,
+        [](const RecompOvlCand& c, uint32_t a) { return c.addr < a; });
+    auto hi = lo;
+    while (hi != e && hi->addr == addr) ++hi;
+    return {lo, hi};
+}
+
+int recomp_overlay_candidate_count(uint32_t addr) {
+    auto r = recomp_ovl_range(addr);
+    return static_cast<int>(r.second - r.first);
+}
+
+recomp_ovl_func_t recomp_overlay_lookup(uint8_t* rdram, uint32_t addr) {
+    auto [lo, hi] = recomp_ovl_range(addr);
+    if (lo == hi) return nullptr;
+    // [overlay_dispatch] verify_resident = false: bind to the first candidate
+    // without checking RAM (for loaders that relocate or patch overlays).
+    if (!recomp_ovl_verify) return lo->fn;
+    const uint32_t phys = addr & 0x1FFFFFu;
+    if (phys + 8u > 0x200000u) return nullptr;
+    const uint8_t* p = rdram + phys;
+    auto word = [p](uint32_t off) { uint32_t w; std::memcpy(&w, p + off, 4); return w; };
+    const uint32_t w0 = word(0), w1 = word(4);
+    struct Cached { uint32_t epoch; uint32_t w0, w1, wl, loff; recomp_ovl_func_t fn; };
+    static thread_local std::unordered_map<uint32_t, Cached> cache;
+    const uint32_t epoch = ps1_code_epoch();
+    auto& c = cache[addr];
+    // A hit needs the same CD-load epoch, the same first two words and the
+    // same last hashed word, so a CPU-copied overlay that shares the prologue
+    // is still caught most of the time.
+    if (c.fn && c.epoch == epoch && c.w0 == w0 && c.w1 == w1 && word(c.loff) == c.wl)
+        return c.fn;
+    for (auto it = lo; it != hi; ++it) {
+        if (it->w0 != w0 || it->w1 != w1) continue;
+        if (phys + it->len > 0x200000u) continue;
+        uint64_t h = 1469598103934665603ull;
+        for (uint32_t i = 0; i < it->len; ++i) { h ^= p[i]; h *= 1099511628211ull; }
+        if (h != it->hash) continue;
+        c = Cached{epoch, w0, w1, it->wl, (it->len - 4) & ~3u, it->fn};
+        return it->fn;
+    }
+    c.fn = nullptr;
+    return nullptr;
+}
+
+)CPP";
     }
 
     // Emit overlay table

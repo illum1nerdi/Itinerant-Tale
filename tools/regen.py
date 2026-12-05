@@ -20,6 +20,8 @@ import subprocess
 import re
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BIN = os.path.join(REPO, "ISO", "Vagrant Story (USA).bin")
 GEN = os.path.join(REPO, "generated")
@@ -129,6 +131,22 @@ def append_idle_loops(toml_path):
     print(f"idle_loops: {len(loops)}")
 
 
+def append_overlays(toml_path):
+    """Append [[overlays]] for configs/overlays.txt (tools/gen_overlays.py)."""
+    import gen_overlays
+    mods = gen_overlays.wanted_modules()
+    if not mods:
+        return
+    text, report = gen_overlays.overlay_tables(mods)
+    with open(toml_path, "a", encoding="utf-8", newline="\n") as f:
+        f.write("\n# From configs/overlays.txt (tools/gen_overlays.py)\n")
+        f.write(text)
+        # Several overlays share each slot: dispatch must check which is resident.
+        f.write("\n[overlay_dispatch]\nverify_resident = true\n")
+    for r in report:
+        print("overlays: " + r)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -157,6 +175,7 @@ def main():
         log=os.path.join(GEN, "analyzer.log"))
     apply_hle_disable(toml)
     append_idle_loops(toml)
+    append_overlays(toml)
     run([RECOMP, rel(toml), "generated/recompiled_out.cpp"],
         log=os.path.join(GEN, "recomp.log"))
 

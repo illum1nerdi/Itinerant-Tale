@@ -1,5 +1,6 @@
 #include "bios_internal.h"
 #include "runtime/bios/bios.h"
+extern "C" void ps1_code_epoch_bump(); // dma.cpp
 #include <array>
 #include "runtime/cdrom/cdrom_controller.h"
 #include "runtime/dma/dma.h"
@@ -237,6 +238,7 @@ void Bios::triggerCdromEvent(uint8_t cdIntType) {
                           (static_cast<uint32_t>(payload[off + 3]) << 24);
           ctx_.mem->write32(state.cdDestPtr + i * 4, word);
         }
+        ps1_code_epoch_bump(); // sector data may be overlay code
         state.cdDestPtr += words * 4;
         state.cdRemaining -= 1;
         if (state.cdRemaining == 0)

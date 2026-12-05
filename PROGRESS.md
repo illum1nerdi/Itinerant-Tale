@@ -8,6 +8,33 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 - **Dual-screen layout (asked 2026-12-05).** Which elements should move to the bottom screen by default? My proposal: the area map and HP/MP/RISK always; menus (equipment, inventory, workshop) open on the bottom screen while the game keeps running on top; the Chain/Defense gauges and target info stay on the top screen, because you watch them during combat timing. Not blocking: this needs the Android build, the hardware renderer and the HUD/UI work first.
 - **DLSS Frame Generation and the GPL (asked 2026-12-05).** NVIDIA's Streamline/DLSS SDK is proprietary. This project is GPL-3.0 (from ps1-recomp), and shipping a GPL program linked to a proprietary SDK is a licence problem; the GPL's system-library exception probably doesn't cover it. Options: (a) FSR 3 only (MIT, works on every vendor's GPU); (b) DLSS loaded as an optional plugin the user installs separately; (c) get ps1-recomp's authors to agree to a licence exception. Nothing is blocked yet: frame generation needs the hardware renderer first. Recommendation: (a) now, revisit (b) later.
 
+## 2026-12-05: Loop 5, overlay dispatch (Phase 1 item done)
+- **Before:** the boot EXE's `jal` into TITLE (0x80071334) and BATTLE (0x800798A4) compiled to empty stubs, so `main` returned and `__start` hit `break 1`.
+- **New `tools/gen_overlays.py`** writes `[[overlays]]` for `configs/overlays.txt`: TITLE, BATTLE, ENDING and INITBTL for now. Code ranges come from rood-reverse's splat segment types; functions from our symbol starts plus `jal` targets.
+  - Function counts: TITLE 117 (39 KB of code), BATTLE 1,855 (505 KB), ENDING 54, INITBTL 11.
+- **Recompiler:**
+  - A `jal` into an overlay range now goes through dispatch.
+  - Overlay functions have per-overlay names and stay out of the main dispatch table.
+  - Dispatch chooses among an address's candidates by checking the function's bytes in RAM. It caches the choice until the next CD DMA.
+  - Jump tables in overlays are read from the overlay's own bytes (TITLE 11, BATTLE 53).
+- **Jump-table fix (affects the boot EXE too):** the table-base trace followed a register past an unrelated write (`sll v1,v1,2` after `lui v1,...`). It now starts before the `addu` and stops at any other write. Three boot functions moved from the generic label fallback to real switch tables (`func_8002B204`, `func_800474DC`, `func_80047B30`).
+- **Evidence:** `runs/20261205-134022-overlays`, 40 s:
+  - Zero dispatch misses and no exit. Before, the game exited at 14.5 s.
+  - `PS1_IRQ_SAMPLE` shows interrupts landing in TITLE code (0x8006F34C, 0x8006E9C0).
+  - Unit tests: 188 passed, 1 skipped.
+- **Screen still black.** TITLE sits in its movie/streaming path (it calls `StFreeRing`; the MDEC routines are in TITLE). GPU traffic so far is only draw-environment (0xE3) and fill (0x02) commands.
+- **Reviewer pass applied:**
+  - Overlay functions keep a final delay slot that is also the next function's first word. TITLE's `func_8006ACD8` had lost its `addiu sp,sp,48`.
+  - Code that runs off the end of a function now tail-calls the next one: 54 overlay functions, e.g. BATTLE 0x80098AB4. Before, it returned early.
+  - A `jr ra` delay slot is no longer taken as a function start.
+  - Candidates of one or two words can now match at run time.
+  - The dispatch cache also checks the last hashed word.
+  - The HLE CdRead copy bumps the code epoch.
+  - RAM verification is opt-in per game (`[overlay_dispatch] verify_resident`, written by regen), so other ps1recomp games keep direct binding.
+  - Re-verified: `runs/20261205-135350-overlays`, 40 s, zero dispatch misses; unit tests 188 passed, 1 skipped.
+- The emitter now ends every body with a `return` before its out-of-function stubs; before, running off the end fell into the first stub. That touches 18 boot functions whose analyzer sizes run into data or stop after a conditional branch (logged under "Missing functions").
+- Notes: `docs/notes/overlays.md`.
+
 ## 2026-12-05: Loop 4, CD reads through libds (Phase 1 item done)
 - **Cause** (mips-analyst; notes in `docs/notes/cd-libds.md`): libds's ready handler checks each sector's header against the expected position and restarts the whole read on a mismatch, forever. Three controller bugs made it mismatch every time:
   1. The first DMA (3 words) took the whole sector, so the game's 512-word data DMA got nothing. The data FIFO is now read sequentially across DMAs, and a CD DMA takes only the words requested.

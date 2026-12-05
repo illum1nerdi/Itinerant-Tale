@@ -1,0 +1,7 @@
+# Overlays the recompiler compiles (tools/gen_overlays.py, appended by tools/regen.py).
+# Names are tools/vsmap.py modules. Menus (MENU*) and effect plugins (PLG*)
+# come with their ROADMAP items, to keep build times down until they're needed.
+TITLE
+BATTLE
+ENDING
+INITBTL

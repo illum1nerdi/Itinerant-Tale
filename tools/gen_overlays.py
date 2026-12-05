@@ -1,0 +1,169 @@
+"""Write [[overlays]] tables for the recompiler from the verified memory map.
+
+Each overlay listed in configs/overlays.txt gets:
+  - ram_base / size from tools/vsmap.py, and binary_path into extracted/
+  - code_ranges: the compiled-code segments of rood-reverse's splat config
+    (types c / asm / hasm, each running to the next segment); the whole
+    module when no config exists. Only addresses and segment types are used.
+  - functions: the function starts in tools/symbols/<MODULE>.txt inside the
+    code ranges, plus jal targets from every other module that land there
+    (e.g. the boot EXE's call to TITLE's entry point).
+
+Usage:  python -I tools/gen_overlays.py            # print the TOML
+        (tools/regen.py appends it to the generated config)
+"""
+import argparse
+import glob
+import os
+import struct
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import vsmap  # noqa: E402
+
+REPO = vsmap.REPO
+LIST = os.path.join(REPO, "configs", "overlays.txt")
+RR = os.path.join(REPO, "external", "rood-reverse")
+CODE_TYPES = ("c", "asm", "hasm")
+
+
+def wanted_modules():
+    out = []
+    if os.path.exists(LIST):
+        for line in open(LIST, encoding="utf-8"):
+            line = line.split("#")[0].strip()
+            if line and line.upper() not in out:
+                out.append(line.upper())
+    return out
+
+
+def splat_code_ranges(module):
+    """Code ranges from rood-reverse's splat config, or None if there is none."""
+    try:
+        import import_symbols
+    except ImportError:
+        return None
+    path, base = vsmap.OVERLAYS[module]
+    cfg = os.path.join(RR, "config", *path.split("/"), "splat.yaml")
+    if not os.path.exists(cfg):
+        hits = glob.glob(os.path.join(RR, "config", "*", os.path.basename(path), "splat.yaml"))
+        if not hits:
+            return None
+        cfg = hits[0]
+    _, segs = import_symbols.parse_splat(cfg)
+    size = os.path.getsize(os.path.join(vsmap.EXTRACTED, path))
+    end = base + size
+    ranges = []
+    for k, (a, t, _) in enumerate(segs):
+        if t in CODE_TYPES:
+            hi = segs[k + 1][0] if k + 1 < len(segs) else end
+            lo, hi = max(a, base), min(hi, end)
+            if lo < hi:
+                if ranges and ranges[-1][1] == lo:
+                    ranges[-1] = (ranges[-1][0], hi)
+                else:
+                    ranges.append((lo, hi))
+    return ranges
+
+
+def jal_targets(data, base):
+    n = len(data) // 4
+    for i, w in enumerate(struct.unpack_from(f"<{n}I", data)):
+        if w >> 26 == 3:
+            pc = base + i * 4
+            yield ((pc + 4) & 0xF0000000) | ((w & 0x03FFFFFF) << 2)
+
+
+JR_RA = 0x03E00008
+
+
+def follows_return(data, base, addr):
+    """True if `addr` comes right after a `jr ra` and its delay slot,
+    allowing zero-word padding in between."""
+    word = lambda k: struct.unpack_from("<I", data, k * 4)[0]  # noqa: E731
+    idx = (addr - base) // 4
+    k = idx - 1
+    while k >= 0 and word(k) == 0:
+        k -= 1
+    if k < 0:
+        return False
+    # k is the last non-zero word before addr. Either it is the delay slot
+    # and `jr ra` sits before it, or the delay slot was a nop swallowed by the
+    # zero run and k is the `jr ra` itself. Never accept `addr` as the delay
+    # slot of a `jr ra` right before it: that word belongs to the return.
+    if k >= 1 and word(k - 1) == JR_RA:
+        return True
+    return word(k) == JR_RA and k < idx - 1
+
+
+def overlay_tables(modules):
+    images = {"BOOT": vsmap.load_module("BOOT")}
+    for name in vsmap.OVERLAYS:
+        try:
+            images[name] = vsmap.load_module(name)
+        except FileNotFoundError:
+            pass
+    # Calls that leave their own module: targets in another module's range.
+    external = set()
+    for name, (data, base) in images.items():
+        for t in jal_targets(data, base):
+            if not (base <= t < base + len(data)):
+                external.add(t)
+
+    out, report = [], []
+    for mod in modules:
+        if mod not in images:
+            report.append(f"{mod}: not extracted, skipped")
+            continue
+        data, base = images[mod]
+        path, _ = vsmap.OVERLAYS[mod]
+        ranges = splat_code_ranges(mod)
+        if not ranges:
+            report.append(f"{mod}: WARNING no splat config (external/rood-reverse missing?); "
+                          "compiling the whole file, data included")
+            ranges = [(base, base + len(data))]
+        inside = lambda a: any(lo <= a < hi for lo, hi in ranges)  # noqa: E731
+        funcs = {a for a in vsmap.symbols(mod) if inside(a)}
+        # The module's own jal targets (the symbol import keeps heuristic
+        # starts only inside C files, missing hand-written asm like MDEC).
+        funcs |= {t for t in jal_targets(data, base) if inside(t)}
+        # A call from another module into this slot is meant for whichever
+        # overlay is resident, so it only marks a start here if this module's
+        # own bytes agree: the target follows `jr ra` + delay slot (allowing
+        # zero padding), or opens a code range.
+        funcs |= {t for t in external if inside(t) and
+                  (any(t == lo for lo, _ in ranges) or follows_return(data, base, t))}
+        funcs = sorted(a for a in funcs if a % 4 == 0)
+        rel = os.path.relpath(os.path.join(vsmap.EXTRACTED, path),
+                              os.path.join(REPO, "generated")).replace("\\", "/")
+        lines = [
+            "[[overlays]]",
+            f'name = "{mod}"',
+            f"ram_base = 0x{base:08X}",
+            f"size = {len(data)}",
+            f'binary_path = "{rel}"',
+            "code_ranges = [" + ", ".join(f"[0x{lo:08X}, 0x{hi:08X}]" for lo, hi in ranges) + "]",
+            "functions = [",
+        ]
+        for k in range(0, len(funcs), 8):
+            lines.append("  " + ", ".join(f"0x{a:08X}" for a in funcs[k:k + 8]) + ",")
+        lines.append("]")
+        out.append("\n".join(lines) + "\n")
+        code = sum(hi - lo for lo, hi in ranges)
+        report.append(f"{mod}: {len(funcs)} functions, {code // 1024} KB code in {len(ranges)} range(s)")
+    return "\n".join(out), report
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("modules", nargs="*", help="default: configs/overlays.txt")
+    a = ap.parse_args()
+    text, report = overlay_tables([m.upper() for m in a.modules] or wanted_modules())
+    print(text)
+    for r in report:
+        print("# " + r, file=sys.stderr)
+
+
+if __name__ == "__main__":
+    main()

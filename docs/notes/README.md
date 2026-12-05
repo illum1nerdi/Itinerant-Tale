@@ -6,3 +6,4 @@ Write findings in our own words. Never paste disassembly spans, game code or gam
 
 - [irq.md](irq.md): interrupt dispatch (libetc) and native delivery.
 - [cd-libds.md](cd-libds.md): CD reads through libds's ready system, and what the CD controller must do.
+- [overlays.md](overlays.md): overlay slots, recompilation and content-verified dispatch.

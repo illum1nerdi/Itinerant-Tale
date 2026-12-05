@@ -793,6 +793,14 @@ std::string InstructionEmitter::emitFunction(const RecompFunction &func) const {
     }
   }
 
+  // End of the body: running off it continues in the next function (a tail
+  // call) or returns. Without this, control fell into the first OOB stub below.
+  if (func.fallThrough)
+    result += fmt::format("    {}(rdram, ctx); return; // falls through\n",
+                          defaultFuncName(func.fallThrough));
+  else if (!oob_set.empty())
+    result += "    return;\n";
+
   // Emit OOB target labels
   // Always use recomp_dispatch for OOB -- we can't trust that
   // the target corresponds to a known function.

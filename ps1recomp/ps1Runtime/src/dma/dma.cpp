@@ -8,6 +8,20 @@
 #include <algorithm>
 #include <cstdlib>
 #include <fmt/format.h>
+#include <atomic>
+
+// Bumped by every CD DMA into RAM (and ps1_code_epoch_bump): overlays are loaded from disc this way, so
+// recompiled overlay dispatch (recomp_overlay_lookup in the generated code)
+// re-checks which overlay is resident after it changes. CPU copies don't
+// bump it; the dispatch cache also rechecks the first two words on each call.
+static std::atomic<uint32_t> s_codeEpoch{0};
+extern "C" uint32_t ps1_code_epoch() {
+  return s_codeEpoch.load(std::memory_order_relaxed);
+}
+// For paths that write disc data into RAM without DMA (the HLE CdRead copy).
+extern "C" void ps1_code_epoch_bump() {
+  s_codeEpoch.fetch_add(1, std::memory_order_relaxed);
+}
 
 namespace ps1 {
 
@@ -222,6 +236,8 @@ void DMA::executeBlockTransfer(uint32_t ch) {
   // transfer sees one sector and the ready flag is consumed atomically.
   std::array<uint8_t, ps1::cdrom::SECTOR_SIZE_RAW> payload{};
   uint32_t payloadBytes = 0;
+  if (ch == CDROM_CH && !fromRam)
+    s_codeEpoch.fetch_add(1, std::memory_order_relaxed);
   if (ch == CDROM_CH && !fromRam && cdrom_)
     payloadBytes = cdrom_->takeSectorPayload(
         payload.data(),

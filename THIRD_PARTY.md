@@ -45,7 +45,7 @@ We studied these projects for ideas, designs and documented facts about the PS1 
 | [psxrecomp](https://github.com/mstan/psxrecomp) | PolyForm Noncommercial | Ideas only |
 | [recomp-ui](https://github.com/RetroPortingToolKit/recomp-ui) | MIT | Candidate UI framework (not yet used) |
 | [vagrantstory_recomp](https://github.com/riotashley81-jpg/vagrantstory_recomp) | None stated | Ideas only |
-| [VagrantStory-Port](https://github.com/AliGothenburg/VagrantStory-Port) | None stated | Ideas only |
+| [VagrantStory-Port](https://github.com/AliGothenburg/VagrantStory-Port) | None stated | Ideas only (e.g. verifying which overlay is resident by its bytes before dispatching; our implementation is in `ps1recomp/ps1Recomp/src/main.cpp`) |
 | [Macross VF-X2 Recomp](https://github.com/Tzeentchnet/Macross-VFX2-Recomp) | GPL-3.0 | Ideas (enhancement techniques) |
 | [DisruptorRecomp](https://github.com/RecompTeam/DisruptorRecomp) | MIT (except `framework/patches`, non-commercial) | Ideas |
 | [Simpsons Wrestling Recompiled](https://github.com/TekRantGaming/simpsons-wrestling-recompiled) | GPL-3.0 | Ideas |
