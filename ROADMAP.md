@@ -63,6 +63,12 @@ Background for every item here is in [docs/references.md](docs/references.md), "
   - *Done when:* the census shows 0 unmapped calls for boot→title.
 - [ ] **Title screen renders.** The title uses 512x480 interlaced and busy-waits on RCNT1 Hcount and GPUSTAT bit 31. Both need to toggle.
   - *Done when:* a smoke screenshot shows the title screen. The FMV may be black or skipped.
+- [ ] **Vulkan presenter, with OpenGL as the fallback (user decision: Vulkan-first).** Port the current VRAM-upload presenter (OpenGL 3.3 in `main_host.cpp`) to Vulkan, and make Vulkan the default.
+  - **Fallback:** if Vulkan is missing or fails to start (no loader, no suitable device, device creation or swapchain error), log why and drop to the OpenGL presenter. A `--renderer vulkan|opengl` option and a settings entry override the choice.
+  - **Vulkan-first from here on:** every later graphics feature (hardware renderer, scaling, filters, PGXP, widescreen, frame generation, the second screen) is built for Vulkan first. The OpenGL path gets what's practical to keep it a working fallback.
+  - Use SDL's Vulkan support (`SDL_Vulkan_CreateSurface`) and keep the backend behind one small presenter interface, so the hardware renderer later plugs into either.
+  - Smoke screenshots must come from either backend (`tools/smoke.py` keeps working).
+  - *Done when:* the game shows the same frames under Vulkan and OpenGL, Vulkan is picked by default, and forcing a Vulkan failure (for example, an env var that blocks it) falls back to OpenGL with a clear log line.
 
 ## Phase 2: Playable
 Order matters here. Reach gameplay first, then do controller support **before anything else in this phase**. That is the user's top priority once we're in-game. FMV and XA can be skipped or stubbed until then if they block the path into the game.
@@ -112,6 +118,15 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - A small accidental mouse bump while playing on a pad does **not** change the prompts.
     - Screenshots of the menu ring, a tutorial prompt and the battle HUD show the right glyphs for each device.
     - Bindings persist across restarts.
+- [ ] **Debug tools (user request: early, once in-game).** Needed to test the rest of the game without replaying it. Behind a `--debug` flag or a hidden settings switch, off in normal play.
+  - **Debug menu:** an overlay opened with a hotkey, drawn by the host (for example Dear ImGui, MIT), never by the game.
+  - **Warp:** jump to any map and room (zone/room ID list, named where rood-reverse names them), and to an event or boss fight where that's practical.
+  - **Fill inventory:** all weapons, blades, grips, gems, armour, items, keys, sigils and grimoires, written into the game's inventory tables.
+  - **Max level:** max HP/MP and stats, RISK to 0, all Break Arts, Battle Abilities and spells learned. Plus toggles such as invincibility, which are cheap once the stats are mapped.
+  - **Save states:** quick save and load to numbered slots with hotkeys, separate from the game's memory-card saves. Snapshot guest RAM, VRAM, SPU RAM and hardware state.
+    - **Hard part:** in a static recompiler, the guest's call stack lives on the host's C++ stack, so a state can't be resumed at an arbitrary instruction. Plan: take and load states only at a quiescent point, such as the main loop's VSync wait, and restart the game thread there. Needs a design pass (mips-analyst on the main loop, reviewer on the runtime change).
+  - The RAM addresses for stats, inventory and map IDs come from our own analysis plus rood-reverse names (CC0, names and addresses only). Record them in `docs/notes/`.
+  - *Done when:* each tool works from the debug menu in a smoke run (warp to a later area, full inventory shown in the menu, maxed stats on the status screen), and a save state survives a save, change and load round-trip.
 - [ ] MDEC/STR FMV playback. Upstream VLC decoding is incomplete. Target `MOV/TITLE.STR` and the ENDING movies.
   *Done when:* the intro FMV plays with correct colours.
 - [ ] XA ADPCM streaming audio (CD-XA, Form 2 sectors) through the SPU CD input. Used for music and voice.
@@ -122,7 +137,7 @@ Order matters here. Reach gameplay first, then do controller support **before an
 - [ ] Regression suite: recorded input scripts that reach checkpoints (title, first room, first battle, first menu). Run them in CI-like fashion with `tools/smoke.py`.
 
 ## Phase 3: Enhancements
-- [ ] **Hardware renderer.** Replace the VRAM-upload presenter with a GPU renderer that consumes GP0 primitives directly. This is required for widescreen and internal resolution scaling.
+- [ ] **Hardware renderer.** Replace the VRAM-upload presenter with a GPU renderer that consumes GP0 primitives directly. This is required for widescreen and internal resolution scaling. Vulkan first, OpenGL as the fallback (see the Vulkan presenter item in Phase 1).
   - Phase 3a: internal resolution scaling (2x/4x/native), with VRAM kept in sync for readbacks.
   - Phase 3b: optional texture filtering, and a dithering toggle (the F2 hook exists).
 - [ ] **Geometry precision: original wobble and PGXP-style de-wobbling (user goal).** A setting with two modes; the clean mode is the default.
@@ -141,18 +156,25 @@ Order matters here. Reach gameplay first, then do controller support **before an
   - Settings UI with a live preview. Filters are post-process passes, so they work with the current presenter and later with the hardware renderer.
   - *Done when:* each filter can be switched at runtime, and a screenshot of the same frame in each mode shows the expected look.
 - [ ] **Frame generation: DLSS / FSR (user goal).** Generate in-between frames on the host, for example to show Vagrant Story's 30 fps 3D at 60 fps or more.
-  - Needs the hardware renderer, plus motion vectors and depth from it. Both SDKs also need a Vulkan or D3D12 backend; the presenter is OpenGL 3.3 today.
+  - Needs the hardware renderer, plus motion vectors and depth from it. Both SDKs need Vulkan or D3D12, which the Vulkan-first renderer provides; frame generation is not offered on the OpenGL fallback.
   - **FSR 3 frame generation** (AMD FidelityFX SDK, MIT) works on any modern GPU.
   - **DLSS Frame Generation** (NVIDIA Streamline) works on RTX 40-series and later only. Its SDK is proprietary, which may not be compatible with our GPL-3.0 licence: see "Questions for the user" in PROGRESS.md.
   - Mind the 2D layers: menus and the HUD should be composited after frame generation so text doesn't smear.
   - Compare with the 60 fps item below: real 60 fps game logic gives lower latency than generated frames, and the two can be combined.
   - *Done when:* frame generation can be switched on in settings and doubles the presented frame rate in the field, with the HUD and text unsmeared.
 - [ ] **60 fps.** Vagrant Story renders 3D at 30 or lower and drops under load. Options: unlock the VSync(n) divisor and fix up timing-dependent logic, or interpolate frames on the host. Investigate which game timers assume 30 fps.
-- [ ] **HUD/UI.** Reposition the HUD for widescreen, use crisper fonts and UI scaling. Real game art is built at runtime from the user's disc into `game_assets/` (see CLAUDE.md).
+- [ ] **HUD/UI.** Crisper fonts and UI scaling. Real game art is built at runtime from the user's disc into `game_assets/` (see CLAUDE.md).
+- [ ] **Widescreen UI layout (user goal, toggleable).** In 16:9 (and wider), anchor UI elements to the screen edges instead of keeping the original 4:3 layout centred.
+  - **In the field and in battle:** HP/MP/RISK, the map and compass, Chain and Defense ability gauges, target info, and message boxes move to the corners and edges they belong to.
+  - **Menus:** the status screen, equipment, inventory, workshop and the other menu screens are laid out across the full width, not boxed in the middle.
+  - **How:** find the code that places each element (its screen X/Y, usually constants or a layout table) with mips-analyst, and move it with the guarded patch/hook tables, per element and per aspect ratio. Elements anchor left, centre or right. Where the game draws a menu as one fixed block, widen its frame and spread its contents.
+  - **Toggle:** a setting switches between widescreen layout and the original 4:3 layout at runtime. The 4:3 layout must stay pixel-identical to the original.
+  - Depends on the Widescreen item (the 3D view must be wide first). Shares the element map with the dual-screen item.
+  - *Done when:* in 16:9 the HUD sits at the screen edges and the status and equipment menus use the full width, with no clipped or overlapping elements, and the toggle restores the original layout.
 - [ ] **Android build.** Prerequisite for the dual-screen item below.
   - Cross-compile the runtime and the generated code with the NDK (arm64-v8a); SDL already runs on Android.
   - The disc image comes from a file the user picks with Android's storage picker; `game_assets/` is built on the device as on desktop.
-  - Touch and gamepad input; the presenter needs GLES 3 (or Vulkan once the hardware renderer exists).
+  - Touch and gamepad input; Vulkan by default, as on desktop, with GLES 3 as the fallback.
   - *Done when:* the game boots to the title screen on an arm64 Android handheld, from the user's own disc image.
 - [ ] **Dual-screen support (user goal).** On dual-screen Android handhelds such as the AYN Thor and the RG Pocket Duo, show UI such as the map on the bottom screen, so the top screen holds only the game.
   - **Candidates for the bottom screen:** the area map, HP/MP/RISK and status, the equipment and inventory menus, the Chain/Defense ability gauges and the battle target info.
