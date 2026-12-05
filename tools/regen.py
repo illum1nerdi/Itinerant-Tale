@@ -32,6 +32,7 @@ EXTRA = os.path.join(REPO, "configs", "extra_functions.txt")
 HLE_OFF = os.path.join(REPO, "configs", "hle_disable.txt")
 HLE_ON = os.path.join(REPO, "configs", "hle_enable.txt")
 ENTRY_HOOKS = os.path.join(REPO, "configs", "entry_hooks.txt")
+PATCHES = os.path.join(REPO, "configs", "patches.txt")
 IDLE = os.path.join(REPO, "configs", "idle_loops.txt")
 JOBS = str(os.cpu_count() or 8)
 
@@ -183,6 +184,43 @@ def append_entry_hooks(toml_path):
     print(f"entry_hooks: {n}")
 
 
+def append_patches(toml_path, sets):
+    """Append configs/patches.txt entries in the enabled sets as [[patches]].
+
+    Line format: <set> <module> <address> <expected> <replacement>  # note
+    The recompiler replaces the word it translates (never the bytes that
+    overlay verification compares) and fails if the original word differs
+    from <expected> or the patch lands in no function. The "default" set is
+    always on; others (e.g. "dev") only with --patches.
+    """
+    if not os.path.exists(PATCHES):
+        return
+    enabled = {"default"} | set(sets)
+    n = 0
+    with open(toml_path, "a", encoding="utf-8", newline="\n") as f:
+        f.write("\n# From configs/patches.txt (tools/regen.py)\n")
+        for line in open(PATCHES, encoding="utf-8"):
+            note = line.split("#", 1)[1].strip() if "#" in line else ""
+            parts = line.split("#")[0].split()
+            if not parts:
+                continue
+            if len(parts) != 5:
+                sys.exit(f"patches: malformed line (want '<set> <module> <address> "
+                         f"<expected> <replacement>'): {line.strip()}")
+            pset, module, addr, expected, repl = parts
+            if pset not in enabled:
+                continue
+            addr, expected, repl = (int(x, 16) for x in (addr, expected, repl))
+            if addr & 3:
+                sys.exit(f"patches: unaligned address 0x{addr:08X}")
+            note = note.replace("\\", "/").replace('"', "'")
+            f.write(f'[[patches]]\nset = "{pset}"\nmodule = "{module}"\n'
+                    f'address = "0x{addr:08X}"\nexpected = "0x{expected:08X}"\n'
+                    f'replacement = "0x{repl:08X}"\nnote = "{note}"\n\n')
+            n += 1
+    print(f"patches: {n} (sets: {', '.join(sorted(enabled))})")
+
+
 def addr_list(path):
     """Hex addresses from a configs/*.txt list ('#' comments allowed)."""
     if not os.path.exists(path):
@@ -227,6 +265,9 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--build", action="store_true")
+    ap.add_argument("--patches", default="",
+                    help="extra patch sets from configs/patches.txt, comma-separated (e.g. dev); "
+                         "don't commit generated/*.toml built with them")
     a = ap.parse_args()
 
     if not os.path.exists(BIN):
@@ -252,6 +293,7 @@ def main():
     apply_hle_disable(toml)
     append_hle_enable(toml)
     append_entry_hooks(toml)
+    append_patches(toml, [x for x in a.patches.split(",") if x])
     append_idle_loops(toml)
     append_overlays(toml)
     run([RECOMP, rel(toml), "generated/recompiled_out.cpp"],

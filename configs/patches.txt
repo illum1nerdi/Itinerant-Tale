@@ -1,0 +1,11 @@
+# Guarded code patches: <set> <module> <address> <expected> <replacement>  # note
+# The recompiler swaps the word it translates and fails the build when the
+# original word differs from <expected> or the address is in no function.
+# Overlay verification still compares the original bytes. Sets: "default"
+# is always applied; others only with `tools/regen.py --patches <set>`.
+# Hooks that observe a function's arguments are configs/entry_hooks.txt.
+
+# TITLE logo: the loop counts s2 0..363 (fade in 0-31, fade out 332-363).
+# Start the counter at 331 so only the fade-out plays.
+# addu s2,zero,zero -> addiu s2,zero,331
+dev  TITLE  0x8006F634  0x00009021  0x2412014B  # skip the Square logo hold

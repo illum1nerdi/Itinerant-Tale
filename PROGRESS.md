@@ -8,6 +8,20 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 - **Dual-screen layout (asked 2026-12-05).** Which elements should move to the bottom screen by default? My proposal: the area map and HP/MP/RISK always; menus (equipment, inventory, workshop) open on the bottom screen while the game keeps running on top; the Chain/Defense gauges and target info stay on the top screen, because you watch them during combat timing. Not blocking: this needs the Android build, the hardware renderer and the HUD/UI work first.
 - **DLSS Frame Generation and the GPL (asked 2026-12-05).** NVIDIA's Streamline/DLSS SDK is proprietary. This project is GPL-3.0 (from ps1-recomp), and shipping a GPL program linked to a proprietary SDK is a licence problem; the GPL's system-library exception probably doesn't cover it. Options: (a) FSR 3 only (MIT, works on every vendor's GPU); (b) DLSS loaded as an optional plugin the user installs separately; (c) get ps1-recomp's authors to agree to a licence exception. Nothing is blocked yet: frame generation needs the hardware renderer first. Recommendation: (a) now, revisit (b) later.
 
+## 2026-12-05: Loop 11, guarded code patches
+- **`configs/patches.txt`:** lines of the form `<set> <module> <address> <expected> <replacement>`.
+  - regen writes `[[patches]]` for the `default` set, plus any sets named in `--patches dev`.
+  - The recompiler swaps only the word it translates. Overlay verification still compares the original bytes, so patched overlays still verify.
+  - The build fails if the original word differs from `<expected>` (tested with a wrong value: exit 1 with a FATAL line), or if a patch lands in no function.
+- **First patch, the dev logo skip:** TITLE 0x8006F634 `addu s2,zero,zero` → `addiu s2,zero,331`. The Square logo plays only its fade-out.
+  - Evidence: `runs/20261205-160542-logo-skip`. The movie starts around frame 840–900 instead of about 1200, with 0 dispatch misses.
+  - The committed toml is built without the dev set.
+- **ROADMAP:** ticked "Missing functions" (0 misses boot→title menu) and "Guarded patch/hook tables".
+- **Next:**
+  - Self-modifying code: its done-when needs the field, so it waits on Phase 2.
+  - Vulkan presenter.
+  - New Game → first area.
+
 ## 2026-12-05: Loop 10, the title menu (Sound / New Game / Continue)
 - **GPU display mode:** GP1(08) bit 6 now goes to GPUSTAT 16 and bit 7 to 14; before, bit 6 landed on 23, the display-disable bit. 480-line mode is read from bits 19 and 22 (bit 20 is PAL), so the 512×480 title shows whole (`330eb9b`).
 - **Interlace field:** `GPU::onVBlank` toggles GPUSTAT bit 31 (and bit 13) each VBlank in interlaced mode. libetc `VSync(0)` busy-waits for bit 31 to change, and the title loop was stuck there after the movie.
