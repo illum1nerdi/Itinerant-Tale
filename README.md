@@ -12,7 +12,8 @@ Planned enhancements:
 - **A Vulkan renderer** with higher internal resolutions, and OpenGL as a fallback
 - **No more wobble (optional):** PGXP-style sub-pixel precision and perspective-correct textures, or the original PS1 look if you prefer it
 - **Screen filters:** bilinear, scanlines, CRT and LCD
-- **Faster load times**
+- **Faster load times** and **fast forward**
+- **A settings menu on the title screen** for every port feature, fully usable with a controller
 - **Save states**, plus debug tools for testing (warp, full inventory, max stats)
 - **Android**, including dual-screen handhelds, with the map and status shown on the second screen
 
@@ -33,7 +34,7 @@ Early development. The game is **not playable yet**.
 | Intro movie plays with correct colour (CD streaming and MDEC video decoding) | ✅ Done |
 | Title screen and menu (Sound / New Game / Continue); Start skips the movie | ✅ Done |
 | Vulkan presenter, with automatic fallback to OpenGL | ✅ Done |
-| New Game → first area | 🔧 In progress |
+| New Game → first area (the field engine runs and loads its textures; the scene is not visible yet) | 🔧 In progress |
 | Controller support and device-matched button prompts | ⏳ Top priority once in-game |
 | Hardware renderer, widescreen, 60 fps, filters, faster loading, HUD | ⏳ |
 | Android and dual-screen handhelds | ⏳ |
