@@ -1435,6 +1435,7 @@ int main(int argc, char *argv[]) {
                    poke[1], poke[2]);
       }
       gpu.snapshotDisplayBuffer();
+      gpu.onVBlank();
       input.latchFrame();
       bios.updatePadBuffers();
     }

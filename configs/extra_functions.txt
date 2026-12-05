@@ -1,0 +1,9 @@
+# Function starts the analyzer misses (one address per line; '#' comments).
+# libgte entries reached only from overlays (found 2026-12-05 after the title):
+0x80040F24  # rcos (adds 0x400, falls into rsin)
+0x80040F28  # rsin
+0x80041A94  # VectorNormal
+0x80041ABC  # VectorNormalSS (BATTLE calls it; falls into the shared tail)
+0x80041ADC  # VectorNormalS/SS shared tail (VectorNormalS branches here)
+0x80041C68  # MulMatrix2 entry (falls into the shared body)
+0x80041C6C  # MulMatrix body (MulMatrix at 0x80041C60 jumps here)

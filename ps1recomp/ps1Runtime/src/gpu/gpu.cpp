@@ -74,6 +74,18 @@ void GPU::snapshotDisplayBuffer() {
 
 uint32_t GPU::readGPUSTAT() const { return gpuStat_; }
 
+void GPU::onVBlank() {
+  constexpr uint32_t kInterlace = 1u << 22, kOdd = 1u << 31, kField = 1u << 13;
+  if (gpuStat_ & kInterlace) {
+    gpuStat_ ^= kOdd;
+    gpuStat_ = (gpuStat_ & ~kField) | ((gpuStat_ & kOdd) ? kField : 0);
+  } else {
+    // Progressive: bit 13 reads 1 (psx-spx); bit 31 toggles per scanline on
+    // hardware, which isn't modelled.
+    gpuStat_ |= kField;
+  }
+}
+
 uint32_t GPU::readGPUREAD() {
   if (vramTransfer_.isReadingFromVRAM) {
     auto takePixel = [&]() -> uint16_t {

@@ -6344,10 +6344,24 @@ name = "func_80030884"
 
 [[functions]]
 leaf = false
-size = 884
+size = 780
 source = "linear_sweep"
 address = "0x80040C18"
 name = "func_80040C18"
+
+[[functions]]
+leaf = true
+size = 4
+source = "symbol"
+address = "0x80040F24"
+name = "func_added_80040F24"
+
+[[functions]]
+leaf = true
+size = 100
+source = "symbol"
+address = "0x80040F28"
+name = "func_added_80040F28"
 
 [[functions]]
 leaf = true
@@ -6617,10 +6631,31 @@ name = "func_80041A1C"
 
 [[functions]]
 leaf = false
-size = 124
+size = 28
 source = "linear_sweep"
 address = "0x80041A78"
 name = "func_80041A78"
+
+[[functions]]
+leaf = false
+size = 40
+source = "symbol"
+address = "0x80041A94"
+name = "func_added_80041A94"
+
+[[functions]]
+leaf = false
+size = 32
+source = "symbol"
+address = "0x80041ABC"
+name = "func_added_80041ABC"
+
+[[functions]]
+leaf = true
+size = 24
+source = "symbol"
+address = "0x80041ADC"
+name = "func_added_80041ADC"
 
 [[functions]]
 leaf = true
@@ -6645,10 +6680,24 @@ name = "func_80041BF0"
 
 [[functions]]
 leaf = true
-size = 492
+size = 8
 source = "linear_sweep"
 address = "0x80041C60"
 name = "func_80041C60"
+
+[[functions]]
+leaf = true
+size = 4
+source = "symbol"
+address = "0x80041C68"
+name = "func_added_80041C68"
+
+[[functions]]
+leaf = true
+size = 480
+source = "symbol"
+address = "0x80041C6C"
+name = "func_added_80041C6C"
 
 [[functions]]
 leaf = false
@@ -8016,10 +8065,10 @@ name = "InitHeap"
 [stats]
 skips = 1
 stubs = 32
-game_functions = 889
+game_functions = 896
 psyq_functions = 136
 passthroughs = 4
-total_functions = 1025
+total_functions = 1032
 
 [binary]
 total_data_size = 0

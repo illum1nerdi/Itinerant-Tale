@@ -100,6 +100,11 @@ public:
   // Call this at VBlank time from the main thread.
   void snapshotDisplayBuffer();
 
+  // Per VBlank: in interlaced mode (GPUSTAT bit 22) the field flips, so
+  // GPUSTAT bit 31 (odd/even lines) and bit 13 (field) toggle. libetc
+  // VSync(0) busy-waits for bit 31 to change when interlaced.
+  void onVBlank();
+
   // Check if display is enabled (GP1(0x03), GPUSTAT bit 23)
   bool isDisplayEnabled() const { return !(gpuStat_ & (1u << 23)); }
 

@@ -576,6 +576,29 @@ int main(int argc, char *argv[]) {
         continue;
       }
 
+      // Running off the end continues in the next function when the body
+      // ends exactly where a known function starts (rcos falls into rsin),
+      // unless it ends in an unconditional jump plus its delay slot. A body
+      // whose last word is itself a branch (delay slot in the next
+      // function) is left alone.
+      if (num_instrs >= 1 && addr_to_name.count(addr + size)) {
+        const Instruction last = MipsDecoder::decode(rfunc.instructions[num_instrs - 1]);
+        // Alignment padding (nop words) after the closing jump isn't code.
+        uint32_t n = num_instrs;
+        // (A nop in the closing jump's delay slot is not padding.)
+        while (n > 2 && rfunc.instructions[n - 1] == 0 &&
+               !MipsDecoder::decode(rfunc.instructions[n - 2]).hasBranchDelaySlot())
+          --n;
+        bool uncond = false;
+        if (n >= 2) {
+          const Instruction ctl = MipsDecoder::decode(rfunc.instructions[n - 2]);
+          uncond = ctl.id == InstrId::J || ctl.id == InstrId::JR ||
+                   (ctl.id == InstrId::BEQ && ctl.rs == 0 && ctl.rt == 0) ||
+                   (ctl.id == InstrId::BGEZ && ctl.rs == 0);
+        }
+        if (!uncond && !last.hasBranchDelaySlot())
+          rfunc.fallThrough = addr + size;
+      }
       if (auto hk = entryHooks.find(addr); hk != entryHooks.end()) {
         rfunc.entryHook = hk->second;
         hookedAddrs.insert(addr);

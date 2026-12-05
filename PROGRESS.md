@@ -8,6 +8,21 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 - **Dual-screen layout (asked 2026-12-05).** Which elements should move to the bottom screen by default? My proposal: the area map and HP/MP/RISK always; menus (equipment, inventory, workshop) open on the bottom screen while the game keeps running on top; the Chain/Defense gauges and target info stay on the top screen, because you watch them during combat timing. Not blocking: this needs the Android build, the hardware renderer and the HUD/UI work first.
 - **DLSS Frame Generation and the GPL (asked 2026-12-05).** NVIDIA's Streamline/DLSS SDK is proprietary. This project is GPL-3.0 (from ps1-recomp), and shipping a GPL program linked to a proprietary SDK is a licence problem; the GPL's system-library exception probably doesn't cover it. Options: (a) FSR 3 only (MIT, works on every vendor's GPU); (b) DLSS loaded as an optional plugin the user installs separately; (c) get ps1-recomp's authors to agree to a licence exception. Nothing is blocked yet: frame generation needs the hardware renderer first. Recommendation: (a) now, revisit (b) later.
 
+## 2026-12-05: Loop 10, the title menu (Sound / New Game / Continue)
+- **GPU display mode:** GP1(08) bit 6 now goes to GPUSTAT 16 and bit 7 to 14; before, bit 6 landed on 23, the display-disable bit. 480-line mode is read from bits 19 and 22 (bit 20 is PAL), so the 512×480 title shows whole (`330eb9b`).
+- **Interlace field:** `GPU::onVBlank` toggles GPUSTAT bit 31 (and bit 13) each VBlank in interlaced mode. libetc `VSync(0)` busy-waits for bit 31 to change, and the title loop was stuck there after the movie.
+- **Boot fall-through:** boot functions that run into the next function now continue there instead of returning, the rule overlays already used. 36 boot bodies carry it; only three are reachable:
+  - rcos → rsin;
+  - MulMatrix2 → the MulMatrix body;
+  - `func_80042998` → `func_80042A54`, a jal-target split that holds the epilogue. Before, it returned without restoring sp.
+- **Missed libgte entries** (`configs/extra_functions.txt`): rcos, rsin, VectorNormal, VectorNormalSS and its shared tail, MulMatrix2 and the MulMatrix body. Overlays call them after the title.
+- **Reviewer pass** applied: the VectorNormalSS and tail entries, padding stripping that keeps delay slots, and `bgez zero` counted as unconditional.
+- **Evidence:** `runs/20261205-155914-title-menu2`, `disp_05640.png`: the title with SOUND / NEWGAME / CONTINUE and © 2000 SQUARE. 0 dispatch misses up to the menu.
+- **After New Game** (`runs/20261205-155006-boot-fallthrough`): the screen goes black with misses in the next stage.
+  - 0x800B16F4 (RA 0x800B2AE4/0x800B3270) and 0x800DB888/0x800DB89C (RA 0x800E723C/0x800E6584).
+  - A jump to garbage, 0x10801080, after a CdPosToInt call at BOOT 0x80023E50.
+- **Next:** Phase 2, New Game → first area. Identify the overlays loaded after New Game and the 0x80023E50 caller.
+
 ## 2026-12-05: Loop 9, the title screen renders
 - **Display crop:** the presenter and the display dump honour the vertical display range (GP1 07), so the 224-line FMV no longer shows 16 lines of stray VRAM (`ca31a23`).
 - **Pad input:** the game decodes libpad's receive buffers itself (`docs/notes/input.md`). libpad's own SIO exchange hangs off a kernel interrupt chain that the HLE BIOS doesn't walk, so the buffers stayed empty.
