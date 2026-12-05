@@ -502,6 +502,12 @@ static uint32_t nsCategory(ps1::Memory &mem, uint32_t obj) {
 
 int main(int argc, char *argv[]) {
   SDL_SetMainReady();
+#if defined(_WIN32)
+  // Windows has no SIGTERM: a timed-out run is killed outright and anything
+  // left in a stdio buffer is lost.  Unbuffered output keeps logs complete.
+  std::setvbuf(stdout, nullptr, _IONBF, 0);
+  std::setvbuf(stderr, nullptr, _IONBF, 0);
+#endif
   if (argc < 2) {
     std::cerr << "Usage: ps1Runtime <ps1_elf_or_iso> [disc_image] [--config "
                  "game.toml]\n"

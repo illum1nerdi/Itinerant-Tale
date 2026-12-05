@@ -1,0 +1,216 @@
+#!/usr/bin/env python3
+"""Build, run and summarize ItinerantTale.exe for a fixed time.
+
+    python tools/smoke.py                          # 20 s run, shots every 60 vblanks
+    python tools/smoke.py --build -s 40 --tag title
+    python tools/smoke.py --input "600:start,700:cross" --shots 30
+    python tools/smoke.py --env PS1_HLE_TRACE=1 --no-permissive
+
+Each run writes runs/<stamp>-<tag>/ (gitignored):
+    run.log       full stdout+stderr (runtime output is unbuffered on Windows)
+    shots/*.png   full 1024x512 VRAM filmstrip, named by guest VBlank
+    summary.txt   what the console prints: exit, progress, error census, shots
+
+Exit status: 0 if the game ran until the timeout (or exited cleanly), 1 if it
+crashed/aborted, 2 if the build failed.
+"""
+import argparse
+import collections
+import datetime
+import glob
+import os
+import re
+import struct
+import subprocess
+import sys
+import time
+import zlib
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+EXE = os.path.join(REPO, "build", "game", "ps1recomp", "ps1Runtime", "ItinerantTale.exe")
+CONFIG = "configs/vagrant_story.toml"
+MINGW_BIN = r"C:\msys64\mingw64\bin"
+
+# Log lines worth counting.  Keys are census labels, values are regexes.
+CENSUS = {
+    "unmapped-call": r"unmapped call to (0x[0-9A-Fa-f]+)",
+    "missing-hle": r"WARN: function '([^']+)' missing HLE",
+    "unregistered": r"unregistered: (\S+)",
+    "vsync-timeout": r"VSync: timeout",
+    "cd-timeout": r"CD timeout: (\S+)",
+    "overlay": r"\[Overlay\] (.*)",
+    "exception": r"\[Game\] (?:Exception|Unknown exception|.*cause).*",
+    "fatal": r"FATAL.*",
+    "abort": r"abort|Assertion",
+}
+
+
+def write_png(path, w, h, rgb):
+    raw = b"".join(b"\x00" + rgb[y * w * 3:(y + 1) * w * 3] for y in range(h))
+
+    def chunk(tag, body):
+        c = struct.pack(">I", len(body)) + tag + body
+        return c + struct.pack(">I", zlib.crc32(tag + body) & 0xFFFFFFFF)
+
+    with open(path, "wb") as f:
+        f.write(b"\x89PNG\r\n\x1a\n")
+        f.write(chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)))
+        f.write(chunk(b"IDAT", zlib.compress(raw, 6)))
+        f.write(chunk(b"IEND", b""))
+
+
+def ppm_to_png(ppm, png):
+    """Convert a binary P6 PPM; returns mean brightness 0..255."""
+    with open(ppm, "rb") as f:
+        data = f.read()
+    m = re.match(rb"P6\s+(\d+)\s+(\d+)\s+(\d+)\s", data)
+    if not m:
+        return None
+    w, h = int(m.group(1)), int(m.group(2))
+    rgb = data[m.end():m.end() + w * h * 3]
+    write_png(png, w, h, rgb)
+    sample = rgb[::97]
+    return sum(sample) / max(1, len(sample))
+
+
+def build():
+    r = subprocess.run(["cmake", "--build", os.path.join(REPO, "build", "game"),
+                        "-j", str(os.cpu_count() or 8), "--target", "ps1Runtime"],
+                       cwd=REPO, capture_output=True, text=True)
+    if r.returncode != 0:
+        errs = [l for l in (r.stdout + r.stderr).splitlines() if "error" in l or "FAILED" in l]
+        print("BUILD FAILED\n" + "\n".join(errs[:30]))
+        return False
+    return True
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("-s", "--seconds", type=float, default=20)
+    ap.add_argument("--build", action="store_true", help="rebuild the runtime first")
+    ap.add_argument("--shots", type=int, default=60, help="VRAM dump every N vblanks (0=off)")
+    ap.add_argument("--input", default="", help='PS1_INPUT_SCRIPT, e.g. "600:start,700:cross"')
+    ap.add_argument("--env", action="append", default=[], help="extra KEY=VALUE")
+    ap.add_argument("--tag", default="smoke")
+    ap.add_argument("--no-permissive", action="store_true",
+                    help="do not set PS1_HLE_PERMISSIVE / PS1_DISPATCH_PERMISSIVE")
+    ap.add_argument("--tail", type=int, default=25, help="distinct trailing log lines to show")
+    a = ap.parse_args()
+
+    if a.build and not build():
+        return 2
+    if not os.path.exists(EXE):
+        print(f"missing {EXE}; run with --build")
+        return 2
+
+    stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    out = os.path.join(REPO, "runs", f"{stamp}-{a.tag}")
+    shots = os.path.join(out, "shots")
+    os.makedirs(shots, exist_ok=True)
+
+    env = dict(os.environ)
+    env["PATH"] = MINGW_BIN + os.pathsep + env.get("PATH", "")
+    if not a.no_permissive:
+        env["PS1_HLE_PERMISSIVE"] = "1"
+        env["PS1_DISPATCH_PERMISSIVE"] = "1"
+    if a.shots:
+        env["PS1_SHOT_EVERY"] = str(a.shots)
+        env["PS1_SHOT_DIR"] = shots
+    if a.input:
+        env["PS1_INPUT_SCRIPT"] = a.input
+    for kv in a.env:
+        k, _, v = kv.partition("=")
+        env[k] = v
+
+    log_path = os.path.join(out, "run.log")
+    t0 = time.time()
+    with open(log_path, "wb") as log:
+        p = subprocess.Popen([EXE, "--config", CONFIG], cwd=REPO, env=env,
+                             stdout=log, stderr=subprocess.STDOUT)
+        try:
+            rc = p.wait(timeout=a.seconds)
+            timed_out = False
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.wait()
+            rc, timed_out = None, True
+    elapsed = time.time() - t0
+
+    text = open(log_path, "rb").read().decode("utf-8", "replace")
+    lines = text.splitlines()
+
+    census = collections.OrderedDict()
+    for label, rx in CENSUS.items():
+        c = collections.Counter()
+        for l in lines:
+            m = re.search(rx, l)
+            if m:
+                c[m.group(1) if m.groups() else m.group(0)[:100]] += 1
+        if c:
+            census[label] = c
+
+    frames = re.findall(r"\[Frame (\d+)\]", text)
+    clocks = [l for l in lines if l.startswith("[clocks]")]
+
+    shot_rows = []
+    for ppm in sorted(glob.glob(os.path.join(shots, "*.ppm"))):
+        png = ppm[:-4] + ".png"
+        b = ppm_to_png(ppm, png)
+        os.remove(ppm)
+        shot_rows.append((os.path.basename(png), b))
+
+    tail, seen = [], set()
+    for l in reversed(lines):
+        key = re.sub(r"\d+", "#", l)
+        if key in seen or l.startswith("[pad]"):
+            continue
+        seen.add(key)
+        tail.append(l)
+        if len(tail) >= a.tail:
+            break
+    tail.reverse()
+
+    if timed_out:
+        status = f"ran until timeout ({a.seconds:.0f}s)"
+        ok = True
+    else:
+        code = rc if rc is not None else -1
+        if code < 0:
+            code &= 0xFFFFFFFF
+        status = f"exited after {elapsed:.1f}s with code {rc} (0x{code:08X})"
+        ok = rc == 0
+
+    rep = [f"run: {os.path.relpath(out, REPO)}", f"status: {status}",
+           f"host frames: {frames[-1] if frames else 0}  log lines: {len(lines)}"]
+    if clocks:
+        rep.append(clocks[-1])
+    rep.append("census:")
+    if not census:
+        rep.append("  (nothing notable)")
+    for label, c in census.items():
+        top = ", ".join(f"{k} x{v}" for k, v in c.most_common(6))
+        rep.append(f"  {label:14} {sum(c.values()):6}  {top}")
+    rep.append(f"shots: {len(shot_rows)}")
+    if shot_rows:
+        lit = [s for s in shot_rows if s[1] and s[1] > 2]
+        rep.append(f"  non-black: {len(lit)}  first: {shot_rows[0][0]}  last: {shot_rows[-1][0]}"
+                   f" (brightness {shot_rows[-1][1]:.1f})")
+        changes = []
+        prev = None
+        for name, b in shot_rows:
+            if prev is None or abs((b or 0) - prev) > 1.5:
+                changes.append(f"{name}:{(b or 0):.0f}")
+            prev = b or 0
+        rep.append("  brightness changes: " + " ".join(changes[:20]))
+    rep.append("log tail (distinct):")
+    rep += ["  " + l[:200] for l in tail]
+    report = "\n".join(rep)
+    with open(os.path.join(out, "summary.txt"), "w", encoding="utf-8") as f:
+        f.write(report + "\n")
+    print(report)
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
