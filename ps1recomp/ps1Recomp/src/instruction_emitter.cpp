@@ -1,6 +1,8 @@
 // ps1Recomp -- Instruction Emitter Implementation
 // Translates decoded MIPS I instructions to C++ code using runtime macros
 
+#include <algorithm>
+#include <cstdlib>
 #include "ps1recomp/instruction_emitter.h"
 #include "ps1recomp/jump_analysis.h"
 #include <fmt/format.h>
@@ -575,6 +577,50 @@ std::string InstructionEmitter::emitFunction(const RecompFunction &func) const {
     return code;
   };
 
+
+  // Every instruction goes through here, delay slots included (most of
+  // BATTLE's self-modified compares sit in delay slots).
+  auto emitAt = [&](const Instruction &inst, uint32_t addr) {
+    std::string code = emitInstruction(inst, addr);
+    // Self-modified immediate: the game rewrites this instruction's low
+    // halfword, so read it from RAM each time instead of baking it in.
+    if (std::find(func.smcImmediates.begin(), func.smcImmediates.end(), addr) !=
+            func.smcImmediates.end() &&
+        inst.rt != 0) {
+      const std::string imm =
+          fmt::format("(int32_t)(int16_t)MEM_READ16(ctx, 0x{:08X}u)", addr);
+      const std::string rs = reg(inst.rs);
+      switch (inst.id) {
+      case InstrId::ADDI:
+      case InstrId::ADDIU:
+        code = assignReg(inst.rt, fmt::format("(int32_t)({} + (uint32_t){})", u32(rs), imm));
+        break;
+      case InstrId::SLTI:
+        code = assignReg(inst.rt, fmt::format("({} < {}) ? 1 : 0", s32(rs), imm));
+        break;
+      case InstrId::SLTIU:
+        code = assignReg(inst.rt, fmt::format("({} < (uint32_t){}) ? 1 : 0", u32(rs), imm));
+        break;
+      case InstrId::ANDI:
+        code = assignReg(inst.rt, fmt::format("{} & (uint32_t)MEM_READ16(ctx, 0x{:08X}u)", rs, addr));
+        break;
+      case InstrId::ORI:
+        code = assignReg(inst.rt, fmt::format("{} | (uint32_t)MEM_READ16(ctx, 0x{:08X}u)", rs, addr));
+        break;
+      case InstrId::XORI:
+        code = assignReg(inst.rt, fmt::format("{} ^ (uint32_t)MEM_READ16(ctx, 0x{:08X}u)", rs, addr));
+        break;
+      default:
+        // Keeping the baked-in immediate would be silently wrong.
+        fmt::print(stderr, "FATAL: smc immediate at 0x{:08X}: {} is not an ALU immediate\n",
+                   addr, MipsDecoder::instrName(inst.id));
+        std::exit(1);
+      }
+      code += " // self-modified immediate";
+    }
+    return code;
+  };
+
   // Pass 2: Emit code
   // Track reachability: after JR/JALR + delay slot, treat subsequent
   // words as data comments until the next branch target label.
@@ -610,7 +656,7 @@ std::string InstructionEmitter::emitFunction(const RecompFunction &func) const {
     }
 
     Instruction inst = MipsDecoder::decode(func.instructions[i]);
-    std::string code = emitInstruction(inst, addr);
+    std::string code = emitAt(inst, addr);
 
     // `jr $ra` is a return only while $ra holds a caller's address.  When this
     // function computed $ra into itself, it is a local jump (func_80036340).
@@ -691,7 +737,7 @@ std::string InstructionEmitter::emitFunction(const RecompFunction &func) const {
     //   use the saved value in the branch/jump.
     if (inst.hasBranchDelaySlot() && i + 1 < numInstr) {
       Instruction delayInst = MipsDecoder::decode(func.instructions[i + 1]);
-      std::string delayCode = emitInstruction(delayInst, addr + 4);
+      std::string delayCode = emitAt(delayInst, addr + 4);
 
       int destGPR = getDestGPR(delayInst);
 

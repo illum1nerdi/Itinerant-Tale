@@ -138,6 +138,54 @@ def cross_function_jumps(data, base, funcs, inside):
     return out
 
 
+SMC_ALU_IMM = {0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E}  # addi(u) slti(u) andi ori xori
+
+
+def smc_immediates(data, base, inside):
+    """Code words whose 16-bit immediate the module rewrites at run time.
+
+    BATTLE's map renderer stores clip bounds straight into its own `slti` /
+    `sltiu` instructions (setters at 0x80098194 and 0x800981B8 `sh` into
+    0x80097590, 0x80098024..0x800980D4, ...). Found as halfword stores to an
+    address formed by `lui`/`addiu` that lands on the immediate (low half) of
+    an I-type ALU instruction in a code range. Anything else that stores into
+    code is reported, because the recompiler cannot follow it."""
+    n = len(data) // 4
+    w = struct.unpack_from(f"<{n}I", data)
+    found, odd = set(), set()
+    for i, x in enumerate(w):
+        if x >> 26 != 0x0F:
+            continue
+        rt, val = (x >> 16) & 31, (x & 0xFFFF) << 16
+        for j in range(i + 1, min(i + 60, n)):
+            y = w[j]
+            op, rs, rtj = y >> 26, (y >> 21) & 31, (y >> 16) & 31
+            imm = ((y & 0xFFFF) ^ 0x8000) - 0x8000
+            if op == 0x09 and rs == rt and rtj == rt:
+                val = (val + imm) & 0xFFFFFFFF
+                continue
+            if op in (0x28, 0x29, 0x2B) and rs == rt:
+                a = (val + imm) & 0xFFFFFFFF
+                if inside(a):
+                    target = w[(a & ~3) - base >> 2] if base <= a < base + len(data) else 0
+                    if op == 0x29 and a % 4 == 0 and target >> 26 in SMC_ALU_IMM:
+                        found.add(a)
+                    else:
+                        odd.add((base + j * 4, a))
+                continue
+            if rtj == rt and op in (0x0F, 0x09, 0x0D, 0x23, 0x21, 0x25, 0x24, 0x20, 0x0C,
+                                    0x0A, 0x0B, 0x0E, 0x08, 0x22, 0x26):
+                break
+            if op == 0 and (y >> 11) & 31 == rt:
+                break
+            if op in (2, 3) or (op == 0 and (y & 0x3F) in (8, 9)):
+                break
+    for pc, a in sorted(odd):
+        print(f"# gen_overlays: WARNING store at 0x{pc:08X} writes code at 0x{a:08X} "
+              "(not an ALU immediate; not handled)", file=sys.stderr)
+    return sorted(found)
+
+
 JR_RA = 0x03E00008
 
 
@@ -199,6 +247,7 @@ def overlay_tables(modules):
                   (any(t == lo for lo, _ in ranges) or follows_return(data, base, t))}
         funcs = {a for a in funcs if a % 4 == 0}
         tails = cross_function_jumps(data, base, funcs, inside)
+        smc = smc_immediates(data, base, inside)
         funcs = sorted(funcs | tails)
         rel = os.path.relpath(os.path.join(vsmap.EXTRACTED, path),
                               os.path.join(REPO, "generated")).replace("\\", "/")
@@ -209,6 +258,7 @@ def overlay_tables(modules):
             f"size = {len(data)}",
             f'binary_path = "{rel}"',
             "code_ranges = [" + ", ".join(f"[0x{lo:08X}, 0x{hi:08X}]" for lo, hi in ranges) + "]",
+            "smc_immediates = [" + ", ".join(f"0x{x:08X}" for x in smc) + "]",
             "functions = [",
         ]
         for k in range(0, len(funcs), 8):
@@ -216,7 +266,8 @@ def overlay_tables(modules):
         lines.append("]")
         out.append("\n".join(lines) + "\n")
         code = sum(hi - lo for lo, hi in ranges)
-        report.append(f"{mod}: {len(funcs)} functions ({len(tails)} cross-function jump targets), "
+        report.append(f"{mod}: {len(funcs)} functions ({len(tails)} cross-function jump targets, "
+                      f"{len(smc)} self-modified immediates), "
                       f"{code // 1024} KB code in {len(ranges)} range(s)")
     return "\n".join(out), report
 

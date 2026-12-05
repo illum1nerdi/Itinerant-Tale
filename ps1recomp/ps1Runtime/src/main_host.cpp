@@ -484,6 +484,10 @@ static void stallSampler(int) {
 }
 
 #endif
+#if defined(_WIN32) && defined(__x86_64__)
+// Game thread stack bounds, for the Windows stall sampler.
+static std::atomic<ULONG_PTR> g_gameStackLo{0}, g_gameStackHi{0};
+#endif
 static volatile std::sig_atomic_t g_shutdown_requested = 0;
 static void onTerminate(int) { g_shutdown_requested = 1; }
 
@@ -1455,6 +1459,39 @@ int main(int argc, char *argv[]) {
   // Armed after the ELF loader's bulk copies, so only the running game trips it.
   installWriteGuard(memory.ramPtr());
 
+  // `PS1_WRITE_LOG=<guest addr>[,<max>]`: log every CPU write to that word
+  // (value, size, host stack). On Windows the frames print as offsets from
+  // the exe base, like the stall sampler, so tools/symbolize.py names the
+  // recompiled guest function that wrote it.
+  if (const char *spec = std::getenv("PS1_WRITE_LOG")) {
+    const uint32_t addr = static_cast<uint32_t>(std::strtoul(spec, nullptr, 16));
+    const char *comma = std::strchr(spec, ',');
+    const long maxLogs = comma ? std::strtol(comma + 1, nullptr, 10) : 64;
+#if defined(_WIN32)
+    const uintptr_t base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+#else
+    const uintptr_t base = 0;
+#endif
+    memory.setWriteLog(addr, [maxLogs, base](uint32_t phys, uint32_t val, int size) {
+      static long n = 0;
+      if (++n > maxLogs)
+        return;
+      void *fr[24];
+      const int d = backtrace(fr, 24);
+      std::string line;
+      for (int i = 0; i < d; ++i) {
+        const uintptr_t a = reinterpret_cast<uintptr_t>(fr[i]);
+        line += (base && a >= base && a - base < 0x40000000u)
+                    ? fmt::format(" +{:X}", a - base)
+                    : fmt::format(" ?{:X}", a);
+      }
+      fmt::print(stderr, "[wlog] #{} vsync={} phys=0x{:06X} size={} val=0x{:X}{}\n", n,
+                 ps1::psyq::psyq_state().vsyncCounter.load(std::memory_order_relaxed), phys,
+                 size, val, line);
+    });
+    fmt::print("[wlog] logging writes to 0x{:08X} (first {})\n", addr, maxLogs);
+  }
+
   g_runStart = std::chrono::steady_clock::now();
 
   // Launch game thread
@@ -1463,6 +1500,20 @@ int main(int argc, char *argv[]) {
     // the IRQ callback fires synchronously from MIPS-driven port writes
     // on this thread.
     bios.setGameThreadId(std::this_thread::get_id());
+#if defined(_WIN32) && defined(__x86_64__)
+    {
+      // Stack bounds for the stall sampler's unwind (it must never follow a
+      // stack pointer outside them).
+      // Windows 8+; looked up so the build doesn't need _WIN32_WINNT >= 0x0602.
+      using StackLimitsFn = VOID(WINAPI *)(PULONG_PTR, PULONG_PTR);
+      ULONG_PTR lo = 0, hi = 0;
+      if (auto fn = reinterpret_cast<StackLimitsFn>(reinterpret_cast<void *>(
+              GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "GetCurrentThreadStackLimits"))))
+        fn(&lo, &hi);
+      g_gameStackLo.store(lo, std::memory_order_release);
+      g_gameStackHi.store(hi, std::memory_order_release);
+    }
+#endif
     try {
       ctx.pc = entryPoint;
       recomp_dispatch(memory.ramPtr(), &ctx, entryPoint);
@@ -1506,6 +1557,73 @@ int main(int argc, char *argv[]) {
     }).detach();
   }
 
+#elif defined(_WIN32) && defined(__x86_64__)
+  // Windows stall sampler: suspend the game thread, unwind its stack from
+  // the captured context with the x64 unwind tables, and print each frame as
+  // an offset from the exe's base. tools/symbolize.py turns the offsets into
+  // recompiled function names (func_XXXXXXXX / overlay_*), so a hang names
+  // the guest loop it is in.
+  if (const char *everyMs = std::getenv("PS1_STALL_SAMPLE")) {
+    const long periodMs = std::max(200L, std::strtol(everyMs, nullptr, 10));
+    // An owned duplicate: once the game thread exits, SuspendThread fails
+    // instead of hitting a closed (possibly reused) handle value.
+    HANDLE gt = nullptr;
+    DuplicateHandle(GetCurrentProcess(),
+                    static_cast<HANDLE>(pthread_gethandle(gameThread.native_handle())),
+                    GetCurrentProcess(), &gt, THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT |
+                                                  THREAD_QUERY_INFORMATION,
+                    FALSE, 0);
+    const DWORD64 base = reinterpret_cast<DWORD64>(GetModuleHandleW(nullptr));
+    // Known risk, acceptable for an opt-in diagnostic: RtlLookupFunctionEntry
+    // takes an ntdll lock, so suspending the game thread while it holds that
+    // lock (loading a DLL) would deadlock the sampler and leave it suspended.
+    std::thread([gt, periodMs, base, &gameFinished]() {
+      int sample = 0;
+      while (gt && !gameFinished.load(std::memory_order_acquire)) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(periodMs));
+        if (gameFinished.load(std::memory_order_acquire))
+          break;
+        const ULONG_PTR lo = g_gameStackLo.load(std::memory_order_acquire);
+        const ULONG_PTR hi = g_gameStackHi.load(std::memory_order_acquire);
+        if (!lo || !hi)
+          continue;
+        if (SuspendThread(gt) == static_cast<DWORD>(-1))
+          break;
+        CONTEXT c{};
+        c.ContextFlags = CONTEXT_FULL;
+        DWORD64 frames[24];
+        int depth = 0;
+        if (GetThreadContext(gt, &c)) {
+          for (; depth < 24 && c.Rip; ++depth) {
+            // Never read through a stack pointer outside the game stack.
+            if (c.Rsp < lo || c.Rsp + 8 > hi || (c.Rsp & 7))
+              break;
+            frames[depth] = c.Rip;
+            DWORD64 imageBase = 0;
+            PRUNTIME_FUNCTION fn = RtlLookupFunctionEntry(c.Rip, &imageBase, nullptr);
+            if (!fn) { // leaf: return address is at [rsp]
+              c.Rip = *reinterpret_cast<DWORD64 *>(c.Rsp);
+              c.Rsp += 8;
+              continue;
+            }
+            void *handlerData = nullptr;
+            DWORD64 establisher = 0;
+            RtlVirtualUnwind(UNW_FLAG_NHANDLER, imageBase, c.Rip, fn, &c, &handlerData,
+                             &establisher, nullptr);
+          }
+        }
+        ResumeThread(gt);
+        std::string line;
+        for (int i = 0; i < depth; ++i)
+          line += (frames[i] >= base && frames[i] - base < 0x40000000ull)
+                      ? fmt::format(" +{:X}", frames[i] - base)
+                      : fmt::format(" ?{:X}", frames[i]);
+        fmt::print(stderr, "[stall] #{}{}\n", ++sample, line);
+      }
+      if (gt)
+        CloseHandle(gt);
+    }).detach();
+  }
 #endif
   bool running = true;
   // Host input drives the game, or only the shadow in lockstep mode, where the

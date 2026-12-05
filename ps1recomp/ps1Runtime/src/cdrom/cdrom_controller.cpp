@@ -6,6 +6,10 @@
 // Set PS1_BIOS_DEBUG=1 to enable verbose CDROM controller logging.
 static const bool s_cdVerbose = (std::getenv("PS1_BIOS_DEBUG") != nullptr);
 #define CDROM_LOG(...) do { if (s_cdVerbose) fmt::print(__VA_ARGS__); } while(0)
+// PS1_CD_TRACE=1: one line per command (params, LBA), capped, so a hang on a
+// read that never completes shows its last commands without the rest of the
+// PS1_BIOS_DEBUG output.
+static const bool s_cdTrace = (std::getenv("PS1_CD_TRACE") != nullptr);
 
 namespace ps1::cdrom {
 
@@ -421,6 +425,16 @@ void CdromController::pushResponse(CdromInt intType,
 
 void CdromController::executeCommand(uint8_t cmd) {
   CDROM_LOG("[CDROM] Command 0x{:02X}\n", cmd);
+  if (s_cdTrace) {
+    static int traced = 0;
+    if (++traced <= 4000) {
+      std::string ps;
+      for (uint8_t v : paramFifo_)
+        ps += fmt::format(" {:02X}", v);
+      fmt::print(stderr, "[CD-TRACE] #{} cmd 0x{:02X} params[{}] lba={}\n", traced, cmd, ps,
+                 currentLba_);
+    }
+  }
 
   switch (cmd) {
   case 0x00:

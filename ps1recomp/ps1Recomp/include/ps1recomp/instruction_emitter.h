@@ -51,6 +51,9 @@ struct RecompFunction {
   // are the computed-jump targets, which `jr $rx` matches before dispatching.
   uint32_t entry = 0; // 0 = address
   std::vector<uint32_t> extraLabels;
+  // Instructions whose 16-bit immediate the game rewrites at run time
+  // (overlay `smc_immediates`): emitted with the immediate read from RAM.
+  std::vector<uint32_t> smcImmediates;
 };
 
 // Function call resolver

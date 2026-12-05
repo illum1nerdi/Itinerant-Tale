@@ -264,6 +264,8 @@ public:
 
     if (phys < RAM_SIZE) {
       ram_[phys] = val;
+      if (phys - writeLogPhys_ < 4u)
+        writeLogCb_(phys, val, 1);
       return;
     }
     if (phys >= SCRATCHPAD_BASE && phys < SCRATCHPAD_BASE + SCRATCHPAD_SIZE) {
@@ -358,6 +360,8 @@ public:
     if (phys < RAM_SIZE) {
       std::memcpy(&ram_[phys], &val, sizeof(val));
       std::atomic_thread_fence(std::memory_order_release);
+      if (phys - writeLogPhys_ < 4u || writeLogPhys_ - phys < 4u)
+        writeLogCb_(phys, val, 4);
       // Fire write watchpoint if registered for this address
       if (watchpointPhysAddr_ != 0 && phys == watchpointPhysAddr_ &&
           watchpointCb_) {
@@ -505,6 +509,13 @@ public:
     watchpointPhysAddr_ = toPhysical(virtAddr);
     watchpointCb_ = std::move(cb);
   }
+  // Diagnostic write log (PS1_WRITE_LOG): `cb(phys, value, size)` on every
+  // CPU write that touches the aligned word at virtAddr. Separate from the
+  // BIOS's watchpoint above.
+  void setWriteLog(uint32_t virtAddr, std::function<void(uint32_t, uint32_t, int)> cb) {
+    writeLogCb_ = std::move(cb);
+    writeLogPhys_ = toPhysical(virtAddr) & ~3u;
+  }
   void clearWriteWatchpoint() {
     watchpointPhysAddr_ = 0;
     watchpointCb_ = nullptr;
@@ -527,6 +538,8 @@ private:
 
   // Write watchpoint (single address, optional)
   uint32_t watchpointPhysAddr_ = 0;
+  uint32_t writeLogPhys_ = 0xFFFFFFF0u; // far from RAM: never matches
+  std::function<void(uint32_t, uint32_t, int)> writeLogCb_;
   std::function<void(uint32_t)> watchpointCb_;
 
 public:

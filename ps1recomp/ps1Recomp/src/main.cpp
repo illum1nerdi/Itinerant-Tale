@@ -771,6 +771,9 @@ int main(int argc, char *argv[]) {
       uint32_t len = 0;
       uint64_t hash = 0;
       uint32_t w0 = 0, w1 = 0, wl = 0; // first two words, last hashed word
+      // Masks for the first two words: a self-modified immediate there is
+      // left out of the w0/w1 compare and the hash.
+      uint32_t m0 = 0xFFFFFFFFu, m1 = 0xFFFFFFFFu;
     };
     std::vector<OverlayCandidate> ovlCandidates;
     OverlayHandler overlayHandler;
@@ -873,6 +876,12 @@ int main(int argc, char *argv[]) {
               codeRanges.emplace_back(static_cast<uint32_t>(r[0]),
                                       static_cast<uint32_t>(r[1]));
         }
+        // Instructions whose immediate the game rewrites (gen_overlays.py).
+        std::vector<uint32_t> smcImm;
+        if (ov.contains("smc_immediates"))
+          for (auto a : toml::find<std::vector<int64_t>>(ov, "smc_immediates"))
+            smcImm.push_back(static_cast<uint32_t>(a));
+        std::set<uint32_t> smcPlaced;
         auto rangeEnd = [&](uint32_t a) -> uint32_t {
           for (const auto &[lo, hi] : codeRanges)
             if (a >= lo && a < hi)
@@ -1040,6 +1049,11 @@ int main(int argc, char *argv[]) {
               ++ovlJumpTables;
             }
 
+            for (uint32_t a : smcImm)
+              if (a >= bStart && a < bStart + bSize) {
+                rfunc.smcImmediates.push_back(a);
+                smcPlaced.insert(a);
+              }
             result_cpp += emitter.emitFunction(rfunc);
             result_cpp += "\n";
 
@@ -1054,18 +1068,41 @@ int main(int argc, char *argv[]) {
             cand.len = std::min<uint32_t>(std::max<uint32_t>(fSize, 8),
                                           ovl_ramBase + ovl_codeSize - fAddr);
             cand.len = std::min<uint32_t>(cand.len, 256);
+            // The game rewrites smc_immediates in RAM: hash only up to the
+            // first one, so the resident check still matches afterwards.
+            // In the first two words the immediate is masked instead.
+            for (uint32_t a : smcImm) {
+              if (a == fAddr)
+                cand.m0 = 0xFFFF0000u;
+              else if (a == fAddr + 4)
+                cand.m1 = 0xFFFF0000u;
+              else if (a > fAddr + 4 && a < fAddr + cand.len)
+                cand.len = a - fAddr;
+            }
             cand.hash = 1469598103934665603ull; // FNV-1a 64
             for (uint32_t b = 0; b < cand.len; ++b) {
-              cand.hash ^= code[localOff + b];
+              uint8_t v = code[localOff + b];
+              if (b < 8)
+                v &= static_cast<uint8_t>(((b < 4) ? cand.m0 : cand.m1) >> (8 * (b & 3)));
+              cand.hash ^= v;
               cand.hash *= 1099511628211ull;
             }
-            cand.w0 = wordAt(fAddr);
-            cand.w1 = cand.len >= 8 ? wordAt(fAddr + 4) : 0;
+            cand.w0 = wordAt(fAddr) & cand.m0;
+            cand.w1 = cand.len >= 8 ? (wordAt(fAddr + 4) & cand.m1) : 0;
             cand.wl = wordAt(fAddr + ((cand.len - 4) & ~3u));
             ovlCandidates.push_back(std::move(cand));
           }
           curOverlayNames = nullptr;
           fmt::print("  [{}] {} jump tables\n", ovl_name, ovlJumpTables);
+          for (uint32_t a : smcImm)
+            if (!smcPlaced.count(a)) {
+              fmt::print(stderr, "FATAL: {} smc immediate 0x{:08X} is in no function\n",
+                         ovl_name, a);
+              std::exit(1);
+            }
+          if (!smcImm.empty())
+            fmt::print("  [{}] {} self-modified immediates read from RAM\n", ovl_name,
+                       smcImm.size());
         } else if (ovl_data.empty()) {
           // No binary data -- emit stubs for declared functions
           for (auto fAddr : ovl_funcs) {
@@ -1117,14 +1154,16 @@ int main(int argc, char *argv[]) {
       result_cpp += "typedef void (*recomp_ovl_func_t)(uint8_t*, recomp_context*);\n";
       result_cpp += "extern \"C\" uint32_t ps1_code_epoch();\n";
       result_cpp += "struct RecompOvlCand { uint32_t addr; recomp_ovl_func_t fn; "
-                    "uint32_t len; uint64_t hash; uint32_t w0, w1, wl; const char* overlay; };\n";
+                    "uint32_t len; uint64_t hash; uint32_t w0, w1, wl; const char* overlay; "
+                    "uint32_t m0, m1; };\n";
       result_cpp += "static const RecompOvlCand recomp_ovl_cands[] = {\n";
       for (const auto &c : ovlCandidates)
         result_cpp += fmt::format(
-            "    {{ 0x{:08X}u, {}, {}u, 0x{:016X}ull, 0x{:08X}u, 0x{:08X}u, 0x{:08X}u, \"{}\" }},\n",
-            c.addr, c.name, c.len, c.hash, c.w0, c.w1, c.wl, c.overlay);
+            "    {{ 0x{:08X}u, {}, {}u, 0x{:016X}ull, 0x{:08X}u, 0x{:08X}u, 0x{:08X}u, \"{}\", "
+            "0x{:08X}u, 0x{:08X}u }},\n",
+            c.addr, c.name, c.len, c.hash, c.w0, c.w1, c.wl, c.overlay, c.m0, c.m1);
       if (ovlCandidates.empty())
-        result_cpp += "    { 0u, nullptr, 0u, 0ull, 0u, 0u, 0u, \"\" },\n";
+        result_cpp += "    { 0u, nullptr, 0u, 0ull, 0u, 0u, 0u, \"\", 0u, 0u },\n";
       result_cpp += "};\n";
       result_cpp += fmt::format("static const size_t recomp_ovl_cand_count = {};\n",
                                 ovlCandidates.size());
@@ -1167,10 +1206,14 @@ recomp_ovl_func_t recomp_overlay_lookup(uint8_t* rdram, uint32_t addr) {
     if (c.fn && c.epoch == epoch && c.w0 == w0 && c.w1 == w1 && word(c.loff) == c.wl)
         return c.fn;
     for (auto it = lo; it != hi; ++it) {
-        if (it->w0 != w0 || it->w1 != w1) continue;
+        if ((w0 & it->m0) != it->w0 || (w1 & it->m1) != it->w1) continue;
         if (phys + it->len > 0x200000u) continue;
         uint64_t h = 1469598103934665603ull;
-        for (uint32_t i = 0; i < it->len; ++i) { h ^= p[i]; h *= 1099511628211ull; }
+        for (uint32_t i = 0; i < it->len; ++i) {
+            uint8_t v = p[i];
+            if (i < 8) v &= static_cast<uint8_t>(((i < 4) ? it->m0 : it->m1) >> (8 * (i & 3)));
+            h ^= v; h *= 1099511628211ull;
+        }
         if (h != it->hash) continue;
         c = Cached{epoch, w0, w1, it->wl, (it->len - 4) & ~3u, it->fn};
         return it->fn;
