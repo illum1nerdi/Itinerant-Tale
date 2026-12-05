@@ -1,0 +1,12 @@
+[submodule "ps1recomp/third_party/ELFIO"]
+	path = ps1recomp/third_party/ELFIO
+	url = https://github.com/serge1/ELFIO.git
+[submodule "ps1recomp/third_party/toml11"]
+	path = ps1recomp/third_party/toml11
+	url = https://github.com/ToruNiina/toml11.git
+[submodule "ps1recomp/third_party/fmt"]
+	path = ps1recomp/third_party/fmt
+	url = https://github.com/fmtlib/fmt.git
+[submodule "ps1recomp/third_party/googletest"]
+	path = ps1recomp/third_party/googletest
+	url = https://github.com/google/googletest.git
