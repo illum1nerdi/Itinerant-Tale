@@ -31,6 +31,10 @@
 #include <queue>
 #include <thread>
 
+namespace ps1 {
+class InterruptController;
+}
+
 namespace ps1::gpu {
 class GPU;
 }
@@ -65,6 +69,30 @@ public:
   void setInputController(input::InputController *input) { input_ = input; }
   void setCdromController(cdrom::CdromController *cdrom) { cdrom_ = cdrom; }
   void setDma(::ps1::DMA *dma) { dma_ = dma; }
+  void setInterruptController(::ps1::InterruptController *irq) { irqCtrl_ = irq; }
+
+  // Native interrupt delivery (game config `[runtime] native_irq = true`).
+  //
+  // For games that link the real PsyQ libetc and run it recompiled (Vagrant
+  // Story): libetc's startIntr registers a jmp_buf with HookEntryInt (B(19h))
+  // whose PC is its own dispatcher, trapIntr. On hardware every interrupt
+  // enters the BIOS handler, which resumes into that buffer; trapIntr then
+  // acknowledges I_STAT, calls the per-line handlers and ends with
+  // ReturnFromException, which restores the interrupted code.
+  //
+  // Here a yield point takes the interrupt when SR has IEc and IM2 set and
+  // I_STAT & I_MASK is non-zero: it saves the whole CPU context, loads the
+  // buffer's registers, calls the buffer's PC, and restores the context when
+  // ReturnFromException unwinds (it throws ReturnFromExceptionUnwind while a
+  // handler is running) or the handler returns. Off by default: games that
+  // use the runtime's replacement libetc keep their existing paths.
+  struct ReturnFromExceptionUnwind {};
+  void setNativeIrq(bool on);
+  bool nativeIrq() const { return nativeIrq_; }
+  bool inNativeIrq() const { return inNativeIrq_; }
+  uint64_t nativeIrqCount() const {
+    return nativeIrqCount_.load(std::memory_order_relaxed);
+  }
 
   // Read-only accessor used by libcd HLE (psyq_libcd.cpp) to drive the
   // backend controller directly. Returns nullptr when not attached (typical
@@ -138,6 +166,14 @@ public:
       pumpVBlank();
     if (spGuard_)
       checkStackPointer();
+    if (nativeIrq_) {
+      // A handler runs with interrupts off and is never re-entered; nothing
+      // else is dispatched from inside it either.
+      if (inNativeIrq_)
+        return;
+      if (nativeIrqReady())
+        deliverNativeIrq();
+    }
     // A yield point is only safe where the guest has a usable stack.
     //
     // Hand-written PS1 assembly is free to save the whole register file to a
@@ -186,6 +222,13 @@ public:
   }
 
   void drainPendingCallbacksSlow();
+
+  // Yield point at the back edge of an idle loop ([[idle_loops]] in the
+  // recompiler config): the guest is only waiting for an interrupt to change
+  // a counter. Let host time reach the next VBlank, tick it, then deliver.
+  void idleWait();
+  // True only inside idleWait's pump: the host tick may sleep until due.
+  bool idleWaiting() const { return idleWaiting_; }
 
   // Host VBlank pump, run on the GAME thread.
   //
@@ -431,6 +474,20 @@ private:
   // safe to read concurrently with assignment.
   std::function<void()> customExceptionCallback_;
   std::atomic<bool> customExceptionRegistered_{false};
+
+  // Native interrupt delivery state (see setNativeIrq).
+  ::ps1::InterruptController *irqCtrl_ = nullptr;
+  bool nativeIrq_ = false;
+  bool inNativeIrq_ = false;
+  uint32_t hookEntryBuf_ = 0; // HookEntryInt jmp_buf (guest address), 0 = none
+  std::atomic<uint64_t> nativeIrqCount_{0}; // read by the main thread
+  uint64_t idleWaits_ = 0;
+  bool idleWaiting_ = false;
+  bool nativeIrqEnabled() const;
+  bool nativeIrqReady() const;
+  void deliverNativeIrq();
+  uint32_t nativeIrqTarget(uint32_t resumePc);
+  uint32_t lastIrqResumePc_ = 0, lastIrqTarget_ = 0;
 
   // Specific Table handlers mapping
   void handleA0(uint32_t index);

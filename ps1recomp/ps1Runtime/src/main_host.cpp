@@ -643,6 +643,23 @@ int main(int argc, char *argv[]) {
   bios.setInputController(&input);
   bios.setCdromController(&cdromCtrl);
   bios.setDma(&dma);
+  bios.setInterruptController(&irqCtrl);
+
+  // Game-specific runtime options: `[runtime]` in the --config TOML.
+  if (!config_path.empty()) {
+    try {
+      auto cfg = toml::parse(config_path);
+      if (cfg.contains("runtime")) {
+        const auto &rt = toml::find(cfg, "runtime");
+        if (rt.contains("native_irq") && toml::find<bool>(rt, "native_irq")) {
+          bios.setNativeIrq(true);
+          fmt::print("[Config] native_irq: interrupts go to the game's own libetc handler\n");
+        }
+      }
+    } catch (const std::exception &e) {
+      fmt::print(stderr, "Failed to read [runtime] from config: {}\n", e.what());
+    }
+  }
 
   // Enable display (GP1 0x03, val=0): mirrors what the real BIOS does during boot.
   // reset() leaves bit 23 = 1 (display off) per hardware spec.
@@ -1107,9 +1124,16 @@ int main(int argc, char *argv[]) {
       }
     } else {
       static auto next = steady_clock::now();
-      const auto now = steady_clock::now();
-      if (now < next)
-        return;
+      auto now = steady_clock::now();
+      if (now < next) {
+        // A guest idle loop (Bios::idleWait) has nothing to do until the
+        // next tick, so sleep until it rather than spin. Other waiting
+        // callers (the VSync HLE) keep polling as before.
+        if (!waiting || !bios.idleWaiting())
+          return;
+        std::this_thread::sleep_until(next);
+        now = steady_clock::now();
+      }
       // ~60 Hz on a fixed schedule: stepping from `now` let every late poll
       // push the next tick back, measured as 58.1 VBlanks/s.  A long stall
       // resyncs rather than replaying a burst of ticks.
@@ -1573,6 +1597,32 @@ int main(int argc, char *argv[]) {
     if (frameCount % 300 == 0) {
       fmt::print("[Frame {}] I_STAT=0x{:04X} I_MASK=0x{:04X}\n", frameCount,
                  irqCtrl.readIStat(), irqCtrl.readIMask());
+      if (bios.nativeIrq())
+        fmt::print("[Frame {}] native IRQs taken: {}\n", frameCount,
+                   bios.nativeIrqCount());
+      // PS1_WATCH=0x80032114,0x... prints those guest words (diagnostics).
+      static const std::vector<uint32_t> watch = [] {
+        std::vector<uint32_t> v;
+        if (const char *e = std::getenv("PS1_WATCH"))
+          for (std::string t; *e; ++e) {
+            if (*e != ',')
+              t += *e;
+            if (*e == ',' || e[1] == 0) {
+              if (!t.empty())
+                v.push_back(static_cast<uint32_t>(std::stoul(t, nullptr, 16)));
+              t.clear();
+            }
+          }
+        return v;
+      }();
+      // Main RAM only, read raw: an I/O address would have read side
+      // effects on another thread.
+      for (uint32_t a : watch) {
+        const uint32_t phys = ps1::Memory::toPhysical(a) & 0x1FFFFFu;
+        uint32_t v = 0;
+        std::memcpy(&v, memory.ramPtr() + (phys & ~3u), 4);
+        fmt::print("[Watch] 0x{:08X} = 0x{:08X}\n", a, v);
+      }
     }
 
     // Check if game thread ended

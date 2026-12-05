@@ -1,0 +1,5 @@
+# Idle loops for Vagrant Story (tools/regen.py -> [[idle_loops]]).
+# Address of the backward branch that closes a wait on an interrupt-driven
+# counter. The recompiler yields there through Bios::idleWait().
+
+0x8001F8BC  # v_wait (libetc VSync): spins until Vcount reaches the target

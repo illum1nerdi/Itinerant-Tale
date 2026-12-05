@@ -1,0 +1,11 @@
+# PsyQ HLE replacements to turn off for Vagrant Story (tools/regen.py).
+# One address per line; the function is recompiled from the game's code instead.
+
+# Wrong twin: the matcher took these for libcd functions with identical code.
+0x8001E594  # _SpuDataCallback, matched as CdDataCallback
+0x8001EAD4  # _SpuCallback, matched as CdDataCallback
+0x800258E4  # DsMix (libds), matched as CdMix
+
+# The game runs its own libetc interrupt dispatcher (configs: native_irq), so
+# its VSync callback must be stored where its own trapIntrVSync reads it.
+0x8001F964  # VSyncCallback

@@ -17,6 +17,7 @@ configs/extra_functions.txt, one hex address per line, '#' comments allowed.
 import argparse
 import os
 import subprocess
+import re
 import sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -26,6 +27,8 @@ TOOLS = os.path.join(REPO, "build", "tools")
 ANALYZER = os.path.join(TOOLS, "ps1Analyzer", "ps1Analyzer.exe")
 RECOMP = os.path.join(TOOLS, "ps1Recomp", "ps1Recomp.exe")
 EXTRA = os.path.join(REPO, "configs", "extra_functions.txt")
+HLE_OFF = os.path.join(REPO, "configs", "hle_disable.txt")
+IDLE = os.path.join(REPO, "configs", "idle_loops.txt")
 JOBS = str(os.cpu_count() or 8)
 
 
@@ -51,6 +54,59 @@ def extra_funcs():
     return out
 
 
+def apply_hle_disable(toml_path):
+    """Turn off [[hle_functions]] entries listed in configs/hle_disable.txt.
+
+    The PsyQ matcher can pick the wrong one of two identical-code functions,
+    and some HLE replacements don't fit a game that runs its own libetc. A
+    disabled entry is recompiled from the game's code instead.
+    """
+    if not os.path.exists(HLE_OFF):
+        return
+    want = set()
+    for line in open(HLE_OFF, encoding="utf-8"):
+        line = line.split("#")[0].strip()
+        if line:
+            want.add(int(line, 16))
+    text = open(toml_path, encoding="utf-8").read()
+    blocks = text.split("[[hle_functions]]")
+    hit = set()
+    for i in range(1, len(blocks)):
+        m = re.search(r'address = "(0x[0-9A-Fa-f]+)"', blocks[i])
+        if m and int(m.group(1), 16) in want:
+            blocks[i] = blocks[i].replace("hle = true", "hle = false", 1)
+            hit.add(int(m.group(1), 16))
+    with open(toml_path, "w", encoding="utf-8", newline="\n") as f:
+        f.write("[[hle_functions]]".join(blocks))
+    for addr in sorted(want - hit):
+        print(f"warning: hle_disable 0x{addr:08X}: the analyzer found no PsyQ match there")
+    print(f"hle_disable: {len(hit)} HLE entries turned off")
+
+
+def addr_list(path):
+    """Hex addresses from a configs/*.txt list ('#' comments allowed)."""
+    if not os.path.exists(path):
+        return []
+    out = []
+    for line in open(path, encoding="utf-8"):
+        line = line.split("#")[0].strip()
+        if line:
+            out.append(int(line, 16))
+    return out
+
+
+def append_idle_loops(toml_path):
+    """Append configs/idle_loops.txt to the toml as [[idle_loops]] tables."""
+    loops = addr_list(IDLE)
+    if not loops:
+        return
+    with open(toml_path, "a", encoding="utf-8", newline="\n") as f:
+        f.write("\n# From configs/idle_loops.txt (tools/regen.py)\n")
+        for a in loops:
+            f.write(f'[[idle_loops]]\naddress = "0x{a:08X}"\n\n')
+    print(f"idle_loops: {len(loops)}")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -64,10 +120,12 @@ def main():
     if not os.path.exists(os.path.join(REPO, "extracted", "SLUS_010.40")):
         run([sys.executable, "-I", "tools/extract_disc.py", BIN, "extracted"])
 
-    if not (os.path.exists(ANALYZER) and os.path.exists(RECOMP)):
+    if not os.path.exists(os.path.join(TOOLS, "build.ninja")):
         run(["cmake", "-S", "ps1recomp", "-B", TOOLS, "-G", "Ninja",
              "-DCMAKE_BUILD_TYPE=Release", "-DPS1RECOMP_BUILD_TESTS=OFF"])
-        run(["cmake", "--build", TOOLS, "-j", JOBS, "--target", "ps1Analyzer", "ps1Recomp"])
+    # Always (incremental): the tools change along with the runtime.
+    run(["cmake", "--build", TOOLS, "-j", JOBS, "--target", "ps1Analyzer", "ps1Recomp"],
+        log=os.path.join(GEN, "tools_build.log"))
 
     toml = os.path.join(GEN, "vagrant_story_recomp.toml")
     # Repo-relative paths: the analyzer records its input path in the toml,
@@ -75,6 +133,8 @@ def main():
     rel = lambda p: os.path.relpath(p, REPO).replace(os.sep, "/")
     run([ANALYZER, rel(BIN), rel(toml)] + extra_funcs(),
         log=os.path.join(GEN, "analyzer.log"))
+    apply_hle_disable(toml)
+    append_idle_loops(toml)
     run([RECOMP, rel(toml), "generated/recompiled_out.cpp"],
         log=os.path.join(GEN, "recomp.log"))
 

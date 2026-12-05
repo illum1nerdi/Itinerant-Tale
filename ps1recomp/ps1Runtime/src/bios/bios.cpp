@@ -6,6 +6,7 @@
 #include "runtime/gpu/gpu.h"
 #include "runtime/input/input.h"
 #include "runtime/psyq/psyq_state.h"
+#include "runtime/timers/timers.h"
 #include <algorithm>
 #include <chrono>
 #include <cstdlib>
@@ -123,6 +124,13 @@ std::size_t Bios::drainCdromEventQueue() {
     cdEventQueueDepth_.store(cdEventQueue_.size(), std::memory_order_release);
   }
   std::size_t count = local.size();
+  // Native interrupts: the game's own libcd handler reads and acknowledges
+  // the controller, so only assert the I_STAT line here.
+  if (nativeIrq_) {
+    if (count != 0 && irqCtrl_ != nullptr)
+      irqCtrl_->raiseInterrupt(::ps1::IRQ_CDROM);
+    return count;
+  }
   while (!local.empty()) {
     triggerCdromEvent(local.front());
     local.pop();
@@ -576,6 +584,11 @@ void Bios::drainPendingCallbacksSlow() {
   // something goes wrong, and limits time spent in one drain call.
   constexpr int MAX_SECTORS_PER_DRAIN = 32;
 
+  // Native interrupts: the game's handler owns the CD flag; acknowledging or
+  // pumping it here would race that handler and lose sectors.
+  if (nativeIrq_)
+    return;
+
   auto &state = ps1::psyq::psyq_state();
 
   for (int pump = 0; pump < MAX_SECTORS_PER_DRAIN; ++pump) {
@@ -787,6 +800,106 @@ void Bios::updatePadBuffers() {
 
   writePadBuffer(padBuf1Addr_, padBuf1Size_, 0);
   writePadBuffer(padBuf2Addr_, padBuf2Size_, 1);
+}
+
+void Bios::idleWait() {
+  ++idleWaits_;
+  // Sleep for the next VBlank only when an interrupt can actually be taken
+  // and none is already pending; otherwise this is an ordinary yield (on
+  // hardware a wait with interrupts off just runs into its spin timeout).
+  if (nativeIrqEnabled() && !irqCtrl_->hasPendingInterrupt()) {
+    idleWaiting_ = true;
+    pumpVBlank(/*waiting=*/true);
+    idleWaiting_ = false;
+  }
+  drainPendingCallbacks();
+}
+
+bool Bios::nativeIrqReady() const {
+  return nativeIrqEnabled() && irqCtrl_->hasPendingInterrupt();
+}
+
+bool Bios::nativeIrqEnabled() const {
+  constexpr uint32_t kIEc = 0x1, kIM2 = 0x400;
+  return nativeIrq_ && !inNativeIrq_ && hookEntryBuf_ != 0 && irqCtrl_ != nullptr && !draining_ &&
+         (ctx_.cop0[COP0_SR] & (kIEc | kIM2)) == (kIEc | kIM2);
+}
+
+void Bios::setNativeIrq(bool on) {
+  nativeIrq_ = on;
+  // The BIOS hands control to the EXE with interrupts enabled at the CPU
+  // (IEc) and the I_STAT line unmasked (IM2); I_MASK still gates each source.
+  if (on)
+    ctx_.cop0[COP0_SR] |= 0x401u;
+}
+
+void Bios::deliverNativeIrq() {
+  const uint32_t buf = hookEntryBuf_;
+  Memory &mem = *ctx_.mem;
+  const auto saved = static_cast<ps1::CPUContext>(ctx_);
+  inNativeIrq_ = true;
+  const uint64_t n = nativeIrqCount_.fetch_add(1, std::memory_order_relaxed) + 1;
+  if (n <= 3)
+    BIOS_LOG("[IRQ] native #{} I_STAT&I_MASK=0x{:04X} -> 0x{:08X}\n", n,
+             irqCtrl_->readIStat() & irqCtrl_->readIMask(), mem.read32(buf));
+
+  // Exception entry: push the SR mode stack (interrupts off), record EPC.
+  const uint32_t sr = ctx_.cop0[COP0_SR];
+  ctx_.cop0[COP0_SR] = (sr & ~0x3Fu) | ((sr << 2) & 0x3Cu);
+  ctx_.cop0[COP0_CAUSE] = 0x400; // IP2, external interrupt
+  ctx_.cop0[COP0_EPC] = ctx_.pc;
+
+  // Resume into the HookEntryInt buffer: PsyQ jmp_buf layout, v0 = 1.
+  const uint32_t pc = mem.read32(buf + 0);
+  ctx_.r[RA] = pc;
+  ctx_.r[SP] = mem.read32(buf + 4);
+  ctx_.r[FP] = mem.read32(buf + 8);
+  for (int i = 0; i < 8; i++)
+    ctx_.r[S0 + i] = mem.read32(buf + 12 + i * 4);
+  ctx_.r[GP] = mem.read32(buf + 44);
+  ctx_.r[V0] = 1;
+
+  struct Leave {
+    Bios &b;
+    const ps1::CPUContext &saved;
+    ~Leave() {
+      static_cast<ps1::CPUContext &>(b.ctx_) = saved;
+      b.inNativeIrq_ = false;
+    }
+  } leave{*this, saved};
+  try {
+    recomp_dispatch(mem.ramPtr(), &ctx_, nativeIrqTarget(pc));
+  } catch (const ReturnFromExceptionUnwind &) {
+  }
+}
+
+// The buffer's PC is usually not a function entry. PsyQ libetc's startIntr
+// does `if (setjmp(buf)) trapIntr();`, so the PC is the instruction after the
+// setjmp call: `beq v0, zero, skip` (falls through, v0 = 1), its delay slot,
+// then `jal trapIntr`. Recompiled code can only be entered at a function, so
+// call the jal target directly. Any other shape is dispatched as-is.
+uint32_t Bios::nativeIrqTarget(uint32_t pc) {
+  if (pc == lastIrqResumePc_)
+    return lastIrqTarget_;
+  Memory &mem = *ctx_.mem;
+  uint32_t target = pc;
+  const uint32_t w0 = mem.read32(pc), w2 = mem.read32(pc + 8);
+  const bool beqV0Zero = (w0 & 0xFFFF0000u) == 0x10400000u; // beq v0, zero
+  // Both delay slots must be nops for skipping them to be exact.
+  const bool slotsNop = mem.read32(pc + 4) == 0 && mem.read32(pc + 12) == 0;
+  if (beqV0Zero && (w2 >> 26) == 3 && slotsNop) {
+    target = ((pc + 12) & 0xF0000000u) | ((w2 & 0x03FFFFFFu) << 2);
+    fmt::print("[IRQ] HookEntryInt resumes at 0x{:08X}: setjmp guard, "
+               "handler 0x{:08X}\n", pc, target);
+  } else {
+    // Entering mid-function cannot work in recompiled code; say so loudly.
+    fmt::print(stderr,
+               "[IRQ] HookEntryInt resumes at 0x{:08X}, not the libetc setjmp "
+               "guard: dispatching it as-is will likely fail\n", pc);
+  }
+  lastIrqResumePc_ = pc;
+  lastIrqTarget_ = target;
+  return target;
 }
 
 void Bios::triggerCustomException() {

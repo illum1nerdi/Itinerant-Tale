@@ -10,3 +10,10 @@ exe_path = "extracted/SLUS_010.40"
 
 [paths]
 memcard_dir = "memcards"
+
+[runtime]
+# Deliver interrupts to the game's own PsyQ libetc dispatcher (trapIntr via
+# HookEntryInt) instead of the runtime's replacement libetc callbacks.
+# configs/hle_disable.txt (VSyncCallback) and configs/idle_loops.txt (v_wait)
+# assume this is on: turning it off alone leaves the game stuck in v_wait.
+native_irq = true

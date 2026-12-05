@@ -16,7 +16,7 @@ address = "0x80011CCC"
 
 [[hle_functions]]
 subsystem = "CD-ROM"
-hle = true
+hle = false
 stub_type = "recompile"
 library = "libcd"
 name = "libcd_CdDataCallback"
@@ -24,7 +24,7 @@ address = "0x8001E594"
 
 [[hle_functions]]
 subsystem = "CD-ROM"
-hle = true
+hle = false
 stub_type = "recompile"
 library = "libcd"
 name = "libcd_CdDataCallback"
@@ -32,7 +32,7 @@ address = "0x8001EAD4"
 
 [[hle_functions]]
 subsystem = "VSync"
-hle = true
+hle = false
 stub_type = "stub"
 library = "libetc"
 name = "libetc_VSyncCallback"
@@ -280,7 +280,7 @@ address = "0x80023054"
 
 [[hle_functions]]
 subsystem = "CD-ROM"
-hle = true
+hle = false
 stub_type = "recompile"
 library = "libcd"
 name = "libcd_CdMix"
@@ -8028,4 +8028,9 @@ total_code_size = 335872
 entry_point = "0x8001F544"
 text_start = "0x80010000"
 path = "ISO/Vagrant Story (USA).bin.boot.exe"
+
+
+# From configs/idle_loops.txt (tools/regen.py)
+[[idle_loops]]
+address = "0x8001F8BC"
 

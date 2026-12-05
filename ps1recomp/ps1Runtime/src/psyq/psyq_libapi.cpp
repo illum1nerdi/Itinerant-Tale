@@ -40,10 +40,22 @@ void hle_libapi_TestEvent(recomp_context *ctx)    { dispatchB(ctx, 0x0B); }
 // been enabled.  Our recompiler does not model COP0 interrupt enable bits, so
 // drainPendingCallbacks always runs at deterministic yield points regardless.
 // Returning 1 matches what real PsyQ code expects.
+//
+// With native interrupt delivery SR is real state: the yield point only
+// takes an interrupt while IEc and IM2 are both set (psx-spx: the critical
+// section clears and sets both).
 void hle_libapi_EnterCriticalSection(recomp_context *ctx) {
+  if (ctx->bios && ctx->bios->nativeIrq()) {
+    const uint32_t sr = ctx->cop0[ps1::COP0_SR];
+    ctx->r[V0] = (sr & 0x401u) == 0x401u ? 1 : 0;
+    ctx->cop0[ps1::COP0_SR] = sr & ~0x401u;
+    return;
+  }
   ctx->r[V0] = 1;
 }
 void hle_libapi_ExitCriticalSection(recomp_context *ctx) {
+  if (ctx->bios && ctx->bios->nativeIrq())
+    ctx->cop0[ps1::COP0_SR] |= 0x401u;
   ctx->r[V0] = 0;
 }
 
@@ -59,6 +71,12 @@ void hle_libapi_ReturnFromException(recomp_context *ctx) {
 // for our purposes can be a NOP: nothing in the recompiled environment runs
 // the IRQ chain.  We still call SysEnqIntRP so the BIOS_LOG line fires.
 void hle_libapi_HookEntryInt(recomp_context *ctx) {
+  // HookEntryInt is B(19h), SetCustomExitFromException. Routed there only
+  // with native interrupt delivery, so other games keep the old behaviour.
+  if (ctx->bios && ctx->bios->nativeIrq()) {
+    dispatchB(ctx, 0x19);
+    return;
+  }
   dispatchC(ctx, 0x01);
   ctx->r[V0] = 0;
 }

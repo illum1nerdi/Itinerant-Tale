@@ -6,6 +6,7 @@
 #include "mips_decoder.h"
 #include <cstdint>
 #include <functional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -51,6 +52,14 @@ public:
     m_resolver = std::move(resolver);
   }
 
+  /// Backward branches (by address) that close an idle loop -- a wait on a
+  /// counter that only an interrupt advances. They yield through
+  /// `Bios::idleWait()`, which lets guest time catch up, instead of the
+  /// ordinary `drainPendingCallbacks()` yield.
+  void setIdleLoops(std::set<uint32_t> branches) {
+    m_idleLoops = std::move(branches);
+  }
+
   /// Emit a single instruction as C++ code
   /// @param inst  Decoded instruction
   /// @param pc    Address of this instruction
@@ -91,6 +100,7 @@ public:
 
 private:
   FuncResolver m_resolver;
+  std::set<uint32_t> m_idleLoops;
 
   std::string defaultFuncName(uint32_t addr) const;
 };

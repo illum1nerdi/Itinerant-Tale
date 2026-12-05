@@ -4,6 +4,17 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 
 ---
 
+## 2026-12-05: Loop 2, native interrupt delivery
+- **Root cause:** HookEntryInt (B(19h)) was routed by the PsyQ HLE to C(01h), so the game's handler buffer was never recorded. Nothing delivered I_STAT & I_MASK to the game. `v_wait`'s spin-count timeout ran out long before a 60 Hz VBlank.
+- **Fix** (opt-in with `[runtime] native_irq = true`; other games unchanged):
+  - Yield points enter libetc's `trapIntr` through the HookEntryInt buffer (full context save; the setjmp-guard PC is decoded to its `jal` target), and leave on ReturnFromException.
+  - New recompiler `[[idle_loops]]` (`configs/idle_loops.txt`): `v_wait`'s back edge yields through `Bios::idleWait`, which sleeps to the next VBlank only on the taken path.
+  - `tools/regen.py` applies `configs/hle_disable.txt` (VSyncCallback, plus three wrong-twin PsyQ matches) and now always rebuilds the tools.
+  - `PS1_WATCH=0xADDR,...` prints guest words with the 5 s status line.
+- **Reviewer pass:** 2 blockers fixed (the idle yield ran on the loop's exit path, costing an extra VBlank per wait; the legacy CD path acknowledged CD interrupts that now belong to the game's handler), plus 4 should-fix items and nits.
+- **Evidence:** `runs/20261205-*-irq` (30 s): census clean (no vsync-timeout, no cd-timeout). `Vcount` (0x80032114) goes 0x4AF → 0x5DB over 300 host frames, i.e. 60/s. 1,503 native IRQs in 1,500 frames. VRAM still fully black.
+- **Next:** CD-ROM IRQ2 and reads via libds.
+
 ## 2026-12-05: Loop 1, rood-reverse names (Phase 0 done)
 - New `tools/import_symbols.py` writes `tools/symbols/<MODULE>.txt`: 2,916 names (604 from rood-reverse's `symbol_addrs.txt`, 965 `func_XXXXXXXX` from its INCLUDE_ASM entries, 1,347 C function names) plus 1,366 unnamed function starts, over 108 modules. Only names and addresses are taken (CC0); recorded in THIRD_PARTY.md.
 - C names have no address in rood-reverse, so each source file is aligned against the function starts in our own disc's bytes: jal targets, plus addresses after `jr ra` that no same-file branch crosses. A gap between known addresses is named only when the counts match exactly. Placement rate: BATTLE 704/714, BOOT 564/835, most MENU modules complete.

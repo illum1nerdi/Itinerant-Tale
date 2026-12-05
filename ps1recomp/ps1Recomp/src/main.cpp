@@ -343,6 +343,18 @@ int main(int argc, char *argv[]) {
       return fmt::format("func_{:08X}", addr);
     });
 
+    // [[idle_loops]] address = "0x..." -- backward branches that close an
+    // interrupt-driven wait loop (see InstructionEmitter::setIdleLoops).
+    if (config.contains("idle_loops")) {
+      std::set<uint32_t> idle;
+      for (const auto &e :
+           toml::find<std::vector<toml::value>>(config, "idle_loops"))
+        idle.insert(static_cast<uint32_t>(
+            std::stoul(toml::find<std::string>(e, "address"), nullptr, 16)));
+      fmt::print("Idle loops ([[idle_loops]]): {}\n", idle.size());
+      emitter.setIdleLoops(std::move(idle));
+    }
+
     fmt::print("Recompiling {} functions...\n", functions.size());
 
     // Tracks HLE addresses for which we've already emitted a body, so the

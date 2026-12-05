@@ -84,6 +84,10 @@ void Bios::handleB0(uint32_t index) {
     BIOS_LOG("[BIOS] StopPAD()\n");
     break;
   case 0x17: { // ReturnFromException
+    // Inside a natively delivered interrupt: leave the handler; the entry
+    // point (deliverNativeIrq) restores the interrupted context.
+    if (inNativeIrq_)
+      throw ReturnFromExceptionUnwind{};
     // Restore PC from EPC (COP0 reg 14) and shift Status Register
     ctx_.pc = ctx_.cop0[COP0_EPC];
     // Shift SR exception stack: bits 5:2 -> bits 3:0
@@ -91,12 +95,21 @@ void Bios::handleB0(uint32_t index) {
     ctx_.cop0[COP0_SR] = (sr & ~0xF) | ((sr >> 2) & 0xF);
     break;
   }
-  case 0x18: // SetDefaultExitFromException
+  case 0x18: // SetDefaultExitFromException (libapi ResetEntryInt)
+    if (nativeIrq_)
+      hookEntryBuf_ = 0; // interrupts stop going to the game's dispatcher
     BIOS_LOG("[BIOS] SetDefaultExitFromException() [STUB]\n");
     break;
   case 0x19: { // SetCustomExitFromException
     uint32_t buf = ctx_.r[A0];
     BIOS_LOG("[BIOS] SetCustomExitFromException(handler: 0x{:08X})\n", buf);
+    if (nativeIrq_) {
+      // Taken by deliverNativeIrq; the longjmp-emulation path below cannot
+      // resume recompiled code at an arbitrary PC.
+      hookEntryBuf_ = buf;
+      ctx_.r[V0] = 1;
+      break;
+    }
     if (buf == 0) {
       customExceptionCallback_ = nullptr;
       customExceptionRegistered_.store(false, std::memory_order_release);

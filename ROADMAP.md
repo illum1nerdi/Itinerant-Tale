@@ -23,7 +23,7 @@ Rules of thumb:
 ## Phase 1: Boot to title screen
 Background for every item here is in [docs/references.md](docs/references.md), "Findings".
 
-- [ ] **IRQ delivery (game-linked libetc).** Smoke runs show `I_STAT=0x0005 I_MASK=0x000D` constantly, plus `VSync: timeout` and `CD timeout: CD_cw:(CdlNop)`.
+- [x] **IRQ delivery (game-linked libetc).** ✅ 2026-12-05: `[runtime] native_irq` enters the game's own `trapIntr`; `Vcount` advances 60/s, no VSync or CD timeouts (details in `docs/notes/irq.md`). The SysEnqIntRP chains were not needed for Vagrant Story and are parked. Smoke runs show `I_STAT=0x0005 I_MASK=0x000D` constantly, plus `VSync: timeout` and `CD timeout: CD_cw:(CdlNop)`.
   - **Root cause (verified):** `ps1recomp/ps1Runtime/src/bios/syscall_c.cpp` has SysEnqIntRP and SysDeqIntRP off by one (they are C(02h)/C(03h)) and stubs both. Nothing ever delivers `I_STAT & I_MASK` to the game. Vagrant Story's libetc `startIntr` (0x8001FA68) registers a setjmp buffer with HookEntryInt (B(19h)). `trapIntr` (0x8001FB40) then expects to be resumed there on each IRQ.
   - **Fix (design from RecompOne `Interrupts.cs` / `BiosB.cs`, MIT; attribute in THIRD_PARTY.md):**
     1. Real SysEnqIntRP/DeqIntRP chains, and record the HookEntryInt buffer.
@@ -132,6 +132,8 @@ Order matters here. Reach gameplay first, then do controller support **before an
 - [ ] Quality of life: rebindable controls, analog stick, borderless fullscreen, settings UI, quick save/load states (`save_state.cpp` exists).
 
 ## Known issues / parking lot
+- SysEnqIntRP/SysDeqIntRP sit at the wrong C-table slots (C(01h)/C(02h) instead of C(02h)/C(03h)) and are stubs. Vagrant Story doesn't use them; a game that does will need real chains run before the HookEntryInt handler.
+- `[[idle_loops]]` addresses aren't tied to a module, so an overlay sharing the address range would get the idle yield too. Only matters once an idle loop is listed inside an overlay slot.
 - Use `tools/symbols/` names in the recompiler output and runtime logs (e.g. "unmapped call to 0x... (in vs_main_foo)"). Do it when a log needs it.
 - `tools/import_symbols.py` skips names where its function-start count doesn't match the source (BOOT `main.c`: 160 of 162 skipped; also libcd/BIOS, libcd/SYS, libds/DSSYS_2). Better boundary detection there would name most of the rest.
 - Not needed yet. Lockstep mode on Windows: `step_control` uses POSIX FIFOs. Port it to Windows named pipes or a localhost TCP socket, and add a Python client in `tools/step.py`.

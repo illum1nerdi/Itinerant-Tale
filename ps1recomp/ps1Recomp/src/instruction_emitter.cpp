@@ -707,7 +707,19 @@ std::string InstructionEmitter::emitFunction(const RecompFunction &func) const {
       std::string yieldCode;
       if (inst.isBranch()) {
         uint32_t brTarget = inst.branchTarget(addr);
-        if (brTarget <= addr) {
+        const size_t gotoPos = code.rfind("goto ");
+        const size_t semiPos =
+            gotoPos == std::string::npos ? gotoPos : code.find(';', gotoPos);
+        if (brTarget <= addr && m_idleLoops.count(addr) &&
+            semiPos != std::string::npos) {
+          // Yield only on the taken path: the loop condition is decided
+          // before the yield, so a yield on the exit path would wait one
+          // more VBlank for nothing.
+          code = code.substr(0, gotoPos) +
+                 "{ if (ctx->bios) ctx->bios->idleWait(); " +
+                 code.substr(gotoPos, semiPos + 1 - gotoPos) + " }" +
+                 code.substr(semiPos + 1);
+        } else if (brTarget <= addr) {
           yieldCode =
               "    if (ctx->bios) ctx->bios->drainPendingCallbacks();\n";
         }
