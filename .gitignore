@@ -1,0 +1,27 @@
+# Game data -- never commit copyrighted material
+ISO/
+*.bin
+*.cue
+*.iso
+*.img
+extracted/
+
+# Upstream reference clone (read-only)
+external/
+
+# Generated recompiled code (derived from the game binary)
+generated/
+ps1recomp/ps1Runtime/src/recompiled_out.cpp
+
+# Build
+build/
+build_*/
+.cache/
+
+# Runtime artifacts
+memcards/
+*.log
+__pycache__/
+*.pyc
+.vscode/
+.idea/
