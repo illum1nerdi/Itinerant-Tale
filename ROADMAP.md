@@ -38,12 +38,49 @@ Rules of thumb:
   *Done when:* a smoke screenshot shows the title screen. The FMV may be skipped or black at this stage.
 
 ## Phase 2: Playable
+Order matters here. Reach gameplay first, then do controller support **before anything else in this phase**. That is the user's top priority once we're in-game. FMV and XA can be skipped or stubbed until then if they block the path into the game.
+
+- [ ] New Game → first area (BATTLE.PRG overlay, MAP/ZND loading, EVENT scripts). Skip or stub movies if needed.
+  *Done when:* a scripted input reaches player control in the first room.
+- [ ] ⭐ **TOP PRIORITY once in-game: controller support with device-matched button icons.**
+  - **Input layer.** Build on SDL2 GameController, which ps1-recomp already uses (`main_host.cpp`):
+    - Detect the device type with `SDL_GameControllerGetType`: Xbox 360/One/Series, PS3, PS4, PS5, Switch Pro, Joy-Cons, generic.
+    - Track the **last-active device**, keyboard included. The prompts switch the moment the player touches a different device.
+    - Hot-plug support.
+    - Map buttons by **position**: the bottom face button is Cross/A/B(Switch). Offer a "Nintendo confirm/back swap" option.
+    - Analog sticks: left stick drives movement. Right stick drives the camera, as L1/R1 rotation through pad rewriting. Find the free-look and first-person rules (see the vagrantstory_recomp facts in docs/references.md).
+    - Rebindable controls, saved in config.
+  - **Icon set (our own art, no third-party files).** Generate it with a script (`tools/make_button_icons.py`) as original vector shapes. That makes it reproducible at any resolution and the license is clean. AI-generated art is also allowed under `assets/README.md`. Either way, record each file in `assets/MANIFEST.toml`. Each family needs:
+    - face buttons
+    - shoulders/triggers (LB/RB/LT/RT, L/R/ZL/ZR, L1/R1/L2/R2)
+    - Start/Select equivalents (Menu/View, +/−, Options/Share/Create)
+    - D-pad directions and stick clicks
+
+    Families: Xbox, PlayStation (3/4/5 shapes; 5 has Create/Options labels), Switch, keyboard keycaps.
+
+    Match the in-game look: small, readable at the game's native glyph sizes (16×16 face icons, 12×9 inline text glyphs). Also produce high-res variants for the future hardware renderer and the UI.
+  - **In-game icon swap.** Vagrant Story draws its button icons from its 4-bit font page in VRAM. Facts from vagrantstory_recomp, still to be verified by us:
+    - round face icons at (768,128), 16×16
+    - L1/R1/L2/R2 caps at (768,145), 16×12
+    - inline text glyphs at (850,98), 12×9
+    - CLUT at (944,223)
+
+    Approach:
+    1. Hash the stock VRAM rectangles.
+    2. When they match, repaint them through a host-side VRAM write, using our icons quantized to the game's palette.
+    3. Re-apply after the game reloads the font page.
+    4. Never touch guest RAM.
+
+    Later, the hardware renderer can substitute high-res icons by detecting draws from those texture coordinates.
+  - **Prompts everywhere.** Menus, tutorials ("Press ○ to …"), the HUD, and the save/load screens all draw from the same font page. Verify each screen.
+  - *Done when:*
+    - Switching between an Xbox pad, a PS5 pad, a Switch Pro pad and the keyboard mid-game changes every visible button icon within a frame or two.
+    - Screenshots of the menu ring, a tutorial prompt and the battle HUD show the right glyphs for each device.
+    - Bindings persist across restarts.
 - [ ] MDEC/STR FMV playback. Upstream VLC decoding is incomplete. Target `MOV/TITLE.STR` and the ENDING movies.
   *Done when:* the intro FMV plays with correct colours.
 - [ ] XA ADPCM streaming audio (CD-XA, Form 2 sectors) through the SPU CD input. Used for music and voice.
   *Done when:* title music is audible and the log shows XA sectors decoded.
-- [ ] New Game → first area (BATTLE.PRG overlay, MAP/ZND loading, EVENT scripts).
-  *Done when:* a scripted input reaches player control in the first room.
 - [ ] Menus (MAINMENU + MENUx sub-overlays) open and close without crashes.
 - [ ] Battle-effect plugins (`EFFECT/PLG*.BIN`, ~330 small overlays). Find their load address(es) and add them to vsmap/overlay config.
 - [ ] Memory card save/load round-trips.
