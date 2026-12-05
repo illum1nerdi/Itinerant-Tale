@@ -17,25 +17,54 @@ Rules of thumb:
 - [x] Project agents: smoke-runner, mips-analyst, reviewer
 - [ ] Lockstep mode on Windows: `step_control` uses POSIX FIFOs. Port it to Windows named pipes or a localhost TCP socket, and add a Python client in `tools/step.py`.
   *Done when:* a script can step N frames, press buttons, and take a shot, all deterministically.
+- [ ] Import rood-reverse names (CC0) into `tools/symbols/`. Use its `symbol_addrs.txt` (format `name = 0xADDR; // type:func`), plus the `func_XXXXXXXX`/`D_XXXXXXXX` names harvested from its sources. Make `disasm.py` print the names, and optionally use them for recompiled function names.
+  *Done when:* `disasm.py 0x8001F6C4` shows `VSync`.
 - [ ] Unit tests build and pass on Windows (`-DPS1RECOMP_BUILD_TESTS=ON`, ctest).
   *Done when:* ctest is green, or the failures are listed here as known issues.
 
 ## Phase 1: Boot to title screen
-- [ ] **IRQ delivery.** Smoke runs show `I_STAT=0x0005 I_MASK=0x000D` forever, plus `VSync: timeout` and CD timeouts. VBlank and CD-ROM IRQs are pending and unmasked but never dispatched to the game's handlers. Vagrant Story's libetc/libcd are recompiled rather than HLE'd, unlike Crash's. Find how the runtime raises exceptions into the guest (bios event system / `drainPendingCallbacks`) and why this path never fires. Use mips-analyst on the boot code around `CD_init` (0x800324DC) and the VSync callback.
-  *Done when:* there are no VSync/CD timeouts and the guest vblank counter advances at ~60/s.
-- [ ] **CD-ROM reads.** The game reads files by LBA through libcd (`CdRead`/`CdReadSync`). Confirm that data lands in RAM and that callbacks fire.
-  *Done when:* the log shows TITLE.PRG (LBA 256000) being read into 0x80068800.
-- [ ] **Content-verified overlay dispatch.** Upstream keeps one addr→fn table. BATTLE, TITLE and ENDING share 0x80068800, so they collide, and activation only hooks BIOS FileRead. Design:
-  - Recompiler: emit every overlay's functions under unique names, plus a per-address list of candidates.
-  - Calls into an overlay range go through dispatch.
-  - Dispatch picks the candidate whose original bytes match current RAM, checking a few words at the entry and caching per load generation.
-  - Activation needs no I/O hooks.
-  - `tools/gen_overlays.py` writes the `[[overlays]]` config from `tools/vsmap.py`. Function list = prologues ∪ in-range jal targets from all modules.
-  *Done when:* TITLE.PRG code runs from recompiled functions, with no `unmapped call` in the 0x80068800+ range.
-- [ ] **Missing functions.** Add any analyzer misses to `configs/extra_functions.txt` (or fix the analyzer). Truncated functions show up as unmapped calls into the middle of a known function.
-  *Done when:* the census shows 0 unmapped calls for the boot→title path.
-- [ ] **Title screen renders.**
-  *Done when:* a smoke screenshot shows the title screen. The FMV may be skipped or black at this stage.
+Background for every item here is in [docs/references.md](docs/references.md), "Findings".
+
+- [ ] **IRQ delivery (game-linked libetc).** Smoke runs show `I_STAT=0x0005 I_MASK=0x000D` constantly, plus `VSync: timeout` and `CD timeout: CD_cw:(CdlNop)`.
+  - **Root cause (verified):** `ps1recomp/ps1Runtime/src/bios/syscall_c.cpp` has SysEnqIntRP and SysDeqIntRP off by one (they are C(02h)/C(03h)) and stubs both. Nothing ever delivers `I_STAT & I_MASK` to the game. Vagrant Story's libetc `startIntr` (0x8001FA68) registers a setjmp buffer with HookEntryInt (B(19h)). `trapIntr` (0x8001FB40) then expects to be resumed there on each IRQ.
+  - **Fix (design from RecompOne `Interrupts.cs` / `BiosB.cs`, MIT; attribute in THIRD_PARTY.md):**
+    1. Real SysEnqIntRP/DeqIntRP chains, and record the HookEntryInt buffer.
+    2. At the existing polling points (backward-branch drain and function calls), when SR has IEc and IM2 set and `I_STAT & I_MASK` is nonzero, enter the handler on an exception stack. Save every register first. Then run, in order:
+       1. the priority chains;
+       2. the BIOS VBlank and root-counter events;
+       3. restore the HookEntryInt buffer with v0=1 and run until ReturnFromException.
+
+       Then restore the registers.
+    3. Guard against re-entry.
+    4. Keep the runtime's own replacement libetc path working, so Crash doesn't regress.
+  - **Speed-up:** treat `v_wait`'s loop head 0x8001F864 as idle, and jump time ahead to the next device event.
+  - **Reviewer pass required.**
+  - *Done when:* Vcount advances ~60/s, there's no "VSync: timeout", and the smoke census has no `vsync-timeout`.
+- [ ] **CD-ROM IRQ2 and reads via libds.** The game uses libds (`DS_init` 0x80024694), whose queue advances from a VSync callback. Reads go through `DslReadN`/`DsGetSector` (`diskUpdate` ~0x800443CC). The CD controller must raise IRQ2 (INT1/INT2/INT3) with sector timing. Start with data reads at about 2x and XA in real time.
+  - *Done when:* there's no "CD timeout", and the log shows TITLE.PRG (LBA 256000) read into 0x80068800 by `loadTitlePrg` (0x80041F34).
+- [ ] **Content-verified overlay dispatch.**
+  - Slots (`tools/vsmap.py`, 141 modules including EFFECT plugins):
+    - 0x80068800: BATTLE / TITLE / ENDING
+    - 0x800F9800: INITBTL / MAINMENU / SCREFF2 / EFFPURGE / PLG*
+    - 0x80102800: MENUx
+  - Design:
+    - `tools/gen_overlays.py` writes `[[overlays]]` from vsmap. Each overlay's function list = prologues ∪ in-range jal targets from every module.
+    - The recompiler gives each overlay its own function table, with unique names.
+    - Calls into a slot range go through dispatch. Dispatch checks the candidates' original bytes against RAM, and caches the result per 4KB-page write epoch (a VagrantStory-Port idea, reimplemented).
+    - Evict an overlay when its slot is overwritten.
+    - `vs_overlay_wait` (0x80010AD4, the 1024-nop I-cache flush) can serve as an explicit "overlay changed" hint.
+    - Also handle `vs_overlay_jumpToTitle`/`jumpToBattle` (a saved `$sp` followed by `j` into another module).
+  - *Done when:* TITLE.PRG runs from recompiled code, with zero `unmapped call` in the slot ranges.
+- [ ] **Self-modifying code and computed jumps.**
+  - BATTLE's map renderer rewrites the clip immediates at 0x80097590, 0x800978F8, 0x800980FC and 0x80098114. Emit those as RAM reads.
+  - BATTLE's hand-written asm uses `addu t9,0x20; jr t9` into 0x20-byte blocks, and uses `$gp`/`$fp` as general registers. Make sure jump-table detection doesn't treat those targets as function entries.
+  - *Done when:* the field renders without dispatch fallbacks at those sites.
+- [ ] **Guarded patch/hook tables** in `configs/` (`{module, address, expected_word, replacement | hook}`). Fail hard on a mismatch. This is the foundation for the logo skip, widescreen culling, prompts and 60fps.
+  - *Done when:* one real patch works, e.g. the dev-only logo skip at 0x8006F6EC.
+- [ ] **Missing functions.** Use `configs/extra_functions.txt` (or fix the analyzer). Truncated functions show up as unmapped calls into the middle of a known function.
+  - *Done when:* the census shows 0 unmapped calls for boot→title.
+- [ ] **Title screen renders.** The title uses 512x480 interlaced and busy-waits on RCNT1 Hcount and GPUSTAT bit 31. Both need to toggle.
+  - *Done when:* a smoke screenshot shows the title screen. The FMV may be black or skipped.
 
 ## Phase 2: Playable
 Order matters here. Reach gameplay first, then do controller support **before anything else in this phase**. That is the user's top priority once we're in-game. FMV and XA can be skipped or stubbed until then if they block the path into the game.
@@ -45,7 +74,14 @@ Order matters here. Reach gameplay first, then do controller support **before an
 - [ ] ⭐ **TOP PRIORITY once in-game: controller support with device-matched button icons.**
   - **Input layer.** Build on SDL2 GameController, which ps1-recomp already uses (`main_host.cpp`):
     - Detect the device type with `SDL_GameControllerGetType`: Xbox 360/One/Series, PS3, PS4, PS5, Switch Pro, Joy-Cons, generic.
-    - Track the **last-active device**, keyboard included. The prompts switch the moment the player touches a different device.
+    - Track the **last-active device**, keyboard and mouse included.
+    - **Prompt switching is sticky (user requirement).** Prompts must never flicker because of an accidental nudge.
+      - **Mouse:** a tiny bump never switches prompts. Switch only after *deliberate, repeated* movement. Default rule: accumulated motion over ~150 px, within a 500 ms window, across at least 3 separate motion events. A mouse click counts as deliberate.
+      - **Analog sticks and triggers:** ignore anything inside the deadzone (~25%) and any drift.
+      - **Keyboard and gamepad buttons:** a real key or button press switches immediately.
+      - After a switch, require a short hold-off (~1 s) before switching back on any sub-threshold signal, so there's no ping-pong.
+      - Make the thresholds config values, with a settings toggle ("Prompts follow: last device / always controller / always keyboard").
+      - Unit-test the policy with synthetic event sequences: a small bump changes nothing; a sustained drag switches; a button press always switches.
     - Hot-plug support.
     - Map buttons by **position**: the bottom face button is Cross/A/B(Switch). Offer a "Nintendo confirm/back swap" option.
     - Analog sticks: left stick drives movement. Right stick drives the camera, as L1/R1 rotation through pad rewriting. Find the free-look and first-person rules (see the vagrantstory_recomp facts in docs/references.md).
@@ -75,6 +111,7 @@ Order matters here. Reach gameplay first, then do controller support **before an
   - **Prompts everywhere.** Menus, tutorials ("Press ○ to …"), the HUD, and the save/load screens all draw from the same font page. Verify each screen.
   - *Done when:*
     - Switching between an Xbox pad, a PS5 pad, a Switch Pro pad and the keyboard mid-game changes every visible button icon within a frame or two.
+    - A small accidental mouse bump while playing on a pad does **not** change the prompts.
     - Screenshots of the menu ring, a tutorial prompt and the battle HUD show the right glyphs for each device.
     - Bindings persist across restarts.
 - [ ] MDEC/STR FMV playback. Upstream VLC decoding is incomplete. Target `MOV/TITLE.STR` and the ENDING movies.
@@ -82,7 +119,7 @@ Order matters here. Reach gameplay first, then do controller support **before an
 - [ ] XA ADPCM streaming audio (CD-XA, Form 2 sectors) through the SPU CD input. Used for music and voice.
   *Done when:* title music is audible and the log shows XA sectors decoded.
 - [ ] Menus (MAINMENU + MENUx sub-overlays) open and close without crashes.
-- [ ] Battle-effect plugins (`EFFECT/PLG*.BIN`, ~330 small overlays). Find their load address(es) and add them to vsmap/overlay config.
+- [ ] Battle-effect plugins (`EFFECT/EFFPURGE.BIN` + non-empty `PLG*.BIN`). These are all at 0x800F9800 and already in vsmap. Include them in overlay generation and verify that spell and art effects run from recompiled code.
 - [ ] Memory card save/load round-trips.
 - [ ] Regression suite: recorded input scripts that reach checkpoints (title, first room, first battle, first menu). Run them in CI-like fashion with `tools/smoke.py`.
 

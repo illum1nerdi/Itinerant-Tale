@@ -30,6 +30,18 @@ OVERLAYS = {
 for _c in "0123456789BCDEF":
     OVERLAYS[f"MENU{_c}"] = (f"MENU/MENU{_c}.PRG", 0x80102800)
 
+# Battle-effect plugins: EFFECT/EFFPURGE.BIN and the non-empty PLG###.BIN
+# files all load into the upper slot (0x800F9800), the same slot as MAINMENU,
+# INITBTL and SCREFF2.  The slot table at 0x80010000 in the boot EXE is
+# {0x80068800, 0x800F9800, 0x80102800, 0x800F9800, 0x800F9800}.  Verified
+# with find_overlay_base.py and consistent with rood-reverse's config.
+EFFECT_BASE = 0x800F9800
+_effect_dir = os.path.join(EXTRACTED, "EFFECT")
+if os.path.isdir(_effect_dir):
+    for _f in sorted(os.listdir(_effect_dir)):
+        if _f.upper().endswith(".BIN") and os.path.getsize(os.path.join(_effect_dir, _f)) > 0:
+            OVERLAYS[os.path.splitext(_f)[0].upper()] = (f"EFFECT/{_f}", EFFECT_BASE)
+
 
 def load_module(name):
     """Return (bytes, ram_base) for 'BOOT' or an overlay name."""
