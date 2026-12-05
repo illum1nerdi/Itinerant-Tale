@@ -31,10 +31,11 @@ Early development. The game is **not playable yet**.
 | CD reads through the game's streaming library (title program loads) | ✅ Done |
 | Overlays recompiled and dispatched (title program runs from recompiled code) | ✅ Done |
 | Intro movie plays with correct colour (CD streaming and MDEC video decoding) | ✅ Done |
-| Title screen (the title art is in video memory; the menu comes next) | 🔧 In progress |
-| New Game → first area | ⏳ |
+| Title screen and menu (Sound / New Game / Continue); Start skips the movie | ✅ Done |
+| Vulkan presenter, with automatic fallback to OpenGL | ✅ Done |
+| New Game → first area | 🔧 In progress |
 | Controller support and device-matched button prompts | ⏳ Top priority once in-game |
-| Vulkan renderer, widescreen, 60 fps, filters, faster loading, HUD | ⏳ |
+| Hardware renderer, widescreen, 60 fps, filters, faster loading, HUD | ⏳ |
 | Android and dual-screen handhelds | ⏳ |
 
 The full plan is in [ROADMAP.md](ROADMAP.md). Dated progress notes are in [PROGRESS.md](PROGRESS.md).
@@ -52,7 +53,7 @@ generated/*.toml      function addresses and library signatures (metadata only)
       │  ps1Recomp
       ▼
 recompiled_out.cpp    MIPS R3000A → C++ (local only, never committed)
-      │  + ps1Runtime (SDL2 + OpenGL: GPU, SPU, CD-ROM, GTE, BIOS HLE)
+      │  + ps1Runtime (SDL2 + Vulkan or OpenGL: GPU, SPU, CD-ROM, GTE, BIOS HLE)
       ▼
 ItinerantTale.exe
 ```
@@ -78,7 +79,7 @@ This project stands on the work of the PS1 preservation and recompilation commun
 - **[recomp-ui](https://github.com/RetroPortingToolKit/recomp-ui)**: a UI framework for recompilation projects.
 - **[vagrantstory_recomp](https://github.com/riotashley81-jpg/vagrantstory_recomp)** and **[VagrantStory-Port](https://github.com/AliGothenburg/VagrantStory-Port)**: other *Vagrant Story* port efforts. They showed where the hard problems are.
 - **[Macross VF-X2 Recomp](https://github.com/Tzeentchnet/Macross-VFX2-Recomp)**, **[DisruptorRecomp](https://github.com/RecompTeam/DisruptorRecomp)** and **[Simpsons Wrestling Recompiled](https://github.com/TekRantGaming/simpsons-wrestling-recompiled)**: fellow PS1 recompilation ports with practical answers to widescreen, frame-rate and loading problems.
-- The **[psx-spx](https://psx-spx.consoledev.net/)** hardware documentation, and the libraries this project uses: SDL2, {fmt}, toml11, ELFIO and GoogleTest.
+- The **[psx-spx](https://psx-spx.consoledev.net/)** hardware documentation, and the libraries this project uses: SDL2, Vulkan-Headers, {fmt}, toml11, ELFIO and GoogleTest.
 
 Most of these projects are used as **references only**: we study ideas and documented facts and write our own code. Code from other projects is used only where its license allows it, with attribution. See [THIRD_PARTY.md](THIRD_PARTY.md) for the exact list and licenses.
 

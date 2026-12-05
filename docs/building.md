@@ -31,6 +31,8 @@ python -I tools/regen.py --build        # extract → analyze → recompile → 
 build/game/ps1recomp/ps1Runtime/ItinerantTale.exe --config configs/vagrant_story.toml
 ```
 
+The game draws with Vulkan by default. If Vulkan isn't available it falls back to OpenGL on its own, and `--renderer opengl` forces OpenGL. No Vulkan SDK is needed to build or run.
+
 Put `C:\msys64\mingw64\bin` first on your `PATH`, or run from an MSYS2 MinGW shell. `tools/smoke.py` runs the game for a fixed time and saves screenshots and a log summary under `runs/`. It's the quickest way to see how far the game currently gets.
 
 ## Repository layout
