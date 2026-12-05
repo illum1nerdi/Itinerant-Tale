@@ -3,3 +3,4 @@
 # counter. The recompiler yields there through Bios::idleWait().
 
 0x8001F8BC  # v_wait (libetc VSync): spins until Vcount reaches the target
+0x8006F354  # TITLE strNext: StGetNext poll (2000 tries, no wait); natively it timed out before a frame's sectors arrived and re-seeked the CD

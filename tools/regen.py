@@ -30,6 +30,7 @@ ANALYZER = os.path.join(TOOLS, "ps1Analyzer", "ps1Analyzer.exe")
 RECOMP = os.path.join(TOOLS, "ps1Recomp", "ps1Recomp.exe")
 EXTRA = os.path.join(REPO, "configs", "extra_functions.txt")
 HLE_OFF = os.path.join(REPO, "configs", "hle_disable.txt")
+HLE_ON = os.path.join(REPO, "configs", "hle_enable.txt")
 IDLE = os.path.join(REPO, "configs", "idle_loops.txt")
 JOBS = str(os.cpu_count() or 8)
 
@@ -107,6 +108,49 @@ def apply_hle_disable(toml_path):
     print(f"hle_disable: {len(hit)} HLE entries turned off")
 
 
+def registered_hle_names():
+    """Names passed to psyq_register(...) in the runtime sources."""
+    names = set()
+    src = os.path.join(REPO, "ps1recomp", "ps1Runtime", "src", "psyq")
+    for fn in os.listdir(src) if os.path.isdir(src) else []:
+        if fn.endswith(".cpp"):
+            text = open(os.path.join(src, fn), encoding="utf-8", errors="replace").read()
+            names.update(re.findall(r'psyq_register\(\s*"([^"]+)"', text))
+    return names
+
+
+def append_hle_enable(toml_path):
+    """Append configs/hle_enable.txt as [[hle_functions]] (hle = true).
+
+    For library functions the PsyQ matcher missed but whose neighbours it
+    replaced; [[hle_functions]] wins over a [[functions]] entry at the same
+    address in the recompiler.
+    """
+    if not os.path.exists(HLE_ON):
+        return
+    n = 0
+    with open(toml_path, "a", encoding="utf-8", newline="\n") as f:
+        f.write("\n# From configs/hle_enable.txt (tools/regen.py)\n")
+        disabled = set(addr_list(HLE_OFF))
+        registry = registered_hle_names()
+        for line in open(HLE_ON, encoding="utf-8"):
+            parts = line.split("#")[0].split()
+            if not parts:
+                continue
+            if len(parts) != 2:
+                sys.exit(f"hle_enable: malformed line (want '<address> <name>'): {line.strip()}")
+            addr, name = int(parts[0], 16), parts[1]
+            if addr in disabled:
+                sys.exit(f"hle_enable: 0x{addr:08X} is also in hle_disable.txt")
+            if registry and name not in registry:
+                sys.exit(f"hle_enable: {name} is not registered in the runtime's PsyQ registry")
+            lib = name.split("_")[0]
+            f.write(f'[[hle_functions]]\nhle = true\nlibrary = "{lib}"\n'
+                    f'name = "{name}"\naddress = "0x{addr:08X}"\n\n')
+            n += 1
+    print(f"hle_enable: {n}")
+
+
 def addr_list(path):
     """Hex addresses from a configs/*.txt list ('#' comments allowed)."""
     if not os.path.exists(path):
@@ -174,6 +218,7 @@ def main():
     run([ANALYZER, rel(BIN), rel(toml)] + extra_funcs(),
         log=os.path.join(GEN, "analyzer.log"))
     apply_hle_disable(toml)
+    append_hle_enable(toml)
     append_idle_loops(toml)
     append_overlays(toml)
     run([RECOMP, rel(toml), "generated/recompiled_out.cpp"],

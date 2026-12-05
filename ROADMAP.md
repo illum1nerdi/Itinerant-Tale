@@ -65,6 +65,10 @@ Background for every item here is in [docs/references.md](docs/references.md), "
   - *Done when:* the census shows 0 unmapped calls for boot→title.
 - [ ] **Title screen renders.** The title uses 512x480 interlaced and busy-waits on RCNT1 Hcount and GPUSTAT bit 31. Both need to toggle.
   - *Done when:* a smoke screenshot shows the title screen. The FMV may be black or skipped.
+  - 2026-12-05: the movie streams and decodes, and TITLE uploads the title art to VRAM. Still needed:
+    - **CD throughput:** sectors are delivered once per host tick, about 60/s; a 2x read needs 150/s. Tick the drive on finer slices.
+    - **Ring-slot stall:** the stream stalls on code 4, ring slot busy (`docs/notes/title-movie.md`).
+    - **24-bit display:** the presenter needs a 24-bit display mode.
 - [ ] **Vulkan presenter, with OpenGL as the fallback (user decision: Vulkan-first).** Port the current VRAM-upload presenter (OpenGL 3.3 in `main_host.cpp`) to Vulkan, and make Vulkan the default.
   - **Fallback:** if Vulkan is missing or fails to start (no loader, no suitable device, device creation or swapchain error), log why and drop to the OpenGL presenter. A `--renderer vulkan|opengl` option and a settings entry override the choice.
   - **Vulkan-first from here on:** every later graphics feature (hardware renderer, scaling, filters, PGXP, widescreen, frame generation, the second screen) is built for Vulkan first. The OpenGL path gets what's practical to keep it a working fallback.

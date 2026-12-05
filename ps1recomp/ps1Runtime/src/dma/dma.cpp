@@ -52,11 +52,14 @@ void DMA::writeRegister(uint32_t addr, uint32_t val) {
     return;
   }
   if (offset == 0x74) {
-    // DICR: bits 0-5 are force-IRQ, bits 16-22 are enable, bits 24-30 are flags
+    // DICR: bit 15 force-IRQ, bits 16-22 enable, bit 23 master enable,
+    // bits 24-30 flags, bit 31 IRQ (bits 0-5: unknown R/W)
     // Writing 1 to flag bits clears them
+    // Writing 1 to a flag acknowledges it; flags written as 0 stay pending.
+    // (This used to drop every pending flag on any DICR write.)
     uint32_t flagAck = val & 0x7F000000;
-    dicr_ = (dicr_ & ~0x7F000000) & ~flagAck; // Clear acknowledged flags
-    dicr_ = (dicr_ & 0x7F000000) | (val & 0x00FF803F); // Set other bits
+    const uint32_t flags = (dicr_ & 0x7F000000) & ~flagAck;
+    dicr_ = flags | (val & 0x00FF803F); // Set other bits
     updateMasterInterrupt();
     return;
   }
@@ -207,8 +210,10 @@ void DMA::executeChannel(uint32_t ch) {
   // Clear start/busy and trigger bits after transfer
   channels_[ch].channelControl &= ~((1 << 24) | (1 << 28));
 
-  // Set completion flag in DICR
-  dicr_ |= (1 << (24 + ch));
+  // Set completion flag in DICR -- only for channels whose IRQ is enabled,
+  // as on hardware (a stale flag would fire as soon as the channel is enabled).
+  if (dicr_ & (1u << (16 + ch)))
+    dicr_ |= (1u << (24 + ch));
   completed_ |= static_cast<uint8_t>(1u << ch);
   updateMasterInterrupt();
 }
@@ -373,10 +378,12 @@ bool DMA::hasInterrupt() const {
 
 void DMA::updateMasterInterrupt() {
   bool forceIrq = (dicr_ >> 15) & 1;
+  bool masterEnable = (dicr_ >> 23) & 1;
   uint8_t enableMask = (dicr_ >> 16) & 0x7F;
   uint8_t flagMask = (dicr_ >> 24) & 0x7F;
 
-  bool masterFlag = forceIrq || ((enableMask & flagMask) != 0);
+  // Bit 31 = bit 15 OR (bit 23 AND any enabled channel flag).
+  bool masterFlag = forceIrq || (masterEnable && (enableMask & flagMask) != 0);
   if (masterFlag) {
     dicr_ |= (1u << 31);
   } else {

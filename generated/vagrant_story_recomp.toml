@@ -80,7 +80,7 @@ address = "0x800203F0"
 
 [[hle_functions]]
 subsystem = "CD-ROM"
-hle = true
+hle = false
 stub_type = "stub"
 library = "libcd"
 name = "libcd_CdControl"
@@ -88,7 +88,7 @@ address = "0x80020560"
 
 [[hle_functions]]
 subsystem = "CD-ROM"
-hle = true
+hle = false
 stub_type = "recompile"
 library = "libcd"
 name = "libcd_CdControlF"
@@ -104,7 +104,7 @@ address = "0x800207D0"
 
 [[hle_functions]]
 subsystem = "CD-ROM"
-hle = true
+hle = false
 stub_type = "recompile"
 library = "libcd"
 name = "libcd_CdMix"
@@ -264,7 +264,7 @@ address = "0x80022484"
 
 [[hle_functions]]
 subsystem = "Other"
-hle = true
+hle = false
 stub_type = "recompile"
 library = "libcd"
 name = "libcd_StSetMask"
@@ -8054,15 +8054,60 @@ name = "func_8001F964"
 
 [[functions]]
 leaf = false
+size = 316
+source = "hle_disable"
+address = "0x80020560"
+name = "func_80020560"
+
+[[functions]]
+leaf = false
+size = 308
+source = "hle_disable"
+address = "0x8002069C"
+name = "func_8002069C"
+
+[[functions]]
+leaf = false
+size = 32
+source = "hle_disable"
+address = "0x8002091C"
+name = "func_8002091C"
+
+[[functions]]
+leaf = false
+size = 32
+source = "hle_disable"
+address = "0x80022544"
+name = "func_80022544"
+
+[[functions]]
+leaf = false
 size = 32
 source = "hle_disable"
 address = "0x800258E4"
 name = "func_800258E4"
 
 
+# From configs/hle_enable.txt (tools/regen.py)
+[[hle_functions]]
+hle = true
+library = "libgpu"
+name = "libgpu_LoadImage"
+address = "0x800288FC"
+
+[[hle_functions]]
+hle = true
+library = "libgpu"
+name = "libgpu_StoreImage"
+address = "0x8002895C"
+
+
 # From configs/idle_loops.txt (tools/regen.py)
 [[idle_loops]]
 address = "0x8001F8BC"
+
+[[idle_loops]]
+address = "0x8006F354"
 
 
 # From configs/overlays.txt (tools/gen_overlays.py)

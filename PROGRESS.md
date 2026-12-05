@@ -8,6 +8,31 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 - **Dual-screen layout (asked 2026-12-05).** Which elements should move to the bottom screen by default? My proposal: the area map and HP/MP/RISK always; menus (equipment, inventory, workshop) open on the bottom screen while the game keeps running on top; the Chain/Defense gauges and target info stay on the top screen, because you watch them during combat timing. Not blocking: this needs the Android build, the hardware renderer and the HUD/UI work first.
 - **DLSS Frame Generation and the GPL (asked 2026-12-05).** NVIDIA's Streamline/DLSS SDK is proprietary. This project is GPL-3.0 (from ps1-recomp), and shipping a GPL program linked to a proprietary SDK is a licence problem; the GPL's system-library exception probably doesn't cover it. Options: (a) FSR 3 only (MIT, works on every vendor's GPU); (b) DLSS loaded as an optional plugin the user installs separately; (c) get ps1-recomp's authors to agree to a licence exception. Nothing is blocked yet: frame generation needs the hardware renderer first. Recommendation: (a) now, revisit (b) later.
 
+## 2026-12-05: Loop 6, title movie streams; first game art in VRAM
+- **Diagnosis** (`mips-analyst`, written up in `docs/notes/title-movie.md`): TITLE's intro is the Sony STR player. Three runtime gaps stopped it.
+  - **Port 2 byte reads returned 0 without consuming the data FIFO.** StCdInterrupt skips a 2340-byte sector's 12-byte prefix through port 2, so every STR header arrived shifted (reason code 5). Port 2 now reads the FIFO.
+  - **XA audio sectors were delivered as data.** In XA-ADPCM mode they now go nowhere (no INT1); real XA playback is not modelled. The sector hold now also applies in XA mode: exempting it let video sectors be overwritten before they were read (code 6).
+  - **The `StGetNext` poll gave up in milliseconds.** It's 2000 tries with no wait, so it timed out and re-seeked after every sector. It's now an idle loop (`configs/idle_loops.txt` 0x8006F354).
+- **The game's `LoadImage` was a silent no-op.** It went through libgpu's native queue, which the `ResetGraph`/`_addque` stand-ins never set up. New `configs/hle_enable.txt` binds the runtime stand-ins for `LoadImage` and `StoreImage`. `StoreImage` now actually drains GPUREAD; before, its stub left the GPU mid-transfer.
+- **DMA DICR now matches hardware:**
+  - Pending flags survive writes (any write used to clear them all).
+  - Flags are set only for enabled channels.
+  - Bit 31 honours master enable bit 23.
+- **CD drive's read-cycle counter is clamped:** an int32 overflow would have silenced the drive after about 105 s of continuous reading.
+- **Native libcd:** `StSetMask` (its stand-in discarded the frame range), `CdControl`, `CdControlF` and `CdMix` now run natively. With native IRQs, their stand-ins acknowledged the drive's responses themselves.
+- **New diagnostic:** `PS1_WATCH_CHANGES=1` prints `PS1_WATCH` words every frame they change.
+- **Reviewer pass applied:** the `StoreImage` drain, the counter clamp, and regen checks on `hle_enable` (malformed lines, overlap with `hle_disable`, unregistered names).
+- **Evidence:** `runs/20261205-142914-title-movie`, 45 s, zero dispatch misses.
+  - 1028 CD DMAs.
+  - MDEC: 10 DMA0 in, 160 DMA1 out, i.e. 8 movie frames decoded.
+  - VRAM shows the Vagrant Story title-screen art and logo text, uploaded by the game (`shot_02520.png`), plus 24-bit movie frames.
+  - The display output itself is still black.
+  - Unit tests: 188 passed.
+- **Open:**
+  - The stream stalls after about 8 frames on code 4 (ring slot busy). The drive delivers at most one sector per host tick (about 60/s); a 2x stream needs 150/s.
+  - 24-bit display output.
+  - XA audio.
+
 ## 2026-12-05: Loop 5, overlay dispatch (Phase 1 item done)
 - **Before:** the boot EXE's `jal` into TITLE (0x80071334) and BATTLE (0x800798A4) compiled to empty stubs, so `main` returned and `__start` hit `break 1`.
 - **New `tools/gen_overlays.py`** writes `[[overlays]]` for `configs/overlays.txt`: TITLE, BATTLE, ENDING and INITBTL for now. Code ranges come from rood-reverse's splat segment types; functions from our symbol starts plus `jal` targets.

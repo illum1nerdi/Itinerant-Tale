@@ -1,0 +1,8 @@
+# PsyQ HLE replacements the matcher missed, bound by address (tools/regen.py).
+# <address> <library>_<name>   -- the name must be registered in ps1Runtime's PsyQ registry.
+#
+# libgpu: ResetGraph and _addque run as runtime stand-ins, so libgpu's own
+# command queue is never set up; the game's LoadImage/StoreImage go through
+# that queue and silently do nothing (the TITLE movie's slices never reach VRAM).
+0x800288FC  libgpu_LoadImage
+0x8002895C  libgpu_StoreImage

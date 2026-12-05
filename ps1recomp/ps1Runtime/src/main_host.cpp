@@ -1593,6 +1593,22 @@ int main(int argc, char *argv[]) {
       }
     }
 
+    // PS1_WATCH=0x80032114,0x... prints those guest words (diagnostics).
+    static const std::vector<uint32_t> watch = [] {
+      std::vector<uint32_t> v;
+      if (const char *e = std::getenv("PS1_WATCH"))
+        for (std::string t; *e; ++e) {
+          if (*e != ',')
+            t += *e;
+          if (*e == ',' || e[1] == 0) {
+            if (!t.empty())
+              v.push_back(static_cast<uint32_t>(std::stoul(t, nullptr, 16)));
+            t.clear();
+          }
+        }
+      return v;
+    }();
+
     // Status every 5 seconds
     if (frameCount % 300 == 0) {
       fmt::print("[Frame {}] I_STAT=0x{:04X} I_MASK=0x{:04X}\n", frameCount,
@@ -1600,28 +1616,21 @@ int main(int argc, char *argv[]) {
       if (bios.nativeIrq())
         fmt::print("[Frame {}] native IRQs taken: {}\n", frameCount,
                    bios.nativeIrqCount());
-      // PS1_WATCH=0x80032114,0x... prints those guest words (diagnostics).
-      static const std::vector<uint32_t> watch = [] {
-        std::vector<uint32_t> v;
-        if (const char *e = std::getenv("PS1_WATCH"))
-          for (std::string t; *e; ++e) {
-            if (*e != ',')
-              t += *e;
-            if (*e == ',' || e[1] == 0) {
-              if (!t.empty())
-                v.push_back(static_cast<uint32_t>(std::stoul(t, nullptr, 16)));
-              t.clear();
-            }
-          }
-        return v;
-      }();
-      // Main RAM only, read raw: an I/O address would have read side
-      // effects on another thread.
-      for (uint32_t a : watch) {
+    }
+    // Main RAM only, read raw: an I/O address would have read side
+    // effects on another thread. Every 300 frames, or (PS1_WATCH_CHANGES=1)
+    // every frame for the words that changed.
+    {
+      static const bool watchChanges = std::getenv("PS1_WATCH_CHANGES") != nullptr;
+      static std::vector<uint32_t> lastWatch(watch.size(), 0xDEADBEEFu);
+      for (size_t k = 0; k < watch.size(); ++k) {
+        const uint32_t a = watch[k];
         const uint32_t phys = ps1::Memory::toPhysical(a) & 0x1FFFFFu;
         uint32_t v = 0;
         std::memcpy(&v, memory.ramPtr() + (phys & ~3u), 4);
-        fmt::print("[Watch] 0x{:08X} = 0x{:08X}\n", a, v);
+        if (watchChanges ? v != lastWatch[k] : frameCount % 300 == 0)
+          fmt::print("[Watch] f{} 0x{:08X} = 0x{:08X}\n", frameCount, a, v);
+        lastWatch[k] = v;
       }
     }
 

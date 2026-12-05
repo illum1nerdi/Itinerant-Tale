@@ -230,8 +230,16 @@ uint8_t CdromController::readRegister(uint32_t addr) {
       responseFifo_.pop_front();
     }
     return result;
-  case 2: // Data read (sector data)
-    return 0; // DMA should be used instead
+  case 2: // Data FIFO, one byte per read (shares the position with DMA)
+    // libcd's streamer reads the 12-byte MSF+subheader of a 2340-byte sector
+    // here, then DMAs the STR header that follows. Returning 0 without
+    // consuming shifted every stream header by 12 bytes.
+    if (fifoLoaded_ && fifoPos_ < fifoSize_) {
+      result = fifoBuffer_[fifoOff_ + fifoPos_++];
+      if (fifoPos_ >= fifoSize_)
+        fifoLoaded_ = false;
+    }
+    return result;
   case 3:
     if (indexReg_ == 0 || indexReg_ == 2) {
       result = interruptEnable_ | 0xE0;
@@ -330,12 +338,13 @@ void CdromController::tick(uint32_t cycles) {
     // Hold the next sector while the announced one hasn't reached the data
     // FIFO yet. A game that never takes it (e.g. a skipped sector) is let
     // through after a few sector times, like a hardware buffer overrun; the
-    // stale sector is then dropped so the hold can't re-arm on it. XA-ADPCM
-    // reads (mode bit 6) are never held: their sectors go to the SPU on
-    // hardware and nothing loads them into the FIFO.
+    // stale sector is then dropped so the hold can't re-arm on it. This holds
+    // in XA-ADPCM mode too: only the audio sectors go to the SPU there (and
+    // are never announced, below); data sectors, such as STR video, still
+    // go through the FIFO. Exempting XA reads skipped video sectors.
     // The timeout counts drive ticks, which follow wall-clock VBlanks, so a
     // very slow game thread can still overrun.
-    if (sectorReady_ && !(mode_ & 0x40)) {
+    if (sectorReady_) {
       holdCycles_ += cycles;
       if (holdCycles_ < cyclesPerSector_ * 4)
         return;
@@ -346,11 +355,22 @@ void CdromController::tick(uint32_t cycles) {
     readCycleCounter_ += static_cast<int32_t>(cycles);
     if (readCycleCounter_ >= static_cast<int32_t>(cyclesPerSector_)) {
       readCycleCounter_ -= static_cast<int32_t>(cyclesPerSector_);
+      // One sector per tick at most: don't bank the rest, or a long read
+      // overflows the int32 (~105 s at 2x) and the drive goes silent.
+      readCycleCounter_ = std::min(readCycleCounter_,
+                                   static_cast<int32_t>(cyclesPerSector_));
 
       // Read next sector
       if (vfs_) {
         auto sector = vfs_->readSector(currentLba_);
-        if (sector) {
+        // XA-ADPCM mode (bit 6): a Mode 2 real-time audio sector (submode
+        // RT 0x40 + audio 0x04) goes to the SPU's XA decoder, never to the
+        // data FIFO, and raises no INT1. XA playback itself isn't modeled.
+        const bool xaAudio = sector && (mode_ & 0x40) && sector->raw[15] == 2 &&
+                             (sector->raw[18] & 0x44) == 0x44;
+        if (xaAudio) {
+          CDROM_LOG("[CDROM] XA audio lba={} (to SPU, not delivered)\n", currentLba_);
+        } else if (sector) {
           std::memcpy(sectorBuffer_.data(), sector->raw,
                       std::min<size_t>(SECTOR_SIZE_RAW, 2352));
           sectorReady_ = true;

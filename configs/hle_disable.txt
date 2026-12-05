@@ -9,3 +9,10 @@
 # The game runs its own libetc interrupt dispatcher (configs: native_irq), so
 # its VSync callback must be stored where its own trapIntrVSync reads it.
 0x8001F964  # VSyncCallback
+0x80022544  # StSetMask: the HLE drops the frame range that StCdInterrupt checks; the movie stream re-seeks forever
+
+# With native_irq the game's own libcd handlers own the controller; these HLEs read and
+# acknowledge responses themselves, racing those handlers.
+0x80020560  # CdControl
+0x8002069C  # CdControlF
+0x8002091C  # CdMix

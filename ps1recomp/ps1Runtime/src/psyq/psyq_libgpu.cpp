@@ -199,21 +199,26 @@ void hle_libgpu_LoadImage(recomp_context *ctx) {
     writeGP0(ctx->mem->read32(src + i * 4));
 }
 
-// StoreImage(rect*, dst*) -- GP0(0xC0); drains GPUREAD into PS1 RAM.
-// The runtime GPU implements VRAM->CPU via GPUREAD register polling. We can't
-// reach `gpuRead_` directly from here, but the GPU's CPU->VRAM/VRAM->CPU state
-// machine processes the rect on GP0(0xC0) submission. Until a `readGPUREAD`
-// drain hook is exposed, this stub just pumps the command and leaves the
-// destination buffer untouched. Logged so misuse is visible.
+// StoreImage(rect*, dst*) -- GP0(0xC0), then drain GPUREAD into PS1 RAM.
+// GPUREAD is read through the memory bus (0x1F801810), the same path the
+// game's own code takes, so the GPU's VRAM->CPU state machine is consumed
+// exactly: leaving words unread would make the next GPUREAD (a GP1(10h) info
+// query) return pixels. Returns 0 like LoadImage (_addque2's immediate path).
 void hle_libgpu_StoreImage(recomp_context *ctx) {
   PsyqRect r = readRect(ctx, ctx->r[A0]);
+  uint32_t dst = ctx->r[A1];
+  ctx->r[V0] = 0;
   if (r.w <= 0 || r.h <= 0) return;
+  writeGP0(0x01000000u); // GP0(0x01): Clear Cache
   writeGP0(0xC0000000u);
   writeGP0(static_cast<uint32_t>(r.y & 0xFFFF) << 16 |
            static_cast<uint32_t>(r.x & 0xFFFF));
   writeGP0(static_cast<uint32_t>(r.h & 0xFFFF) << 16 |
            static_cast<uint32_t>(r.w & 0xFFFF));
-  warnOnceFor("libgpu_StoreImage");
+  const uint32_t pixels = static_cast<uint32_t>(r.w) * static_cast<uint32_t>(r.h);
+  const uint32_t words = (pixels + 1u) / 2u;
+  for (uint32_t i = 0; i < words; ++i)
+    ctx->mem->write32(dst + i * 4, ctx->mem->read32(0x1F801810u));
 }
 
 // MoveImage(rect*, x, y) -- GP0(0x80) VRAM->VRAM blit.
