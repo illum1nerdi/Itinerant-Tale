@@ -10,7 +10,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
-#include <execinfo.h>
+#include <runtime/platform_compat.h>
 #include <fmt/format.h>
 
 // Forward declare recomp_dispatch (defined in recompiled_out.cpp, global

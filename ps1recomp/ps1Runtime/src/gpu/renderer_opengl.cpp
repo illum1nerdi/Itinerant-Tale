@@ -2,11 +2,34 @@
 #include <fmt/format.h>
 #include <iostream>
 
-// Use desktop GL via SDL GLAD or just default GL provided by system
+#if !defined(_WIN32)
+// Desktop GL on Linux/macOS links the 3.x entry points directly.
 #ifndef GL_GLEXT_PROTOTYPES
 #define GL_GLEXT_PROTOTYPES 1
 #endif
 #include <SDL2/SDL_opengl.h>
+#endif
+
+#if defined(_WIN32)
+// `name` is macro-expanded to ps1::gpu::gl::<name>, so these are qualified
+// definitions at global scope of the externs declared in gl_loader.h.
+#define PS1_GL_DEFINE(type, name) type name = nullptr;
+PS1_GL_FUNCTIONS(PS1_GL_DEFINE)
+#undef PS1_GL_DEFINE
+
+bool ps1::gpu::loadGLFunctions() {
+  bool ok = true;
+#define PS1_GL_LOAD(type, name)                                                \
+  name = reinterpret_cast<type>(SDL_GL_GetProcAddress(#name));                 \
+  if (!name) {                                                                 \
+    fmt::print(stderr, "[RendererGL] missing GL entry point {}\n", #name);     \
+    ok = false;                                                                \
+  }
+  PS1_GL_FUNCTIONS(PS1_GL_LOAD)
+#undef PS1_GL_LOAD
+  return ok;
+}
+#endif
 
 namespace ps1::gpu {
 

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "runtime/gpu/gpu.h"
-#include <GLES3/gl3.h> // Common desktop/mobile GL
+#include "runtime/gpu/gl_loader.h"
 #include <SDL2/SDL.h>
 #include <string>
 

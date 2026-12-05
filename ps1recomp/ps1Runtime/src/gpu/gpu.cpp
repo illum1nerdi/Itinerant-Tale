@@ -1,5 +1,5 @@
 #include "runtime/gpu/gpu.h"
-#include <execinfo.h>
+#include <runtime/platform_compat.h>
 #include <cstdlib>
 #include "runtime/metrics.h"
 #include <algorithm>
