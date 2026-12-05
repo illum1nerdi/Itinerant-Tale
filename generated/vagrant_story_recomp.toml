@@ -8030,6 +8030,36 @@ text_start = "0x80010000"
 path = "ISO/Vagrant Story (USA).bin.boot.exe"
 
 
+# From configs/hle_disable.txt (tools/regen.py)
+[[functions]]
+leaf = false
+size = 48
+source = "hle_disable"
+address = "0x8001E594"
+name = "func_8001E594"
+
+[[functions]]
+leaf = false
+size = 48
+source = "hle_disable"
+address = "0x8001EAD4"
+name = "func_8001EAD4"
+
+[[functions]]
+leaf = false
+size = 52
+source = "hle_disable"
+address = "0x8001F964"
+name = "func_8001F964"
+
+[[functions]]
+leaf = false
+size = 32
+source = "hle_disable"
+address = "0x800258E4"
+name = "func_800258E4"
+
+
 # From configs/idle_loops.txt (tools/regen.py)
 [[idle_loops]]
 address = "0x8001F8BC"

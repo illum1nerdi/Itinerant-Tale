@@ -153,6 +153,7 @@ Order matters here. Reach gameplay first, then do controller support **before an
 - [ ] Quality of life: rebindable controls, analog stick, borderless fullscreen, settings UI, quick save/load states (`save_state.cpp` exists).
 
 ## Known issues / parking lot
+- Root counter 2 is programmed for 240 Hz ticks (sysclk/8, target 17640), probably the sound sequencer. The runtime delivers root-counter events only at VBlank rate. Model timer IRQs properly when audio timing matters.
 - SysEnqIntRP/SysDeqIntRP sit at the wrong C-table slots (C(01h)/C(02h) instead of C(02h)/C(03h)) and are stubs. Vagrant Story doesn't use them; a game that does will need real chains run before the HookEntryInt handler.
 - `[[idle_loops]]` addresses aren't tied to a module, so an overlay sharing the address range would get the idle yield too. Only matters once an idle loop is listed inside an overlay slot.
 - Use `tools/symbols/` names in the recompiler output and runtime logs (e.g. "unmapped call to 0x... (in vs_main_foo)"). Do it when a log needs it.

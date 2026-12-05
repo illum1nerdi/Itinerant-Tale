@@ -1,4 +1,5 @@
 #include "runtime/psyq/psyq_registry.h"
+#include "runtime/bios/bios.h"
 #include "runtime/psyq/psyq_font.h"
 #include "runtime/psyq/psyq_hle.h"
 #include "runtime/psyq/psyq_libapi.h"
@@ -99,6 +100,13 @@ static void hle_noop_stub(recomp_context *ctx) {
   ctx->r[ps1::V0] = 0;
 }
 
+// Root-counter setup (SetRCnt / StartRCnt / StopRCnt). The real functions
+// return 1 for a valid counter; games such as Vagrant Story retry until they
+// do. Native-interrupt games get the success value; others keep the old 0.
+static void hle_rcnt_stub(recomp_context *ctx) {
+  ctx->r[ps1::V0] = (ctx->bios && ctx->bios->nativeIrq()) ? 1 : 0;
+}
+
 void psyq_registry_init_defaults() {
   if (g_defaults_initialized)
     return;
@@ -120,8 +128,8 @@ void psyq_registry_init_defaults() {
   // These have no side-effect during init.  Promote to real impl if a game
   // is observed waiting on their state (e.g. RCnt IRQs, OT linkage via
   // TermPrim).
-  psyq_register("libapi_StopRCnt",       &hle_noop_stub);
-  psyq_register("libapi_StartRCnt",      &hle_noop_stub);
+  psyq_register("libapi_StopRCnt",       &hle_rcnt_stub);
+  psyq_register("libapi_StartRCnt",      &hle_rcnt_stub);
   // SetRCnt(spec, target, mode) programs a root counter's compare value. The
   // runtime models interrupts cooperatively, so no counter ever reaches a
   // target and no handler ever fires -- accepting and discarding the target is
@@ -130,7 +138,7 @@ void psyq_registry_init_defaults() {
   // handler, `[timing] rcnt_ticks_per_vblank` in the game TOML carries the
   // resulting rate, and `applyRootCounterTicks` advances the word every VBlank.
   // (Crash: target 0x1000 on counter 2 at sysclk/8 => ~17 ticks per VBlank.)
-  psyq_register("libapi_SetRCnt",        &hle_noop_stub);
+  psyq_register("libapi_SetRCnt",        &hle_rcnt_stub);
   psyq_register("libcd_StCdInterrupt2",  &hle_noop_stub);
   psyq_register("libgpu__reset",         &hle_noop_stub);
   psyq_register("libgpu_TermPrim",       &hle_noop_stub);

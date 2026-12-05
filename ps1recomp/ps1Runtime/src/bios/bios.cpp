@@ -8,6 +8,8 @@
 #include "runtime/psyq/psyq_state.h"
 #include "runtime/timers/timers.h"
 #include <algorithm>
+#include <map>
+#include <vector>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
@@ -842,6 +844,28 @@ void Bios::deliverNativeIrq() {
   if (n <= 3)
     BIOS_LOG("[IRQ] native #{} I_STAT&I_MASK=0x{:04X} -> 0x{:08X}\n", n,
              irqCtrl_->readIStat() & irqCtrl_->readIMask(), mem.read32(buf));
+
+  // PS1_IRQ_SAMPLE=1: histogram of the interrupted code's $ra, printed every
+  // 600 interrupts -- a cheap "where is the game spinning" profile.
+  static const bool sample = std::getenv("PS1_IRQ_SAMPLE") != nullptr;
+  if (sample) {
+    static std::map<uint32_t, uint32_t> hist;
+    static uint32_t lines = 0;
+    lines |= irqCtrl_->readIStat() & irqCtrl_->readIMask();
+    ++hist[saved.r31];
+    if (n % 600 == 0) {
+      std::vector<std::pair<uint32_t, uint32_t>> top(hist.begin(), hist.end());
+      std::sort(top.begin(), top.end(),
+                [](auto &a, auto &b) { return a.second > b.second; });
+      fmt::print("[IRQ-SAMPLE] after {} IRQs, lines seen 0x{:03X}, DICR 0x{:08X}, interrupted $ra:",
+                 n, lines, mem.read32(0x1F8010F4));
+      lines = 0;
+      for (size_t i = 0; i < top.size() && i < 6; ++i)
+        fmt::print(" 0x{:08X}x{}", top[i].first, top[i].second);
+      fmt::print("\n");
+      hist.clear();
+    }
+  }
 
   // Exception entry: push the SR mode stack (interrupts off), record EPC.
   const uint32_t sr = ctx_.cop0[COP0_SR];

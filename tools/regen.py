@@ -44,13 +44,15 @@ def run(cmd, log=None, **kw):
 
 
 def extra_funcs():
-    if not os.path.exists(EXTRA):
-        return []
+    """--add-func for configs/extra_functions.txt."""
     out = []
-    for line in open(EXTRA, encoding="utf-8"):
-        line = line.split("#")[0].strip()
-        if line:
-            out += ["--add-func", line]
+    for path in (EXTRA,):
+        if not os.path.exists(path):
+            continue
+        for line in open(path, encoding="utf-8"):
+            line = line.split("#")[0].strip()
+            if line:
+                out += ["--add-func", line]
     return out
 
 
@@ -76,8 +78,28 @@ def apply_hle_disable(toml_path):
         if m and int(m.group(1), 16) in want:
             blocks[i] = blocks[i].replace("hle = true", "hle = false", 1)
             hit.add(int(m.group(1), 16))
+    text = "[[hle_functions]]".join(blocks)
+
+    # The analyzer leaves PsyQ-matched addresses out of [[functions]], and the
+    # recompiler emits an empty stub for a jal target it has no function for.
+    # Add each disabled entry as a function, sized up to the next known start.
+    listed = {int(a, 16) for a in re.findall(
+        r'\[\[functions\]\][^\[]*?address = "(0x[0-9A-Fa-f]+)"', text)}
+    starts = sorted(listed | {int(a, 16) for a in re.findall(
+        r'address = "(0x[0-9A-Fa-f]+)"', text)})
+    added = []
+    for addr in sorted(hit - listed):
+        nxt = next((s for s in starts if s > addr), None)
+        if nxt is None:
+            print(f"warning: hle_disable 0x{addr:08X}: no following function to size it by")
+            continue
+        added.append(f'[[functions]]\nleaf = false\nsize = {nxt - addr}\n'
+                     f'source = "hle_disable"\naddress = "0x{addr:08X}"\n'
+                     f'name = "func_{addr:08X}"\n\n')
+    if added:
+        text += "\n# From configs/hle_disable.txt (tools/regen.py)\n" + "".join(added)
     with open(toml_path, "w", encoding="utf-8", newline="\n") as f:
-        f.write("[[hle_functions]]".join(blocks))
+        f.write(text)
     for addr in sorted(want - hit):
         print(f"warning: hle_disable 0x{addr:08X}: the analyzer found no PsyQ match there")
     print(f"hle_disable: {len(hit)} HLE entries turned off")
