@@ -110,6 +110,10 @@ bool RendererOpenGL::init(const std::string &windowTitle) {
     fmt::print(stderr, "[RendererGL] GL Context Error: {}\n", SDL_GetError());
     return false;
   }
+  if (!loadGLFunctions()) {
+    fmt::print(stderr, "[RendererGL] OpenGL 3.3 entry points unavailable\n");
+    return false;
+  }
 
   // Not blocking on vsync: the host loop presents each new guest frame as soon
   // as it exists and polls input in between (main_host.cpp).  A Wayland

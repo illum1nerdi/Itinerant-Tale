@@ -1,0 +1,12 @@
+# Vagrant Story (USA, SLUS-01040) -- runtime configuration.
+# Paths are relative to the repository root (run the game from there).
+[game]
+name = "Vagrant Story"
+serial = "SLUS-01040"
+
+[disc]
+cue_path = "ISO/Vagrant Story (USA).cue"
+exe_path = "extracted/SLUS_010.40"
+
+[paths]
+memcard_dir = "memcards"

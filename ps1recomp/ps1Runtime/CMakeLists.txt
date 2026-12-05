@@ -75,9 +75,16 @@ target_link_libraries(ps1Runtime_lib
 # Useful for CI pipelines and contributors who don't have a game ROM.
 option(PS1RECOMP_USE_STUB "Use stub recompiled_out instead of real game" OFF)
 
+# PS1RECOMP_RECOMPILED_SOURCE: path to a generated recompiled_out.cpp kept
+# outside this tree (e.g. a game project's generated/ directory).
+set(PS1RECOMP_RECOMPILED_SOURCE "" CACHE FILEPATH "External recompiled_out.cpp")
+
 if(PS1RECOMP_USE_STUB)
     set(RECOMP_SRC src/recompiled_out_stub.cpp)
     message(STATUS "PS1RECOMP_USE_STUB=ON -- using stub (no ROM required)")
+elseif(PS1RECOMP_RECOMPILED_SOURCE AND EXISTS "${PS1RECOMP_RECOMPILED_SOURCE}")
+    set(RECOMP_SRC "${PS1RECOMP_RECOMPILED_SOURCE}")
+    message(STATUS "Using recompiled source: ${PS1RECOMP_RECOMPILED_SOURCE}")
 elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/recompiled_out.cpp")
     set(RECOMP_SRC src/recompiled_out.cpp)
 else()
@@ -103,3 +110,14 @@ target_link_libraries(ps1Runtime
         OpenGL::GL
         ps1Analyzer_lib
 )
+
+# Windows reserves a 1 MB main-thread stack by default; Linux gives 8 MB.
+# main() keeps the emulated RAM/VRAM objects on its stack and recompiled
+# guest code nests deeply, so reserve 64 MB (threads inherit this default).
+if(WIN32)
+    if(MSVC)
+        target_link_options(ps1Runtime PRIVATE /STACK:67108864)
+    else()
+        target_link_options(ps1Runtime PRIVATE -Wl,--stack,67108864)
+    endif()
+endif()
