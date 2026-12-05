@@ -486,6 +486,8 @@ std::string InstructionEmitter::emitFunction(const RecompFunction &func) const {
   // Function signature
   result += fmt::format("void {}(uint8_t* rdram, recomp_context* ctx) {{\n",
                         func.name);
+  if (!func.entryHook.empty())
+    result += fmt::format("    psyq_entry_hook(\"{}\", ctx);\n", func.entryHook);
 
   uint32_t pc = func.address;
   size_t numInstr = func.instructions.size();

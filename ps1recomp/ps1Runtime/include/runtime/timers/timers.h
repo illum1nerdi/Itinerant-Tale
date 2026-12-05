@@ -4,6 +4,7 @@
 // PS1 I_STAT / I_MASK interrupt handling
 
 #include <cstdint>
+#include <functional>
 
 namespace ps1 {
 
@@ -56,7 +57,7 @@ public:
 
   // Register I/O (per-timer)
   uint16_t readCounter() const { return counter_; }
-  uint16_t readMode() const;
+  uint16_t readMode(); // clears the reached bits 11-12
   uint16_t readTarget() const { return target_; }
   void writeCounter(uint16_t val);
   void writeMode(uint16_t val);
@@ -67,6 +68,7 @@ public:
 
   // Configuration
   void setTimerIndex(uint8_t idx) { timerIndex_ = idx; }
+  uint8_t clockSource() const { return (mode_ >> 8) & 3; } // mode bits 8-9
 
 private:
   uint8_t timerIndex_ = 0; // 0, 1, or 2
@@ -86,7 +88,6 @@ private:
   bool irqOnOverflow() const { return mode_ & (1 << 5); }
   bool irqRepeat() const { return mode_ & (1 << 6); }
   bool irqToggle() const { return mode_ & (1 << 7); }
-  uint8_t clockSource() const { return (mode_ >> 8) & 3; }
 };
 
 // Timers Manager
@@ -97,8 +98,23 @@ public:
   void reset();
 
   // Per-timer register access (0x1F801100 + N*0x10)
+  // Both first advance the counters to the current scanline (catchUp).
   void writeRegister(uint32_t addr, uint16_t val);
-  uint16_t readRegister(uint32_t addr) const;
+  uint16_t readRegister(uint32_t addr);
+
+  // Scanline clock: returns the current line of the frame (0-based). With
+  // one set, register access ticks the timers line by line up to it, so a
+  // counter moves through the frame instead of jumping at VBlank (libetc
+  // VSync(1) returns timer 1's hblank count since the last VBlank, and
+  // games wait on it). Without one (lockstep), timers advance only in
+  // endFrame.
+  void setLineClock(std::function<uint32_t()> clock, uint32_t cyclesPerLine) {
+    lineClock_ = std::move(clock);
+    cyclesPerLine_ = cyclesPerLine;
+  }
+  // Tick the rest of the frame (up to `lines`) and return the IRQ bits that
+  // fired since the previous endFrame.
+  uint32_t endFrame(uint32_t lines, uint32_t cyclesPerLine);
 
   // Tick all timers (called from main loop)
   // Returns OR of IRQ bits (IRQ_TMR0, IRQ_TMR1, IRQ_TMR2) that fired
@@ -106,7 +122,14 @@ public:
                 bool isDotclock = false);
 
 private:
+  void catchUp();
+  void tickLineTo(uint32_t line, uint32_t cyclesPerLine);
+
   Timer timers_[3];
+  std::function<uint32_t()> lineClock_;
+  uint32_t cyclesPerLine_ = 0;
+  uint32_t linesDone_ = 0;  // lines of the current frame already ticked
+  uint32_t pendingIrq_ = 0; // IRQ bits from catch-up ticks, raised at endFrame
 };
 
 } // namespace ps1

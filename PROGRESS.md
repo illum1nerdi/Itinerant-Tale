@@ -8,6 +8,24 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 - **Dual-screen layout (asked 2026-12-05).** Which elements should move to the bottom screen by default? My proposal: the area map and HP/MP/RISK always; menus (equipment, inventory, workshop) open on the bottom screen while the game keeps running on top; the Chain/Defense gauges and target info stay on the top screen, because you watch them during combat timing. Not blocking: this needs the Android build, the hardware renderer and the HUD/UI work first.
 - **DLSS Frame Generation and the GPL (asked 2026-12-05).** NVIDIA's Streamline/DLSS SDK is proprietary. This project is GPL-3.0 (from ps1-recomp), and shipping a GPL program linked to a proprietary SDK is a licence problem; the GPL's system-library exception probably doesn't cover it. Options: (a) FSR 3 only (MIT, works on every vendor's GPU); (b) DLSS loaded as an optional plugin the user installs separately; (c) get ps1-recomp's authors to agree to a licence exception. Nothing is blocked yet: frame generation needs the hardware renderer first. Recommendation: (a) now, revisit (b) later.
 
+## 2026-12-05: Loop 9, the title screen renders
+- **Display crop:** the presenter and the display dump honour the vertical display range (GP1 07), so the 224-line FMV no longer shows 16 lines of stray VRAM (`ca31a23`).
+- **Pad input:** the game decodes libpad's receive buffers itself (`docs/notes/input.md`). libpad's own SIO exchange hangs off a kernel interrupt chain that the HLE BIOS doesn't walk, so the buffers stayed empty.
+  - New recompiler feature `[[entry_hooks]]` (`configs/entry_hooks.txt`): it runs a runtime callback on entry to a translated function, which still runs. A hook on `PadInitDirect` records the buffers, and `Bios::updatePadBuffers` fills them each VBlank.
+  - Start now sets the pressed word 0x8005E1D0 = 0x800, and the movie loop exits.
+- **Root counters:**
+  - 32-bit timer reads and writes reach the timers. Before, reads returned 0 and writes were dropped.
+  - The counters now advance through the frame on a wall-clock line clock, phased to the scheduled VBlank. Lockstep keeps the old per-VBlank batch.
+  - Clock sources are decoded per psx-spx (0/2 sysclock, 1/3 hblank or dotclock), and reading the mode register clears bits 11–12.
+  - Why: after the movie, TITLE waits for `VSync(1) >= 248` (timer 1's hblank count), which never came.
+- **Reviewer pass:** applied the scheduled-VBlank phase, the clamp at 0, the clock-source decode, read-to-clear and a warning for unused hooks.
+  - Open nit: direct pad buffers are never released (no `PadStopCom` hook).
+  - Crash and Rayman were not re-smoked: only the VS disc is present.
+- **Evidence:** `runs/20261205-152928-title` (Start pressed at vsync 2700). `disp_05280.png` shows the VAGRANT STORY title logo over the emblem, in a 512-wide mode. 0 dispatch misses.
+- **Next:**
+  - the title menu (New Game / Continue): press Start or Cross on the title and reach the menu;
+  - then the 18 boot functions that run off their end.
+
 ## 2026-12-05: Loop 8, the intro FMV plays with correct colour
 - **Four MDEC bugs, all checked against psx-spx:**
   - **Output depth:** the decode command's depth is the 2-bit field at bits 28–27 (2 = 24-bit). Reading bit 27 alone decoded the 24-bit STR as 15-bit: wrong byte count and noise. The status register now reports depth at bits 26–25, signed at bit 24 and set-bit-15 at bit 23. Bit 25 of the command now sets pixel bit 15.

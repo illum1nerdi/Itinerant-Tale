@@ -8102,6 +8102,12 @@ name = "libgpu_StoreImage"
 address = "0x8002895C"
 
 
+# From configs/entry_hooks.txt (tools/regen.py)
+[[entry_hooks]]
+name = "libpad_PadInitDirect"
+address = "0x8002DCC4"
+
+
 # From configs/idle_loops.txt (tools/regen.py)
 [[idle_loops]]
 address = "0x8001F8BC"

@@ -63,13 +63,13 @@ Background for every item here is in [docs/references.md](docs/references.md), "
 - [ ] **Missing functions.** Use `configs/extra_functions.txt` (or fix the analyzer). Truncated functions show up as unmapped calls into the middle of a known function.
   - 18 boot functions can run off their end (sizes running into data, or ending after a conditional branch's delay slot), e.g. `func_80041B94`, `func_800490B0`, `func_8004A508`. They now return there; find their real ends or successors. List them with a scan for `return;` before the out-of-function stubs in `generated/recompiled_out.cpp`.
   - *Done when:* the census shows 0 unmapped calls for boot→title.
-- [ ] **Title screen renders.** The title uses 512x480 interlaced and busy-waits on RCNT1 Hcount and GPUSTAT bit 31. Both need to toggle.
+- [x] **Title screen renders.** ✅ 2026-12-05 (Loop 9): Start skips the FMV and the title logo appears; see `docs/notes/input.md`. The title uses 512x480 interlaced and busy-waits on RCNT1 Hcount and GPUSTAT bit 31. Both need to toggle.
   - *Done when:* a smoke screenshot shows the title screen. The FMV may be black or skipped.
   - 2026-12-05: the movie streams and decodes, and TITLE uploads the title art to VRAM. Still needed:
     - ~~**CD throughput.**~~ ~~**Ring-slot stall.**~~ ~~**24-bit display path.**~~ Done in Loop 7: the movie streams continuously.
     - ~~**Movie image is noise.**~~ Fixed in Loop 8: the intro FMV plays with correct colour.
-    - **Display height:** honour the vertical display range (GP1 07). A 224-line movie in a 240-line mode shows 16 lines of stray VRAM.
-    - **Next:** let the movie finish, or press Start, and reach the title menu.
+    - ~~**Display height.**~~ ~~**Skip the movie with Start.**~~ Done in Loop 9 (pad buffers through a PadInitDirect entry hook, root counters advancing through the frame).
+    - **Follow-up:** reach the title menu (New Game / Continue) and check that letting the movie run to its end also reaches the title.
 - [ ] **Vulkan presenter, with OpenGL as the fallback (user decision: Vulkan-first).** Port the current VRAM-upload presenter (OpenGL 3.3 in `main_host.cpp`) to Vulkan, and make Vulkan the default.
   - **Fallback:** if Vulkan is missing or fails to start (no loader, no suitable device, device creation or swapchain error), log why and drop to the OpenGL presenter. A `--renderer vulkan|opengl` option and a settings entry override the choice.
   - **Vulkan-first from here on:** every later graphics feature (hardware renderer, scaling, filters, PGXP, widescreen, frame generation, the second screen) is built for Vulkan first. The OpenGL path gets what's practical to keep it a working fallback.

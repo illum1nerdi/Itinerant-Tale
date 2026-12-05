@@ -3,6 +3,7 @@
 #include "runtime/psyq/psyq_registry.h"
 
 #include <cstdint>
+#include <fmt/format.h>
 
 namespace ps1::psyq {
 
@@ -105,6 +106,13 @@ void hle_libapi__96_remove(recomp_context *ctx) { dispatchA(ctx, 0x71); }
 void hle_libapi_InitPAD2(recomp_context *ctx)       { dispatchB(ctx, 0x12); }
 void hle_libapi_StartPAD2(recomp_context *ctx)      { dispatchB(ctx, 0x13); }
 void hle_libapi_StopPAD2(recomp_context *ctx)       { dispatchB(ctx, 0x14); }
+
+// Entry hook (configs/entry_hooks.txt) on libpad PadInitDirect(buf1, buf2):
+// record the receive buffers; the original function still runs.
+static void hook_libpad_PadInitDirect(recomp_context *ctx) {
+  ctx->bios->setDirectPadBuffers(ctx->r[A0], ctx->r[A1]);
+  fmt::print("[pad] PadInitDirect buffers 0x{:08X} 0x{:08X}\n", ctx->r[A0], ctx->r[A1]);
+}
 void hle_libapi_ChangeClearPAD(recomp_context *ctx) { dispatchB(ctx, 0x5B); }
 
 // Heap
@@ -138,6 +146,7 @@ void psyq_register_libapi() {
   psyq_register("libapi_InitPAD2",             &hle_libapi_InitPAD2);
   psyq_register("libapi_StartPAD2",            &hle_libapi_StartPAD2);
   psyq_register("libapi_StopPAD2",             &hle_libapi_StopPAD2);
+  psyq_register_entry_hook("libpad_PadInitDirect", &hook_libpad_PadInitDirect);
   psyq_register("libapi_ChangeClearPAD",       &hle_libapi_ChangeClearPAD);
   psyq_register("libapi_InitHeap",             &hle_libapi_InitHeap);
   psyq_register("libapi_GPU_cw",               &hle_libapi_GPU_cw);

@@ -104,6 +104,8 @@ Facts from the `mips-analyst` pass on 2026-12-05. Addresses are TITLE (slot 0x80
   - StGetNext reads only `ring[read index 0x80039C34]`.
   - Write index 0x80039C2C, frame start 0x80039C30.
 - **Why the callback must fire once per frame:** `data_ready_callback` runs from the DMA3 IRQ, and CD_dma_start enables DICR bit 19 (byte write to 0x1F8010F6) only for a frame's last sector. That needs DMA byte-lane register access and a DMA IRQ raised at completion (Loop 7).
+- **MDEC (Loop 8):** the decode command's depth is the 2-bit field at bits 28–27 (the movie uses 2 = 24-bit). Opcode 3 (scale table) must record its command, otherwise its 32 words overwrite the quant tables. RLE and IDCT follow psx-spx (inverse zigzag, DC = dc·qt[0], ½ basis factor).
+- **Display:** the frame is 224 lines in a 240-line mode; the presenter crops to the vertical display range (GP1 07).
 - **Open:**
-  - The movie image is noise; MDEC decoding is the suspect.
   - XA audio isn't played.
+  - Start doesn't skip the movie: the game's pad words (0x8005E1D0) stay 0, and libpad never touches the SIO registers under the HLE BIOS.

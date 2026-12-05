@@ -33,6 +33,35 @@ void psyq_register(const char *name, PsyqHleFn fn) {
   registry()[name] = fn;
 }
 
+namespace {
+std::unordered_map<std::string, PsyqHleFn> &hookRegistry() {
+  static std::unordered_map<std::string, PsyqHleFn> instance;
+  return instance;
+}
+} // namespace
+
+void psyq_register_entry_hook(const char *name, PsyqHleFn fn) {
+  hookRegistry()[name] = fn;
+}
+
+void psyq_entry_hook(const char *name, recomp_context *ctx) {
+  auto &reg = hookRegistry();
+  auto it = reg.find(name);
+  if (it == reg.end()) {
+    static std::unordered_set<std::string> warned;
+    if (warned.insert(name).second)
+      fmt::print(stderr, "[PSYQ] WARN: entry hook '{}' not registered\n", name);
+    return;
+  }
+  // The hook only observes: keep the translated function's arguments intact.
+  uint32_t saved[32];
+  for (int i = 0; i < 32; ++i)
+    saved[i] = ctx->r[i];
+  it->second(ctx);
+  for (int i = 1; i < 32; ++i)
+    ctx->r[i] = saved[i];
+}
+
 // Permissive mode: when env var PS1_HLE_PERMISSIVE=1 is set, missing HLE
 // implementations log once-per-name and return a NOP instead of aborting.
 // Useful for incremental group-by-group integration (e.g. measuring 1.A

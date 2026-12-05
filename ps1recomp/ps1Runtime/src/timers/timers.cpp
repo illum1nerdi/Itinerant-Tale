@@ -38,13 +38,15 @@ void Timer::reset() {
   irqFired_ = false;
 }
 
-uint16_t Timer::readMode() const {
+uint16_t Timer::readMode() {
   uint16_t val = mode_;
-  // Bits 11-12 reflect reached status
+  // Bits 11-12 reflect reached status; reading the mode clears them (psx-spx)
   if (reachedTarget_)
     val |= (1 << 11);
   if (reachedOverflow_)
     val |= (1 << 12);
+  reachedTarget_ = false;
+  reachedOverflow_ = false;
   return val;
 }
 
@@ -119,7 +121,28 @@ void Timers::reset() {
   }
 }
 
+void Timers::tickLineTo(uint32_t line, uint32_t cyclesPerLine) {
+  while (linesDone_ < line) {
+    pendingIrq_ |= tick(cyclesPerLine, true, false);
+    ++linesDone_;
+  }
+}
+
+void Timers::catchUp() {
+  if (lineClock_)
+    tickLineTo(lineClock_(), cyclesPerLine_);
+}
+
+uint32_t Timers::endFrame(uint32_t lines, uint32_t cyclesPerLine) {
+  tickLineTo(lines, cyclesPerLine);
+  linesDone_ = 0;
+  const uint32_t irq = pendingIrq_;
+  pendingIrq_ = 0;
+  return irq;
+}
+
 void Timers::writeRegister(uint32_t addr, uint16_t val) {
+  catchUp();
   uint32_t offset = addr - 0x1F801100;
   uint32_t timerIdx = offset / 0x10;
   uint32_t reg = offset % 0x10;
@@ -140,7 +163,8 @@ void Timers::writeRegister(uint32_t addr, uint16_t val) {
   }
 }
 
-uint16_t Timers::readRegister(uint32_t addr) const {
+uint16_t Timers::readRegister(uint32_t addr) {
+  catchUp();
   uint32_t offset = addr - 0x1F801100;
   uint32_t timerIdx = offset / 0x10;
   uint32_t reg = offset % 0x10;
@@ -164,8 +188,9 @@ uint32_t Timers::tick(uint32_t sysCycles, bool isHblank, bool isDotclock) {
 
   // Timer 0: dotclock or sysclock
   {
-    uint8_t src = (timers_[0].readMode() >> 8) & 3;
-    uint32_t cycles = (src == 1 && isDotclock) ? 1 : (src == 0) ? sysCycles : 0;
+    // Source 0/2 = sysclock, 1/3 = dotclock (psx-spx)
+    const uint8_t src = timers_[0].clockSource();
+    uint32_t cycles = (src & 1) ? (isDotclock ? 1 : 0) : sysCycles;
     if (cycles && timers_[0].tick(cycles)) {
       irqBits |= IRQ_TMR0;
     }
@@ -173,8 +198,9 @@ uint32_t Timers::tick(uint32_t sysCycles, bool isHblank, bool isDotclock) {
 
   // Timer 1: hblank or sysclock
   {
-    uint8_t src = (timers_[1].readMode() >> 8) & 3;
-    uint32_t cycles = (src == 1 && isHblank) ? 1 : (src == 0) ? sysCycles : 0;
+    // Source 0/2 = sysclock, 1/3 = hblank (psx-spx)
+    const uint8_t src = timers_[1].clockSource();
+    uint32_t cycles = (src & 1) ? (isHblank ? 1 : 0) : sysCycles;
     if (cycles && timers_[1].tick(cycles)) {
       irqBits |= IRQ_TMR1;
     }
@@ -182,7 +208,7 @@ uint32_t Timers::tick(uint32_t sysCycles, bool isHblank, bool isDotclock) {
 
   // Timer 2: sysclock or sysclock/8
   {
-    uint8_t src = (timers_[2].readMode() >> 8) & 3;
+    const uint8_t src = timers_[2].clockSource();
     uint32_t cycles = (src == 2 || src == 3) ? sysCycles / 8 : sysCycles;
     if (cycles > 0 && timers_[2].tick(cycles)) {
       irqBits |= IRQ_TMR2;

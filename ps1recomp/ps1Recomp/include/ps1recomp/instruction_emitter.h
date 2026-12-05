@@ -41,6 +41,9 @@ struct RecompFunction {
   /// function's start); 0 = return. Some code falls through into the next
   /// function instead of jumping to it.
   uint32_t fallThrough = 0;
+  // [[entry_hooks]]: a runtime callback, by name, run on entry before the
+  // translated body (psyq_entry_hook). Empty = none.
+  std::string entryHook;
 };
 
 // Function call resolver

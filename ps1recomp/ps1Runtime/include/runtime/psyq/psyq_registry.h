@@ -33,6 +33,13 @@ void psyq_register(const char *name, PsyqHleFn fn);
 /// includes the call's return address (`ctx->r[31]`) and aborts.
 void psyq_dispatch(const char *name, recomp_context *ctx);
 
+/// Entry hooks ([[entry_hooks]] in the recompiler config): `fn` runs at the
+/// start of a translated function, before its body, to observe arguments.
+/// General registers are restored afterwards. An unregistered name warns
+/// once and does nothing.
+void psyq_register_entry_hook(const char *name, PsyqHleFn fn);
+void psyq_entry_hook(const char *name, recomp_context *ctx);
+
 /// Register the built-in HLE implementations that ship with ps1Runtime.
 /// Idempotent -- repeated calls are no-ops after the first.
 /// Call once from `main_host.cpp` after `ps1::psyq::configure(...)`.

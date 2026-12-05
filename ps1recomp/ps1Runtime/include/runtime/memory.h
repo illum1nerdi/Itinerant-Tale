@@ -106,6 +106,12 @@ public:
         return static_cast<uint8_t>(dma_->readRegister(phys & ~3u) >> (8 * (phys & 3)));
       return 0;
     }
+    // Timer registers are 16-bit: byte lane of the halfword
+    if (phys >= 0x1F801100 && phys < 0x1F801130) {
+      if (timers_)
+        return static_cast<uint8_t>(timers_->readRegister(phys & ~1u) >> (8 * (phys & 1)));
+      return 0;
+    }
     // I/O ports -- return 0 for byte reads not explicitly handled
     return 0;
   }
@@ -220,6 +226,14 @@ public:
       uint16_t lo = spu_ ? spu_->readRegister(phys) : 0;
       uint16_t hi = spu_ ? spu_->readRegister(phys + 2) : 0;
       return lo | (static_cast<uint32_t>(hi) << 16);
+    }
+
+    // Timer registers: 16-bit, zero-extended (libetc VSync reads the
+    // counters with lw; composing bytes returned 0)
+    if (phys >= 0x1F801100 && phys < 0x1F801130) {
+      if (timers_)
+        return timers_->readRegister(phys & ~3u);
+      return 0;
     }
 
     // Memory Control / Expansion
@@ -415,6 +429,13 @@ public:
         spu_->writeRegister(phys, val & 0xFFFF);
         spu_->writeRegister(phys + 2, (val >> 16) & 0xFFFF);
       }
+      return;
+    }
+
+    // Timer registers: 16-bit; a word write sets the low halfword
+    if (phys >= 0x1F801100 && phys < 0x1F801130) {
+      if (timers_)
+        timers_->writeRegister(phys & ~3u, static_cast<uint16_t>(val));
       return;
     }
 

@@ -31,6 +31,7 @@ RECOMP = os.path.join(TOOLS, "ps1Recomp", "ps1Recomp.exe")
 EXTRA = os.path.join(REPO, "configs", "extra_functions.txt")
 HLE_OFF = os.path.join(REPO, "configs", "hle_disable.txt")
 HLE_ON = os.path.join(REPO, "configs", "hle_enable.txt")
+ENTRY_HOOKS = os.path.join(REPO, "configs", "entry_hooks.txt")
 IDLE = os.path.join(REPO, "configs", "idle_loops.txt")
 JOBS = str(os.cpu_count() or 8)
 
@@ -151,6 +152,37 @@ def append_hle_enable(toml_path):
     print(f"hle_enable: {n}")
 
 
+def append_entry_hooks(toml_path):
+    """Append configs/entry_hooks.txt ('<address> <hook>') as [[entry_hooks]].
+
+    The function is still translated; the runtime hook registered under
+    <hook> (psyq_register_entry_hook) runs on entry to observe arguments.
+    """
+    if not os.path.exists(ENTRY_HOOKS):
+        return
+    registered = set()
+    src = os.path.join(REPO, "ps1recomp", "ps1Runtime", "src", "psyq")
+    for fn in os.listdir(src) if os.path.isdir(src) else []:
+        if fn.endswith(".cpp"):
+            text = open(os.path.join(src, fn), encoding="utf-8", errors="replace").read()
+            registered.update(re.findall(r'psyq_register_entry_hook\(\s*"([^"]+)"', text))
+    n = 0
+    with open(toml_path, "a", encoding="utf-8", newline="\n") as f:
+        f.write("\n# From configs/entry_hooks.txt (tools/regen.py)\n")
+        for line in open(ENTRY_HOOKS, encoding="utf-8"):
+            parts = line.split("#")[0].split()
+            if not parts:
+                continue
+            if len(parts) != 2:
+                sys.exit(f"entry_hooks: malformed line (want '<address> <hook>'): {line.strip()}")
+            addr, name = int(parts[0], 16), parts[1]
+            if name not in registered:
+                sys.exit(f"entry_hooks: {name} is not registered (psyq_register_entry_hook)")
+            f.write(f'[[entry_hooks]]\nname = "{name}"\naddress = "0x{addr:08X}"\n\n')
+            n += 1
+    print(f"entry_hooks: {n}")
+
+
 def addr_list(path):
     """Hex addresses from a configs/*.txt list ('#' comments allowed)."""
     if not os.path.exists(path):
@@ -219,6 +251,7 @@ def main():
         log=os.path.join(GEN, "analyzer.log"))
     apply_hle_disable(toml)
     append_hle_enable(toml)
+    append_entry_hooks(toml)
     append_idle_loops(toml)
     append_overlays(toml)
     run([RECOMP, rel(toml), "generated/recompiled_out.cpp"],

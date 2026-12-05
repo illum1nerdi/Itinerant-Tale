@@ -1,0 +1,3 @@
+# <address> <hook>: run a runtime hook (psyq_register_entry_hook) on entry
+# to a translated function, before its body. The function itself still runs.
+0x8002DCC4  libpad_PadInitDirect   # BOOT: record the pad receive buffers

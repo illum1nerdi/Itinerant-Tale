@@ -112,6 +112,18 @@ public:
   // Called every VBlank to update pad buffers (InitPAD/StartPAD)
   void updatePadBuffers();
 
+  // libpad PadInitDirect(buf1, buf2): the game reads these 34-byte receive
+  // buffers itself. libpad's own SIO exchange runs from a kernel interrupt
+  // chain this HLE does not walk, so the runtime fills them each VBlank in
+  // the same format as InitPAD buffers.
+  void setDirectPadBuffers(uint32_t buf1, uint32_t buf2) {
+    padBuf1Addr_ = buf1;
+    padBuf1Size_ = buf1 ? 34 : 0;
+    padBuf2Addr_ = buf2;
+    padBuf2Size_ = buf2 ? 34 : 0;
+    padActive_ = buf1 != 0 || buf2 != 0;
+  }
+
   // Trigger CDROM events in the event system based on interrupt type.
   // Called on the GAME thread (from libcd HLE syscall handlers and from
   // `drainCdromEventQueue` consuming queued cross-thread IRQs).  Touches

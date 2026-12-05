@@ -1111,6 +1111,23 @@ int main(int argc, char *argv[]) {
   // Called from `Bios::drainPendingCallbacks` (every ~1024 yield points) and
   // from the VSync wait, so the clock still advances inside spin-waits that
   // never call VSync, such as the NSF loader.
+  // Wall-clock start of the current frame. Outside lockstep, timer register
+  // access advances the root counters to the scanline this maps to, so they
+  // move through the frame (VSync(1) waits on timer 1's hblank count).
+  auto frameStart = std::chrono::steady_clock::now();
+  if (!step) {
+    timers.setLineClock(
+        [&frameStart] {
+          using namespace std::chrono;
+          const auto us = duration_cast<microseconds>(steady_clock::now() - frameStart).count();
+          // 16667 us per frame; stop one line short so endFrame always ticks
+          // the last line (the VBlank edge).
+          return static_cast<uint32_t>(
+              std::clamp<int64_t>(us * SCANLINES_PER_FRAME / 16667, 0, SCANLINES_PER_FRAME - 1));
+        },
+        CYCLES_PER_SCANLINE);
+  }
+
   auto vblankTick = [&](bool waiting) {
     using namespace std::chrono;
     // The CD drive runs on wall-clock slices between VBlanks. It waits for
@@ -1162,6 +1179,10 @@ int main(int argc, char *argv[]) {
       next += microseconds(16667);
       if (now - next > milliseconds(100))
         next = now + microseconds(16667);
+      // The frame that starts now began at its scheduled time, not when this
+      // pump happened to run: phasing the line clock to a late pump would
+      // shorten the frame and VSync(1) might never reach line 248.
+      frameStart = next - microseconds(16667);
     }
 
     // Hardware tick, paced by the wall clock rather than by presentation.
@@ -1173,9 +1194,9 @@ int main(int argc, char *argv[]) {
     else
       cdSlice();
 
-    uint32_t timerIrqs = 0;
-    for (uint32_t scanline = 0; scanline < SCANLINES_PER_FRAME; scanline++)
-      timerIrqs |= timers.tick(CYCLES_PER_SCANLINE, true, false);
+    // Finish the frame's scanlines (register reads may already have ticked
+    // some: see the line clock below) and start the next frame's clock.
+    const uint32_t timerIrqs = timers.endFrame(SCANLINES_PER_FRAME, CYCLES_PER_SCANLINE);
     if (timerIrqs & ps1::IRQ_TMR0)
       irqCtrl.raiseInterrupt(ps1::IRQ_TMR0);
     if (timerIrqs & ps1::IRQ_TMR1)

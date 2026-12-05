@@ -8,3 +8,4 @@ Write findings in our own words. Never paste disassembly spans, game code or gam
 - [cd-libds.md](cd-libds.md): CD reads through libds's ready system, and what the CD controller must do.
 - [overlays.md](overlays.md): overlay slots, recompilation and content-verified dispatch.
 - [title-movie.md](title-movie.md): TITLE's STR movie player, StCdInterrupt reason codes, stream variables.
+- [input.md](input.md): how the game reads the pad (buffers, decoder, pressed/repeat words), and the VSync(1)/timer 1 wait.
