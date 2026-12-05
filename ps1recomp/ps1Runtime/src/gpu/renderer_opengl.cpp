@@ -1,5 +1,6 @@
 #include "runtime/gpu/renderer_opengl.h"
 #include <fmt/format.h>
+#include "runtime/gpu/vram_dump.h"
 #include <iostream>
 
 #if !defined(_WIN32)
@@ -217,6 +218,16 @@ void RendererOpenGL::setupTexture() {
   // Allocate empty texture 1024x512
   glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB5_A1, GPU::VRAM_WIDTH, GPU::VRAM_HEIGHT,
                0, GL_RGBA, GL_UNSIGNED_SHORT_1_5_5_5_REV, nullptr);
+
+  // Same size, full 8 bits per channel, for the 24-bit display mode.
+  glGenTextures(1, &rgbTexture_);
+  glBindTexture(GL_TEXTURE_2D, rgbTexture_);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB8, GPU::VRAM_WIDTH, GPU::VRAM_HEIGHT, 0,
+               GL_RGB, GL_UNSIGNED_BYTE, nullptr);
 }
 
 void RendererOpenGL::renderFrame() {
@@ -276,6 +287,20 @@ void RendererOpenGL::renderFrame() {
 
   float uX = vramX / 1024.0f;
   float uY = vramY / 512.0f;
+
+  // 24-bit display (GPUSTAT bit 21): the display area is a packed RGB888
+  // byte stream, not 15-bit pixels. Compose it on the CPU (shared with the
+  // display dump) and sample that image from its own texture instead.
+  if (gpu_.isDisplayModeSet() && (stat & (1u << 21))) {
+    uint32_t cw = 0, ch = 0;
+    composeDisplay(gpu_, gpu_.getDisplayVRAM(), rgbBuf_, cw, ch);
+    glBindTexture(GL_TEXTURE_2D, rgbTexture_);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, cw, ch, GL_RGB, GL_UNSIGNED_BYTE,
+                    rgbBuf_.data());
+    uX = 0.0f;
+    uY = 0.0f;
+  }
   float uW = currentW / 1024.0f;
   float uH = currentH / 512.0f;
 
@@ -317,6 +342,10 @@ void RendererOpenGL::destroy() {
   if (vramTexture_) {
     glDeleteTextures(1, &vramTexture_);
     vramTexture_ = 0;
+  }
+  if (rgbTexture_) {
+    glDeleteTextures(1, &rgbTexture_);
+    rgbTexture_ = 0;
   }
 
   if (glContext_) {

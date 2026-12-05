@@ -91,6 +91,12 @@ public:
         return cdrom_->readRegister(phys);
       return 0;
     }
+    // DMA registers: byte lane of the 32-bit register
+    if (phys >= 0x1F801080 && phys < 0x1F801100) {
+      if (dma_)
+        return static_cast<uint8_t>(dma_->readRegister(phys & ~3u) >> (8 * (phys & 3)));
+      return 0;
+    }
     // I/O ports -- return 0 for byte reads not explicitly handled
     return 0;
   }
@@ -249,12 +255,25 @@ public:
       return;
     }
 
+    // DMA registers: write one byte lane (libcd's CD_dma_start toggles the
+    // DICR channel-3 enable with lbu/sb on 0x1F8010F6)
+    if (phys >= 0x1F801080 && phys < 0x1F801100) {
+      writeDmaLanes(phys, val, 0xFFu);
+      return;
+    }
+
     // BIOS is ROM -- writes are ignored
     // Other I/O ports -- ignored at byte level
   }
 
   void write16(uint32_t addr, uint16_t val) {
     uint32_t phys = toPhysical(addr);
+
+    // DMA registers: write two byte lanes
+    if (phys >= 0x1F801080 && phys < 0x1F801100) {
+      writeDmaLanes(phys, val, 0xFFFFu);
+      return;
+    }
 
     // SPU registers (16-bit)
     if (phys >= 0x1F801C00 && phys < 0x1F802000) {
@@ -409,6 +428,21 @@ public:
   ps1::gpu::GPU *getGPU() const { return gpu_; }
   void setSPU(spu::SPU *spu) { spu_ = spu; }
   void setDMA(DMA *dma) { dma_ = dma; }
+
+  // A partial write to a 32-bit DMA register changes only its own byte lanes.
+  // The other lanes keep their current value -- except DICR's IRQ flags
+  // (bits 24-30, write 1 to acknowledge), which are written as 0 so a write
+  // to another lane doesn't acknowledge pending interrupts.
+  void writeDmaLanes(uint32_t phys, uint32_t val, uint32_t mask) {
+    if (!dma_)
+      return;
+    const uint32_t reg = phys & ~3u;
+    const uint32_t sh = 8 * (phys & 3);
+    uint32_t cur = dma_->readRegister(reg);
+    if (reg == 0x1F8010F4)
+      cur &= ~0x7F000000u;
+    dma_->writeRegister(reg, (cur & ~(mask << sh)) | ((val & mask) << sh));
+  }
   void setCDROM(cdrom::CdromController *cdrom) { cdrom_ = cdrom; }
   void setInput(input::InputController *input) { input_ = input; }
   void setMDEC(mdec::MDEC *mdec) { mdec_ = mdec; }

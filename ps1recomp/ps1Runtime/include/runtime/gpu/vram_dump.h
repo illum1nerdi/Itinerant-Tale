@@ -5,11 +5,24 @@
 // reads for game bring-up and the lockstep `shot` command writes.
 
 #include <runtime/gpu/gpu.h>
+#include <vector>
 
 namespace ps1::gpu {
 
 /// Write VRAM (ABGR1555, 5-bit channels scaled to 8) to `path`; false when the
 /// file cannot be opened.
 bool writeVramPpm(const GPU &gpu, const char *path);
+
+/// Visible size of the display from GP1(0x08) (320x240 until the game sets a
+/// mode) -- the presenter and the display dump agree on it.
+void displaySize(const GPU &gpu, uint32_t &w, uint32_t &h);
+
+/// The displayed image as RGB888, `w` x `h`, read from `vram` at the display
+/// area: 15-bit pixels, or packed 24-bit (GPUSTAT bit 21, used by MDEC movies).
+void composeDisplay(const GPU &gpu, const Color16 *vram, std::vector<uint8_t> &rgb,
+                    uint32_t &w, uint32_t &h);
+
+/// Write the displayed image (composeDisplay of live VRAM) as a P6 PPM.
+bool writeDisplayPpm(const GPU &gpu, const char *path);
 
 } // namespace ps1::gpu

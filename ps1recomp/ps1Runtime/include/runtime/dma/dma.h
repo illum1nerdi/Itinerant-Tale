@@ -70,6 +70,11 @@ public:
   // Check for pending DMA interrupts
   bool hasInterrupt() const;
 
+  // Called when DICR bit 31 rises (0 -> 1): the moment hardware asserts
+  // I_STAT bit 3. Without it the IRQ waited for the next VBlank poll, and
+  // libcd's streamer dropped the sector that arrived in between.
+  void setIrqCallback(std::function<void()> cb) { irqCallback_ = std::move(cb); }
+
   // Process pending DMA transfers
   void checkAndRunTransfers();
 
@@ -81,6 +86,7 @@ private:
   uint32_t dpcr_ = 0x07654321; // DMA Priority Control Register
   uint32_t dicr_ = 0;          // DMA Interrupt Control Register
   std::atomic<uint8_t> completed_{0};
+  std::function<void()> irqCallback_;
 
   Memory *mem_ = nullptr;
   gpu::GPU *gpu_ = nullptr;

@@ -8,6 +8,24 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 - **Dual-screen layout (asked 2026-12-05).** Which elements should move to the bottom screen by default? My proposal: the area map and HP/MP/RISK always; menus (equipment, inventory, workshop) open on the bottom screen while the game keeps running on top; the Chain/Defense gauges and target info stay on the top screen, because you watch them during combat timing. Not blocking: this needs the Android build, the hardware renderer and the HUD/UI work first.
 - **DLSS Frame Generation and the GPL (asked 2026-12-05).** NVIDIA's Streamline/DLSS SDK is proprietary. This project is GPL-3.0 (from ps1-recomp), and shipping a GPL program linked to a proprietary SDK is a licence problem; the GPL's system-library exception probably doesn't cover it. Options: (a) FSR 3 only (MIT, works on every vendor's GPU); (b) DLSS loaded as an optional plugin the user installs separately; (c) get ps1-recomp's authors to agree to a licence exception. Nothing is blocked yet: frame generation needs the hardware renderer first. Recommendation: (a) now, revisit (b) later.
 
+## 2026-12-05: Loop 7, the title movie streams to the end of the run
+- **The stall after 8–15 frames had three causes:**
+  - **DMA registers ignored byte access.** libcd's `CD_dma_start` toggles DICR's channel-3 IRQ enable with `lbu`/`sb` on 0x1F8010F6, so the enable stayed on. The frame-complete callback (`data_ready_callback`) then fired after every sector instead of once per frame. That handed partial frames to the decoder, and the ring jammed at its second wrap (reason code 4). `memory.h` now routes 8- and 16-bit DMA accesses through byte lanes; a partial DICR write never acknowledges flags in other lanes.
+  - **The DMA IRQ waited for the next VBlank.** It is now raised on DICR bit 31's 0→1 edge, as on hardware, and the per-VBlank level re-raise is gone. Before, a frame's first sector arrived while "last-sector DMA pending" was still set, and libcd dropped it.
+  - **The CD drive delivered about 60–80 sectors/s; a 2x stream needs 150.** Three changes:
+    - It now runs on wall-clock slices of at least 0.5 ms from the VBlank pump; lockstep keeps one tick per VBlank.
+    - Its read clock keeps running while it waits for the game's acknowledgement.
+    - Idle waits sleep in 1 ms steps and wake on any pending interrupt.
+- **24-bit display:**
+  - The presenter now has a 24-bit path (GPUSTAT bit 21): an RGB888 texture composed on the CPU.
+  - smoke writes `disp_*.png` (the displayed image) next to the VRAM `shot_*.png`, and reports "display non-black".
+- **Reviewer pass applied:** a DICR write keeps bit 31, so there are no false edges. The per-VBlank DMA IRQ is gone. The idle sleep wakes on `irqCtrl.hasPendingInterrupt()`.
+- **Not run:** the reviewer asked for Crash and Rayman (HLE IRQ mode) to be smoke-tested against the new CD timing, but only the Vagrant Story disc is on this machine.
+- **Evidence:** `runs/20261205-144958-review-fixes`, 50 s, zero dispatch misses.
+  - DMA0 197 and DMA1 3900, i.e. 195 frames decoded.
+  - 4308 CD DMAs, no stall.
+  - Display shots are lit (41/49) but show blocky magenta noise, not the movie. MDEC output is the next suspect (`disp_01740.png`).
+
 ## 2026-12-05: Loop 6, title movie streams; first game art in VRAM
 - **Diagnosis** (`mips-analyst`, written up in `docs/notes/title-movie.md`): TITLE's intro is the Sony STR player. Three runtime gaps stopped it.
   - **Port 2 byte reads returned 0 without consuming the data FIFO.** StCdInterrupt skips a 2340-byte sector's 12-byte prefix through port 2, so every STR header arrived shifted (reason code 5). Port 2 now reads the FIFO.

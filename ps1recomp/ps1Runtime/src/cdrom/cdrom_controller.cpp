@@ -333,6 +333,18 @@ void CdromController::tick(uint32_t cycles) {
     }
   }
 
+  // The disc keeps spinning while the game services a sector: the read clock
+  // runs during the ACK wait and the hold too, banking at most one sector,
+  // so the next one is ready as soon as the game is. Counting only the time
+  // after the ACK added the game's response time to every sector and held
+  // 2x reads to ~80 sectors/s, starving STR movies.
+  bool banked = false;
+  if (state_ == CdromState::ReadingData && (waitingForAck_ || sectorReady_)) {
+    readCycleCounter_ = std::min<int32_t>(readCycleCounter_ + static_cast<int32_t>(cycles),
+                                          static_cast<int32_t>(cyclesPerSector_));
+    banked = true;
+  }
+
   // Process ongoing reads -- deliver one sector at a time, wait for ACK
   if (state_ == CdromState::ReadingData && !waitingForAck_) {
     // Hold the next sector while the announced one hasn't reached the data
@@ -352,7 +364,8 @@ void CdromController::tick(uint32_t cycles) {
       sectorReady_ = false;
     }
     holdCycles_ = 0;
-    readCycleCounter_ += static_cast<int32_t>(cycles);
+    if (!banked)
+      readCycleCounter_ += static_cast<int32_t>(cycles);
     if (readCycleCounter_ >= static_cast<int32_t>(cyclesPerSector_)) {
       readCycleCounter_ -= static_cast<int32_t>(cyclesPerSector_);
       // One sector per tick at most: don't bank the rest, or a long read

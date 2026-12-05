@@ -38,4 +38,60 @@ bool writeVramPpm(const GPU &gpu, const char *path) {
   return true;
 }
 
+void displaySize(const GPU &gpu, uint32_t &w, uint32_t &h) {
+  // GPUSTAT reflects GP1(0x08) only once the game has sent it; many games
+  // draw 320 wide without it (see the presenter).
+  w = 320;
+  h = 240;
+  if (!gpu.isDisplayModeSet())
+    return;
+  const uint32_t stat = gpu.readGPUSTAT();
+  h = (stat & (1u << 20)) ? 480 : 240;
+  static constexpr uint32_t kWidths[4] = {256, 320, 512, 640};
+  w = (stat & (1u << 16)) ? 368 : kWidths[(stat >> 17) & 3];
+}
+
+void composeDisplay(const GPU &gpu, const Color16 *vram, std::vector<uint8_t> &rgb,
+                    uint32_t &w, uint32_t &h) {
+  constexpr uint32_t VW = GPU::VRAM_WIDTH, VH = GPU::VRAM_HEIGHT;
+  displaySize(gpu, w, h);
+  uint32_t x0, y0;
+  gpu.getDisplayArea(x0, y0);
+  const bool rgb24 = gpu.isDisplayModeSet() && (gpu.readGPUSTAT() & (1u << 21));
+  rgb.assign(static_cast<size_t>(w) * h * 3, 0);
+  for (uint32_t y = 0; y < h; ++y) {
+    const Color16 *line = vram + ((y0 + y) % VH) * VW;
+    uint8_t *out = rgb.data() + static_cast<size_t>(y) * w * 3;
+    if (rgb24) {
+      // 24-bit: the line is a byte stream R,G,B,R,G,B... over the halfwords
+      // starting at x0 (little-endian), wrapping at the VRAM edge.
+      for (uint32_t b = 0; b < w * 3; ++b) {
+        const uint32_t hw = x0 + b / 2;
+        const uint16_t p = line[hw % VW].raw;
+        out[b] = static_cast<uint8_t>((b & 1) ? (p >> 8) : (p & 0xFF));
+      }
+    } else {
+      for (uint32_t x = 0; x < w; ++x) {
+        const uint16_t p = line[(x0 + x) % VW].raw;
+        out[x * 3 + 0] = static_cast<uint8_t>((p & 0x1F) << 3);
+        out[x * 3 + 1] = static_cast<uint8_t>(((p >> 5) & 0x1F) << 3);
+        out[x * 3 + 2] = static_cast<uint8_t>(((p >> 10) & 0x1F) << 3);
+      }
+    }
+  }
+}
+
+bool writeDisplayPpm(const GPU &gpu, const char *path) {
+  std::vector<uint8_t> rgb;
+  uint32_t w = 0, h = 0;
+  composeDisplay(gpu, gpu.getVRAM(), rgb, w, h);
+  std::FILE *f = std::fopen(path, "wb");
+  if (!f)
+    return false;
+  std::fprintf(f, "P6\n%u %u\n255\n", w, h);
+  std::fwrite(rgb.data(), 1, rgb.size(), f);
+  std::fclose(f);
+  return true;
+}
+
 } // namespace ps1::gpu

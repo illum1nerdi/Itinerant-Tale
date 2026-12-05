@@ -4,6 +4,7 @@
 #include "runtime/gpu/gl_loader.h"
 #include <SDL2/SDL.h>
 #include <string>
+#include <vector>
 
 namespace ps1::gpu {
 
@@ -48,6 +49,9 @@ private:
   GLuint vao_, vbo_, ebo_;
   GLuint shaderProgram_;
   GLuint vramTexture_;
+  // 24-bit display mode (MDEC movies): the composed RGB888 image.
+  GLuint rgbTexture_ = 0;
+  std::vector<uint8_t> rgbBuf_;
 
   // Compile a shader stage
   GLuint compileShader(GLenum type, const char *source);

@@ -8,7 +8,8 @@
 
 Each run writes runs/<stamp>-<tag>/ (gitignored):
     run.log       full stdout+stderr (runtime output is unbuffered on Windows)
-    shots/*.png   full 1024x512 VRAM filmstrip, named by guest VBlank
+    shots/*.png   full 1024x512 VRAM filmstrip (shot_*) and the displayed
+                  image (disp_*), named by guest VBlank
     summary.txt   what the console prints: exit, progress, error census, shots
 
 Exit status: 0 if the game ran until the timeout (or exited cleanly), 1 if it
@@ -153,12 +154,15 @@ def main():
     frames = re.findall(r"\[Frame (\d+)\]", text)
     clocks = [l for l in lines if l.startswith("[clocks]")]
 
-    shot_rows = []
+    # shot_*: the whole VRAM; disp_*: what the display shows (display area,
+    # 15- or 24-bit).
+    shot_rows, disp_rows = [], []
     for ppm in sorted(glob.glob(os.path.join(shots, "*.ppm"))):
         png = ppm[:-4] + ".png"
         b = ppm_to_png(ppm, png)
         os.remove(ppm)
-        shot_rows.append((os.path.basename(png), b))
+        name = os.path.basename(png)
+        (disp_rows if name.startswith("disp_") else shot_rows).append((name, b))
 
     tail, seen = [], set()
     for l in reversed(lines):
@@ -203,6 +207,10 @@ def main():
                 changes.append(f"{name}:{(b or 0):.0f}")
             prev = b or 0
         rep.append("  brightness changes: " + " ".join(changes[:20]))
+    if disp_rows:
+        lit = [s for s in disp_rows if s[1] and s[1] > 2]
+        rep.append(f"  display non-black: {len(lit)}/{len(disp_rows)}"
+                   + (f"  first lit: {lit[0][0]}  last lit: {lit[-1][0]}" if lit else ""))
     rep.append("log tail (distinct):")
     rep += ["  " + l[:200] for l in tail]
     report = "\n".join(rep)

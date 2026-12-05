@@ -90,7 +90,20 @@ Facts from the `mips-analyst` pass on 2026-12-05. Addresses are TITLE (slot 0x80
   - Flags are set only for enabled channels.
   - Bit 31 honours the master enable (bit 23).
 - **libgpu:** LoadImage and StoreImage now run as runtime stand-ins (`configs/hle_enable.txt`), because ResetGraph and _addque are already stand-ins and the native queue was never set up.
+- **Ring slot status:**
+
+  | Status | Meaning | Set by |
+  |---|---|---|
+  | 0 | free | — |
+  | 1 | wrap marker | — |
+  | 2 | frame complete | `data_ready_callback` 0x80022214, on the frame's first slot only |
+  | 3 | sector DMA started | — |
+  | 4 | held by the consumer | StGetNext |
+
+  - StFreeRing frees `nsectors` slots, and only if their status is 4.
+  - StGetNext reads only `ring[read index 0x80039C34]`.
+  - Write index 0x80039C2C, frame start 0x80039C30.
+- **Why the callback must fire once per frame:** `data_ready_callback` runs from the DMA3 IRQ, and CD_dma_start enables DICR bit 19 (byte write to 0x1F8010F6) only for a frame's last sector. That needs DMA byte-lane register access and a DMA IRQ raised at completion (Loop 7).
 - **Open:**
-  - After about 8 frames the stream stalls on code 4 (ring slot busy).
-  - The 24-bit display isn't shown.
+  - The movie image is noise; MDEC decoding is the suspect.
   - XA audio isn't played.

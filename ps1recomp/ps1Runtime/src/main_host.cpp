@@ -619,6 +619,7 @@ int main(int argc, char *argv[]) {
   dma.setGPU(&gpu);
   dma.setSPU(&spu);
   dma.setCDROM(&cdromCtrl);
+  dma.setIrqCallback([&irqCtrl] { irqCtrl.raiseInterrupt(ps1::IRQ_DMA); });
   dma.setMDEC(&mdec);
 
   // Wire CDROM to VirtualFS
@@ -681,10 +682,9 @@ int main(int argc, char *argv[]) {
   }
 
   // Wire CDROM interrupt callback -> BIOS cross-thread queue (Phase 3.3).
-  // The callback fires from `cdromCtrl.tick()` on the SDL render thread AND
-  // from `cdromCtrl.writeRegister()` on the game thread -- calling
-  // `triggerCdromEvent` directly from the SDL thread races on event-system
-  // state with the game thread.  Push onto a mutex-protected queue instead;
+  // The callback fires from `cdromCtrl.tick()` (the VBlank pump's CD slices)
+  // and from `cdromCtrl.writeRegister()`, both on the game thread now; the
+  // mutex-protected queue predates that and still guards any other caller.
   // `drainCdromEventQueue` pops and dispatches on the game thread (from
   // `drainPendingCallbacks` and `hle_libcd_CdSync`).
   cdromCtrl.setInterruptCallback(
@@ -1113,6 +1113,19 @@ int main(int argc, char *argv[]) {
   // never call VSync, such as the NSF loader.
   auto vblankTick = [&](bool waiting) {
     using namespace std::chrono;
+    // The CD drive runs on wall-clock slices between VBlanks. It waits for
+    // the game to acknowledge each sector, so ticking it once per VBlank
+    // capped reads at 60 sectors/s; a 2x stream (STR movies) needs 150.
+    static auto cdLast = steady_clock::now();
+    auto cdSlice = [&] {
+      const auto t = steady_clock::now();
+      const auto us = duration_cast<microseconds>(t - cdLast).count();
+      if (us < 500)
+        return;
+      cdLast = t;
+      // 33.8688 cycles per microsecond; a long stall isn't replayed.
+      cdromCtrl.tick(static_cast<uint32_t>(std::min<int64_t>(us, 16667) * 338688 / 10000));
+    };
     if (step) {
       // Lockstep: the client decides when the next VBlank happens.
       if (!step->poll(ps1::psyq::psyq_state().vsyncCounter.load(
@@ -1126,13 +1139,22 @@ int main(int argc, char *argv[]) {
       static auto next = steady_clock::now();
       auto now = steady_clock::now();
       if (now < next) {
+        cdSlice();
         // A guest idle loop (Bios::idleWait) has nothing to do until the
-        // next tick, so sleep until it rather than spin. Other waiting
-        // callers (the VSync HLE) keep polling as before.
+        // next tick, so sleep until it rather than spin -- in short steps,
+        // returning early when the drive raises an interrupt so the game can
+        // take the sector. Other waiting callers (the VSync HLE) keep
+        // polling as before.
         if (!waiting || !bios.idleWaiting())
           return;
-        std::this_thread::sleep_until(next);
-        now = steady_clock::now();
+        while ((now = steady_clock::now()) < next) {
+          // Any unmasked interrupt (a CD event queued by cdSlice drains
+          // inline on this thread and sets I_STAT) ends the sleep.
+          if (irqCtrl.hasPendingInterrupt())
+            return;
+          std::this_thread::sleep_until(std::min(next, now + microseconds(1000)));
+          cdSlice();
+        }
       }
       // ~60 Hz on a fixed schedule: stepping from `now` let every late poll
       // push the next tick back, measured as 58.1 VBlanks/s.  A long stall
@@ -1144,7 +1166,12 @@ int main(int argc, char *argv[]) {
 
     // Hardware tick, paced by the wall clock rather than by presentation.
     g_hwTicks.fetch_add(1, std::memory_order_relaxed);
-    cdromCtrl.tick(CYCLES_PER_FRAME);
+    // Lockstep keeps one deterministic CD tick per VBlank; otherwise the
+    // drive gets the wall time since its last slice (see cdSlice above).
+    if (step)
+      cdromCtrl.tick(CYCLES_PER_FRAME);
+    else
+      cdSlice();
 
     uint32_t timerIrqs = 0;
     for (uint32_t scanline = 0; scanline < SCANLINES_PER_FRAME; scanline++)
@@ -1160,8 +1187,8 @@ int main(int argc, char *argv[]) {
     // only the hardware line is asserted here.
     if (cdromCtrl.hasInterrupt())
       irqCtrl.raiseInterrupt(ps1::IRQ_CDROM);
-    if (dma.hasInterrupt())
-      irqCtrl.raiseInterrupt(ps1::IRQ_DMA);
+    // IRQ_DMA is raised on DICR bit 31's rising edge (dma.setIrqCallback),
+    // not re-raised every VBlank while the bit stays high.
     if (input.hasInterrupt()) {
       irqCtrl.raiseInterrupt(ps1::IRQ_PAD_MC);
       input.clearInterrupt();
@@ -1590,6 +1617,9 @@ int main(int argc, char *argv[]) {
         lastShotBucket = bucket;
         ps1::gpu::writeVramPpm(gpu,
                     fmt::format("{}/shot_{:05}.ppm", shotDir, vblanks).c_str());
+        // What the display shows (display area, 15- or 24-bit).
+        ps1::gpu::writeDisplayPpm(gpu,
+                    fmt::format("{}/disp_{:05}.ppm", shotDir, vblanks).c_str());
       }
     }
 

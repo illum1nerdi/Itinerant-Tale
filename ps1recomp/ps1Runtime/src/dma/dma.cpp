@@ -59,7 +59,9 @@ void DMA::writeRegister(uint32_t addr, uint32_t val) {
     // (This used to drop every pending flag on any DICR write.)
     uint32_t flagAck = val & 0x7F000000;
     const uint32_t flags = (dicr_ & 0x7F000000) & ~flagAck;
-    dicr_ = flags | (val & 0x00FF803F); // Set other bits
+    // Bit 31 is read-only: keep its old value so updateMasterInterrupt sees
+    // a real 0->1 edge, not one created by this write.
+    dicr_ = flags | (val & 0x00FF803F) | (dicr_ & 0x80000000u);
     updateMasterInterrupt();
     return;
   }
@@ -384,11 +386,14 @@ void DMA::updateMasterInterrupt() {
 
   // Bit 31 = bit 15 OR (bit 23 AND any enabled channel flag).
   bool masterFlag = forceIrq || (masterEnable && (enableMask & flagMask) != 0);
+  const bool wasSet = (dicr_ >> 31) & 1;
   if (masterFlag) {
     dicr_ |= (1u << 31);
   } else {
     dicr_ &= ~(1u << 31);
   }
+  if (masterFlag && !wasSet && irqCallback_)
+    irqCallback_();
 }
 
 } // namespace ps1
