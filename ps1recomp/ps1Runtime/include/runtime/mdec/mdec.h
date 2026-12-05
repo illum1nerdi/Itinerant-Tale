@@ -44,8 +44,10 @@ private:
 
   // Current command
   uint32_t currentCommand_ = 0;
-  bool outputDepth24_ = false; // 0 = 15-bit, 1 = 24-bit
+  bool outputDepth24_ = false; // depth field == 2
   bool outputSigned_ = false;
+  uint8_t outputDepth_ = 3;    // command bits 28-27: 0=4bit 1=8bit 2=24bit 3=15bit
+  bool outputBit15_ = false;   // command bit 25: set bit 15 of 15-bit pixels
   uint32_t remainingWords_ = 0;
 
   // Quantization tables

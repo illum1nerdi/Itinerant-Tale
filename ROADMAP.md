@@ -67,7 +67,9 @@ Background for every item here is in [docs/references.md](docs/references.md), "
   - *Done when:* a smoke screenshot shows the title screen. The FMV may be black or skipped.
   - 2026-12-05: the movie streams and decodes, and TITLE uploads the title art to VRAM. Still needed:
     - ~~**CD throughput.**~~ ~~**Ring-slot stall.**~~ ~~**24-bit display path.**~~ Done in Loop 7: the movie streams continuously.
-    - **Movie image is noise:** check MDEC decoding (24-bit output, quant tables, IDCT) against the displayed frames.
+    - ~~**Movie image is noise.**~~ Fixed in Loop 8: the intro FMV plays with correct colour.
+    - **Display height:** honour the vertical display range (GP1 07). A 224-line movie in a 240-line mode shows 16 lines of stray VRAM.
+    - **Next:** let the movie finish, or press Start, and reach the title menu.
 - [ ] **Vulkan presenter, with OpenGL as the fallback (user decision: Vulkan-first).** Port the current VRAM-upload presenter (OpenGL 3.3 in `main_host.cpp`) to Vulkan, and make Vulkan the default.
   - **Fallback:** if Vulkan is missing or fails to start (no loader, no suitable device, device creation or swapchain error), log why and drop to the OpenGL presenter. A `--renderer vulkan|opengl` option and a settings entry override the choice.
   - **Vulkan-first from here on:** every later graphics feature (hardware renderer, scaling, filters, PGXP, widescreen, frame generation, the second screen) is built for Vulkan first. The OpenGL path gets what's practical to keep it a working fallback.

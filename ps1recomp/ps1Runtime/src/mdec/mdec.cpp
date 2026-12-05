@@ -1,5 +1,6 @@
 #include "runtime/mdec/mdec.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -50,9 +51,12 @@ void MDEC::initCosineTable() {
     return;
   for (int u = 0; u < 8; u++) {
     for (int x = 0; x < 8; x++) {
+      // 8-point IDCT basis c(u)/2 * cos((2x+1)u*pi/16), the values of the
+      // libpress scale table (0x5A82/65536 = 0.3536 for u = 0); without the
+      // 1/2 every pass doubled the amplitude.
       double cu = (u == 0) ? (1.0 / std::sqrt(2.0)) : 1.0;
-      cosineTable_[u * 8 + x] = static_cast<int32_t>(
-          cu * std::cos((2.0 * x + 1.0) * u * M_PI / 16.0) * 4096);
+      cosineTable_[u * 8 + x] = static_cast<int32_t>(std::lround(
+          cu * 0.5 * std::cos((2.0 * x + 1.0) * u * M_PI / 16.0) * 4096));
     }
   }
   cosineTableReady_ = true;
@@ -105,10 +109,12 @@ uint32_t MDEC::readStatus() const {
   // bit 28: data-in request (for DMA)
   if (!dataInFull())
     status |= (1 << 28);
-  if (outputDepth24_)
-    status |= (1 << 25);
+  // bits 26-25 depth, bit 24 signed, bit 23 set-bit-15 (from the command)
+  status |= static_cast<uint32_t>(outputDepth_) << 25;
   if (outputSigned_)
-    status |= (1 << 26);
+    status |= (1 << 24);
+  if (outputBit15_)
+    status |= (1 << 23);
   return status;
 }
 
@@ -134,8 +140,21 @@ void MDEC::processCommand(uint32_t cmd) {
 
   case 1: // Decode macroblock(s)
     currentCommand_ = cmd;
-    outputDepth24_ = (cmd >> 27) & 1;
+    // psx-spx: bits 28-27 output depth (0=4bit, 1=8bit, 2=24bit, 3=15bit),
+    // bit 26 signed, bit 25 set bit 15. Reading bit 27 alone decoded 24-bit
+    // STR frames (depth 2) as 15-bit.
+    outputDepth_ = (cmd >> 27) & 3;
+    outputDepth24_ = outputDepth_ == 2;
     outputSigned_ = (cmd >> 26) & 1;
+    outputBit15_ = (cmd >> 25) & 1;
+    if (outputDepth_ < 2) {
+      static bool warned = false;
+      if (!warned) {
+        warned = true;
+        fmt::print("[MDEC] {}-bit monochrome output not modelled; decoding as 15-bit\n",
+                   outputDepth_ ? 8 : 4);
+      }
+    }
     remainingWords_ = cmd & 0xFFFF;
     if (remainingWords_ == 0)
       remainingWords_ = 0x10000;
@@ -153,6 +172,9 @@ void MDEC::processCommand(uint32_t cmd) {
     break;
 
   case 3: // Set scale table (cosine table) -- we use precomputed, just consume
+    // Record the command: decodeSlice dispatches on it, and the stale quant
+    // command made the scale table overwrite both quant tables.
+    currentCommand_ = cmd;
     remainingWords_ = 32;
     state_ = State::ReceivingData;
     busy_ = true;
@@ -170,35 +192,45 @@ void MDEC::processCommand(uint32_t cmd) {
 
 bool MDEC::rleDecode(const uint16_t *&src, const uint16_t *end, int16_t *block,
                      const uint8_t *quantTable) {
+  // psx-spx "MDEC Decompression" (real_rl_decode). k counts coefficients in
+  // zigzag order: the quant table is uploaded in that order (qt[k]), and the
+  // coefficient lands at raster position ZAGZIG[k], the inverse of ZIGZAG
+  // (raster -> zigzag index). Indexing by ZIGZAG scrambled every AC term.
+  static const auto ZAGZIG = [] {
+    std::array<uint8_t, 64> inv{};
+    for (int i = 0; i < 64; ++i)
+      inv[ZIGZAG[i]] = static_cast<uint8_t>(i);
+    return inv;
+  }();
+  auto s10 = [](uint16_t n) { return static_cast<int32_t>(static_cast<int16_t>(n << 6) >> 6); };
+
   std::memset(block, 0, 64 * sizeof(int16_t));
 
+  // FE00 words between blocks are padding.
+  while (src < end && *src == 0xFE00)
+    ++src;
   if (src >= end)
     return false;
 
-  // First word: [15:10] = q_scale (6-bit), [9:0] = DC coefficient (10-bit signed)
-  uint16_t dcWord = *src++;
-  uint8_t qScale = (dcWord >> 10) & 0x3F;
-  int16_t dc = static_cast<int16_t>((dcWord & 0x3FF) << 6) >> 6; // sign-extend 10-bit
-  block[0] = static_cast<int16_t>(
-      std::clamp(((int32_t)dc * quantTable[0] + 4) >> 3, -1024, 1023));
-
-  int pos = 0;
-  while (src < end) {
-    uint16_t rlWord = *src++;
-
-    if (rlWord == 0xFE00)
-      break; // End of block marker
-
-    uint8_t runLength = (rlWord >> 10) & 0x3F;
-    int16_t level = static_cast<int16_t>((rlWord & 0x3FF) << 6) >> 6;
-
-    pos += runLength + 1;
-    if (pos >= 64)
+  // First word: [15:10] q_scale, [9:0] DC. The DC term uses qt[0] alone.
+  uint16_t n = *src++;
+  const int32_t qScale = (n >> 10) & 0x3F;
+  int k = 0;
+  int32_t val = s10(n) * quantTable[0];
+  for (;;) {
+    if (qScale == 0)
+      val = s10(n) * 2; // q_scale 0: unquantized, raster order
+    val = std::clamp(val, -0x400, 0x3FF);
+    block[qScale > 0 ? ZAGZIG[k] : k] = static_cast<int16_t>(val);
+    if (src >= end)
       break;
-
-    // Dequantize: AC uses both q_scale and quantization table entry
-    int32_t val = ((int32_t)level * qScale * quantTable[ZIGZAG[pos]] + 4) >> 3;
-    block[ZIGZAG[pos]] = static_cast<int16_t>(std::clamp(val, -1024, 1023));
+    n = *src++;
+    if (n == 0xFE00)
+      break; // end of block
+    k += ((n >> 10) & 0x3F) + 1;
+    if (k > 63)
+      break;
+    val = (s10(n) * quantTable[k] * qScale + 4) / 8;
   }
 
   return true;
@@ -272,7 +304,8 @@ void MDEC::yuvToRgb15(const int16_t *cr, const int16_t *cb, const int16_t *y1,
 
         uint16_t rgb15 = ((clampU8(r) >> 3) & 0x1F) |
                          (((clampU8(g) >> 3) & 0x1F) << 5) |
-                         (((clampU8(b) >> 3) & 0x1F) << 10);
+                         (((clampU8(b) >> 3) & 0x1F) << 10) |
+                         (outputBit15_ ? 0x8000 : 0);
         word |= (uint32_t)rgb15 << (i * 16);
       }
       outputBuffer_.push_back(word);
@@ -368,6 +401,16 @@ void MDEC::decodeSlice() {
       }
     }
     hasCustomQuantTable_ = true;
+    if (kMdecDebug) {
+      fmt::print("[MDEC] quant upload cmd {:08X} ({} words) luma:", currentCommand_,
+                 inputBuffer_.size() / 2);
+      for (int i = 0; i < 64; ++i)
+        fmt::print(" {}", lumaQuantTable_[i]);
+      fmt::print("\n[MDEC] chroma:");
+      for (int i = 0; i < 64; ++i)
+        fmt::print(" {}", chromaQuantTable_[i]);
+      fmt::print("\n");
+    }
     return;
   }
 
@@ -379,8 +422,13 @@ void MDEC::decodeSlice() {
     const uint16_t *src = inputBuffer_.data();
     const uint16_t *end = src + inputBuffer_.size();
 
-    if (kMdecDebug)
-      fmt::print("[MDEC] decodeSlice: {} words of input\n", inputBuffer_.size());
+    if (kMdecDebug) {
+      fmt::print("[MDEC] decodeSlice: {} words of input, cmd {:08X}, first:", inputBuffer_.size(),
+                 currentCommand_);
+      for (size_t i = 0; i < std::min<size_t>(24, inputBuffer_.size()); ++i)
+        fmt::print(" {:04X}", inputBuffer_[i]);
+      fmt::print("\n");
+    }
 
     int mbCount = 0;
 
