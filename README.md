@@ -6,11 +6,15 @@ Itinerant-Tale translates the original PlayStation game code into C++ ahead of t
 
 Planned enhancements:
 
-- **Widescreen**, with true wide rendering rather than a stretched picture
-- **60 fps**
+- **Widescreen**, with true wide rendering rather than a stretched picture, and an optional HUD and menu layout that uses the full width
+- **60 fps**, plus optional frame generation (FSR 3)
 - **Modern controller support:** button prompts match your device (Xbox, PlayStation, Switch, keyboard), and prompts don't flicker when you bump the mouse
-- **HUD and UI improvements**
+- **A Vulkan renderer** with higher internal resolutions, and OpenGL as a fallback
+- **No more wobble (optional):** PGXP-style sub-pixel precision and perspective-correct textures, or the original PS1 look if you prefer it
+- **Screen filters:** bilinear, scanlines, CRT and LCD
 - **Faster load times**
+- **Save states**, plus debug tools for testing (warp, full inventory, max stats)
+- **Android**, including dual-screen handhelds, with the map and status shown on the second screen
 
 > **You need your own copy of the game.** This repository contains **no** Square Enix code, art, audio or data. You supply a disc image of *Vagrant Story* (USA, SLUS-01040), and everything game-specific is generated from it on your own machine.
 
@@ -23,11 +27,14 @@ Early development. The game is **not playable yet**.
 | Recompiler framework builds and runs on Windows (MinGW) | ✅ Done |
 | Boot executable recompiled; overlay memory map verified | ✅ Done |
 | Boot code runs (heap, CD init, first GPU draw) | ✅ Done |
-| Interrupt delivery so VSync and CD loading can proceed | 🔧 In progress |
+| Interrupts delivered to the game (VSync runs at 60 Hz) | ✅ Done |
+| CD reads through the game's streaming library (title program loads) | ✅ Done |
+| Overlays recompiled and dispatched (title and battle code) | 🔧 In progress |
 | Title screen | ⏳ Next |
 | New Game → first area | ⏳ |
 | Controller support and device-matched button prompts | ⏳ Top priority once in-game |
-| Widescreen, 60 fps, faster loading, HUD | ⏳ |
+| Vulkan renderer, widescreen, 60 fps, filters, faster loading, HUD | ⏳ |
+| Android and dual-screen handhelds | ⏳ |
 
 The full plan is in [ROADMAP.md](ROADMAP.md). Dated progress notes are in [PROGRESS.md](PROGRESS.md).
 
