@@ -10,3 +10,6 @@
 [submodule "ps1recomp/third_party/googletest"]
 	path = ps1recomp/third_party/googletest
 	url = https://github.com/google/googletest.git
+[submodule "ps1recomp/third_party/Vulkan-Headers"]
+	path = ps1recomp/third_party/Vulkan-Headers
+	url = https://github.com/KhronosGroup/Vulkan-Headers.git

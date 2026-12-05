@@ -26,6 +26,7 @@ This file lists all code in this repository that came from other projects, and t
 | {fmt} | https://github.com/fmtlib/fmt | MIT with an optional exception for binary distribution ([LICENSE](ps1recomp/third_party/fmt/LICENSE)) |
 | toml11 | https://github.com/ToruNiina/toml11 | MIT ([LICENSE](ps1recomp/third_party/toml11/LICENSE)) |
 | GoogleTest | https://github.com/google/googletest | BSD 3-Clause ([LICENSE](ps1recomp/third_party/googletest/LICENSE)) |
+| Vulkan-Headers (v1.4.370; headers only, for the Vulkan presenter) | https://github.com/KhronosGroup/Vulkan-Headers | Apache-2.0 or MIT, per file ([LICENSE.md](ps1recomp/third_party/Vulkan-Headers/LICENSE.md)) |
 
 ### Linked at build time (not vendored)
 

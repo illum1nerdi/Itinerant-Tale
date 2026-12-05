@@ -86,9 +86,12 @@ void composeDisplay(const GPU &gpu, const Color16 *vram, std::vector<uint8_t> &r
     } else {
       for (uint32_t x = 0; x < w; ++x) {
         const uint16_t p = line[(x0 + x) % VW].raw;
-        out[x * 3 + 0] = static_cast<uint8_t>((p & 0x1F) << 3);
-        out[x * 3 + 1] = static_cast<uint8_t>(((p >> 5) & 0x1F) << 3);
-        out[x * 3 + 2] = static_cast<uint8_t>(((p >> 10) & 0x1F) << 3);
+        // 5 -> 8 bits as c*255/31 (what the OpenGL presenter's RGB5 texture
+        // samples), so both presenters and the dumps agree.
+        auto x5 = [](uint32_t c) { return static_cast<uint8_t>((c << 3) | (c >> 2)); };
+        out[x * 3 + 0] = x5(p & 0x1F);
+        out[x * 3 + 1] = x5((p >> 5) & 0x1F);
+        out[x * 3 + 2] = x5((p >> 10) & 0x1F);
       }
     }
   }

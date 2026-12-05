@@ -2,44 +2,32 @@
 
 #include "runtime/gpu/gpu.h"
 #include "runtime/gpu/gl_loader.h"
+#include "runtime/gpu/presenter.h"
 #include <SDL2/SDL.h>
 #include <string>
 #include <vector>
 
 namespace ps1::gpu {
 
-/// Where the PS1 picture goes inside a window of `w` x `h` pixels: the
-/// largest centred 4:3 box (the TV shape, whatever the pixel width).  Any
-/// scale is fine -- the sharp-bilinear shader keeps pixels even.
-struct Viewport {
-  int x, y, w, h;
-};
-inline Viewport fitViewport(int w, int h) {
-  int vh = h;
-  int vw = vh * 4 / 3;
-  if (vw > w) {
-    vw = w;
-    vh = w * 3 / 4;
-  }
-  return {(w - vw) / 2, (h - vh) / 2, vw, vh};
-}
-
-class RendererOpenGL {
+class RendererOpenGL : public Presenter {
 public:
   RendererOpenGL(GPU &gpu);
-  ~RendererOpenGL();
+  ~RendererOpenGL() override;
 
   // Initialize SDL Window, GL Context, and compile shaders
-  bool init(const std::string &windowTitle);
+  bool init(const std::string &windowTitle) override;
 
   // Upload VRAM texture and swap buffers
-  void renderFrame();
+  void renderFrame() override;
 
   // Process SDL Events (close window, etc.)
-  bool processEvents();
+  bool processEvents() override;
 
   // Cleanup
-  void destroy();
+  void destroy() override;
+
+  const char *name() const override { return "OpenGL"; }
+  SDL_Window *window() const override { return window_; }
 
 private:
   GPU &gpu_;

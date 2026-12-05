@@ -23,6 +23,8 @@ add_library(ps1Runtime_lib STATIC
     src/bios/card_fs.cpp
     src/gpu/gpu.cpp
     src/gpu/renderer_opengl.cpp
+    src/gpu/presenter.cpp
+    src/gpu/presenter_vulkan.cpp
     src/gpu/vram_dump.cpp
     src/spu/spu.cpp
     src/dma/dma.cpp
@@ -50,6 +52,9 @@ add_library(ps1Runtime_lib STATIC
 target_include_directories(ps1Runtime_lib
     PUBLIC include
     PRIVATE src
+    # Khronos Vulkan-Headers (Apache-2.0, submodule). Headers only: the
+    # loader is reached at runtime through SDL (VK_NO_PROTOTYPES).
+    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/Vulkan-Headers/include
 )
 
 target_link_libraries(ps1Runtime_lib

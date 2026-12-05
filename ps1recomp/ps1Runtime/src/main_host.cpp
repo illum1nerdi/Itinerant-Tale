@@ -36,7 +36,7 @@
 #include <runtime/dma/dma.h>
 #include <runtime/emuptr.h>
 #include <runtime/gpu/gpu.h>
-#include <runtime/gpu/renderer_opengl.h>
+#include <runtime/gpu/presenter.h>
 #include <algorithm>
 #include <runtime/input/input.h>
 #include <runtime/input/host_bindings.h>
@@ -420,13 +420,16 @@ static void printControllerBindings() {
              "[pad]   D-pad, left stick -> D-pad\n");
 }
 
+// The presenter's window (Vulkan or OpenGL; there may be no GL context).
+static SDL_Window *g_hostWindow = nullptr;
+
 // The window title doubles as the "controller connected" notice: the
 // runtime has no on-screen overlay.
 static void announceController(SDL_GameController *pad) {
   const char *name = SDL_GameControllerName(pad);
   fmt::print("[Input] GameController: {}\n", name ? name : "?");
   printControllerBindings();
-  SDL_SetWindowTitle(SDL_GL_GetCurrentWindow(),
+  SDL_SetWindowTitle(g_hostWindow,
                      fmt::format("ps1Recomp - controller: {}",
                                  name ? name : "connected")
                          .c_str());
@@ -522,9 +525,12 @@ int main(int argc, char *argv[]) {
   std::string input_path;
   std::string explicit_disc_path;
   std::string config_path;
+  std::string renderer_name; // --renderer vulkan|opengl (default: Vulkan)
   for (int i = 1; i < argc; i++) {
     if (std::string(argv[i]) == "--config" && i + 1 < argc) {
       config_path = argv[++i];
+    } else if (std::string(argv[i]) == "--renderer" && i + 1 < argc) {
+      renderer_name = argv[++i];
     } else if (input_path.empty()) {
       input_path = argv[i];
     } else if (explicit_disc_path.empty()) {
@@ -698,12 +704,16 @@ int main(int argc, char *argv[]) {
   }
 
   // Initialize renderer (creates window + OpenGL context)
-  ps1::gpu::RendererOpenGL renderer(gpu);
-  if (!renderer.init("ps1Recomp")) {
-    fmt::print(stderr, "Failed to initialize OpenGL renderer!\n");
+  // Vulkan by default, OpenGL as the fallback (see makePresenter).
+  std::unique_ptr<ps1::gpu::Presenter> presenter =
+      ps1::gpu::makePresenter(gpu, renderer_name, "ps1Recomp");
+  if (!presenter) {
+    fmt::print(stderr, "Failed to initialize a presenter (Vulkan or OpenGL)!\n");
     SDL_Quit();
     return 1;
   }
+  ps1::gpu::Presenter &renderer = *presenter;
+  g_hostWindow = renderer.window();
 
   // SDL2 Audio
   g_spu = &spu;
@@ -1554,7 +1564,7 @@ int main(int argc, char *argv[]) {
           SDL_GameControllerClose(gamepad);
           gamepad = nullptr;
           fmt::print("[Input] GameController disconnected\n");
-          SDL_SetWindowTitle(SDL_GL_GetCurrentWindow(), "ps1Recomp");
+          SDL_SetWindowTitle(g_hostWindow, "ps1Recomp");
         }
         break;
       }

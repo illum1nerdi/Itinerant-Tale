@@ -8,6 +8,26 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 - **Dual-screen layout (asked 2026-12-05).** Which elements should move to the bottom screen by default? My proposal: the area map and HP/MP/RISK always; menus (equipment, inventory, workshop) open on the bottom screen while the game keeps running on top; the Chain/Defense gauges and target info stay on the top screen, because you watch them during combat timing. Not blocking: this needs the Android build, the hardware renderer and the HUD/UI work first.
 - **DLSS Frame Generation and the GPL (asked 2026-12-05).** NVIDIA's Streamline/DLSS SDK is proprietary. This project is GPL-3.0 (from ps1-recomp), and shipping a GPL program linked to a proprietary SDK is a licence problem; the GPL's system-library exception probably doesn't cover it. Options: (a) FSR 3 only (MIT, works on every vendor's GPU); (b) DLSS loaded as an optional plugin the user installs separately; (c) get ps1-recomp's authors to agree to a licence exception. Nothing is blocked yet: frame generation needs the hardware renderer first. Recommendation: (a) now, revisit (b) later.
 
+## 2026-12-05: Loop 11b, Vulkan presenter (default) with OpenGL fallback
+- **New `Presenter` interface.** Implementations: `PresenterVulkan` (default) and `RendererOpenGL` (fallback). `makePresenter` picks one from `--renderer vulkan|opengl` or `PS1_RENDERER`. If Vulkan fails to start, it logs why and uses OpenGL. `PS1_VULKAN_BLOCK=1` forces that failure.
+- **Vulkan loading:** through SDL (`SDL_Vulkan_LoadLibrary`, `VK_NO_PROTOTYPES`), with Khronos Vulkan-Headers v1.4.370 as a headers-only submodule (credited in THIRD_PARTY.md). No SDK or link-time loader is needed.
+- **Frame path, transfer commands only:**
+  1. CPU compose (shared `composeDisplay`);
+  2. staging buffer → source image;
+  3. nearest integer prescale;
+  4. linear blit into the 4:3 viewport, like the GL sharp-bilinear look.
+  - One frame in flight. The swapchain is recreated on resize, OUT_OF_DATE or SUBOPTIMAL. Present mode is MAILBOX, then IMMEDIATE, then FIFO.
+- **15-bit colour** now expands as `(c<<3)|(c>>2)`, so white is 255 in both presenters and the dumps.
+- **Reviewer pass applied:**
+  - window-title updates used `SDL_GL_GetCurrentWindow` (null under Vulkan); now `Presenter::window()`;
+  - zero-extent and incomplete-swapchain guards;
+  - recreating `imageReady` after a failed submit.
+- **Evidence:**
+  - `runs/20261205-161504-vk-title`: Vulkan on the RTX 5080, boot → title menu, 0 dispatch misses.
+  - Screen captures of the live window under Vulkan and OpenGL show the intro FMV with the same 4:3 fill and sharpness.
+  - Blocked-Vulkan and forced-OpenGL runs log the fallback and run normally.
+- **Next:** Phase 2, New Game → first area.
+
 ## 2026-12-05: Loop 11, guarded code patches
 - **`configs/patches.txt`:** lines of the form `<set> <module> <address> <expected> <replacement>`.
   - regen writes `[[patches]]` for the `default` set, plus any sets named in `--patches dev`.
