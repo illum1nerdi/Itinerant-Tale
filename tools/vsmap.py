@@ -67,3 +67,43 @@ def modules_at(addr):
         if os.path.exists(full) and base <= addr < base + os.path.getsize(full):
             hits.append(name)
     return hits
+
+
+# Symbol names (tools/symbols/<MODULE>.txt, written by tools/import_symbols.py).
+SYMBOLS_DIR = os.path.join(REPO, "tools", "symbols")
+_SYMBOLS = {}
+
+
+def symbols(module):
+    """{addr: name} for 'BOOT' or an overlay name; empty if there is no file."""
+    module = module.upper()
+    if module not in _SYMBOLS:
+        table = {}
+        path = os.path.join(SYMBOLS_DIR, f"{module}.txt")
+        if os.path.exists(path):
+            for line in open(path, encoding="utf-8"):
+                parts = line.split()
+                if len(parts) >= 2 and not line.startswith("#"):
+                    table[int(parts[0], 16)] = parts[1]
+        _SYMBOLS[module] = table
+    return _SYMBOLS[module]
+
+
+def symbol_name(module, addr):
+    """Name for `addr` as seen from code in `module` (its own symbols, then BOOT's)."""
+    return symbols(module).get(addr) or symbols("BOOT").get(addr)
+
+
+def find_symbol(name):
+    """[(module, addr)] for every module that defines `name`."""
+    mods = ["BOOT"] + list(OVERLAYS)
+    return [(m, a) for m in mods for a, n in symbols(m).items() if n == name]
+
+
+def containing_symbol(module, addr):
+    """(name, offset) of the nearest symbol at or below `addr` in `module`, or None."""
+    best = None
+    for a, n in symbols(module).items():
+        if a <= addr and (best is None or a > best[0]):
+            best = (a, n)
+    return (best[1], addr - best[0]) if best else None

@@ -7,6 +7,10 @@ Examples:
     python tools/disasm.py 0x80068800 -m BATTLE -n 200
     python tools/disasm.py --xrefs 0x8001F964         # who jal's this address
     python tools/disasm.py --where 0x80102900         # which modules cover it
+    python tools/disasm.py VSync --func               # by name (tools/symbols/)
+
+Names come from tools/symbols/ (see tools/import_symbols.py). Function starts
+print as `name:` labels; jal/j targets get a `<name>` comment.
 
 Address ranges shared by several overlays need -m to pick one.
 """
@@ -138,6 +142,14 @@ def disasm(addr, module, count, func_mode):
             print("; <end of module>")
             break
         text, kind = decode(w, pc)
+        label = vsmap.symbols(module).get(pc)
+        if label:
+            print(f"{label}:")
+        if kind in ("call", "jump") and w >> 26 in (2, 3):
+            tgt = ((pc + 4) & 0xF0000000) | ((w & 0x03FFFFFF) << 2)
+            name = vsmap.symbol_name(module, tgt)
+            if name:
+                text = f"{text:30} <{name}>"
         print(f"{pc:08X}:  {w:08X}  {text}")
         if stop_after is not None and pc >= stop_after:
             break
@@ -160,7 +172,25 @@ def xrefs(target):
                 tgt = ((pc + 4) & 0xF0000000) | ((w & 0x03FFFFFF) << 2)
                 if tgt == target:
                     kind = "jal" if w >> 26 == 3 else "j"
-                    print(f"{name:9} 0x{pc:08X}  {kind} 0x{target:08X}")
+                    where = vsmap.containing_symbol(name, pc)
+                    where = f"  in {where[0]}+0x{where[1]:X}" if where else ""
+                    print(f"{name:9} 0x{pc:08X}  {kind} 0x{target:08X}{where}")
+
+
+def parse_addr(text, module=None):
+    """Hex address, or a symbol name from tools/symbols/. Returns (addr, module)."""
+    try:
+        return int(text, 16), module
+    except ValueError:
+        pass
+    hits = vsmap.find_symbol(text)
+    if module:
+        hits = [h for h in hits if h[0] == module.upper()]
+    if not hits:
+        sys.exit(f"unknown symbol {text!r} (see tools/symbols/)")
+    if len(hits) > 1:
+        sys.exit(f"{text} is in {', '.join(m for m, _ in hits)}; pass -m NAME")
+    return hits[0][1], hits[0][0]
 
 
 def main():
@@ -174,14 +204,14 @@ def main():
     ap.add_argument("--where", metavar="ADDR", help="list modules covering ADDR")
     a = ap.parse_args()
     if a.xrefs:
-        return xrefs(int(a.xrefs, 16))
+        return xrefs(parse_addr(a.xrefs, a.module)[0])
     if a.where:
-        print(", ".join(vsmap.modules_at(int(a.where, 16))) or "none")
+        print(", ".join(vsmap.modules_at(parse_addr(a.where, a.module)[0])) or "none")
         return
     if not a.addr:
         ap.error("addr required")
-    addr = int(a.addr, 16)
-    disasm(addr, pick_module(addr, a.module), a.count, a.func)
+    addr, module = parse_addr(a.addr, a.module)
+    disasm(addr, pick_module(addr, module), a.count, a.func)
 
 
 if __name__ == "__main__":

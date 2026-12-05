@@ -4,6 +4,16 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 
 ---
 
+## 2026-12-05: Loop 1, rood-reverse names (Phase 0 done)
+- New `tools/import_symbols.py` writes `tools/symbols/<MODULE>.txt`: 2,916 names (604 from rood-reverse's `symbol_addrs.txt`, 965 `func_XXXXXXXX` from its INCLUDE_ASM entries, 1,347 C function names) plus 1,366 unnamed function starts, over 108 modules. Only names and addresses are taken (CC0); recorded in THIRD_PARTY.md.
+- C names have no address in rood-reverse, so each source file is aligned against the function starts in our own disc's bytes: jal targets, plus addresses after `jr ra` that no same-file branch crosses. A gap between known addresses is named only when the counts match exactly. Placement rate: BATTLE 704/714, BOOT 564/835, most MENU modules complete.
+- **Evidence:**
+  - All 624 placed BOOT addresses coincide with function starts our analyzer found independently.
+  - 90 names agree with our PsyQ signature matches. The 4 that differ are identical-code twins (`CdPosToInt`/`DsPosToInt`, `CdDataCallback`/`_SpuDataCallback`, `CdMix`/`DsMix`), where our matcher picked the wrong twin.
+  - `disasm.py 0x8001F6C4` prints `VSync:`; `disasm.py DS_init` shows `<DS_reset_members>`, `<DsReadMode>`, `<VSyncCallbacks>` on its calls; `--xrefs VSync` names the calling function.
+- No smoke run: tools-only change, nothing in the runtime or build moved.
+- **Next:** Phase 1, IRQ delivery.
+
 ## 2026-12-05: Reference research
 - Surveyed rood-reverse, VagrantStory-Port, vagrantstory_recomp, RecompOne, psxrecomp, recomp-ui, and the Macross, Disruptor and Simpsons ports. Five research agents ran in parallel. Results and a license table are in `docs/references.md`.
 - **Decision (user):** we keep our own codebase. Existing Vagrant Story ports are references only.
