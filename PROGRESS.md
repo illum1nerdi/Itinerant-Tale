@@ -81,6 +81,7 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - The window is too small, and the volume is too loud.
 - **Display scaling decided (user):** the default is pure integer scaling, with non-integer scaling as a Video-menu option (ROADMAP "Display modes for every device").
 - **Regression check made robust:** `boot-to-new-game` failed once because its very last shot landed on a cutscene fade to black (`runs/20261206-113240-...`). The passing run fades at VBlanks 1206, 6601 and 9900 too. `regress.py` now accepts a lit frame among the last three.
+- **Intro movie sound fixed: XA-ADPCM audio merged** (parallel agent, `worktree-agent-a64e6c10c427102f4`). See the ROADMAP XA item. On main: 1400 tests and regress 5/5.
 - **Display modes merged** (parallel agent, `worktree-agent-a2991cf648cffd2a1`): borderless full screen with integer scaling by default (see ROADMAP "Display modes"). Window captures: `runs/20261206-133606-fix-win` in that worktree. On main: 1376 tests and regress 5/5.
 - **Map tracers and minimap (parallel agent, `worktree-agent-a418a044fb0d9b001`).** Neither screen could be reached in a test run, so no GPU change was made.
   - **Map tracers, likely fixed by bea34a9** (from rood-reverse code):

@@ -197,10 +197,18 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - VS has `invincible`, `full-mp` and `risk-zero`, via `vs_battle_actors[0]`→`stats` (0x800F1928, +0x3C; stats seen at 0x8011FA40).
     - Verified: the dragon fight with `invincible` keeps HP 250/250 past the point where Ashley died without it, and GAMEOVER is never read (`runs/20261206-092353-invincible`). 4 unit tests.
     - Next: the host-drawn debug menu (toggle the cheats), then warp (map/room IDs).
-- [ ] MDEC/STR FMV playback. User play test 2026-12-06: the intro movie seemed to have no sound (STR audio is interleaved XA, so this needs the XA item below). Upstream VLC decoding is incomplete. Target `MOV/TITLE.STR` and the ENDING movies.
+- [ ] MDEC/STR FMV playback. User play test 2026-12-06: the intro movie seemed to have no sound. **Sound fixed 2026-12-06 by the XA item below**; video quality still unchecked. Upstream VLC decoding is incomplete. Target `MOV/TITLE.STR` and the ENDING movies.
   *Done when:* the intro FMV plays with correct colours and at its correct speed (the user reports it runs at a fraction of full speed, 2026-12-05).
-- [ ] XA ADPCM streaming audio (CD-XA, Form 2 sectors) through the SPU CD input. Used for music and voice.
+- [x] XA ADPCM streaming audio (CD-XA, Form 2 sectors) through the SPU CD input. Used for music and voice.
   *Done when:* title music is audible and the log shows XA sectors decoded.
+  - **Done 2026-12-06 (parallel agent, merged).**
+    - **Added:** the psx-spx decoder and zigzag resampler; Setfilter/Setmode filtering; Mute/Demute; the ADPCTL and ATV volume matrix; SPU CD volume and SPUCNT bits 0/2.
+    - **CD port map fixed:** bank 2/3 port writes are the ATV/ADPCTL registers, not interrupt acks.
+    - **After the video:** with XA on, the drive keeps the disc's pace once the game stops taking sectors (TITLE.STR carries the title music for ~37 s after the video).
+    - **Result:** the intro movie and the XA title music are audible (`runs/20261206-134737-xa-fix3` in the agent worktree). Against a DuckStation recording: correlation 0.989, level ratio 1.001.
+    - **Checks:** reviewer fixes applied (no data sector lost on host hitches; the queue trims backlog and flushes on speed change). 1400 tests, regress 5/5.
+    - **Not part of the game:** DuckStation's sound during the logos is the BIOS boot chime, which our HLE BIOS skips.
+    - **Not modelled:** XA emphasis, and the exact 18.9 kHz filter.
 - [x] Menus (MAINMENU + MENUx sub-overlays) open and close without crashes. **Done (Loop 22):** one scripted run opens and closes all five COMMAND entries in the first fight: Items 0x44, Status 0x45, Data 0x47, Options 0x48, Quick Manual 0x4A (`runs/20261206-063129-menu-walk4`). Fixed on the way: the BATTLE entry 0x800C01E0 that MAINMENU calls.
 - [ ] Battle-effect plugins (`EFFECT/EFFPURGE.BIN` + non-empty `PLG*.BIN`). These are all at 0x800F9800 and already in vsmap. Include them in overlay generation and verify that spell and art effects run from recompiled code.
 - [ ] Memory card save/load round-trips.
