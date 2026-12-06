@@ -65,11 +65,33 @@ uint16_t controllerButton(uint8_t sdlButton) {
   return 0;
 }
 
+HostAction controllerHostAction(uint8_t sdlButton) {
+  return sdlButton == SDL_CONTROLLER_BUTTON_RIGHTSTICK ? HostAction::FastForward
+                                                       : HostAction::None;
+}
+
 void applyControllerAxis(uint8_t sdlAxis, int16_t value, InputController &input,
-                         HeldButtons &held) {
+                         HeldButtons &held, bool rightStickIsDpad) {
   constexpr int16_t kStick = 12000, kTrigger = 8000;
   uint16_t mask = 0, want = 0;
+  HeldButtons::Source src = HeldButtons::Stick;
   switch (sdlAxis) {
+  case SDL_CONTROLLER_AXIS_RIGHTX:
+    // Both meanings are in the mask, so switching modes mid-push releases
+    // the old one.
+    src = HeldButtons::RightStick;
+    mask = BTN_L1 | BTN_R1 | BTN_LEFT | BTN_RIGHT;
+    if (rightStickIsDpad)
+      want = value < -kStick ? BTN_LEFT : value > kStick ? BTN_RIGHT : 0;
+    else
+      want = value < -kStick ? BTN_L1 : value > kStick ? BTN_R1 : 0;
+    break;
+  case SDL_CONTROLLER_AXIS_RIGHTY:
+    src = HeldButtons::RightStick;
+    mask = BTN_UP | BTN_DOWN;
+    if (rightStickIsDpad)
+      want = value < -kStick ? BTN_UP : value > kStick ? BTN_DOWN : 0;
+    break;
   case SDL_CONTROLLER_AXIS_LEFTX:
     mask = BTN_LEFT | BTN_RIGHT;
     want = value < -kStick ? BTN_LEFT : value > kStick ? BTN_RIGHT : 0;
@@ -89,8 +111,8 @@ void applyControllerAxis(uint8_t sdlAxis, int16_t value, InputController &input,
   default:
     return;
   }
-  held.set(HeldButtons::Stick, want, true, input);
-  held.set(HeldButtons::Stick, static_cast<uint16_t>(mask & ~want), false, input);
+  held.set(src, want, true, input);
+  held.set(src, static_cast<uint16_t>(mask & ~want), false, input);
 }
 
 } // namespace ps1::input

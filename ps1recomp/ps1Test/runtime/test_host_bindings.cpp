@@ -171,15 +171,6 @@ TEST(HostControllerAxes, LightlyPressedTriggerReleasesL2) {
   EXPECT_EQ(held.mask(), 0);
 }
 
-TEST(HostControllerAxes, RightStickIsIgnored) {
-  InputController input;
-  HeldButtons held;
-
-  applyControllerAxis(SDL_CONTROLLER_AXIS_RIGHTX, -30000, input, held);
-
-  EXPECT_EQ(held.mask(), 0);
-}
-
 // VRAM dump
 
 namespace {
@@ -244,4 +235,68 @@ TEST_F(VramDumpTest, UnwritablePathFailsWithoutCreatingAFile) {
 
   EXPECT_FALSE(ok);
   EXPECT_FALSE(std::filesystem::exists(bad));
+}
+
+// Right stick: camera (L1/R1), or the d-pad in first person
+
+TEST(HostControllerAxes, RightStickXHoldsTheCameraShoulders) {
+  InputController input;
+  HeldButtons held;
+
+  applyControllerAxis(SDL_CONTROLLER_AXIS_RIGHTX, 25000, input, held);
+  EXPECT_EQ(held.mask(), BTN_R1);
+  applyControllerAxis(SDL_CONTROLLER_AXIS_RIGHTX, -25000, input, held);
+  EXPECT_EQ(held.mask(), BTN_L1);
+  applyControllerAxis(SDL_CONTROLLER_AXIS_RIGHTX, 3000, input, held);
+  EXPECT_EQ(held.mask(), 0);
+}
+
+TEST(HostControllerAxes, RightStickYDoesNothingOutsideFirstPerson) {
+  InputController input;
+  HeldButtons held;
+
+  applyControllerAxis(SDL_CONTROLLER_AXIS_RIGHTY, -25000, input, held);
+  EXPECT_EQ(held.mask(), 0);
+}
+
+TEST(HostControllerAxes, InFirstPersonTheRightStickIsTheDpad) {
+  InputController input;
+  HeldButtons held;
+
+  applyControllerAxis(SDL_CONTROLLER_AXIS_RIGHTX, -25000, input, held, true);
+  applyControllerAxis(SDL_CONTROLLER_AXIS_RIGHTY, 25000, input, held, true);
+  EXPECT_EQ(held.mask(), BTN_LEFT | BTN_DOWN);
+}
+
+TEST(HostControllerAxes, LeavingFirstPersonMidPushSwapsTheMeaning) {
+  InputController input;
+  HeldButtons held;
+  applyControllerAxis(SDL_CONTROLLER_AXIS_RIGHTX, 25000, input, held, true);
+  ASSERT_EQ(held.mask(), BTN_RIGHT);
+
+  applyControllerAxis(SDL_CONTROLLER_AXIS_RIGHTX, 25000, input, held, false);
+  EXPECT_EQ(held.mask(), BTN_R1) << "the first-person RIGHT must be released";
+}
+
+TEST(HostControllerAxes, BothSticksHoldTheSameDirectionIndependently) {
+  InputController input;
+  HeldButtons held;
+  applyControllerAxis(SDL_CONTROLLER_AXIS_LEFTX, 25000, input, held);
+  applyControllerAxis(SDL_CONTROLLER_AXIS_RIGHTX, 25000, input, held, true);
+  ASSERT_EQ(held.mask(), BTN_RIGHT);
+
+  applyControllerAxis(SDL_CONTROLLER_AXIS_RIGHTX, 0, input, held, true);
+  EXPECT_EQ(held.mask(), BTN_RIGHT) << "the left stick still holds RIGHT";
+}
+
+// Host actions on the controller
+
+TEST(HostControllerActions, R3IsFastForwardByDefault) {
+  EXPECT_EQ(controllerHostAction(SDL_CONTROLLER_BUTTON_RIGHTSTICK), HostAction::FastForward);
+}
+
+TEST(HostControllerActions, GameButtonsAreNotHostActions) {
+  for (uint8_t b : {SDL_CONTROLLER_BUTTON_A, SDL_CONTROLLER_BUTTON_START,
+                    SDL_CONTROLLER_BUTTON_LEFTSTICK, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER})
+    EXPECT_EQ(controllerHostAction(b), HostAction::None) << int(b);
 }

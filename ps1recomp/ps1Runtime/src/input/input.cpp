@@ -313,7 +313,7 @@ void InputController::release(uint16_t btn, int port) {
 
 void HeldButtons::set(Source src, uint16_t btn, bool down,
                       InputController &input, int port) {
-  auto all = [this] { return static_cast<uint16_t>(held_[0] | held_[1] | held_[2]); };
+  auto all = [this] { return mask(); };
   const uint16_t before = all();
   held_[src] = static_cast<uint16_t>(down ? held_[src] | btn : held_[src] & ~btn);
   const uint16_t after = all();

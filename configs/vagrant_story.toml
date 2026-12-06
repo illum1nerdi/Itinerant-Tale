@@ -17,3 +17,8 @@ memcard_dir = "memcards"
 # configs/hle_disable.txt (VSyncCallback) and configs/idle_loops.txt (v_wait)
 # assume this is on: turning it off alone leaves the game stuck in v_wait.
 native_irq = true
+
+[input]
+# Non-zero while Ashley is in first-person view: the right stick then drives
+# the d-pad (looking around) instead of L1/R1 (camera rotation).
+first_person_flag = "0x800F186C"

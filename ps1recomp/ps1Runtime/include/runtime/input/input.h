@@ -202,12 +202,15 @@ private:
 /// release a button another source still holds.
 class HeldButtons {
 public:
-  enum Source { Keyboard, PadButtons, Stick, kSources };
+  enum Source { Keyboard, PadButtons, Stick, RightStick, kSources };
   void set(Source src, uint16_t btn, bool down, InputController &input,
            int port = 0);
   /// Buttons held by any source (active high).
   uint16_t mask() const {
-    return static_cast<uint16_t>(held_[0] | held_[1] | held_[2]);
+    uint16_t m = 0;
+    for (uint16_t h : held_)
+      m = static_cast<uint16_t>(m | h);
+    return m;
   }
 
 private:

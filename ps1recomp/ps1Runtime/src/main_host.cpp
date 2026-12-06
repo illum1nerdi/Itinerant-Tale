@@ -412,7 +412,7 @@ static std::atomic<bool> g_spuOnGameThread{false};
 //   --skipintro / PS1_SKIP_INTRO=1  only the fade-out of each logo (flagged
 //                                   patch "skipintro"), and START pressed
 //                                   once the intro movie is playing
-//   PS1_FF_SPEED=<x>              speed while Tab is held (default 4)
+//   PS1_FF_SPEED=<x>              speed while Tab or controller R3 is held (default 4)
 //
 // `max` means 64x: in practice as fast as the host can run the game. Sound
 // is pulled by the audio device in real time and doesn't speed up.
@@ -459,9 +459,11 @@ static void printControllerBindings() {
              "[pad]   A / B / X / Y   -> Cross / Circle / Square / Triangle\n"
              "[pad]   LB / RB         -> L1 / R1\n"
              "[pad]   LT / RT         -> L2 / R2\n"
-             "[pad]   LS / RS click   -> L3 / R3\n"
+             "[pad]   LS click        -> L3\n"
+             "[pad]   RS click (hold) -> fast forward\n"
              "[pad]   Back / Start    -> Select / Start\n"
-             "[pad]   D-pad, left stick -> D-pad\n");
+             "[pad]   D-pad, left stick -> D-pad\n"
+             "[pad]   right stick     -> L1 / R1 (camera); d-pad in first person\n");
 }
 
 // The presenter's window (Vulkan or OpenGL; there may be no GL context).
@@ -733,10 +735,23 @@ int main(int argc, char *argv[]) {
                  w(0x80039C08), irqCtrl.readIStat());
     });
 
+  // `[input] first_person_flag = "0x..."`: a guest byte that is non-zero while
+  // the game is in its first-person view; the right stick then drives the
+  // d-pad instead of the camera shoulders (host_bindings.h).
+  uint32_t firstPersonFlag = 0;
   // Game-specific runtime options: `[runtime]` in the --config TOML.
   if (!config_path.empty()) {
     try {
       auto cfg = toml::parse(config_path);
+      if (cfg.contains("input")) {
+        const auto &in = toml::find(cfg, "input");
+        if (in.contains("first_person_flag")) {
+          firstPersonFlag = static_cast<uint32_t>(
+              std::stoul(toml::find<std::string>(in, "first_person_flag"), nullptr, 16));
+          fmt::print("[Config] first-person flag at 0x{:08X}: right stick = d-pad there\n",
+                     firstPersonFlag);
+        }
+      }
       if (cfg.contains("runtime")) {
         const auto &rt = toml::find(cfg, "runtime");
         if (rt.contains("native_irq") && toml::find<bool>(rt, "native_irq")) {
@@ -1932,6 +1947,8 @@ int main(int argc, char *argv[]) {
     else
       fmt::print("[input] prompts: keyboard\n");
   };
+  // Fast forward is held by Tab or the controller's R3; either one keeps it on.
+  bool ffByKey = false, ffByPad = false;
   while (running) {
     // 1. Poll SDL2 Events.  Wait at most 1 ms for one, so a key press reaches
     // the pad within a millisecond instead of after the next presented frame.
@@ -1960,16 +1977,19 @@ int main(int argc, char *argv[]) {
           fmt::print("[display] dithering {}\n",
                      gpu.dedither() ? "off" : "on (game default)");
         } else if (event.key.keysym.sym == SDLK_TAB) {
-          if (!event.key.repeat)
+          if (!event.key.repeat) {
+            ffByKey = true;
             g_fastForwardHeld.store(true, std::memory_order_relaxed);
+          }
         } else {
           ps1::input::applyKey(event.key.keysym.sym, true, padSink, held);
         }
         break;
       case SDL_KEYUP:
-        if (event.key.keysym.sym == SDLK_TAB)
-          g_fastForwardHeld.store(false, std::memory_order_relaxed);
-        else
+        if (event.key.keysym.sym == SDLK_TAB) {
+          ffByKey = false;
+          g_fastForwardHeld.store(ffByPad, std::memory_order_relaxed);
+        } else
           ps1::input::applyKey(event.key.keysym.sym, false, padSink, held);
         break;
       case SDL_CONTROLLERBUTTONDOWN:
@@ -1977,14 +1997,22 @@ int main(int argc, char *argv[]) {
         if (event.type == SDL_CONTROLLERBUTTONDOWN)
           notePromptChange(
               promptDevice.onPadButton(padFamilyOf(event.cbutton.which), eventMs));
-        if (uint16_t btn = ps1::input::controllerButton(event.cbutton.button))
+        if (ps1::input::controllerHostAction(event.cbutton.button) ==
+            ps1::input::HostAction::FastForward) {
+          ffByPad = event.type == SDL_CONTROLLERBUTTONDOWN;
+          g_fastForwardHeld.store(ffByKey || ffByPad, std::memory_order_relaxed);
+        } else if (uint16_t btn = ps1::input::controllerButton(event.cbutton.button))
           held.set(ps1::input::HeldButtons::PadButtons, btn,
                    event.type == SDL_CONTROLLERBUTTONDOWN, padSink);
         break;
       case SDL_CONTROLLERAXISMOTION:
         notePromptChange(
             promptDevice.onPadAxis(padFamilyOf(event.caxis.which), event.caxis.value, eventMs));
-        ps1::input::applyControllerAxis(event.caxis.axis, event.caxis.value, padSink, held);
+        // One guest byte, read racily from this thread: a stale value only
+        // costs one stick event's worth of the old meaning.
+        ps1::input::applyControllerAxis(
+            event.caxis.axis, event.caxis.value, padSink, held,
+            firstPersonFlag && memory.ramPtr()[firstPersonFlag & 0x1FFFFF] != 0);
         break;
       case SDL_CONTROLLERDEVICEADDED: // plugged in after start-up
         if (!gamepad && (gamepad = SDL_GameControllerOpen(event.cdevice.which)))
@@ -1997,6 +2025,8 @@ int main(int argc, char *argv[]) {
                            gamepad)) == event.cdevice.which) {
           SDL_GameControllerClose(gamepad);
           gamepad = nullptr;
+          ffByPad = false; // an R3 held when the pad drops is released
+          g_fastForwardHeld.store(ffByKey, std::memory_order_relaxed);
           fmt::print("[Input] GameController disconnected\n");
           SDL_SetWindowTitle(g_hostWindow, "ps1Recomp");
         }

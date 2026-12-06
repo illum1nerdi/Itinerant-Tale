@@ -34,9 +34,17 @@ const KeyBinding *applyKey(SDL_Keycode key, bool pressed,
 /// 0 for buttons the PS1 pad lacks.
 uint16_t controllerButton(uint8_t sdlButton);
 
-/// The left stick drives the d-pad and the triggers act as L2/R2, since Crash
-/// reads a digital pad.  Other axes are ignored.
+/// Controller buttons the host keeps for itself instead of passing to the
+/// game. Default: R3 (right stick click) held = fast forward, like Tab.
+enum class HostAction : uint8_t { None, FastForward };
+HostAction controllerHostAction(uint8_t sdlButton);
+
+/// The left stick drives the d-pad and the triggers act as L2/R2 (the games
+/// read a digital pad). The right stick's X axis holds L1/R1, which rotate the
+/// camera in Vagrant Story's field; with `rightStickIsDpad` (the game's
+/// first-person view) the right stick drives the d-pad instead. Y on the right
+/// stick does nothing otherwise.
 void applyControllerAxis(uint8_t sdlAxis, int16_t value, InputController &input,
-                         HeldButtons &held);
+                         HeldButtons &held, bool rightStickIsDpad = false);
 
 } // namespace ps1::input
