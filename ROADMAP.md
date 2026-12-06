@@ -199,6 +199,10 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - Next: the host-drawn debug menu (toggle the cheats), then warp (map/room IDs).
 - [ ] MDEC/STR FMV playback. User play test 2026-12-06: the intro movie seemed to have no sound. **Sound fixed 2026-12-06 by the XA item below**; video quality still unchecked. Upstream VLC decoding is incomplete. Target `MOV/TITLE.STR` and the ENDING movies.
   *Done when:* the intro FMV plays with correct colours and at its correct speed (the user reports it runs at a fraction of full speed, 2026-12-05).
+  - **Merged 2026-12-06:**
+    - **Decoder accuracy:** 15bpp rounding, 9-bit wrap, truncated blocks; DuckStation comparison 77% exact bytes, max error 4.
+    - **Correction:** VS has only TITLE.STR, no ENDING movies.
+    - **Still open, pacing:** DuckStation shows 71% 4-VBlank gaps and no 2-gaps; ours shows 48–62% and some 2-gaps. Tie CD sector delivery to guest cycles, not host ticks, then re-measure with the same DecDCTin breakpoint method.
 - [x] XA ADPCM streaming audio (CD-XA, Form 2 sectors) through the SPU CD input. Used for music and voice.
   *Done when:* title music is audible and the log shows XA sectors decoded.
   - **Done 2026-12-06 (parallel agent, merged).**
@@ -223,6 +227,10 @@ Order matters here. Reach gameplay first, then do controller support **before an
   - **One reader interface** (sector-level, raw 2352 + subchannel where the format has it) behind the existing CD-ROM controller and `extract_disc`, so every tool works on every format.
   - **Verification:** hash every file in the image's ISO 9660 tree (and each track) and compare against a table of known-good hashes for each release (NTSC-U SLUS-01040, PAL SLES, JP SLPS, demos). The table holds only hashes and file names, no game data. Redump's published track hashes give the whole-disc check. Report: "verified good dump", "differs in N files: <names> (likely problems in <areas>)", or "unknown release". Also flag missing subchannel/LibCrypt data for PAL discs (VagrantStory-Port notes the PAL disc hangs at NOW LOADING without its .sbi).
   - *Done when:* each format above boots to the title screen, and a deliberately corrupted image is reported with the right file names.
+  - **Merged 2026-12-06:**
+    - **Done:** BIN/CUE, raw 2352/2336/2048, CCD/IMG/SUB, MDS/MDF, ECM, CHD (libchdr), unencrypted PBP; redump verification cached in game_assets/disc_verify.txt; parsers hardened against crafted headers.
+    - **Booted:** BIN, CHD, ECM, CCD.
+    - **Still open:** PBP/MDS in-game boot check; the "corrupted image names the right files" check run end to end; NRG/CDI/CSO/ZIP/7z/m3u; LibCrypt subchannel to the CD controller; ECM index built at start-up (blocks); errors shown in-game (First Boot menu), not just the log.
 - [ ] **Texture and model replacement, with dumpers (user request, 2026-12-05).** Let users supply HD textures and higher-quality 3D models.
   - **Dumpers:** command-line tools that read the user's disc image (any format above) and export the game's textures (TIM, and the textures inside MPD/ZND/WEP/SHP files, with their CLUTs) to PNG, and models (WEP weapons, SHP characters, MPD rooms) to glTF, each named by a stable content hash. Output stays on the user's machine, never in this repo.
   - **Texture replacement at runtime:** the renderer identifies a texture by hashing its VRAM page region and CLUT when it's uploaded (as DuckStation and Beetle do), and draws the user's PNG (any resolution) instead. Needs the hardware renderer.
@@ -240,6 +248,9 @@ Order matters here. Reach gameplay first, then do controller support **before an
   - **Original dithering:** a toggle for the PS1 dither pattern, default on until we've compared how both look (user's call). Off in high-precision mode unless chosen.
   - *Done when:* both options work in the Settings menu and a gradient scene shows the difference.
 
+  - **Merged 2026-12-06:**
+    - **Done:** true colour (8 bits per channel through the software renderer), a dither setting (auto/on/off; F2), the GPU recorder + `tools/gpu_replay` for A/B checks, and the flat-textured modulation accuracy fix.
+    - **Still open:** the Settings-menu entries (Settings menu item), and the user questions in PROGRESS.md.
 - [ ] **Sound accuracy pass (after the render bugs).** User, 2026-12-05: music sounds right, but SFX glitch and sometimes the wrong effect plays. Suspects: voice allocation and key-on/key-off ordering within a tick, ADSR, sample start/loop addresses, pitch, noise, reverb, SPU IRQ. Compare against an emulator (PCSX-Redux/DuckStation) on the same scene.
   - [x] ADSR and volume sweeps per psx-spx (Loop 24): sustain level and release-rate fields were misread, and slow rates had no counter.
   - [x] Gaussian interpolation (Loop 24).
