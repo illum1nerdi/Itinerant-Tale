@@ -91,6 +91,7 @@ add_executable(ps1Runtime_tests
     runtime/test_input.cpp
     runtime/test_host_bindings.cpp
     runtime/test_active_device.cpp
+    runtime/test_input_script.cpp
     runtime/test_bindings.cpp
     runtime/test_icon_swap.cpp
     runtime/test_mdec.cpp

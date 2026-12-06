@@ -94,7 +94,9 @@ def main():
     ap.add_argument("--gp0", action="store_true",
                     help="with each shot, write the GP0 packets of the next frame that "
                          "draws to shots/gp0_<vblank>.txt (PS1_GP0_EVERY)")
-    ap.add_argument("--input", default="", help='PS1_INPUT_SCRIPT, e.g. "600:start,700:cross"')
+    ap.add_argument("--input", default="", help='PS1_INPUT_SCRIPT, e.g. "600:start,700:cross" or '
+                    '"21500:circle,wait:0x800F51C0=0/1200:triangle@45,+90:down,+30:circle" '
+                    '(see runtime/input/input_script.h)')
     ap.add_argument("--env", action="append", default=[], help="extra KEY=VALUE")
     ap.add_argument("--speed", default="",
                     help="emulation speed (PS1_SPEED): e.g. 4, 8 or max; -s stays wall-clock seconds")

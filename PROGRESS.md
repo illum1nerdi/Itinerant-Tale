@@ -39,7 +39,7 @@ Newest entry first. One entry per work session or loop iteration. State what cha
     - The menu closes again after about 200 VBlanks, probably from `PS1_AUTO_CROSS`.
     - The first fight now plays out: with no input, Ashley reaches Game Over by VBlank ~27800 (`runs/20261206-023841-menu-open`). Before, the battle froze because the callback list stopped after its first entry.
     - The COMMAND menu shows no button icons, so the on-screen icon check needs a screen that does.
-    - New `PS1_AUTO_CROSS=<period>,<until>` stops the Cross taps at a VBlank so a script can drive menus. The d-pad moves the menu cursor (`runs/20261206-024258-qmanual`, `disp_21810.png`). Cross on QUICK MANUAL during the first fight closes the menu and play resumes (`disp_21991`, `disp_22051`).
+    - New `PS1_AUTO_CROSS=<period>,<until>` stops the Cross taps at a VBlank so a script can drive menus. The d-pad moves the menu cursor (`runs/20261206-024258-qmanual`, `disp_21810.png`). Cross on QUICK MANUAL during the first fight closes the menu and play resumes (`disp_21991`, `disp_22051`). *(Loop 22: expected. In VS ○ confirms and ✕ cancels.)*
     - **Icons seen on screen (Loop 19).** The new `PS1_TEX_WATCH=x,y,w,h[;...]` logs textured sprites that sample given VRAM rects. In the title, opening, first fight and COMMAND menu, nothing draws the icon cells.
       - Searching all modules for the font CLUT id 0x37FB next to uv (0,128) found BATTLE `func_800C9FE8`. It draws the four face icons while L2 is held (flag 0x800EBC78; details in docs/notes/button-icons.md).
       - The new input-script hold form `<vblank>:<button>/<vblanks>` (`22400:l2/400`) shows the panel with our Xbox icons: Y/X/B/A in a diamond, clean at 6x zoom (`runs/20261206-031207-l2panel`, `disp_22600.png`).
@@ -72,7 +72,7 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - Every menu draws its icons through MAINMENU's `vs_mainmenu_renderButton` (0x800FFC68): ids 0–7 map to the same font-page cells, CLUT 0x37FB. The MENU8 rename screen and the MENUF "PRESS ○ BUTTON" prompt use the same cells. So the VRAM repaint covers them all with no code patches.
   - MENU8's "OK" cell (176,112) is an arrow plate, not a button; checked by decoding a local VRAM dump.
   - Details in docs/notes/button-icons.md.
-  - Still to do: seeing the Status/ability menus' icons on screen. Two scripted attempts missed the menu, because battle timing varies run to run (`runs/20261206-041229-status-icons`, `-041415-status-icons2`; no icon sprites drawn, still in the fight).
+  - **Seen on screen (Loop 22):** the Status screen's header icon (the □ cell) is our Xbox X, blue on a dark cap (`runs/20261206-055921-status-circle`, `disp_21840.png`; texwatch: 52 sprites at uv (16,128)). The earlier misses were scripting: the menu hadn't opened, then ✕ cancelled it.
 - **Fast loading (Loop 21).** `CdromController::setFastLoad`: plain data reads (ReadN, XA bit off) deliver every 12,000 cycles. Streams, XA reads, the 4-real-sector first-sector delay and the overrun hold keep real timing. A mid-read Setmode re-applies the period.
   - On for VS via `configs/vagrant_story.toml` `fast_load`, rather than a framework default (reviewer).
   - Measured at 1× with `PS1_MOVIE_STATS`:
@@ -82,6 +82,12 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - The game, not the drive, now caps it at ~380 sectors/s.
   - Reviewer pass done; fixes applied: kept the exact first-sector timing, Setmode mid-read, config-gated default.
   - Tests: 3 new; full suite 1288/1288.
+- **Input scripts wait on game state (Loop 22).** `PS1_INPUT_SCRIPT` / `smoke.py --input` now also take:
+  - `wait:<addr>=<byte>[/<max>][:<button>[@<every>]]` (or `!=`): wait for a RAM byte, optionally retrying a press while waiting.
+  - `+<n>:<button>`: a press relative to the previous step.
+  - Implemented in `runtime/input/input_script.h`, with 6 tests; full suite 1294/1294.
+  - Recipe for the COMMAND menu: `wait:0x800F51C0=0/1200:triangle@45`. `vs_battle_menuState.currentMenu` (rood-reverse name) is 0x3F when closed and 0 when the main menu is open. Then `+90:down,+30:circle` opens Status.
+  - Fixed-VBlank menu presses missed before because battle timing drifts: the first Triangle can land mid-attack.
 - **Fast loading, follow-up (Loop 22).** A temporary per-sector probe in the CD controller (not committed) found:
   - INT1→ack ≈ 5 µs, ack→take ≈ 3 µs, and within a read 85–90% of take→next INT1 gaps are under 100 µs.
   - The rest is ~10 gaps of ~15 ms per 200 sectors, one per chunk of ~20 sectors: the game issues ReadN once per frame (`runs/20261206-052429-cdprobe5`).

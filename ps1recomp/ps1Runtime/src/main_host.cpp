@@ -44,6 +44,7 @@
 #include <runtime/input/host_bindings.h>
 #include <runtime/gpu/icon_swap.h>
 #include <runtime/gpu/vram_dump.h>
+#include <runtime/input/input_script.h>
 #include <runtime/mdec/mdec.h>
 #include <runtime/memory.h>
 #include <runtime/config.h>
@@ -1233,54 +1234,19 @@ int main(int argc, char *argv[]) {
       std::getenv("PS1_DRAIN_METRICS")
           ? std::strtoul(std::getenv("PS1_DRAIN_METRICS"), nullptr, 10)
           : 0;
-  // `PS1_INPUT_SCRIPT="600:down,660:down,720:cross"` -- press a button at a
-  // given VBlank and release it 8 VBlanks later.  Replaces hand-timed manual
-  // testing: a scripted run is repeatable, so a screenshot taken after a press
-  // is evidence about that press rather than about when a human hit the key.
-  struct ScriptedPress {
-    uint32_t atVsync;
-    uint16_t button;
-    uint32_t holdFor; // VBlanks; `<vblank>:<button>/<vblanks>`, default 8
-  };
-  std::vector<ScriptedPress> inputScript;
+  // `PS1_INPUT_SCRIPT="600:down,wait:0x800F51C0=0,+30:cross"` -- scripted
+  // presses at fixed VBlanks, after RAM conditions, or relative to the step
+  // before (runtime/input/input_script.h). A scripted run is repeatable, so a
+  // screenshot taken after a press is evidence about that press rather than
+  // about when a human hit the key.
+  ps1::input::InputScript inputScript;
   if (const char *scriptEnv = std::getenv("PS1_INPUT_SCRIPT")) {
-    using namespace ps1::input;
-    const std::pair<const char *, uint16_t> names[] = {
-        {"up", BTN_UP},          {"down", BTN_DOWN},
-        {"left", BTN_LEFT},      {"right", BTN_RIGHT},
-        {"cross", BTN_CROSS},    {"circle", BTN_CIRCLE},
-        {"square", BTN_SQUARE},  {"triangle", BTN_TRIANGLE},
-        {"start", BTN_START},    {"select", BTN_SELECT},
-        {"l1", BTN_L1},          {"r1", BTN_R1},
-        {"l2", BTN_L2},          {"r2", BTN_R2},
-        {"l3", BTN_L3},          {"r3", BTN_R3},
-    };
-    std::string spec(scriptEnv);
-    std::size_t pos = 0;
-    while (pos < spec.size()) {
-      std::size_t comma = spec.find(',', pos);
-      if (comma == std::string::npos)
-        comma = spec.size();
-      const std::string item = spec.substr(pos, comma - pos);
-      pos = comma + 1;
-      const std::size_t colon = item.find(':');
-      if (colon == std::string::npos)
-        continue;
-      const uint32_t at = std::strtoul(item.c_str(), nullptr, 10);
-      std::string name = item.substr(colon + 1);
-      uint32_t holdFor = 8;
-      if (const std::size_t slash = name.find('/'); slash != std::string::npos) {
-        holdFor = std::max(1ul, std::strtoul(name.c_str() + slash + 1, nullptr, 10));
-        name.resize(slash);
-      }
-      for (const auto &n : names) {
-        if (name == n.first) {
-          inputScript.push_back({at, n.second, holdFor});
-          fmt::print(stderr, "[script] vsync={} press {}\n", at, name);
-          break;
-        }
-      }
-    }
+    std::vector<std::string> errors;
+    inputScript = ps1::input::InputScript::parse(scriptEnv, &errors);
+    for (const auto &e : errors)
+      fmt::print(stderr, "[script] ignored {}\n", e);
+    for (const auto &st : inputScript.steps())
+      fmt::print(stderr, "[script] step {}\n", st.text);
   }
   // `PS1_STEP=<dir>`: lockstep control through the FIFOs <dir>/obs and
   // <dir>/cmd, which the client creates and opens in that order (see
@@ -1734,13 +1700,18 @@ int main(int argc, char *argv[]) {
           fmt::print(stderr, "[auto] START release @vsync={}\n", newCount);
         }
       }
-      for (const auto &p : inputScript) {
-        if (newCount == p.atVsync) {
-          input.press(p.button, 0);
-          fmt::print(stderr, "[script] vsync={} down 0x{:04X}\n", newCount,
-                     p.button);
-        } else if (newCount == p.atVsync + p.holdFor) {
-          input.release(p.button, 0);
+      if (!inputScript.empty()) {
+        const auto events = inputScript.step(
+            newCount, [&memory](uint32_t addr) { return memory.read8(addr); },
+            [](const std::string &line) { fmt::print(stderr, "{}\n", line); });
+        for (const auto &e : events) {
+          if (e.down) {
+            input.press(e.button, 0);
+            fmt::print(stderr, "[script] vsync={} down {}\n", newCount,
+                       ps1::input::padButtonName(e.button));
+          } else {
+            input.release(e.button, 0);
+          }
         }
       }
       if (autoCrossEvery != 0 && newCount <= autoCrossUntil + 8) {

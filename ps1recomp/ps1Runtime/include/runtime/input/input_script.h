@@ -1,0 +1,76 @@
+#pragma once
+
+// ps1Runtime -- scripted button presses for test runs (`PS1_INPUT_SCRIPT`).
+//
+// A comma-separated list of steps, resolved in order:
+//   <vblank>:<button>[/<hold>]   press at an absolute VBlank
+//   +<n>:<button>[/<hold>]       press n VBlanks after the previous step
+//   wait:<addr>=<value>[/<max>]  wait until the RAM byte at addr equals value
+//   wait:<addr>!=<value>[/<max>] ... or differs from it
+//   wait:<addr>=<value>[/<max>]:<button>[@<every>]
+//                                ... pressing <button> every <every> VBlanks
+//                                (default 60) until it does, e.g. Triangle
+//                                until the menu is open: a press the game
+//                                was too busy to take is retried
+// A press is held for <hold> VBlanks (default 8). A wait starts at the
+// previous step's VBlank and gives up after <max> VBlanks (default: never),
+// which is logged; later steps then count from the give-up point.
+// Buttons: up down left right cross circle square triangle start select
+// l1 r1 l2 r2 l3 r3. Addresses and values take 0x hex or decimal.
+//
+// Waits make menu walks repeatable: game timing drifts between runs, so a
+// press at a fixed VBlank can land before the menu it was meant for.
+// Pure logic (test_input_script.cpp); main_host.cpp applies the presses.
+
+#include <cstdint>
+#include <functional>
+#include <string>
+#include <vector>
+
+namespace ps1::input {
+
+class InputScript {
+public:
+  struct Step {
+    enum Kind : uint8_t { Press, Wait } kind = Press;
+    bool relative = false;   // Press: `at` counts from the previous step
+    uint32_t at = 0;         // Press: VBlank or offset
+    uint16_t button = 0;     // Press: BTN_* mask
+    uint32_t holdFor = 8;    // Press
+    uint32_t addr = 0;       // Wait
+    uint8_t value = 0;       // Wait
+    bool equal = true;       // Wait: == or !=
+    uint32_t maxWait = 0;    // Wait: 0 = no limit
+    uint16_t retryButton = 0; // Wait: pressed while waiting (0 = none)
+    uint32_t retryEvery = 60; // Wait
+    std::string text;        // as written, for the log
+    // Filled in as the script runs:
+    bool resolved = false;
+    uint32_t time = 0;       // Press: the VBlank it goes down; Wait: when it ended
+    bool timedOut = false;
+  };
+
+  /// Parses `spec`; malformed steps are skipped and described in `errors`.
+  static InputScript parse(const std::string &spec, std::vector<std::string> *errors = nullptr);
+
+  using ReadByte = std::function<uint8_t(uint32_t addr)>;
+  struct Event {
+    uint16_t button;
+    bool down;
+  };
+  /// Runs one VBlank: resolves the steps that can be resolved now and
+  /// returns the presses and releases due at `vblank`. `log` (optional) gets
+  /// one line per resolved wait.
+  std::vector<Event> step(uint32_t vblank, const ReadByte &read,
+                          const std::function<void(const std::string &)> &log = {});
+
+  const std::vector<Step> &steps() const { return steps_; }
+  bool empty() const { return steps_.empty(); }
+
+private:
+  std::vector<Step> steps_;
+  std::size_t cursor_ = 0; // first unresolved step
+  uint32_t last_ = 0;      // VBlank of the last resolved step
+};
+
+} // namespace ps1::input
