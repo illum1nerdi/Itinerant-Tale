@@ -1893,7 +1893,13 @@ int main(int argc, char *argv[]) {
 #else
     const uintptr_t base = 0;
 #endif
-    memory.setWriteLog(addr, [maxLogs, base](uint32_t phys, uint32_t val, int size) {
+    // `PS1_WRITE_LOG_FROM=<vblank>`: only writes from that VBlank on count.
+    const uint32_t fromVsync = std::getenv("PS1_WRITE_LOG_FROM")
+                                   ? std::strtoul(std::getenv("PS1_WRITE_LOG_FROM"), nullptr, 10)
+                                   : 0;
+    memory.setWriteLog(addr, [maxLogs, base, fromVsync](uint32_t phys, uint32_t val, int size) {
+      if (ps1::psyq::psyq_state().vsyncCounter.load(std::memory_order_relaxed) < fromVsync)
+        return;
       static long n = 0;
       if (++n > maxLogs)
         return;
