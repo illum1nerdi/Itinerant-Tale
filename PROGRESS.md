@@ -104,6 +104,10 @@ Newest entry first. One entry per work session or loop iteration. State what cha
     - l2-shortcut-panel: flag 0x800EBC78 set, 12 slots repainted.
     - All PASS, about 5 min in total.
   - A must-fail config (an impossible wait, `/60`) reports `missing:` and `found: TIMED OUT` with exit 1.
+- **Fast-forward settings (Loop 22).** controls.toml `[fast_forward]`: `speed` (2–64) and `audio = "play" | "mute"`. Documented in the example file.
+  - Tests: 2 new; the example file still loads cleanly.
+  - A run with `speed = 8, audio = "mute"` loads it ("2 changes", `runs/2026120*-ff-cfg`), and regress first-fight-menu passes.
+  - Not heard: a script can't hold the host's fast-forward key, and `PS1_SPU_STATS` measures before the mute.
 - **Fast loading, follow-up (Loop 22).** A temporary per-sector probe in the CD controller (not committed) found:
   - INT1→ack ≈ 5 µs, ack→take ≈ 3 µs, and within a read 85–90% of take→next INT1 gaps are under 100 µs.
   - The rest is ~10 gaps of ~15 ms per 200 sectors, one per chunk of ~20 sectors: the game issues ReadN once per frame (`runs/20261206-052429-cdprobe5`).

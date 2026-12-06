@@ -80,3 +80,9 @@ mouse_window_ms = 500
 mouse_events = 3
 stick_deadzone = 0.25
 hold_off_ms = 1000
+
+[fast_forward]
+# How fast the game runs while the fast-forward key/button is held (2 to 64).
+speed = 4
+# Sound while it is held: "play" (music keeps time with the game) or "mute".
+audio = "play"

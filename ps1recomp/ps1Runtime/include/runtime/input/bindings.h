@@ -48,6 +48,11 @@ public:
   int fastForwardButton = SDL_CONTROLLER_BUTTON_RIGHTSTICK; // -1: none
   bool nintendoSwap = false;
 
+  /// [fast_forward] speed: how fast the game runs while it is held (2..64).
+  double fastForwardSpeed = 4.0;
+  /// [fast_forward] audio = "play" (default) or "mute" while it is held.
+  bool fastForwardMute = false;
+
   /// [prompts]: which device the button icons follow, and the thresholds
   /// for switching (`follow`, `mouse_distance`, `mouse_window_ms`,
   /// `mouse_events`, `stick_deadzone`, `hold_off_ms`).

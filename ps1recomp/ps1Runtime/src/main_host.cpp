@@ -431,6 +431,7 @@ static double parseSpeed(const char *s, double fallback) {
 static double g_baseSpeed = 1.0;
 static double g_ffSpeed = 4.0;
 static std::atomic<bool> g_fastForwardHeld{false};
+static std::atomic<bool> g_fastForwardMute{false}; // controls.toml [fast_forward] audio
 // Which button icons the game thread paints into VRAM: -1 the game's own,
 // 0 keyboard, 1 + PadFamily for a pad. Written by the event loop.
 static std::atomic<int> g_promptIcons{0};
@@ -456,6 +457,11 @@ static void audioCallback(void * /*userdata*/, uint8_t *stream, int len) {
   }
   uint32_t numSamples = len / (2 * sizeof(int16_t)); // stereo S16
   g_spu->generateSamples(reinterpret_cast<int16_t *>(stream), numSamples);
+  // Muted fast forward still runs the mixer, so voices and envelopes stay
+  // in step for when it is let go.
+  if (g_fastForwardMute.load(std::memory_order_relaxed) &&
+      g_fastForwardHeld.load(std::memory_order_relaxed))
+    std::memset(stream, 0, len);
 }
 
 // SDL2 Key Mapping. The player's bindings (runtime/input/bindings.h): the
@@ -667,6 +673,10 @@ int main(int argc, char *argv[]) {
   }
   fmt::print("ps1Runtime -- PS1 Hardware Simulation (Full Integration)\n");
   loadControls();
+  // [fast_forward] settings; PS1_FF_SPEED still overrides for test runs.
+  if (!std::getenv("PS1_FF_SPEED"))
+    g_ffSpeed = g_bindings.fastForwardSpeed;
+  g_fastForwardMute = g_bindings.fastForwardMute;
   printPadBindings();
 
   // Initialize all hardware subsystems

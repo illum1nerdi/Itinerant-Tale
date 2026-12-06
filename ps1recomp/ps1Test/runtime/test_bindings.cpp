@@ -198,3 +198,25 @@ TEST(Bindings, TheExampleFileLoadsCleanly) {
   std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
   load(text); // asserts no errors
 }
+
+TEST(Bindings, FastForwardSettingsParse) {
+  const Bindings b = load(R"([fast_forward]
+speed = 8
+audio = "Mute"
+)");
+  EXPECT_DOUBLE_EQ(b.fastForwardSpeed, 8.0);
+  EXPECT_TRUE(b.fastForwardMute);
+}
+
+TEST(Bindings, BadFastForwardSettingsAreReported) {
+  std::vector<std::string> errors;
+  const Bindings b = load(R"([fast_forward]
+speed = 1
+audio = "loud"
+turbo = true
+)",
+                          &errors);
+  EXPECT_EQ(errors.size(), 3u);
+  EXPECT_DOUBLE_EQ(b.fastForwardSpeed, 4.0);
+  EXPECT_FALSE(b.fastForwardMute);
+}

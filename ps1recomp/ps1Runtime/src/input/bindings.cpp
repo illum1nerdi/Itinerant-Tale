@@ -233,6 +233,32 @@ int Bindings::applyToml(std::string_view text, std::vector<std::string> &errors)
       ++applied;
     }
   }
+  if (doc.contains("fast_forward")) {
+    for (const auto &[name, v] : doc.at("fast_forward").as_table()) {
+      const std::string where = "[fast_forward] " + name;
+      if (name == "speed") {
+        const double d = v.is_floating() ? v.as_floating()
+                         : v.is_integer() ? static_cast<double>(v.as_integer())
+                                          : 0.0;
+        if (d < 2 || d > 64) {
+          errors.push_back(fmt::format("{}: expected a number from 2 to 64", where));
+          continue;
+        }
+        fastForwardSpeed = d;
+      } else if (name == "audio") {
+        const std::string s = v.is_string() ? lower(v.as_string()) : std::string();
+        if (s != "play" && s != "mute") {
+          errors.push_back(fmt::format("{}: expected play or mute", where));
+          continue;
+        }
+        fastForwardMute = s == "mute";
+      } else {
+        errors.push_back(fmt::format("{}: unknown setting", where));
+        continue;
+      }
+      ++applied;
+    }
+  }
   if (doc.contains("prompts")) {
     for (const auto &[name, v] : doc.at("prompts").as_table()) {
       const std::string where = "[prompts] " + name;
