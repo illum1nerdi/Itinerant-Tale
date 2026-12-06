@@ -29,7 +29,13 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - 5/5 pass (`runs/20261206-0827..0840-regress-*`).
 - **Tests:** 4 new recompiler tests. `HijackedReturnAddress.OrdinaryIndirectJumpStillReturns` had been failing on main. It predated `detectExternalReturnTargets`: `$ra = X; jr $s4` must resume at X. It is rewritten as `RaPointingElsewhereResumesThereAfterTheJump`. ps1Recomp_tests: 194/194.
 - **Reviews:** two reviewer passes, both "ship". The first narrowed the `$ra`-copy check. The second found that only 0x800E7454 has a live fall-through among the 9 functions with the new form.
-- **Rooms of the zone are new territory now.** Next: script through the Sydney/Hardin dialogue to player control in the next room.
+- **Further in (Loop 23):** with ○ repeated for the whole run, the game plays through the Sydney/Hardin cutscene into the dragon fight, in battle mode with the HUD (`runs/20261206-090809-next-room`, disp_72000).
+  - ○ alone loses that fight, and the Game Over screen (Continue / Title) renders correctly (disp_121501). Continue restarts the fight.
+  - No screen on this path draws the button-icon cells (`PS1_TEX_WATCH`, `runs/20261206-091319-icon-hunt`), so tutorial and save-screen prompts need debug warps first.
+- **Debug cheats (Loop 23):** debug mode (`--debug` / `PS1_DEBUG=1`) plus `[[debug.cheats]]` in the game TOML: pointer chain, offset, size, and a constant or a copied field. They are applied every VBlank, switched on with `PS1_CHEATS`.
+  - Ashley's stats come from RAM dumps (`runs/20261206-091807-ram-hp`) and are confirmed through `vs_battle_actors[0]`→`stats`. HP is at 0x8011FA58 in every dump.
+  - `invincible` holds HP 250/250 through the dragon fight with no Game Over (`runs/20261206-092353-invincible`, disp_93000).
+  - 4 unit tests; regress first-fight-menu and past-the-wyvern pass.
 
 ## 2026-12-05: Loop 17, black cutscene rooms fixed (recompiler delay-slot bug)
 - **Ground truth from DuckStation:** `tools/ds_ref.py` (new) runs the user's DuckStation on the user's disc, enables its GDB server for the run only (settings.ini backed up and restored), and either dumps main RAM + scratchpad every N seconds once a condition holds, or records register/GTE state at breakpoints (`--trace-at`). Our runtime gets the matching dump, `PS1_RAM_EVERY=<n>` (RAM + scratchpad every n VBlanks into the shot dir). Dumps are game data and stay in `runs/`.

@@ -182,6 +182,11 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - **Hard part:** in a static recompiler, the guest's call stack lives on the host's C++ stack, so a state can't be resumed at an arbitrary instruction. Plan: take and load states only at a quiescent point, such as the main loop's VSync wait, and restart the game thread there. Needs a design pass (mips-analyst on the main loop, reviewer on the runtime change).
   - The RAM addresses for stats, inventory and map IDs come from our own analysis plus rood-reverse names (CC0, names and addresses only). Record them in `docs/notes/`.
   - *Done when:* each tool works from the debug menu in a smoke run (warp to a later area, full inventory shown in the menu, maxed stats on the status screen), and a save state survives a save, change and load round-trip.
+  - **First piece (Loop 23): cheats.** `--debug` / `PS1_DEBUG=1` turns on debug mode. In it the game's `[[debug.cheats]]` (configs/vagrant_story.toml; format in `runtime/debug/cheats.h`) hold guest values every VBlank. `PS1_CHEATS=<names>|all` switches them on until the menu exists.
+    - Each cheat is a pointer chain plus an offset, holding a constant or copying another field.
+    - VS has `invincible`, `full-mp` and `risk-zero`, via `vs_battle_actors[0]`→`stats` (0x800F1928, +0x3C; stats seen at 0x8011FA40).
+    - Verified: the dragon fight with `invincible` keeps HP 250/250 past the point where Ashley died without it, and GAMEOVER is never read (`runs/20261206-092353-invincible`). 4 unit tests.
+    - Next: the host-drawn debug menu (toggle the cheats), then warp (map/room IDs).
 - [ ] MDEC/STR FMV playback. Upstream VLC decoding is incomplete. Target `MOV/TITLE.STR` and the ENDING movies.
   *Done when:* the intro FMV plays with correct colours and at its correct speed (the user reports it runs at a fraction of full speed, 2026-12-05).
 - [ ] XA ADPCM streaming audio (CD-XA, Form 2 sectors) through the SPU CD input. Used for music and voice.

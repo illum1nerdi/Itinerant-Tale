@@ -48,3 +48,33 @@ slots = [
   { at = [352, 98], size = [12, 9], button = "circle",   inline = true, stock_crc = 0xC85332C9 },
   { at = [364, 98], size = [12, 9], button = "cross",    inline = true, stock_crc = 0xC1418A4C },
 ]
+
+# Debug cheats (only with --debug / PS1_DEBUG=1; switched on by name with
+# PS1_CHEATS=invincible,full-mp or "all"). Format: runtime/debug/cheats.h.
+# vs_battle_actors[0] (0x800F1928) is Ashley's actor; its `stats` pointer
+# (+0x3C, rood-reverse actor.h) leads to vs_ActorStats: name[24], then
+# currentHP +0x18, maxHP +0x1A, currentMP +0x1C, maxMP +0x1E, risk +0x20.
+# Seen 2026-12-06: actor 0x8011F9F0, stats 0x8011FA40, in every zone so far.
+[[debug.cheats]]
+name = "invincible"
+about = "Ashley's HP stays at its maximum"
+pointer = [0x800F1928, 0x3C]
+offset = 0x18
+size = 2
+copy = 0x1A
+
+[[debug.cheats]]
+name = "full-mp"
+about = "Ashley's MP stays at its maximum"
+pointer = [0x800F1928, 0x3C]
+offset = 0x1C
+size = 2
+copy = 0x1E
+
+[[debug.cheats]]
+name = "risk-zero"
+about = "Ashley's RISK stays at 0"
+pointer = [0x800F1928, 0x3C]
+offset = 0x20
+size = 2
+value = 0

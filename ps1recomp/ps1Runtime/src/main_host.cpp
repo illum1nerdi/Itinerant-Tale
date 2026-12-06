@@ -45,6 +45,7 @@
 #include <runtime/gpu/icon_swap.h>
 #include <runtime/gpu/vram_dump.h>
 #include <runtime/input/input_script.h>
+#include <runtime/debug/cheats.h>
 #include <runtime/mdec/mdec.h>
 #include <runtime/memory.h>
 #include <runtime/config.h>
@@ -429,6 +430,10 @@ static double parseSpeed(const char *s, double fallback) {
   return (v >= 0.1 && v <= 64.0) ? v : fallback;
 }
 static double g_baseSpeed = 1.0;
+// Debug mode (`--debug` / PS1_DEBUG=1): enables the game's [[debug.cheats]],
+// which PS1_CHEATS=<name,...|all> switches on (a debug menu comes later).
+static bool g_debug = false;
+static ps1::debug::Cheats g_cheats;
 static double g_ffSpeed = 4.0;
 static std::atomic<bool> g_fastForwardHeld{false};
 static std::atomic<bool> g_fastForwardMute{false}; // controls.toml [fast_forward] audio
@@ -641,6 +646,8 @@ int main(int argc, char *argv[]) {
       g_baseSpeed = parseSpeed(argv[++i], 1.0);
     } else if (std::string(argv[i]) == "--skipintro") {
       g_skipIntro = true;
+    } else if (std::string(argv[i]) == "--debug") {
+      g_debug = true;
     } else if (input_path.empty()) {
       input_path = argv[i];
     } else if (explicit_disc_path.empty()) {
@@ -650,6 +657,28 @@ int main(int argc, char *argv[]) {
 
   if (g_skipIntro)
     recomp_set_flag("skipintro", true);
+  if (const char *e = std::getenv("PS1_DEBUG"))
+    g_debug = g_debug || (*e && std::strcmp(e, "0") != 0);
+  if (g_debug && !config_path.empty()) {
+    std::string text;
+    if (std::FILE *f = std::fopen(config_path.c_str(), "rb")) {
+      char buf[4096];
+      for (size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0;)
+        text.append(buf, n);
+      std::fclose(f);
+    }
+    std::vector<std::string> errors;
+    g_cheats = ps1::debug::Cheats::fromToml(text, errors);
+    for (const auto &e : errors)
+      fmt::print(stderr, "[debug] {}\n", e);
+    if (const char *names = std::getenv("PS1_CHEATS"))
+      for (const auto &n : g_cheats.enable(names))
+        fmt::print(stderr, "[debug] unknown cheat '{}'\n", n);
+    std::string on;
+    for (const auto &c : g_cheats.list())
+      on += fmt::format(" {}{}", c.name, c.enabled ? "*" : "");
+    fmt::print("[debug] debug mode; cheats (* on):{}\n", on.empty() ? " none" : on);
+  }
 
   // If only a TOML config is provided, read paths from it
   if (input_path.empty() && !config_path.empty()) {
@@ -1908,6 +1937,19 @@ int main(int argc, char *argv[]) {
         fmt::print(stderr, "[poke] 0x{:08X}: 0x{:X} -> 0x{:X}\n", poke[0],
                    poke[1], poke[2]);
       }
+      if (g_debug && g_cheats.anyEnabled())
+        g_cheats.apply(
+            [&memory](uint32_t a, int size) -> uint32_t {
+              return size == 1 ? memory.read8(a) : size == 2 ? memory.read16(a) : memory.read32(a);
+            },
+            [&memory](uint32_t a, int size, uint32_t v) {
+              if (size == 1)
+                memory.write8(a, static_cast<uint8_t>(v));
+              else if (size == 2)
+                memory.write16(a, static_cast<uint16_t>(v));
+              else
+                memory.write32(a, v);
+            });
       gpu.onVBlank();
       input.latchFrame();
       bios.updatePadBuffers();
