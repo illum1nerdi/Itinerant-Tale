@@ -9,6 +9,7 @@
 #include <fmt/format.h>
 #include <initializer_list>
 #include <unordered_map>
+#include <string>
 #include <utility>
 
 namespace ps1::gpu {
@@ -29,6 +30,7 @@ void GPU::reset() {
   gpuRead_ = 0;
   expectedCommandWords_ = 0;
   isCommandExecuting_ = false;
+  polyline_ = false;
   commandQueue_.clear();
 
   drawOffsetX_ = 0;
@@ -186,6 +188,51 @@ void GPU::writeGP0(uint32_t val) {
   // Push word to command queue
   commandQueue_.push_back(val);
 
+  if (isCommandExecuting_ && polyline_) {
+    // A poly-line ends at a word matching 0x5000_5000 in the place of the next
+    // vertex (flat) or the next colour (shaded; the hardware accepts it in
+    // either slot), never before its first segment (psx-spx, "GPU Render Line
+    // Commands"). Parsing it as one fixed-size segment fed the terminator and
+    // the remaining vertices to the command decoder: VS's speech balloons are
+    // outlined with poly-lines, and the balloon's fill triangles after them
+    // were swallowed or drawn as garbage. Segments are drawn as each vertex
+    // arrives, so a poly-line of any length keeps only its last vertex.
+    commandQueue_.pop_back(); // only the header stays queued
+    const uint32_t idx = polyIndex_++;
+    const bool shaded = ((commandQueue_.front() >> 24) & 0x10) != 0;
+    const bool blend = ((commandQueue_.front() >> 24) & 0x02) != 0;
+    if (packetDump_)
+      polyLog_ += fmt::format(" {:08X}", val);
+    const bool end = (shaded ? idx >= 4 : idx >= 3) &&
+                     (val & 0xF000F000u) == 0x50005000u;
+    if (end) {
+      if (packetDump_) {
+        packetLog_ += polyLog_;
+        packetLog_ += '\n';
+        ++packetLines_;
+      }
+      commandQueue_.clear();
+      isCommandExecuting_ = false;
+      polyline_ = false;
+      return;
+    }
+    // Flat: colour, v0, v1, v2...  Shaded: c0, v0, c1, v1, c2, v2...
+    const bool isVertex = shaded ? (idx & 1) != 0 : idx >= 1;
+    if (!isVertex) {
+      polyCurC_ = val & 0xFFFFFF; // shaded: the next vertex's colour
+    } else if (idx == 1) {
+      polyPrevV_ = val;
+    } else {
+      const uint32_t c = shaded ? polyCurC_ : polyPrevC_;
+      drawLineSegment((int16_t)(polyPrevV_ & 0xFFFF), (int16_t)(polyPrevV_ >> 16),
+                      polyPrevC_, (int16_t)(val & 0xFFFF), (int16_t)(val >> 16), c,
+                      shaded, blend);
+      polyPrevV_ = val;
+      polyPrevC_ = c;
+    }
+    return;
+  }
+
   if (!isCommandExecuting_) {
     // Start decoding a new command
     uint32_t opcode = val >> 24;
@@ -266,8 +313,8 @@ void GPU::writeGP0(uint32_t val) {
     case 0x4D:
     case 0x4E:
     case 0x4F:
-      expectedCommandWords_ =
-          3; // Poly-line is variable, 3 is just for the first segment
+      expectedCommandWords_ = 3; // first segment; more until the terminator
+      polyline_ = true;
       break;
     case 0x50:
     case 0x51:
@@ -287,8 +334,8 @@ void GPU::writeGP0(uint32_t val) {
     case 0x5D:
     case 0x5E:
     case 0x5F:
-      expectedCommandWords_ =
-          4; // Gouraud Poly-line is variable, 4 for first segment
+      expectedCommandWords_ = 4; // first segment; more until the terminator
+      polyline_ = true;
       break;
     case 0x60:
     case 0x61:
@@ -387,6 +434,14 @@ void GPU::writeGP0(uint32_t val) {
       break;
     }
     isCommandExecuting_ = true;
+    if (polyline_) {
+      // Collected word by word above until its terminator.
+      polyIndex_ = 1;
+      polyPrevC_ = val & 0xFFFFFF;
+      if (packetDump_)
+        polyLog_ = fmt::format("{:08X}", val);
+      return;
+    }
   }
 
   if (commandQueue_.size() >= expectedCommandWords_) {
@@ -429,6 +484,7 @@ void GPU::writeGP1(uint32_t val) {
   case 0x01: // Reset Command Buffer
     commandQueue_.clear();
     isCommandExecuting_ = false;
+    polyline_ = false;
     vramTransfer_.isWritingToVRAM = false;
     vramTransfer_.isReadingFromVRAM = false;
     break;
@@ -554,6 +610,12 @@ void GPU::executeGP0Command() {
   }
   uint32_t cmd = commandQueue_.front();
   uint32_t opcode = cmd >> 24;
+  if (packetDump_ && opcode != 0x00) {
+    for (uint32_t i = 0; i < expectedCommandWords_; ++i)
+      packetLog_ += i ? fmt::format(" {:08X}", commandQueue_[i]) : fmt::format("{:08X}", commandQueue_[i]);
+    packetLog_ += '\n';
+    ++packetLines_;
+  }
 
   switch (opcode) {
   case 0x00: // NOP
@@ -972,6 +1034,17 @@ static int edgeFunction(const Vertex &a, const Vertex &b, const Vertex &c) {
   return (c.x - a.x) * (b.y - a.y) - (c.y - a.y) * (b.x - a.x);
 }
 
+// Top-left fill rule, as the PS1 GPU does: a pixel exactly on an edge is
+// drawn only for a top or left edge, so right and bottom edges are left out
+// and the diagonal a quad's two triangles share is drawn once (twice
+// double-blended semi-transparent quads along it). `w` is edgeFunction(a, b,
+// p), positive inside; the edge is left if the inside lies to its right
+// (dy > 0), top if it is horizontal with the inside below (dy == 0, dx < 0).
+static inline bool insideEdge(int w, const Vertex &a, const Vertex &b) {
+  const int dx = b.x - a.x, dy = b.y - a.y;
+  return w > 0 || (w == 0 && (dy > 0 || (dy == 0 && dx < 0)));
+}
+
 Color16 GPU::applyDither(Color16 baseColor, int x, int y) {
   if (!ditherEnable_ || dedither_) {
     return baseColor;
@@ -1180,7 +1253,7 @@ void GPU::rasterizeTriangle(Vertex v0, Vertex v1, Vertex v2, Color16 color,
       int w1 = edgeFunction(v2, v0, p);
       int w2 = edgeFunction(v0, v1, p);
 
-      if (w0 >= 0 && w1 >= 0 && w2 >= 0) {
+      if (insideEdge(w0, v1, v2) && insideEdge(w1, v2, v0) && insideEdge(w2, v0, v1)) {
         // Draw pixel
         Color16 finalColor = applyDither(color, p.x, p.y);
 
@@ -1238,7 +1311,7 @@ void GPU::rasterizeTexturedTriangle(Vertex v0, Vertex v1, Vertex v2,
       int w1 = edgeFunction(v2, v0, p);
       int w2 = edgeFunction(v0, v1, p);
 
-      if (w0 >= 0 && w1 >= 0 && w2 >= 0) {
+      if (insideEdge(w0, v1, v2) && insideEdge(w1, v2, v0) && insideEdge(w2, v0, v1)) {
         int u = (w0 * t0.u + w1 * t1.u + w2 * t2.u) / area;
         int v = (w0 * t0.v + w1 * t1.v + w2 * t2.v) / area;
 
@@ -1299,49 +1372,60 @@ void GPU::rasterizeTexturedTriangle(Vertex v0, Vertex v1, Vertex v2,
 }
 
 void GPU::executeLine() {
-  uint32_t c = commandQueue_[0] & 0xFFFFFF;
-  uint32_t opcode = commandQueue_[0] >> 24;
-  Color16 c16;
-  c16.raw = ((c & 0xFF) >> 3) | ((((c >> 8) & 0xFF) >> 3) << 5) |
-            ((((c >> 16) & 0xFF) >> 3) << 10);
+  // A single segment: GP0 40-47 (colour, v0, v1) or 50-57 (c0, v0, c1, v1).
+  const uint32_t opcode = commandQueue_[0] >> 24;
+  const bool gouraud = (opcode & 0x10) != 0;
+  const uint32_t w0 = commandQueue_[1];
+  const uint32_t w1 = commandQueue_[gouraud ? 3 : 2];
+  const uint32_t c0 = commandQueue_[0] & 0xFFFFFF;
+  const uint32_t c1 = gouraud ? (commandQueue_[2] & 0xFFFFFF) : c0;
+  drawLineSegment((int16_t)(w0 & 0xFFFF), (int16_t)(w0 >> 16), c0,
+                  (int16_t)(w1 & 0xFFFF), (int16_t)(w1 >> 16), c1, gouraud,
+                  (opcode & 0x02) != 0);
+}
 
-  bool isGouraud = (opcode & 0x10) != 0;
-  bool isBlend = (opcode & 0x02) != 0;
+void GPU::drawLineSegment(int x0, int y0, uint32_t c0, int x1, int y1,
+                          uint32_t c1, bool gouraud, bool blend) {
+  // Vertices are 11-bit signed; the hardware skips a line longer than
+  // 1023 x 511 (psx-spx).
+  x0 = ((x0 << 21) >> 21) + drawOffsetX_;
+  y0 = ((y0 << 21) >> 21) + drawOffsetY_;
+  x1 = ((x1 << 21) >> 21) + drawOffsetX_;
+  y1 = ((y1 << 21) >> 21) + drawOffsetY_;
+  if (std::abs(x1 - x0) >= 1024 || std::abs(y1 - y0) >= 512)
+    return;
 
-  Vertex v0, v1;
-  v0.x = (int16_t)(commandQueue_[1] & 0xFFFF) + drawOffsetX_;
-  v0.y = (int16_t)(commandQueue_[1] >> 16) + drawOffsetY_;
+  auto to16 = [](int r, int g, int b) {
+    Color16 c;
+    c.raw = static_cast<uint16_t>((r >> 3) | ((g >> 3) << 5) | ((b >> 3) << 10));
+    return c;
+  };
+  const int r0 = c0 & 0xFF, g0 = (c0 >> 8) & 0xFF, b0 = (c0 >> 16) & 0xFF;
+  const int r1 = c1 & 0xFF, g1 = (c1 >> 8) & 0xFF, b1 = (c1 >> 16) & 0xFF;
 
-  if (!isGouraud) {
-    v1.x = (int16_t)(commandQueue_[2] & 0xFFFF) + drawOffsetX_;
-    v1.y = (int16_t)(commandQueue_[2] >> 16) + drawOffsetY_;
-  } else {
-    v1.x = (int16_t)(commandQueue_[3] & 0xFFFF) + drawOffsetX_;
-    v1.y = (int16_t)(commandQueue_[3] >> 16) + drawOffsetY_;
-  }
-
-  int dx = std::abs(v1.x - v0.x);
-  int sx = v0.x < v1.x ? 1 : -1;
-  int dy = -std::abs(v1.y - v0.y);
-  int sy = v0.y < v1.y ? 1 : -1;
+  const int dx = std::abs(x1 - x0), sx = x0 < x1 ? 1 : -1;
+  const int dy = -std::abs(y1 - y0), sy = y0 < y1 ? 1 : -1;
+  const int steps = std::max(dx, -dy);
   int err = dx + dy;
-
-  int x = v0.x;
-  int y = v0.y;
-
-  while (true) {
-    if (x >= drawAreaX1_ && x <= drawAreaX2_ && y >= drawAreaY1_ &&
-        y <= drawAreaY2_) {
-      uint32_t idx = (y % VRAM_HEIGHT) * VRAM_WIDTH + (x % VRAM_WIDTH);
-      Color16 finalColor = c16;
-      if (isBlend) {
-        finalColor = applyBlend(finalColor, vram_[idx]);
-      }
-      vram_[idx] = finalColor;
+  int x = x0, y = y0;
+  for (int n = 0;; ++n) {
+    if (x >= drawAreaX1_ && x <= drawAreaX2_ && y >= drawAreaY1_ && y <= drawAreaY2_) {
+      const uint32_t idx = (y % VRAM_HEIGHT) * VRAM_WIDTH + (x % VRAM_WIDTH);
+      Color16 px;
+      if (gouraud && steps > 0)
+        px = to16(r0 + (r1 - r0) * n / steps, g0 + (g1 - g0) * n / steps,
+                  b0 + (b1 - b0) * n / steps);
+      else
+        px = to16(r0, g0, b0);
+      if (gouraud)
+        px = applyDither(px, x, y);
+      if (blend)
+        px = applyBlend(px, vram_[idx]);
+      vram_[idx] = px;
     }
-    if (x == v1.x && y == v1.y)
+    if (x == x1 && y == y1)
       break;
-    int e2 = 2 * err;
+    const int e2 = 2 * err;
     if (e2 >= dy) {
       err += dy;
       x += sx;
@@ -1367,6 +1451,8 @@ void GPU::executeRect() {
   int w = 0, h = 0;
   bool isTextured = (opcode & 0x04) != 0;
   bool isBlend = (opcode & 0x02) != 0;
+  const bool isRaw = (opcode & 0x01) != 0;
+  const int cR = c & 0xFF, cG = (c >> 8) & 0xFF, cB = (c >> 16) & 0xFF;
   int sizeWordIdx = isTextured ? 3 : 2;
 
   switch ((opcode >> 3) & 3) {
@@ -1412,15 +1498,28 @@ void GPU::executeRect() {
       uint32_t idx = (py % VRAM_HEIGHT) * VRAM_WIDTH + (px % VRAM_WIDTH);
       Color16 finalColor;
       if (isTextured) {
-        Color16 texel = sampleTexel(uBase + dx, vBase + dy, currentTexpage_, clut);
+        // Texture coordinates are 8-bit and wrap (psx-spx, "Rectangle").
+        Color16 texel = sampleTexel((uBase + dx) & 0xFF, (vBase + dy) & 0xFF,
+                                    currentTexpage_, clut);
         if (texel.raw == 0)
           continue; // fully-transparent texel
-        finalColor = texel; // raw texel (neutral command color = identity modulate)
+        finalColor = texel;
+        if (!isRaw) {
+          // Modulate: texel * colour / 128 per channel (0x80 = identity).
+          const int mR = std::min((((texel.raw & 0x1F) << 3) * cR) / 128, 255);
+          const int mG = std::min(((((texel.raw >> 5) & 0x1F) << 3) * cG) / 128, 255);
+          const int mB = std::min(((((texel.raw >> 10) & 0x1F) << 3) * cB) / 128, 255);
+          finalColor.raw = static_cast<uint16_t>((mR >> 3) | ((mG >> 3) << 5) |
+                                                 ((mB >> 3) << 10) | (texel.raw & 0x8000));
+        }
+        // Only texels with the semi-transparency flag blend.
+        if (isBlend && (texel.raw & 0x8000))
+          finalColor = applyBlend(finalColor, vram_[idx]);
       } else {
         finalColor = c16;
+        if (isBlend)
+          finalColor = applyBlend(finalColor, vram_[idx]);
       }
-      if (isBlend)
-        finalColor = applyBlend(finalColor, vram_[idx]);
       vram_[idx] = finalColor;
     }
   }
@@ -1762,7 +1861,7 @@ void GPU::rasterizeGouraudTriangle(Vertex v0, Vertex v1, Vertex v2, Color24 c0,
       int w1 = edgeFunction(v2, v0, p);
       int w2 = edgeFunction(v0, v1, p);
 
-      if (w0 >= 0 && w1 >= 0 && w2 >= 0) {
+      if (insideEdge(w0, v1, v2) && insideEdge(w1, v2, v0) && insideEdge(w2, v0, v1)) {
         // Interpolate RGB per-vertex using barycentric coordinates
         int r = (w0 * c0.r + w1 * c1.r + w2 * c2.r) / area;
         int g = (w0 * c0.g + w1 * c1.g + w2 * c2.g) / area;
@@ -1828,7 +1927,7 @@ void GPU::rasterizeGouraudTexturedTriangle(Vertex v0, Vertex v1, Vertex v2,
       int w1 = edgeFunction(v2, v0, p);
       int w2 = edgeFunction(v0, v1, p);
 
-      if (w0 >= 0 && w1 >= 0 && w2 >= 0) {
+      if (insideEdge(w0, v1, v2) && insideEdge(w1, v2, v0) && insideEdge(w2, v0, v1)) {
         int u = (w0 * t0.u + w1 * t1.u + w2 * t2.u) / area;
         int v = (w0 * t0.v + w1 * t1.v + w2 * t2.v) / area;
 

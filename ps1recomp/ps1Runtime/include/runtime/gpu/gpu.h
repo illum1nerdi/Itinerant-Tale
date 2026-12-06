@@ -13,6 +13,7 @@
  * the VBlank tick on the game thread.  Internal state is single-writer.
  */
 
+#include <string>
 #include <atomic>
 #include <cstdint>
 #include <deque>
@@ -62,6 +63,12 @@ public:
 
   // Handle a GP0 (Rendering & VRAM) command
   void writeGP0(uint32_t val);
+  // Debug (PS1_GP0_EVERY): while set, every GP0 command packet is appended to
+  // a per-frame text log, one packet per line in hex. main_host writes it out
+  // next to the screenshots.
+  void setPacketDump(bool on) { packetDump_ = on; }
+  std::string takePacketLog() { std::string s; s.swap(packetLog_); packetLines_ = 0; return s; }
+  size_t packetLogLines() const { return packetLines_; }
 
   // Handle a GP1 (Display Control) command
   void writeGP1(uint32_t val);
@@ -164,10 +171,19 @@ private:
 
   // Command buffering
   std::deque<uint32_t> commandQueue_;
+  bool packetDump_ = false;
+  std::string packetLog_;
+  size_t packetLines_ = 0;
   uint32_t expectedCommandWords_;
 
   // Internal states
   bool isCommandExecuting_;
+  // Poly-line (GP0 48-4F, 58-5F) being collected: vertices (and, shaded,
+  // colours) keep coming until a word matching 0x5000_5000 ends it.
+  bool polyline_ = false;
+  uint32_t polyIndex_ = 0;            // index of the next word (header = 0)
+  uint32_t polyPrevV_ = 0, polyPrevC_ = 0, polyCurC_ = 0;
+  std::string polyLog_;               // packet log line being built
 
   // Drawing attributes
   int32_t drawOffsetX_;
@@ -237,6 +253,8 @@ private:
   void executeGouraudTexturedPoly4();
 
   void executeLine();
+  void drawLineSegment(int x0, int y0, uint32_t c0, int x1, int y1, uint32_t c1,
+                       bool gouraud, bool blend);
   void executeRect();
 
   // Primitive census (`PS1_CENSUS=<from>:<to>`, VBlank window).
