@@ -84,7 +84,7 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - Tests: 3 new; full suite 1288/1288.
 - **Fast loading, follow-up (Loop 22).** A temporary per-sector probe in the CD controller (not committed) found:
   - INT1→ack ≈ 5 µs, ack→take ≈ 3 µs, and within a read 85–90% of take→next INT1 gaps are under 100 µs.
-  - The rest is ~10 gaps of ~15 ms per 200 sectors, one per chunk of ~20 sectors: the game issues ReadN once per frame (`runs/20261206-051*-cdprobe5`).
+  - The rest is ~10 gaps of ~15 ms per 200 sectors, one per chunk of ~20 sectors: the game issues ReadN once per frame (`runs/20261206-052429-cdprobe5`).
   - So the game, not the drive or our delivery, now paces loads. These made no difference and were reverted: wake-on-hint in the idle sleep, hint-on-take, a 1-sector seek (`cdprobe2..6`).
   - `PS1_LOAD_SPEED=4` together with fast loading runs, with sound still keyed (`runs/20261206-052623-turbo4`), but it speeds up the loading-screen music. Left as is.
   - Known test failure, pre-existing and not from this change: `HijackedReturnAddress.OrdinaryIndirectJumpStillReturns` still expects the plain return from before external-`$ra` resumes.
