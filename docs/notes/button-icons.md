@@ -50,3 +50,23 @@ and the COMMAND menu, nothing samples them.
 - Other code that loads the font CLUT id 0x37FB, not yet checked: MAINMENU
   0x800FFC68, MENU8 0x80103FD8, MENUF 0x801064D4.
 
+
+## Every other place that draws them
+
+All of these use CLUT 0x37FB and the same font-page cells. The runtime's VRAM repaint (`IconSwap`) therefore reaches them with no code patches. Names come from rood-reverse (CC0), and the analysis is from Loop 21.
+
+- **MAINMENU 0x800FFC68 `vs_mainmenu_renderButton(id, x, y, ot)`.**
+  - Shared helper: every menu overlay draws its button icons through it.
+  - Draws a 16x16 sprite at u = (id&3)*16, v = 128 + (id&4)*4.
+  - Ids 0–7 are △ □ ○ ✕ L1 R1 L2 R2.
+  - The shoulder caps are sampled as 16x16 from v=144, a box that contains the 16x12 cap at v=145.
+  - Builds the sprite with BATTLE 0x800C0224, whose word +16 is CLUT<<16 | v<<8 | u.
+  - About 30 callers: the status page, abilities (MENU2), MENU3/4/5, MENU9 enemy details, MENUB/D/E.
+- **MENU8 0x80103FD8, weapon rename screen.**
+  - ✕ / □ / △ label Back / Delete / Insert.
+  - The "OK" row draws cell (176,112) directly. That cell is a grey arrow plate, not a button, so it isn't remapped.
+  - Reached only through a script request (menu id 8), not from Options.
+- **MENUF 0x801064D4, the "PRESS ○ BUTTON" prompt.**
+  - Drawn at (214,187) on the Congratulations and cube-puzzle start/end/quit screens.
+  - A POLY_FT4 with UV 32..48 by 128..144.
+  - Which screen shows it is chosen by game-flag byte 0xB6.

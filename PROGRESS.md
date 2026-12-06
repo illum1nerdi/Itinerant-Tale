@@ -68,6 +68,11 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - 21 failures came from tests deleting a temp disc image or memory card while still holding it open. Windows refuses that; Linux allows it. Each test now closes the file first, using new `BinReader::close()` and `VirtualFs::unloadDisc()`.
   - 2 failures were stale expectations: StoreImage/_drs send GP0(01h) Clear Cache before the C0h header, the same as LoadImage, since 2d7916c.
   - No assertions removed.
+- **Other button-icon draw sites (Loop 21, mips-analyst + rood-reverse names).**
+  - Every menu draws its icons through MAINMENU's `vs_mainmenu_renderButton` (0x800FFC68): ids 0–7 map to the same font-page cells, CLUT 0x37FB. The MENU8 rename screen and the MENUF "PRESS ○ BUTTON" prompt use the same cells. So the VRAM repaint covers them all with no code patches.
+  - MENU8's "OK" cell (176,112) is an arrow plate, not a button; checked by decoding a local VRAM dump.
+  - Details in docs/notes/button-icons.md.
+  - Still to do: seeing the Status/ability menus' icons on screen. Two scripted attempts missed the menu, because battle timing varies run to run (`runs/20261206-041229-status-icons`, `-041415-status-icons2`; no icon sprites drawn, still in the fight).
   - Known test failure, pre-existing and not from this change: `HijackedReturnAddress.OrdinaryIndirectJumpStillReturns` still expects the plain return from before external-`$ra` resumes.
 
 ## 2026-12-05: Loop 16, movie data rate and dropped frames; display blanking
