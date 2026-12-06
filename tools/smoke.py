@@ -102,6 +102,10 @@ def main():
                     help="emulation speed (PS1_SPEED): e.g. 4, 8 or max; -s stays wall-clock seconds")
     ap.add_argument("--full-intro", action="store_true",
                     help="play the logos and intro movie (default: --skipintro)")
+    ap.add_argument("--memcards", default="",
+                    help="memory card directory (PS1_MEMCARD_DIR); default: empty cards "
+                         "in the run directory, so saves never change a run. Give e.g. "
+                         "'memcards' to keep cards between runs (save, then load)")
     ap.add_argument("--tag", default="smoke")
     ap.add_argument("--no-permissive", action="store_true",
                     help="do not set PS1_HLE_PERMISSIVE / PS1_DISPATCH_PERMISSIVE")
@@ -131,6 +135,8 @@ def main():
         env["PS1_SHOT_DIR"] = shots
         if a.gp0:
             env["PS1_GP0_EVERY"] = str(a.shots)
+    env["PS1_MEMCARD_DIR"] = (os.path.join(REPO, a.memcards) if a.memcards
+                              else os.path.join(out, "memcards"))
     if a.input:
         env["PS1_INPUT_SCRIPT"] = a.input
     if not a.full_intro:

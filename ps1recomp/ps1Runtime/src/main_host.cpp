@@ -803,10 +803,15 @@ int main(int argc, char *argv[]) {
 
   // Back both memory card slots with files, so a save survives the run.
   // Default location is `memcards/` beside the config; `[paths] memcard_dir`
-  // overrides it.  A missing file is created from a freshly formatted card.
+  // overrides it, and PS1_MEMCARD_DIR overrides both (test runs use a fresh
+  // directory, so saves don't change what the title screen offers).  A
+  // missing file is created from a freshly formatted card.
   {
     std::filesystem::path cardDir = "memcards";
-    if (!config_path.empty()) {
+    const char *cardEnv = std::getenv("PS1_MEMCARD_DIR");
+    if (cardEnv && *cardEnv) {
+      cardDir = cardEnv;
+    } else if (!config_path.empty()) {
       try {
         auto cfg = toml::parse(config_path);
         if (cfg.contains("paths")) {
