@@ -1,0 +1,64 @@
+# Regression checkpoints for tools/regress.py.
+#
+# Each [[checkpoint]] is one tools/smoke.py run. It passes when every
+# `expect` regex matches run.log, no `forbid` regex does (plus the global
+# ones in regress.py: a timed-out script wait, a dispatch miss other than the
+# known ones, a census hit), and, if `lit` is set, the last display
+# screenshot isn't black.
+#
+# Scripts use runtime/input/input_script.h: `wait:` steps make them
+# independent of timing drift, and a wait that is met is itself the check.
+# RAM markers (rood-reverse names, CC0):
+#   0x800F51C0  vs_battle_menuState.currentMenu: 0x3F closed, 0 COMMAND menu,
+#               0x44 Items, 0x45 Status, 0x47 Data, 0x48 Options,
+#               0x4A Quick Manual (seen 2026-12-06)
+#   0x800EBC78  set while the L2 shortcut panel is up (func_800C9F88)
+
+[defaults]
+speed = "8"
+# Before 21300 the Cross taps (every 240 VBlanks) get through the title,
+# NEW GAME and the opening scenes into the first fight.
+env = ["PS1_AUTO_CROSS=240,21300"]
+
+[[checkpoint]]
+name = "boot-to-new-game"  # the Cross taps start NEW GAME; ends in the opening
+seconds = 25
+shots = 300
+input = "1100:start"
+expect = ['\[script\] vsync=1100 down start']
+lit = true
+
+[[checkpoint]]
+name = "first-fight-menu"
+seconds = 75
+shots = 0
+input = "1100:start,1300:cross,21500:circle,wait:0x800F51C0=0/1500:triangle@45"
+expect = ['wait:0x800F51C0=0/1500:triangle@45 met']
+
+[[checkpoint]]
+name = "every-submenu"
+seconds = 120
+shots = 0
+# Each entry: ○ opens it (its id must appear), ✕ backs out until the COMMAND
+# menu is back. The cursor stays on the last entry, so one Down per step.
+input = """1100:start,1300:cross,21500:circle,wait:0x800F51C0=0/1500:triangle@45,\
++60:circle,wait:0x800F51C0=0x44/300,+120:cross,wait:0x800F51C0=0/600:cross@60,\
++90:down,+30:circle,wait:0x800F51C0=0x45/300,+120:cross,wait:0x800F51C0=0/600:cross@60,\
++90:down,+30:circle,wait:0x800F51C0=0x47/300,+120:cross,wait:0x800F51C0=0/600:cross@60,\
++90:down,+30:circle,wait:0x800F51C0=0x48/300,+120:cross,wait:0x800F51C0=0/600:cross@60,\
++90:down,+30:circle,wait:0x800F51C0=0x4A/300,+120:cross,wait:0x800F51C0=0/600:cross@60"""
+expect = [
+    'wait:0x800F51C0=0x44/300 met',
+    'wait:0x800F51C0=0x45/300 met',
+    'wait:0x800F51C0=0x47/300 met',
+    'wait:0x800F51C0=0x48/300 met',
+    'wait:0x800F51C0=0x4A/300 met',
+]
+
+[[checkpoint]]
+name = "l2-shortcut-panel"
+seconds = 75
+shots = 0
+input = "1100:start,1300:cross,22400:l2/200,wait:0x800EBC78!=0/150"
+expect = ['wait:0x800EBC78!=0/150 met', '\[icons\] repainted 12 slots']
+env = ["PS1_PROMPTS=xbox"]

@@ -94,6 +94,16 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - The cursor remembers its entry between visits, so each step needs only one Down. Down works only once the main menu has slid back (+90 VBlanks; +40 was too early).
   - Fixed: the first walk logged a new dispatch miss at BATTLE 0x800C01E0, called from MAINMENU 0x800FFC28. It's an 8-byte block-copy entry point right after another routine's tail jump, so the walker never started a function there. Added to `configs/overlay_functions.txt`. The miss is gone, and only the old 0x800E7540 remains (twice, before the menu).
   - `generated/vagrant_story_recomp.toml` (addresses only) brought up to date with the overlays added since it was last committed.
+- **Regression suite (Loop 22).** `tools/regress.py` runs the checkpoints in `configs/regress.toml` through smoke.py, one after another.
+  - A checkpoint passes when its `expect` regexes match run.log and nothing forbidden appears: a script wait that `TIMED OUT`, a dispatch miss other than 0x800E7540, FATAL, an exception or an assertion. Optionally the last display frame must be lit.
+  - The scripts use the new waits, so a met wait is itself the check.
+  - Results:
+    - boot-to-new-game: lit; ends in the opening cutscene at VBlank 10503.
+    - first-fight-menu: COMMAND menu open.
+    - every-submenu: ids 0x44/45/47/48/4A each seen.
+    - l2-shortcut-panel: flag 0x800EBC78 set, 12 slots repainted.
+    - All PASS, about 5 min in total.
+  - A must-fail config (an impossible wait, `/60`) reports `missing:` and `found: TIMED OUT` with exit 1.
 - **Fast loading, follow-up (Loop 22).** A temporary per-sector probe in the CD controller (not committed) found:
   - INT1→ack ≈ 5 µs, ack→take ≈ 3 µs, and within a read 85–90% of take→next INT1 gaps are under 100 µs.
   - The rest is ~10 gaps of ~15 ms per 200 sectors, one per chunk of ~20 sectors: the game issues ReadN once per frame (`runs/20261206-052429-cdprobe5`).

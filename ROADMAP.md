@@ -188,7 +188,9 @@ Order matters here. Reach gameplay first, then do controller support **before an
 - [x] Menus (MAINMENU + MENUx sub-overlays) open and close without crashes. **Done (Loop 22):** one scripted run opens and closes all five COMMAND entries in the first fight: Items 0x44, Status 0x45, Data 0x47, Options 0x48, Quick Manual 0x4A (`runs/20261206-063129-menu-walk4`). Fixed on the way: the BATTLE entry 0x800C01E0 that MAINMENU calls.
 - [ ] Battle-effect plugins (`EFFECT/EFFPURGE.BIN` + non-empty `PLG*.BIN`). These are all at 0x800F9800 and already in vsmap. Include them in overlay generation and verify that spell and art effects run from recompiled code.
 - [ ] Memory card save/load round-trips.
-- [ ] Regression suite: recorded input scripts that reach checkpoints (title, first room, first battle, first menu). Run them in CI-like fashion with `tools/smoke.py`.
+- [x] Regression suite: recorded input scripts that reach checkpoints (title, first room, first battle, first menu). Run them in CI-like fashion with `tools/smoke.py`.
+  - **Done (Loop 22):** `python -I tools/regress.py [--build] [names]`, with checkpoints in `configs/regress.toml`: boot-to-new-game, first-fight-menu, every-submenu and l2-shortcut-panel. All 4 pass (`runs/20261206-0656..0700-regress-*`), and a must-fail config fails with exit 1.
+  - Add a checkpoint whenever a new area or feature works, for example the first room after the fight or a save/load round trip.
 
 - [ ] **Any disc-image format, with dump verification (user request, 2026-12-05).** Players supply their own copy in whatever form they have it.
   - **Formats:** BIN/CUE (single and multi-track, incl. multi-BIN), raw ISO (2048-byte, can't hold the XA/STR sectors VS needs, so detect and warn), IMG/CCD/SUB (CloneCD), MDF/MDS (Alcohol), NRG (Nero), CDI (DiscJuggler), ECM (`.bin.ecm`), CHD (MAME, via libchdr, BSD), PBP (PSP eboot, compressed, incl. multi-disc), CSO/ZSO, and the same inside ZIP/7z archives. Cue sheets with odd paths or case are resolved like emulators do.

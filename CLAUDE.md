@@ -64,6 +64,7 @@ The user wants the loop to be cheap. Send simple work to cheaper models and keep
 Tools (all `python -I tools/<name>.py --help`):
 - `regen`: extract, analyze, recompile, then configure/build
 - `smoke`: build, run, then census + PNG filmstrip into `runs/` (ignored)
+- `regress`: run the scripted checkpoints in `configs/regress.toml` and report PASS/FAIL. Run it before committing risky runtime changes.
 - `disasm`: R3000A/GTE disassembler with `--xrefs` and `--where`; takes symbol names (`disasm.py VSync --func`)
 - `import_symbols`: regenerate `tools/symbols/` names from rood-reverse (CC0)
 - `vsmap`: the verified overlay memory map
