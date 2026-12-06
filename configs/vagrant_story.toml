@@ -104,3 +104,11 @@ pointer = [0x800F1928, 0x3C]
 offset = 0x20
 size = 2
 value = 0
+
+# ResetGraph runs as HLE; this is where the game's own ResetGraph (0x800282D4)
+# builds libgpu's environment block: the GPU type byte, then the VRAM size
+# 1024x512 at +4/+6, then 28 words of 0xFFFFFFFF. SetDrawArea clamps against that size: left
+# at zero, every DR_AREA became (1023,511)-(1023,511), and the on-screen
+# minimap (drawn under its own DR_AREA) showed only its border.
+[timing]
+gpu_env_addr = 0x80033444
