@@ -155,6 +155,13 @@ Why not switch:
 - SomeoneIsWorking/psx-spyro and psx-spider-man (MIT): built on the "psxport" framework
 - Comfubar/PS1-Recomp-Ports: catalog of RecompOne ports
 
+## Full maps of the VS ports
+
+Look things up here before searching the ports again (facts and our own wording only):
+
+- [port-maps/VagrantStory-Port.md](port-maps/VagrantStory-Port.md): architecture, GPU command by command, VS-specific hooks, CD/MDEC/SPU timing, the bugs its tests pin down, tooling.
+- [port-maps/vagrantstory_recomp.md](port-maps/vagrantstory_recomp.md): vagrantstory_recomp and psxrecomp: recompiler, runtime timing, the VS hook table (logo skip at 0x8006F6EC, title, 60 fps, widescreen), playtest diagnostics and replays, GPU and CD facts.
+
 ## Findings (VS ports, second pass, 2026-12-05)
 
 Ideas and facts only; VSP and VSR have no licence.
