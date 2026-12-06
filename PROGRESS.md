@@ -81,6 +81,26 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - The window is too small, and the volume is too loud.
 - **Display scaling decided (user):** the default is pure integer scaling, with non-integer scaling as a Video-menu option (ROADMAP "Display modes for every device").
 - **Regression check made robust:** `boot-to-new-game` failed once because its very last shot landed on a cutscene fade to black (`runs/20261206-113240-...`). The passing run fades at VBlanks 1206, 6601 and 9900 too. `regress.py` now accepts a lit frame among the last three.
+- **Merges, evening of 2026-12-06** (each verified by build, unit tests and regress before pushing):
+  - **Save-fixture checkpoints:**
+    - The regress fixture `game_assets/test_fixtures/opening.mcd` (ignored) is made automatically.
+    - 4 checkpoints start from it via CONTINUE (○ confirms on the load screens).
+  - **Early stop:**
+    - smoke `--stop-when` ends a run once the expects match.
+    - The full suite now takes ~2.5 min (was ~14).
+    - `PS1_INPUT_SCRIPT=@file` supports long scripts.
+  - **Disc formats:**
+    - **CSO v1/v2 (deflate):** v2 with LZ4 is refused with a clear message.
+    - **CDI v2/v3/v3.5:** single-session only; tested against self-made images only, no real DiscJuggler file yet.
+    - **MDS:** dropped from the in-game checks (user).
+  - **Bug reports:**
+    - F12 / L3+R3 writes `bug_reports/<time>/`, ~6 MB, containing: 30 s of pictures, inputs since boot, RAM/VRAM/SPU, cards, settings and the log tail.
+    - The user approved F12, L3+R3, filling in the note afterwards and always-on recording in memory.
+  - **Logging:**
+    - **Capture:** stdout/stderr go into a 50 MB RAM ring. It is written once as `last_played.log` (+ `.prev`) on quit, close or crash, and each crash also keeps `crashes/crash_<YYYYMMDD-HHMMSS>.log`.
+    - **Levels:** trace, debug, info (the default), warn and error, set with `PS1_LOG_LEVEL` / `--log-level` and per-tag overrides; smoke uses `debug,frame=trace`.
+    - **Volume:** normal logs run ~20 KB/min. A test crash (`PS1_TEST_CRASH=300:segv`) wrote both files.
+  - **Intermittent hang:** past-the-dragon stalls in ~1 of 3 runs, from NEW GAME too (CD reads stop near LBA 120254). Investigation running (user OK'd).
 - **Merges, afternoon of 2026-12-06** (all verified by build + unit tests + regress before pushing):
   - **MDEC review fixes** (15bpp rounds `min((c+4)>>3,31)`, 9-bit wrap+saturate on both paths, atomic decode counter, truncated block → no pixels, `dataInFull` always false).
     - Frame pacing vs DuckStation, 560 decodes: DS has 71% 4-VBlank gaps and none of 2; ours has 48–62% 4-gaps, a few 2-gaps, and varies run to run. Likely CD sector delivery tied to host ticks; follow-up in the MDEC item.
