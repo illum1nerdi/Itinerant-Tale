@@ -1,4 +1,5 @@
 #include "runtime/cdrom/cdrom_controller.h"
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <fmt/format.h>
@@ -8,8 +9,10 @@ static const bool s_cdVerbose = (std::getenv("PS1_BIOS_DEBUG") != nullptr);
 #define CDROM_LOG(...) do { if (s_cdVerbose) fmt::print(__VA_ARGS__); } while(0)
 // PS1_CD_TRACE=1: one line per command (params, LBA), capped, so a hang on a
 // read that never completes shows its last commands without the rest of the
-// PS1_BIOS_DEBUG output.
+// PS1_BIOS_DEBUG output. Each line carries the wall time since start-up
+// (t=ms), so the length of a load can be read off the log.
 static const bool s_cdTrace = (std::getenv("PS1_CD_TRACE") != nullptr);
+static const auto s_cdTraceStart = std::chrono::steady_clock::now();
 
 namespace ps1::cdrom {
 
@@ -509,8 +512,11 @@ void CdromController::executeCommand(uint8_t cmd) {
         target = fmt::format(" target={}", (bcd(paramFifo_[0]) * 60 + bcd(paramFifo_[1])) * 75 +
                                                bcd(paramFifo_[2]) - 150);
       }
-      fmt::print(stderr, "[CD-TRACE] #{} cmd 0x{:02X} params[{}] head={}{}\n", traced, cmd, ps,
-                 currentLba_, target);
+      const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                          std::chrono::steady_clock::now() - s_cdTraceStart)
+                          .count();
+      fmt::print(stderr, "[CD-TRACE] #{} t={} cmd 0x{:02X} params[{}] head={}{}\n", traced, ms,
+                 cmd, ps, currentLba_, target);
     }
   }
 
@@ -603,6 +609,13 @@ void CdromController::cmdSync() {
 void CdromController::cmdGetStat() {
   motorOn_ = true;
   pushResponse(INT_ACKNOWLEDGE, {buildStatusByte()});
+  // Fast loading: the host polling the drive's status during the seek ends
+  // it (see cmdReadN). The first sector still waits for this INT3's ack
+  // (gated delivery never announces over a pending interrupt) and for one
+  // delivery period.
+  if (gatedDelivery_ && state_ == CdromState::ReadingData && readCycleCounter_ < 0 &&
+      cyclesPerSector_ != realCyclesPerSector_)
+    readCycleCounter_ = 0;
 }
 
 void CdromController::cmdSetLoc() {
@@ -637,6 +650,7 @@ void CdromController::cmdReadN() {
 
   // Transition to reading data state, tick() will handle INT1
   state_ = CdromState::ReadingData;
+  ++readsStarted_;
   streaming_ = false;
   currentLba_ = seekTarget_;
   // A new read discards the drive's buffered sector. The data FIFO is only
@@ -655,16 +669,22 @@ void CdromController::cmdReadN() {
   // installs its sector handler once that completes, so a sector arriving in
   // the very next tick was dropped and the handler then saw sector N+1 where
   // it expected N, and restarted the read forever (Vagrant Story boot).
-  // Real time even when loading fast (libds needs it, see above): the first
-  // sector comes 4 real sector times after ReadN either way (3 of seek, then
-  // one delivery period, which fast loading shortens).
+  // Fast loading shortens that wait without racing libds: a GetStat during
+  // the seek ends it (cmdGetStat), so the first sector comes one delivery
+  // period after that GetStat's acknowledge, once libds is listening. libds
+  // sends it from the VBlank after ReadN, so a fast read starts within a
+  // frame rather than ~3. A host that never polls still gets the first
+  // sector 4 real sector times after ReadN (3 of seek, then one delivery
+  // period, which fast loading shortens), as without fast loading.
   readCycleCounter_ =
       -static_cast<int32_t>(4 * realCyclesPerSector_ - cyclesPerSector_);
 }
 
 void CdromController::applySectorPeriod() {
   const bool fast = fastLoad_ && !streaming_ && !(mode_ & 0x40);
-  cyclesPerSector_ = fast ? kFastSectorCycles : realCyclesPerSector_;
+  cyclesPerSector_ = !fast ? realCyclesPerSector_
+                     : (mode_ & 0x80) ? kFastSectorCycles
+                                      : 2 * kFastSectorCycles;
 }
 
 void CdromController::cmdReadS() {

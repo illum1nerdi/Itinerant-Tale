@@ -100,9 +100,6 @@ def main():
     ap.add_argument("--env", action="append", default=[], help="extra KEY=VALUE")
     ap.add_argument("--speed", default="",
                     help="emulation speed (PS1_SPEED): e.g. 4, 8 or max; -s stays wall-clock seconds")
-    ap.add_argument("--load-speed", default="",
-                    help="load turbo while the CD reads file data (PS1_LOAD_SPEED; experimental, "
-                         "hangs NOW LOADING at 8x as of 2026-12-05)")
     ap.add_argument("--full-intro", action="store_true",
                     help="play the logos and intro movie (default: --skipintro)")
     ap.add_argument("--tag", default="smoke")
@@ -140,8 +137,6 @@ def main():
         env["PS1_SKIP_INTRO"] = "1"
     if a.speed:
         env["PS1_SPEED"] = a.speed
-    if a.load_speed:
-        env["PS1_LOAD_SPEED"] = a.load_speed
     for kv in a.env:
         k, _, v = kv.partition("=")
         env[k] = v

@@ -85,18 +85,35 @@ public:
   // overrun hold below is measured in unscaled time.
   void setSpeed(double speed) { speed_ = speed > 0 ? speed : 1.0; }
   // Fast loading: plain data reads (ReadN with XA-ADPCM off) deliver a
-  // sector every kFastSectorCycles instead of the drive's real period.
-  // Streaming (ReadS: movies) and XA reads keep real timing, and so do the
-  // seek before the first sector and the hold on a sector the game hasn't
-  // taken, so the game still sees one sector at a time.
+  // sector every kFastSectorCycles at 2x (twice that at 1x) instead of the
+  // drive's real period, still one at a time: the next sector waits until
+  // the game has taken the last one. Streaming (ReadS: movies) and XA reads
+  // keep real timing, and so does the hold on a sector the game hasn't
+  // taken. The seek before the first sector ends early when the host polls
+  // the status during it (cmdReadN).
   // Set at start-up (not locked: not for toggling while running).
   void setFastLoad(bool on) { fastLoad_ = on; }
-  // Up to ~2800 sectors/s while the game waits on the read; at most
-  // kBankSectors per drive tick otherwise.
+  // ~2800 sectors/s at 2x (~1400 at 1x), banked up to kBankSectors.
   static constexpr uint32_t kFastSectorCycles = 12000;
+  // A banked sector is due: the host may wake an idle game thread so its
+  // next yield point announces it (deliverIfDue). With gated delivery the
+  // drive raises no interrupt on its own, so nothing else ends the wait.
+  bool deliveryDue() const {
+    std::lock_guard<std::recursive_mutex> lk(mtx_);
+    return state_ == CdromState::ReadingData && !waitingForAck_ && !sectorReady_ &&
+           interruptFlag_ == 0 && readCycleCounter_ >= static_cast<int32_t>(cyclesPerSector_);
+  }
+  // A fast data read is past its seek: its sectors come far closer together
+  // than the host's sleep granularity (15.6 ms on Windows by default).
+  bool fastReading() const {
+    std::lock_guard<std::recursive_mutex> lk(mtx_);
+    return state_ == CdromState::ReadingData && cyclesPerSector_ != realCyclesPerSector_ &&
+           readCycleCounter_ >= 0;
+  }
   // Statistics: sectors read off the disc / delivered to the data FIFO.
   uint32_t sectorsRead() const { return sectorsRead_; }
   uint32_t sectorsDelivered() const { return sectorsDelivered_; }
+  uint32_t readsStarted() const { return readsStarted_; } // ReadN/ReadS commands
   uint8_t modeByte() const { return mode_; }
   // Drive time banked while the host ticks coarsely, in sectors: tick() runs
   // from the VBlank pump, as rarely as ~60 times a second during a movie,
@@ -262,7 +279,7 @@ private:
   bool sectorReady_ = false;
   bool streaming_ = false; // last read was ReadS (movie/audio stream)
   double speed_ = 1.0;     // see setSpeed
-  uint32_t sectorsRead_ = 0, sectorsDelivered_ = 0;
+  uint32_t sectorsRead_ = 0, sectorsDelivered_ = 0, readsStarted_ = 0;
   uint64_t stalledCycles_ = 0, cappedCycles_ = 0;
   std::atomic<bool> deliverHint_{false};
   bool gatedDelivery_ = false;
@@ -347,13 +364,6 @@ private:
 
   // MSF <-> LBA conversions (public for testing)
 public:
-  // True while a plain data read (ReadN, XA-ADPCM off) is in progress: a file
-  // load, as opposed to a movie or audio stream. Drives the load turbo.
-  bool loadingData() const {
-    return (state_ == CdromState::ReadingData || state_ == CdromState::Seeking) &&
-           !streaming_ && !(mode_ & 0x40);
-  }
-
   static uint32_t msfToLba(uint8_t m, uint8_t s, uint8_t f);
   static void lbaToMsf(uint32_t lba, uint8_t &m, uint8_t &s, uint8_t &f);
   static uint8_t toBcd(uint8_t val);

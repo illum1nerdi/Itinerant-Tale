@@ -446,20 +446,9 @@ static std::atomic<bool> g_fastForwardMute{false}; // controls.toml [fast_forwar
 // Which button icons the game thread paints into VRAM: -1 the game's own,
 // 0 keyboard, 1 + PadFamily for a pad. Written by the event loop.
 static std::atomic<int> g_promptIcons{0};
-// Load turbo (`PS1_LOAD_SPEED=<x>`, default 1 = off): while the CD drive
-// reads file data (ReadN, not a movie or XA stream), and for a short tail
-// after it, so the gaps between a load's files don't drop out of it.
-static double g_loadSpeed = 1.0;
 static bool g_skipIntro = false;
 static uint64_t g_cdClippedUs = 0; // wall time cdSlice dropped (gaps > 6 frames)
-static std::atomic<int> g_loadTurboFrames{0};
-static constexpr int kLoadTurboTail = 30;
-static double currentSpeed() {
-  double s = fastForwardActive() ? g_ffSpeed : g_baseSpeed;
-  if (g_loadTurboFrames.load(std::memory_order_relaxed) > 0)
-    s = std::max(s, g_loadSpeed);
-  return s;
-}
+static double currentSpeed() { return fastForwardActive() ? g_ffSpeed : g_baseSpeed; }
 
 // `PS1_WAV=<path>`: record the mixer's output (44.1 kHz stereo S16) to a WAV
 // file, so a run's sound can be listened to or measured afterwards. The
@@ -713,7 +702,6 @@ int main(int argc, char *argv[]) {
   std::string renderer_name; // --renderer vulkan|opengl (default: Vulkan)
   g_baseSpeed = parseSpeed(std::getenv("PS1_SPEED"), 1.0);
   g_ffSpeed = parseSpeed(std::getenv("PS1_FF_SPEED"), 4.0);
-  g_loadSpeed = parseSpeed(std::getenv("PS1_LOAD_SPEED"), 1.0);
   if (const char *e = std::getenv("PS1_SKIP_INTRO"))
     g_skipIntro = *e && std::strcmp(e, "0") != 0;
   for (int i = 1; i < argc; i++) {
@@ -1567,10 +1555,32 @@ int main(int argc, char *argv[]) {
           return;
         while ((now = steady_clock::now()) < next) {
           // Any unmasked interrupt (a CD event queued by cdSlice drains
-          // inline on this thread and sets I_STAT) ends the sleep.
-          if (irqCtrl.hasPendingInterrupt())
+          // inline on this thread and sets I_STAT) ends the sleep, and so
+          // does a CD sector that is due: with gated delivery the drive
+          // only flags it, and the game's next yield point announces it.
+          // Sleeping to the VBlank instead held a fast load to one bank of
+          // sectors (kBankSectors) a frame.
+          if (irqCtrl.hasPendingInterrupt() ||
+              (cdromCtrl.deliveryHint() && cdromCtrl.deliveryDue()))
             return;
-          std::this_thread::sleep_until(std::min(next, now + microseconds(1000)));
+          // During a fast load the next sector is due within a fraction of
+          // a millisecond, but a sleep can last until the next VBlank
+          // (Windows' default timer granularity is 15.6 ms; a hidden
+          // window doesn't get the 1 ms SDL asks for), which held a load
+          // to one bank of sectors a frame. Yield instead, while the drive
+          // keeps delivering (a read the game abandoned doesn't spin).
+          static uint32_t lastDelivered = 0, lastReads = 0;
+          static steady_clock::time_point lastDeliveryAt{};
+          if (const uint32_t d = cdromCtrl.sectorsDelivered(), r = cdromCtrl.readsStarted();
+              d != lastDelivered || r != lastReads) {
+            lastDelivered = d;
+            lastReads = r;
+            lastDeliveryAt = now;
+          }
+          if (cdromCtrl.fastReading() && now - lastDeliveryAt < milliseconds(100))
+            std::this_thread::yield();
+          else
+            std::this_thread::sleep_until(std::min(next, now + microseconds(1000)));
           cdSlice();
           if (rootCounterEvents(frameFrac(), false))
             return;
@@ -1579,11 +1589,6 @@ int main(int argc, char *argv[]) {
       // ~60 Hz on a fixed schedule: stepping from `now` let every late poll
       // push the next tick back, measured as 58.1 VBlanks/s.  A long stall
       // resyncs rather than replaying a burst of ticks.
-      // Load turbo: on while the drive reads file data, plus a short tail.
-      if (cdromCtrl.loadingData())
-        g_loadTurboFrames.store(kLoadTurboTail, std::memory_order_relaxed);
-      else if (g_loadTurboFrames.load(std::memory_order_relaxed) > 0)
-        g_loadTurboFrames.fetch_sub(1, std::memory_order_relaxed);
       // The frame that starts now, at the current speed.
       const auto period = microseconds(static_cast<int64_t>(16667 / currentSpeed()));
       framePeriodUs.store(period.count(), std::memory_order_relaxed);

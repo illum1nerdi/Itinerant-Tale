@@ -86,3 +86,28 @@ A watchdog recovery is possible if a similar window turns up elsewhere: if
 systemStatus stays {2, 0xB} with `timeout` 0 for ~60 VBlanks, copy
 `dsQueue.entries[cur].param` into `dsSystem.param`, point `paramPtr` at it and
 set `timeout` to 1; `DS_retry_command` then resends on the next VBlank.
+
+## Fast loading (`[runtime] fast_load`)
+
+Plain data reads (ReadN, XA-ADPCM off) deliver a sector every 12,000 cycles
+at 2x (24,000 at 1x), but only once the game has taken the previous one
+(gated delivery: INT1 goes out at a yield point with no interrupt pending).
+ReadS streams and XA reads keep the drive's real period.
+
+Per file, `PS1_CD_TRACE=1` shows `GetStat, Setmode, Setloc, ReadN`, then a
+GetStat from `DS_vsync_handler` on the next VBlank (libds waits for the
+"reading" status bit before it is ready), then the sectors and a Pause from
+`DsEndReadySystem`. A sector that arrives before that GetStat has completed
+is lost, which is why the seek after ReadN stays 4 real sector times by
+default. With fast loading the GetStat itself ends the seek (only with gated
+delivery, so the first INT1 can't overwrite the GetStat's INT3).
+
+The idle-loop sleep (`vblankTick`) wakes when a sector is due and yields
+instead of sleeping while a fast read is delivering: a 1 ms sleep lasts a
+whole frame on Windows when the timer resolution is the default 15.6 ms.
+
+What is left is the game's own pacing: `processCdQueue` starts at most one
+file per game frame, and the game works between files: the gaps from one
+file's Pause to the next ReadN are 15-150 ms, in steps of about a frame
+(2026-12-06, 1x). The New Game load is 21 files, so it takes ~2 s at 1x
+however fast the drive is (~0.7 s at `--speed 4`).

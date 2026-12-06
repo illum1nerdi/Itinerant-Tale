@@ -414,6 +414,10 @@ TEST_F(CdromCommandTest, FastLoadingSpeedsUpPlainDataReadsOnly) {
   send(0x06); // ReadN
   EXPECT_EQ(cd.getCyclesPerSector(), CdromController::kFastSectorCycles);
   EXPECT_EQ(cd.getRealCyclesPerSector(), 33868800u / 150);
+  send(0x0E, {0x00}); // 1x: twice the period, as the drive's is
+  send(0x06);
+  EXPECT_EQ(cd.getCyclesPerSector(), 2 * CdromController::kFastSectorCycles);
+  send(0x0E, {0x80});
   send(0x1B); // ReadS
   EXPECT_EQ(cd.getCyclesPerSector(), 33868800u / 150) << "streams keep real time";
   send(0x0E, {0xC0}); // XA-ADPCM on
@@ -451,4 +455,86 @@ TEST_F(CdromCommandTest, FastLoadingKeepsTheRealSeekDelay) {
   for (int i = 0; i < 40 && !cd.hasSectorReady(); ++i)
     cd.tick(100000);
   EXPECT_TRUE(cd.hasSectorReady());
+}
+
+// libds polls GetStat in the VBlank after ReadN and is listening for sectors
+// once that completes: with gated delivery (native-IRQ games), a GetStat
+// during a fast read's seek ends the seek, and the first sector comes one
+// delivery period later, never over the GetStat's pending INT3.
+TEST_F(CdromCommandTest, GetstatEndsTheSeekOfAFastRead) {
+  FilledFs fs;
+  cd.attachVirtualFs(&fs);
+  cd.setFastLoad(true);
+  cd.setGatedDelivery(true);
+  send(0x0E, {0x80});
+  ack();
+  send(0x06);
+  ack();
+  cd.tick(10000);
+  send(0x01); // GetStat
+  cd.tick(CdromController::kFastSectorCycles - 1);
+  cd.deliverIfDue();
+  EXPECT_FALSE(cd.hasSectorReady()) << "one delivery period after the GetStat";
+  cd.tick(100000);
+  cd.deliverIfDue();
+  EXPECT_FALSE(cd.hasSectorReady()) << "not while the GetStat's INT3 is pending";
+  ack();
+  cd.deliverIfDue();
+  EXPECT_TRUE(cd.hasSectorReady());
+}
+
+TEST_F(CdromCommandTest, GetstatKeepsTheSeekWithoutGatedDelivery) {
+  FilledFs fs;
+  cd.attachVirtualFs(&fs);
+  cd.setFastLoad(true);
+  send(0x0E, {0x80});
+  ack();
+  send(0x06);
+  ack();
+  send(0x01);
+  ack();
+  for (int i = 0; i < 20; ++i)
+    cd.tick(20000);
+  EXPECT_FALSE(cd.hasSectorReady()) << "an ungated drive could announce over the INT3";
+}
+
+TEST_F(CdromCommandTest, GetstatKeepsTheRealSeekOfAStream) {
+  FilledFs fs;
+  cd.attachVirtualFs(&fs);
+  cd.setFastLoad(true);
+  cd.setGatedDelivery(true);
+  send(0x0E, {0x80});
+  ack();
+  send(0x1B); // ReadS: real timing
+  ack();
+  send(0x01);
+  ack();
+  for (int i = 0; i < 20; ++i) {
+    cd.tick(20000);
+    cd.deliverIfDue();
+  }
+  EXPECT_FALSE(cd.hasSectorReady()) << "a stream's seek isn't cut short";
+}
+
+TEST_F(CdromCommandTest, DeliveryDueOnlyOnceTheLastSectorIsTaken) {
+  FilledFs fs;
+  cd.attachVirtualFs(&fs);
+  cd.setFastLoad(true);
+  cd.setGatedDelivery(true);
+  send(0x0E, {0x80});
+  ack();
+  send(0x06);
+  ack();
+  send(0x01);
+  ack();
+  cd.tick(3 * CdromController::kFastSectorCycles);
+  EXPECT_TRUE(cd.deliveryDue());
+  cd.deliverIfDue(); // INT1
+  ASSERT_TRUE(cd.hasSectorReady());
+  EXPECT_FALSE(cd.deliveryDue()) << "INT1 not acknowledged";
+  ack();
+  EXPECT_FALSE(cd.deliveryDue()) << "sector not taken";
+  uint8_t buf[2048];
+  EXPECT_EQ(cd.takeSectorPayload(buf, sizeof buf), 2048u);
+  EXPECT_TRUE(cd.deliveryDue()) << "banked drive time covers the next sector";
 }
