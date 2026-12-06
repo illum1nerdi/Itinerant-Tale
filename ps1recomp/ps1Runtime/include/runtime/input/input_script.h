@@ -16,8 +16,9 @@
 // previous step's VBlank and gives up after <max> VBlanks (default: never),
 // which is logged; later steps then count from the give-up point.
 // Buttons: up down left right cross circle square triangle start select
-// l1 r1 l2 r2 l3 r3, and `ff`: the host's fast forward, held like a button
-// (not sent to the game). Addresses and values take 0x hex or decimal.
+// l1 r1 l2 r2 l3 r3, and two host pseudo-buttons the game never sees:
+// `ff`, fast forward, held like a button, and `report`, which saves a bug
+// report (runtime/debug/bug_report.h) when it goes down. Addresses and values take 0x hex or decimal.
 //
 // Waits make menu walks repeatable: game timing drifts between runs, so a
 // press at a fixed VBlank can land before the menu it was meant for.
@@ -34,6 +35,8 @@ class InputScript {
 public:
   /// The `ff` pseudo-button: fast forward, which the host applies itself.
   static constexpr uint16_t kFastForward = 0xFFFF;
+  /// The `report` pseudo-button: a bug report, as the F12 key saves one.
+  static constexpr uint16_t kBugReport = 0xFFFE;
 
   struct Step {
     enum Kind : uint8_t { Press, Wait } kind = Press;

@@ -7,7 +7,8 @@ assets), may ever be committed. This script runs from .githooks/ on every
 commit and push, and from CI, and rejects anything that looks like game data.
 
 Checks (every mode except where noted):
-  paths        ISO/, extracted/, external/, memcards/, game_assets/, build*/,
+  paths        ISO/, extracted/, external/, memcards/, bug_reports/,
+               game_assets/, build*/,
                and generated/ (only generated/*.toml metadata is allowed)
   extensions   disc images, memory-card saves, executables, and (local only)
                every file extension that appears on the game disc
@@ -52,6 +53,7 @@ BLOCKED_PATHS = [
     (r"(^|/)extracted/", "files extracted from the disc"),
     (r"^external/", "upstream reference clone"),
     (r"^memcards/", "memory-card saves"),
+    (r"(^|/)bug_?reports/", "gameplay bug reports (RAM, VRAM, screenshots, saves)"),
     (r"^game_assets/", "UI assets built from the user's disc at runtime"),
     (r"^build[^/]*/", "build output"),
     (r"^generated/(?!.*\.toml$)", "recompiler output (only generated/*.toml metadata may be committed)"),

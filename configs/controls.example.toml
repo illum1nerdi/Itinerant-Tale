@@ -32,6 +32,10 @@ Backspace = "select"
 # Held: run faster than real time.
 fast_forward = "Tab"
 
+# Saves a bug report (screenshots, log, RAM/VRAM, memory cards, the pad
+# history; docs/notes/bug-reports.md) under bug_reports/. "none" turns it off.
+bug_report = "F12"
+
 [controller]
 # Buttons are named by *position*, with SDL's (Xbox-style) names:
 #   a = bottom, b = right, x = left, y = top face button
@@ -60,6 +64,11 @@ dpright = "right"
 # its first-person view on leftstick and set rightstick = "none", so R3 is
 # fast forward alone and starts at once.
 fast_forward = "rightstick"
+
+# Saves a bug report: these buttons held together, joined by '+'. With the
+# default, the first-person view (L3) may toggle as you press it; the R3 half
+# never fast-forwards. "none" turns it off.
+bug_report = "leftstick+rightstick"
 
 # On Nintendo pads, trade the bottom/right (and left/top) bindings, so the
 # button labelled A (right) acts as the bottom button.

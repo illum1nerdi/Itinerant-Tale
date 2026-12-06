@@ -193,6 +193,15 @@ uint16_t Bindings::key(SDL_Keycode key) const {
   return 0;
 }
 
+bool Bindings::bugReportChordHeld(uint32_t downMask) const {
+  if (bugReportChord.empty())
+    return false;
+  for (const int b : bugReportChord)
+    if (!(downMask & (1u << b)))
+      return false;
+  return true;
+}
+
 uint16_t Bindings::pad(uint8_t sdlButton, PadFamily family) const {
   if (nintendoSwap && family == PadFamily::Nintendo)
     sdlButton = nintendoSwapped(sdlButton);
@@ -229,6 +238,17 @@ int Bindings::applyToml(std::string_view text, std::vector<std::string> &errors)
   if (doc.contains("keyboard")) {
     for (const auto &[name, v] : doc.at("keyboard").as_table()) {
       const std::string where = "[keyboard] " + name;
+      if (name == "bug_report") {
+        const std::string k = v.is_string() ? v.as_string() : std::string();
+        const SDL_Keycode code = lower(k) == "none" ? SDLK_UNKNOWN : SDL_GetKeyFromName(k.c_str());
+        if (code == SDLK_UNKNOWN && lower(k) != "none") {
+          errors.push_back(fmt::format("{}: unknown key \"{}\"", where, k));
+          continue;
+        }
+        bugReportKey = code;
+        ++applied;
+        continue;
+      }
       if (name == "fast_forward") {
         const std::string k = v.is_string() ? v.as_string() : std::string();
         const SDL_Keycode code = lower(k) == "none" ? SDLK_UNKNOWN : SDL_GetKeyFromName(k.c_str());
@@ -264,6 +284,34 @@ int Bindings::applyToml(std::string_view text, std::vector<std::string> &errors)
           continue;
         }
         nintendoSwap = v.as_boolean();
+        ++applied;
+        continue;
+      }
+      if (name == "bug_report") {
+        // "leftstick+rightstick": buttons held together; "none" unbinds.
+        const std::string s = v.is_string() ? v.as_string() : std::string();
+        std::vector<int> chord;
+        bool good = !s.empty();
+        if (lower(s) != "none") {
+          std::string_view rest = s;
+          while (good && !rest.empty()) {
+            const size_t plus = rest.find('+');
+            const std::string part(rest.substr(0, plus));
+            rest = plus == std::string_view::npos ? std::string_view{} : rest.substr(plus + 1);
+            const auto b = SDL_GameControllerGetButtonFromString(part.c_str());
+            good = b != SDL_CONTROLLER_BUTTON_INVALID && b < 32;
+            if (good)
+              chord.push_back(b);
+          }
+        }
+        if (!good) {
+          errors.push_back(fmt::format(
+              "{}: expected controller buttons joined by '+' (\"leftstick+rightstick\") or "
+              "\"none\", not \"{}\"",
+              where, s));
+          continue;
+        }
+        bugReportChord = std::move(chord);
         ++applied;
         continue;
       }

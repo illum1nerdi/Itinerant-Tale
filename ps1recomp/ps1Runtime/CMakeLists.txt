@@ -59,6 +59,7 @@ add_library(ps1Runtime_lib STATIC
     src/gpu/screen_filter.cpp
     src/gpu/display_layout.cpp
     src/debug/cheats.cpp
+    src/debug/bug_report.cpp
     src/spu/spu.cpp
     src/dma/dma.cpp
     src/input/input.cpp
@@ -92,12 +93,49 @@ target_include_directories(ps1Runtime_lib
     # Khronos Vulkan-Headers (Apache-2.0, submodule). Headers only: the
     # loader is reached at runtime through SDL (VK_NO_PROTOTYPES).
     PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/Vulkan-Headers/include
+    # miniz (libchdr's copy, deflate on: see ../CMakeLists.txt) for the PNGs
+    # in bug reports.
+    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/libchdr/deps/miniz-3.1.2
 )
 
 target_link_libraries(ps1Runtime_lib
     PUBLIC ps1Disc_lib fmt::fmt SDL2::SDL2
-    PRIVATE toml11::toml11
+    PRIVATE toml11::toml11 miniz
 )
+
+if(NOT TARGET miniz)
+    message(FATAL_ERROR "ps1Runtime needs libchdr's bundled miniz (bug-report PNGs); "
+                        "build libchdr without WITH_SYSTEM_ZLIB")
+endif()
+
+# The commit a bug report names (runtime/debug/bug_report.h buildGitHash).
+# Read at configure time; CMake re-runs when HEAD moves, and only
+# bug_report.cpp sees the define, so a new commit recompiles one file.
+find_package(Git QUIET)
+set(PS1_BUILD_GIT "unknown")
+if(GIT_FOUND)
+    execute_process(COMMAND ${GIT_EXECUTABLE} rev-parse --short=10 HEAD
+                    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+                    OUTPUT_VARIABLE _ps1_git OUTPUT_STRIP_TRAILING_WHITESPACE
+                    RESULT_VARIABLE _ps1_git_rc ERROR_QUIET)
+    if(_ps1_git_rc EQUAL 0 AND _ps1_git)
+        set(PS1_BUILD_GIT "${_ps1_git}")
+        execute_process(COMMAND ${GIT_EXECUTABLE} status --porcelain --untracked-files=no
+                        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+                        OUTPUT_VARIABLE _ps1_dirty OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+        if(_ps1_dirty)
+            string(APPEND PS1_BUILD_GIT "+dirty")
+        endif()
+        execute_process(COMMAND ${GIT_EXECUTABLE} rev-parse --absolute-git-dir
+                        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+                        OUTPUT_VARIABLE _ps1_gitdir OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+        if(EXISTS "${_ps1_gitdir}/logs/HEAD")
+            set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_ps1_gitdir}/logs/HEAD")
+        endif()
+    endif()
+endif()
+set_source_files_properties(src/debug/bug_report.cpp PROPERTIES
+    COMPILE_DEFINITIONS "PS1_BUILD_GIT=\"${PS1_BUILD_GIT}\"")
 
 # ---------------------------------------------------------------------------
 # Presenter shaders (screen filters). shaders/screen_filters.glsl is shared:

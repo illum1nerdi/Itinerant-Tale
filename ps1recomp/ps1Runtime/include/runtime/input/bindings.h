@@ -50,6 +50,17 @@ public:
   int fastForwardButton = SDL_CONTROLLER_BUTTON_RIGHTSTICK; // -1: none
   bool nintendoSwap = false;
 
+  /// Saves a bug report (runtime/debug/bug_report.h). `[keyboard]
+  /// bug_report` (SDLK_UNKNOWN: none) and `[controller] bug_report`, a chord
+  /// of SDL controller buttons held together ("leftstick+rightstick"; empty:
+  /// none).
+  SDL_Keycode bugReportKey = SDLK_F12;
+  std::vector<int> bugReportChord = {SDL_CONTROLLER_BUTTON_LEFTSTICK,
+                                     SDL_CONTROLLER_BUTTON_RIGHTSTICK};
+  /// True when every button of the chord is down in `downMask` (bit n =
+  /// SDL controller button n); never for an empty chord.
+  bool bugReportChordHeld(uint32_t downMask) const;
+
   /// [fast_forward] speed: how fast the game runs while it is held (2..64).
   double fastForwardSpeed = 4.0;
   /// [fast_forward] audio = "play" (default) or "mute" while it is held.

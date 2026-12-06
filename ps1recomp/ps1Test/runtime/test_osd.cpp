@@ -61,6 +61,37 @@ TEST(Osd, WideAndInterlacedModesScaleTheGlyph) {
   EXPECT_EQ(t[3] - t[1] + 1, 13);
 }
 
+TEST(Osd, TheBugReportBannerSitsInTheTopLeftCorner) {
+  using ps1::gpu::OsdBanner;
+  auto img = grey(320, 240);
+  drawOsd(img, 320, 240, false, OsdBanner::ReportSaved);
+  const auto b = box(img, 320);
+  EXPECT_EQ(b[0], 8);
+  EXPECT_EQ(b[1], 8);
+  // "BUG REPORT SAVED": 16 cells of 6, less the last gap, plus 3 each side.
+  EXPECT_EQ(b[2] - b[0] + 1, 16 * 6 - 1 + 6);
+  EXPECT_EQ(b[3] - b[1] + 1, 7 + 6);
+  EXPECT_LT(b[2], 160); // well clear of the fast-forward glyph
+}
+
+TEST(Osd, BannerAndFastForwardShowTogether) {
+  using ps1::gpu::OsdBanner;
+  auto both = grey(320, 240), ffOnly = grey(320, 240);
+  drawOsd(both, 320, 240, true, OsdBanner::ReportSaving);
+  drawOsd(ffOnly, 320, 240, true);
+  EXPECT_GT(changed(both), changed(ffOnly));
+}
+
+TEST(Osd, ABannerExpires) {
+  using ps1::gpu::OsdBanner;
+  ps1::gpu::Osd o;
+  EXPECT_EQ(o.banner(), OsdBanner::None);
+  o.showBanner(OsdBanner::ReportSaving, 60000);
+  EXPECT_EQ(o.banner(), OsdBanner::ReportSaving);
+  o.showBanner(OsdBanner::ReportSaved, 0);
+  EXPECT_EQ(o.banner(), OsdBanner::None);
+}
+
 TEST(Osd, ATooSmallImageIsLeftAlone) {
   auto img = grey(8, 8);
   drawOsd(img, 8, 8, true);

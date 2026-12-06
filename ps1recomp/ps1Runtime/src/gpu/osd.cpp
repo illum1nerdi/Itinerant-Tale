@@ -1,12 +1,44 @@
 #include "runtime/gpu/osd.h"
 
 #include <algorithm>
+#include <chrono>
+#include <cstring>
 
 namespace ps1::gpu {
 
 Osd &osd() {
   static Osd state;
   return state;
+}
+
+namespace {
+int64_t nowMs() {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(
+             std::chrono::steady_clock::now().time_since_epoch())
+      .count();
+}
+} // namespace
+
+void Osd::showBanner(OsdBanner banner, uint32_t ms) {
+  bannerUntilMs_.store(nowMs() + ms, std::memory_order_relaxed);
+  banner_.store(static_cast<int>(banner), std::memory_order_release);
+}
+
+OsdBanner Osd::banner() const {
+  const auto b = static_cast<OsdBanner>(banner_.load(std::memory_order_acquire));
+  if (b == OsdBanner::None || nowMs() >= bannerUntilMs_.load(std::memory_order_relaxed))
+    return OsdBanner::None;
+  return b;
+}
+
+const char *osdBannerText(OsdBanner banner) {
+  switch (banner) {
+  case OsdBanner::ReportSaving: return "SAVING BUG REPORT";
+  case OsdBanner::ReportSaved: return "BUG REPORT SAVED";
+  case OsdBanner::ReportFailed: return "BUG REPORT FAILED";
+  case OsdBanner::ReportBusy: return "BUG REPORT BUSY";
+  default: return "";
+  }
 }
 
 namespace {
@@ -30,15 +62,92 @@ constexpr const char *kGlyph[kGlyphH] = {
     "..     ..      ",
 };
 
+// A 5x7 font for the banners' capitals ('#' lit).
+struct Letter {
+  char c;
+  const char *rows[7];
+};
+constexpr Letter kFont[] = {
+    {'A', {" ### ", "#   #", "#   #", "#####", "#   #", "#   #", "#   #"}},
+    {'B', {"#### ", "#   #", "#   #", "#### ", "#   #", "#   #", "#### "}},
+    {'D', {"#### ", "#   #", "#   #", "#   #", "#   #", "#   #", "#### "}},
+    {'E', {"#####", "#    ", "#    ", "#### ", "#    ", "#    ", "#####"}},
+    {'F', {"#####", "#    ", "#    ", "#### ", "#    ", "#    ", "#    "}},
+    {'G', {" ####", "#    ", "#    ", "#  ##", "#   #", "#   #", " ####"}},
+    {'I', {" ### ", "  #  ", "  #  ", "  #  ", "  #  ", "  #  ", " ### "}},
+    {'L', {"#    ", "#    ", "#    ", "#    ", "#    ", "#    ", "#####"}},
+    {'N', {"#   #", "##  #", "# # #", "#  ##", "#   #", "#   #", "#   #"}},
+    {'O', {" ### ", "#   #", "#   #", "#   #", "#   #", "#   #", " ### "}},
+    {'P', {"#### ", "#   #", "#   #", "#### ", "#    ", "#    ", "#    "}},
+    {'R', {"#### ", "#   #", "#   #", "#### ", "# #  ", "#  # ", "#   #"}},
+    {'S', {" ####", "#    ", "#    ", " ### ", "    #", "    #", "#### "}},
+    {'T', {"#####", "  #  ", "  #  ", "  #  ", "  #  ", "  #  ", "  #  "}},
+    {'U', {"#   #", "#   #", "#   #", "#   #", "#   #", "#   #", " ### "}},
+    {'V', {"#   #", "#   #", "#   #", "#   #", "#   #", " # # ", "  #  "}},
+    {'Y', {"#   #", "#   #", " # # ", "  #  ", "  #  ", "  #  ", "  #  "}},
+};
+constexpr int kLetterW = 5, kLetterH = 7, kAdvance = 6, kPad = 3;
+
+const Letter *letter(char c) {
+  for (const auto &l : kFont)
+    if (l.c == c)
+      return &l;
+  return nullptr;
+}
+
+void drawBanner(std::vector<uint8_t> &rgb, uint32_t w, uint32_t h, int sx, int sy,
+                OsdBanner banner) {
+  const char *text = osdBannerText(banner);
+  const int n = static_cast<int>(std::strlen(text));
+  if (n == 0)
+    return;
+  const int x0 = 8 * sx, y0 = 8 * sy;
+  const int boxW = (n * kAdvance - 1 + 2 * kPad) * sx, boxH = (kLetterH + 2 * kPad) * sy;
+  if (x0 + boxW > static_cast<int>(w) || y0 + boxH > static_cast<int>(h))
+    return;
+  // Darken the box to a quarter, so the text reads on any picture.
+  for (int y = y0; y < y0 + boxH; ++y)
+    for (int x = x0; x < x0 + boxW; ++x) {
+      uint8_t *p = &rgb[(static_cast<size_t>(y) * w + x) * 3];
+      p[0] = static_cast<uint8_t>(p[0] / 4);
+      p[1] = static_cast<uint8_t>(p[1] / 4);
+      p[2] = static_cast<uint8_t>(p[2] / 4);
+    }
+  for (int i = 0; i < n; ++i) {
+    const Letter *l = letter(text[i]);
+    if (!l)
+      continue; // a space
+    const int lx = x0 + (kPad + i * kAdvance) * sx, ly = y0 + kPad * sy;
+    for (int gy = 0; gy < kLetterH; ++gy)
+      for (int gx = 0; gx < kLetterW; ++gx) {
+        if (l->rows[gy][gx] != '#')
+          continue;
+        for (int py = 0; py < sy; ++py)
+          for (int px = 0; px < sx; ++px) {
+            uint8_t *p =
+                &rgb[(static_cast<size_t>(ly + gy * sy + py) * w + lx + gx * sx + px) * 3];
+            p[0] = 0xF0;
+            p[1] = 0xE8;
+            p[2] = 0xD8;
+          }
+      }
+  }
+}
+
 } // namespace
 
-void drawOsd(std::vector<uint8_t> &rgb, uint32_t w, uint32_t h, bool fastForward) {
-  if (!fastForward || w == 0 || h == 0 || rgb.size() < static_cast<size_t>(w) * h * 3)
+void drawOsd(std::vector<uint8_t> &rgb, uint32_t w, uint32_t h, bool fastForward,
+             OsdBanner banner) {
+  if ((!fastForward && banner == OsdBanner::None) || w == 0 || h == 0 ||
+      rgb.size() < static_cast<size_t>(w) * h * 3)
     return;
   // One glyph pixel per PS1 pixel at 320x240; 640-wide modes get 2 across,
   // 480-line modes 2 down, so the shape survives the 4:3 stretch.
   const int sx = std::max(1, static_cast<int>((w + 160) / 320));
   const int sy = std::max(1, static_cast<int>((h + 120) / 240));
+  drawBanner(rgb, w, h, sx, sy, banner);
+  if (!fastForward)
+    return;
   const int x0 = static_cast<int>(w) - (kGlyphW + 8) * sx;
   const int y0 = 8 * sy;
   if (x0 < 0)

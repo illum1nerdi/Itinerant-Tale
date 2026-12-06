@@ -33,6 +33,8 @@ add_subdirectory(third_party/fmt)
 enable_language(C)
 set(CHDR_WANT_TESTS OFF CACHE BOOL "" FORCE)
 set(INSTALL_STATIC_LIBS OFF CACHE BOOL "" FORCE)
+# miniz's compressor too (libchdr only inflates): bug reports write PNGs.
+set(MINIZ_DEFLATE_APIS ON CACHE BOOL "" FORCE)
 add_subdirectory(third_party/libchdr EXCLUDE_FROM_ALL)
 
 # Project components

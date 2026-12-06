@@ -143,7 +143,8 @@ bool writeDisplaySnapshotPpm(const GPU &gpu, const char *path) {
   std::vector<uint8_t> rgb;
   uint32_t w = 0, h = 0;
   composeDisplaySnapshot(gpu, vram, ds, rgb, w, h);
-  drawOsd(rgb, w, h, osd().fastForward.load(std::memory_order_relaxed));
+  drawOsd(rgb, w, h, osd().fastForward.load(std::memory_order_relaxed),
+          osd().banner());
   std::FILE *f = std::fopen(path, "wb");
   if (!f)
     return false;

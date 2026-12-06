@@ -11,9 +11,28 @@
 
 namespace ps1::gpu {
 
+/// A one-line message in the top-left corner (the bug-report hotkey's
+/// confirmation, runtime/debug/bug_report.h).
+enum class OsdBanner : int {
+  None,
+  ReportSaving, // "SAVING BUG REPORT"
+  ReportSaved,  // "BUG REPORT SAVED"
+  ReportFailed, // "BUG REPORT FAILED"
+  ReportBusy,   // "BUG REPORT BUSY": the previous one is still being written
+};
+
 struct Osd {
   /// The game runs faster than real time (the fast-forward button is held).
   std::atomic<bool> fastForward{false};
+
+  /// Shows `banner` for `ms` milliseconds of wall time (replacing any other).
+  void showBanner(OsdBanner banner, uint32_t ms);
+  /// The banner on show now, or None once its time is up.
+  OsdBanner banner() const;
+
+private:
+  std::atomic<int> banner_{0};
+  std::atomic<int64_t> bannerUntilMs_{0};
 };
 
 /// The process-wide indicator state: the host sets it, the presenters read it.
@@ -23,6 +42,11 @@ Osd &osd();
 /// Fast forward: a ">>" glyph in the top-right corner, light with a dark
 /// outline, sized for a 320x240 picture and scaled up for wider or
 /// interlaced modes so it keeps its shape once the image is stretched to 4:3.
-void drawOsd(std::vector<uint8_t> &rgb, uint32_t w, uint32_t h, bool fastForward);
+/// A banner: light capitals on a darkened box in the top-left corner, scaled
+/// like the glyph.
+void drawOsd(std::vector<uint8_t> &rgb, uint32_t w, uint32_t h, bool fastForward,
+             OsdBanner banner = OsdBanner::None);
+/// The banner's text ("" for None).
+const char *osdBannerText(OsdBanner banner);
 
 } // namespace ps1::gpu

@@ -1183,7 +1183,8 @@ bool PresenterVulkan::capture(const std::vector<FilterParams> &filters, uint32_t
   uint32_t w = 0, h = 0;
   DisplayState ds;
   composeDisplaySnapshot(gpu_, snapVram_, ds, capRgb_, w, h);
-  drawOsd(capRgb_, w, h, osd().fastForward.load(std::memory_order_relaxed));
+  drawOsd(capRgb_, w, h, osd().fastForward.load(std::memory_order_relaxed),
+          osd().banner());
   if (w == 0 || h == 0 || w > kSrcW || h > kSrcH)
     return false;
   bool any = false;
@@ -1279,7 +1280,8 @@ void PresenterVulkan::renderFrame() {
   uint32_t w = 0, h = 0;
   DisplayState ds;
   composeDisplaySnapshot(gpu_, snapVram_, ds, rgb_, w, h);
-  drawOsd(rgb_, w, h, osd().fastForward.load(std::memory_order_relaxed));
+  drawOsd(rgb_, w, h, osd().fastForward.load(std::memory_order_relaxed),
+          osd().banner());
   if (w == 0 || h == 0 || w > kSrcW || h > kSrcH)
     return;
 

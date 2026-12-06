@@ -302,14 +302,19 @@ RendererOpenGL::Source RendererOpenGL::uploadSnapshot() {
   // byte stream, not 15-bit pixels. Compose it on the CPU (shared with the
   // display dump) and sample that image from its own texture instead. The
   // true-colour picture comes composed and goes the same way.
+  // While an OSD indicator is on, a 15-bit picture goes this way too, so the
+  // host can paint it (composeDisplay's 5->8 bit scaling matches the RGB5
+  // texture's).
   const bool trueColor = !rgbBuf_.empty();
-  if (trueColor || (ds.modeSet && (ds.stat & (1u << 21)))) {
+  const bool ff = osd().fastForward.load(std::memory_order_relaxed);
+  const OsdBanner banner = osd().banner();
+  if (trueColor || (ds.modeSet && (ds.stat & (1u << 21))) || ff || banner != OsdBanner::None) {
     uint32_t cw = 0, ch = 0;
     if (trueColor)
       displaySize(ds, cw, ch);
     else
       composeDisplay(ds, snapVram_.data(), rgbBuf_, cw, ch);
-    drawOsd(rgbBuf_, cw, ch, osd().fastForward.load(std::memory_order_relaxed));
+    drawOsd(rgbBuf_, cw, ch, ff, banner);
     glBindTexture(GL_TEXTURE_2D, rgbTexture_);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, cw, ch, GL_RGB, GL_UNSIGNED_BYTE,

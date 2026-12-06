@@ -106,3 +106,15 @@ TEST(InputScript, FfHoldsTheHostsFastForward) {
   const std::vector<std::string> want = {"10+" + ff, "110-" + ff};
   EXPECT_EQ(ev, want);
 }
+
+TEST(InputScript, ReportAsksForABugReport) {
+  std::vector<std::string> errors;
+  InputScript s = InputScript::parse("10:report,+5:cross", &errors);
+  EXPECT_TRUE(errors.empty());
+  std::map<uint32_t, uint8_t> ram;
+  const auto ev = run(s, ram, 0, 40);
+  const std::string rep = std::to_string(InputScript::kBugReport);
+  const std::vector<std::string> want = {"10+" + rep, "15+" + std::to_string(BTN_CROSS),
+                                         "18-" + rep, "23-" + std::to_string(BTN_CROSS)};
+  EXPECT_EQ(ev, want);
+}

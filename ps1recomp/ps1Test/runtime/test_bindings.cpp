@@ -83,6 +83,50 @@ fast_forward = "none"
   EXPECT_EQ(off.fastForwardButton, -1);
 }
 
+TEST(Bindings, BugReportDefaultsToF12AndL3PlusR3) {
+  const Bindings b = Bindings::defaults();
+  EXPECT_EQ(b.bugReportKey, SDLK_F12);
+  const uint32_t l3 = 1u << SDL_CONTROLLER_BUTTON_LEFTSTICK;
+  const uint32_t r3 = 1u << SDL_CONTROLLER_BUTTON_RIGHTSTICK;
+  EXPECT_FALSE(b.bugReportChordHeld(l3));
+  EXPECT_FALSE(b.bugReportChordHeld(r3));
+  EXPECT_TRUE(b.bugReportChordHeld(l3 | r3));
+  EXPECT_TRUE(b.bugReportChordHeld(l3 | r3 | (1u << SDL_CONTROLLER_BUTTON_A)));
+}
+
+TEST(Bindings, BugReportBindingsMoveOrGoAway) {
+  const Bindings b = load(R"([keyboard]
+bug_report = "F8"
+[controller]
+bug_report = "back+start+leftshoulder"
+)");
+  EXPECT_EQ(b.bugReportKey, SDLK_F8);
+  const std::vector<int> want = {SDL_CONTROLLER_BUTTON_BACK, SDL_CONTROLLER_BUTTON_START,
+                                 SDL_CONTROLLER_BUTTON_LEFTSHOULDER};
+  EXPECT_EQ(b.bugReportChord, want);
+  const Bindings off = load(R"([keyboard]
+bug_report = "none"
+[controller]
+bug_report = "none"
+)");
+  EXPECT_EQ(off.bugReportKey, SDLK_UNKNOWN);
+  EXPECT_TRUE(off.bugReportChord.empty());
+  EXPECT_FALSE(off.bugReportChordHeld(0xFFFFFFFFu));
+}
+
+TEST(Bindings, BadBugReportBindingsAreReported) {
+  std::vector<std::string> errors;
+  const Bindings b = load(R"([keyboard]
+bug_report = "NoSuchKey"
+[controller]
+bug_report = "leftstick+nosuchbutton"
+)",
+                          &errors);
+  EXPECT_EQ(errors.size(), 2u);
+  EXPECT_EQ(b.bugReportKey, SDLK_F12);
+  EXPECT_EQ(b.bugReportChord.size(), 2u);
+}
+
 TEST(Bindings, NintendoSwapTradesFacePairsOnNintendoPadsOnly) {
   const Bindings b = load("[controller]\nnintendo_swap = true\n");
   EXPECT_EQ(b.pad(SDL_CONTROLLER_BUTTON_B, PadFamily::Nintendo), BTN_CROSS);

@@ -20,6 +20,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <exception>
 #include <filesystem>
 #include <fstream>
@@ -47,6 +48,7 @@
 #include <runtime/gpu/icon_swap.h>
 #include <runtime/gpu/vram_dump.h>
 #include <runtime/input/input_script.h>
+#include <runtime/debug/bug_report.h>
 #include <runtime/debug/cheats.h>
 #include <runtime/gpu/osd.h>
 #include <runtime/gpu/screen_filter.h>
@@ -453,6 +455,34 @@ static bool g_skipIntro = false;
 static uint64_t g_cdClippedUs = 0; // wall time cdSlice dropped (gaps > 6 frames)
 static double currentSpeed() { return fastForwardActive() ? g_ffSpeed : g_baseSpeed; }
 
+// Gameplay bug reports (runtime/debug/bug_report.h, docs/notes/bug-reports.md).
+// The host asks (F12, the L3+R3 chord, the input script's `report`); the game
+// thread copies the state at its next VBlank and hands it to the writer.
+enum BugReportTrigger : int { kReportNone, kReportKey, kReportPad, kReportScript };
+static std::atomic<int> g_bugReportRequest{kReportNone};
+static ps1::debug::BugReportWriter g_bugReports;
+static std::string g_controlsPath; // the controls.toml in use, if any
+
+#if !defined(_WIN32)
+extern char **environ;
+#endif
+// The command line and every PS1_* variable: how this run was set up.
+static std::string runSetupText(int argc, char **argv) {
+  std::string s = "command line:";
+  for (int i = 0; i < argc; ++i)
+    s += fmt::format(" \"{}\"", argv[i]);
+  s += "\n\nenvironment (PS1_*):\n";
+#if defined(_WIN32)
+  char **env = _environ;
+#else
+  char **env = environ;
+#endif
+  for (char **e = env; e && *e; ++e)
+    if (std::strncmp(*e, "PS1_", 4) == 0)
+      s += std::string(*e) + "\n";
+  return s;
+}
+
 // `PS1_WAV=<path>`: record the mixer's output (44.1 kHz stereo S16) to a WAV
 // file, so a run's sound can be listened to or measured afterwards. The
 // header's sizes are patched on every write, so a killed run leaves a
@@ -561,6 +591,7 @@ static void loadControls() {
   const std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
   std::vector<std::string> errors;
   const int applied = g_bindings.applyToml(text, errors);
+  g_controlsPath = path;
   fmt::print("[input] controls: {} ({} change{})\n", path, applied, applied == 1 ? "" : "s");
   for (const auto &e : errors)
     fmt::print(stderr, "[input] controls.toml: {}\n", e);
@@ -600,6 +631,20 @@ static void warnReservedKeys() {
     fmt::print(stderr,
                "[input] controls.toml: {} is reserved ({}); fast forward on it is ignored\n",
                SDL_GetKeyName(g_bindings.fastForwardKey), u);
+  if (g_bindings.bugReportKey != SDLK_UNKNOWN &&
+      g_bindings.bugReportKey == g_bindings.fastForwardKey)
+    fmt::print(stderr, "[input] controls.toml: {} saves a bug report; fast forward on it is "
+                       "ignored\n",
+               SDL_GetKeyName(g_bindings.fastForwardKey));
+  if (const char *u = use(g_bindings.bugReportKey))
+    fmt::print(stderr,
+               "[input] controls.toml: {} is reserved ({}); bug reports on it are ignored\n",
+               SDL_GetKeyName(g_bindings.bugReportKey), u);
+  for (const auto &b : g_bindings.keys())
+    if (b.key == g_bindings.bugReportKey)
+      fmt::print(stderr,
+                 "[input] controls.toml: {} saves a bug report; its binding to {} is ignored\n",
+                 SDL_GetKeyName(b.key), ps1::input::padButtonName(b.button));
 }
 
 static void printControllerBindings() {
@@ -621,6 +666,14 @@ static void printControllerBindings() {
              "[pad]   {:<14} -> d-pad\n"
              "[pad]   {:<14} -> l1 / r1 (camera); d-pad in first person\n",
              "triggers", "left stick", "right stick");
+  if (!g_bindings.bugReportChord.empty()) {
+    std::string chord;
+    for (const int b : g_bindings.bugReportChord)
+      chord += (chord.empty() ? "" : "+") +
+               std::string(SDL_GameControllerGetStringForButton(
+                   static_cast<SDL_GameControllerButton>(b)));
+    fmt::print("[pad]   {:<14} -> save a bug report (held together)\n", chord);
+  }
 }
 
 // The presenter's window (Vulkan or OpenGL; there may be no GL context).
@@ -672,6 +725,9 @@ static void printPadBindings() {
   fmt::print("[pad]   {:<12} -> {}\n", "F7", "scaling: integer, fit, stretch");
   fmt::print("[pad]   {:<12} -> {}\n", "F9", "true colour on/off");
   fmt::print("[pad]   {:<12} -> {}\n", "F11", "full screen on/off (also Alt+Enter)");
+  if (g_bindings.bugReportKey != SDLK_UNKNOWN)
+    fmt::print("[pad]   {:<12} -> {}\n", SDL_GetKeyName(g_bindings.bugReportKey),
+               "save a bug report");
 }
 
 // An address or count from a game TOML: an integer, or a string such as
@@ -1024,6 +1080,22 @@ int main(int argc, char *argv[]) {
     }
     std::error_code ec;
     std::filesystem::create_directories(cardDir, ec);
+    // Bug reports go beside the memory-card folder (bug_reports/), or where
+    // PS1_BUG_REPORT_DIR says.
+    if (const char *e = std::getenv("PS1_BUG_REPORT_DIR"); e && *e)
+      g_bugReports.setRoot(e);
+    else
+      g_bugReports.setRoot(cardDir.parent_path() / "bug_reports");
+    g_bugReports.onDone = [](bool ok, const std::filesystem::path &dir) {
+      ps1::gpu::osd().showBanner(ok ? ps1::gpu::OsdBanner::ReportSaved
+                                    : ps1::gpu::OsdBanner::ReportFailed,
+                                 ok ? 3000 : 5000);
+      if (ok)
+        fmt::print("[bugreport] saved {}\n", dir.string());
+      else
+        fmt::print(stderr, "[bugreport] FAILED to write a report under {}\n",
+                   g_bugReports.root().string());
+    };
     for (int slot = 0; slot < 2; ++slot) {
       const auto file = cardDir / fmt::format("card{}.mcd", slot + 1);
       auto &card = input.getMemoryCard(slot);
@@ -2220,12 +2292,120 @@ int main(int argc, char *argv[]) {
             g_fastForwardScript.store(e.down, std::memory_order_relaxed);
             fmt::print(stderr, "[script] vsync={} {} fast forward\n", newCount,
                        e.down ? "down" : "up");
+          } else if (e.button == ps1::input::InputScript::kBugReport) {
+            if (e.down) {
+              g_bugReportRequest.store(kReportScript, std::memory_order_relaxed);
+              fmt::print(stderr, "[script] vsync={} bug report\n", newCount);
+            }
           } else if (e.down) {
             input.press(e.button, 0);
             fmt::print(stderr, "[script] vsync={} down {}\n", newCount,
                        ps1::input::padButtonName(e.button));
           } else {
             input.release(e.button, 0);
+          }
+        }
+      }
+      // Bug reports: the pads every VBlank, the picture once a second (the
+      // last 30 kept), and on request a copy of everything for the writer
+      // thread. The copy is ~12 MB of memcpy at one VBlank; PNG encoding and
+      // file writes happen off this thread.
+      {
+        static ps1::debug::PadLog padLog;
+        static ps1::debug::Ring<ps1::debug::BugReportFrame> shotRing(30);
+        static std::vector<ps1::gpu::Color16> shotVram;
+        padLog.record(newCount, input.buttonState(0), input.buttonState(1));
+        auto grab = [&](ps1::debug::BugReportFrame &f) {
+          ps1::gpu::DisplayState ds;
+          f.vblank = newCount;
+          ps1::gpu::composeDisplaySnapshot(gpu, shotVram, ds, f.rgb, f.w, f.h);
+        };
+        if (newCount % 60 == 0) {
+          ps1::debug::BugReportFrame f;
+          grab(f);
+          shotRing.push(std::move(f));
+        }
+        if (const int trig = g_bugReportRequest.exchange(kReportNone, std::memory_order_relaxed)) {
+          if (g_bugReports.busy()) {
+            ps1::gpu::osd().showBanner(ps1::gpu::OsdBanner::ReportBusy, 2000);
+            fmt::print(stderr, "[bugreport] still writing the last one; ignored\n");
+          } else {
+            const auto captureStart = steady_clock::now();
+            ps1::debug::BugReportCapture c;
+            c.trigger = trig == kReportKey ? "key" : trig == kReportPad ? "pad" : "script";
+            c.vblank = newCount;
+            c.wallTime = std::time(nullptr);
+            char when[32] = {};
+            std::tm localNow{};
+#if defined(_WIN32)
+            localtime_s(&localNow, &c.wallTime);
+#else
+            localtime_r(&c.wallTime, &localNow);
+#endif
+            std::strftime(when, sizeof when, "%Y-%m-%d %H:%M:%S", &localNow);
+            c.inputs = padLog.changes();
+            grab(c.current);
+            c.shots = shotRing.items();
+            auto blob = [&](const char *name, const void *p, size_t n) {
+              const auto *b = static_cast<const uint8_t *>(p);
+              c.blobs.emplace_back(name, std::vector<uint8_t>(b, b + n));
+            };
+            blob("ram.bin", memory.ramPtr(), 2 * 1024 * 1024);
+            blob("scratchpad.bin", memory.scratchpadPtr(), 1024);
+            blob("vram.bin", gpu.getVRAM(),
+                 ps1::gpu::GPU::VRAM_WIDTH * ps1::gpu::GPU::VRAM_HEIGHT * 2);
+            blob("spu_ram.bin", spu.soundRamPtr(), 512 * 1024);
+            for (int slot = 0; slot < 2; ++slot) {
+              auto &card = input.getMemoryCard(slot);
+              if (card.isPresent())
+                blob(slot == 0 ? "card1.mcd" : "card2.mcd", card.image().data(),
+                     card.image().size());
+            }
+            // The guest registers at this VBlank (where the game yielded).
+            static const char *kGpr[32] = {"zero", "at", "v0", "v1", "a0", "a1", "a2", "a3",
+                                           "t0",   "t1", "t2", "t3", "t4", "t5", "t6", "t7",
+                                           "s0",   "s1", "s2", "s3", "s4", "s5", "s6", "s7",
+                                           "t8",   "t9", "k0", "k1", "gp", "sp", "fp", "ra"};
+            ps1::debug::JsonObject regs;
+            for (int i = 0; i < 32; ++i)
+              regs.str(kGpr[i], fmt::format("0x{:08X}", ctx.r[i]));
+            regs.str("pc", fmt::format("0x{:08X}", ctx.pc))
+                .str("hi", fmt::format("0x{:08X}", ctx.hi))
+                .str("lo", fmt::format("0x{:08X}", ctx.lo))
+                .str("sr", fmt::format("0x{:08X}", ctx.cop0[12]))
+                .str("cause", fmt::format("0x{:08X}", ctx.cop0[13]))
+                .str("epc", fmt::format("0x{:08X}", ctx.cop0[14]));
+            c.texts.emplace_back("regs.json", regs.text());
+            c.texts.emplace_back("setup.txt", runSetupText(argc, argv));
+            auto &filt = ps1::gpu::filterSettings();
+            c.info.str("build", ps1::debug::buildGitHash())
+                .str("built", ps1::debug::buildDate())
+                .str("time", when)
+                .str("trigger", c.trigger)
+                .num("vblank", newCount)
+                .num("speed", currentSpeed())
+                .boolean("fast_forward", fastForwardActive())
+                .str("renderer", renderer_name.empty() ? "default" : renderer_name)
+                .str("config", config_path)
+                .str("controls", g_controlsPath)
+                .str("disc", explicit_disc_path)
+                .boolean("true_color", gpu.trueColor())
+                .str("filter", ps1::gpu::screenFilterName(filt.current()))
+                .str("signal", ps1::gpu::videoSignalName(filt.currentSignal()))
+                .str("scaling", ps1::gpu::scalingName(filt.currentScaling()))
+                .num("pad_changes", static_cast<double>(c.inputs.size()))
+                .num("shots", static_cast<double>(c.shots.size()));
+            if (!config_path.empty())
+              c.copies.emplace_back(config_path);
+            if (!g_controlsPath.empty())
+              c.copies.emplace_back(g_controlsPath);
+            // Shown before the writer can finish, so "saved" replaces it.
+            ps1::gpu::osd().showBanner(ps1::gpu::OsdBanner::ReportSaving, 60000);
+            fmt::print("[bugreport] vsync={} ({}): copied in {:.1f} ms; saving under {}\n",
+                       newCount, c.trigger,
+                       duration<double, std::milli>(steady_clock::now() - captureStart).count(),
+                       g_bugReports.root().string());
+            g_bugReports.submit(std::move(c));
           }
         }
       }
@@ -2685,6 +2865,10 @@ int main(int argc, char *argv[]) {
   const bool ffShared = g_bindings.fastForwardButton >= 0 &&
                         g_bindings.pad(static_cast<uint8_t>(g_bindings.fastForwardButton)) != 0;
   ps1::input::TapOrHold r3(ffShared ? 250 : 0);
+  // The bug-report chord (controls.toml [controller] bug_report): the SDL
+  // buttons down on any pad, one bit each.
+  uint32_t padDownMask = 0;
+  bool reportChordHeld = false;
   while (running) {
     // 1. Poll SDL2 Events.  Wait at most 1 ms for one, so a key press reaches
     // the pad within a millisecond instead of after the next presented frame.
@@ -2773,6 +2957,12 @@ int main(int argc, char *argv[]) {
           fs.setSignal(ps1::gpu::cycleVideoSignal(fs.currentSignal(),
                                                   (event.key.keysym.mod & KMOD_SHIFT) ? -1 : 1));
           fmt::print("[display] signal: {}\n", ps1::gpu::videoSignalName(fs.currentSignal()));
+        } else if (g_bindings.bugReportKey != SDLK_UNKNOWN &&
+                   event.key.keysym.sym == g_bindings.bugReportKey) {
+          if (!event.key.repeat) {
+            g_bugReportRequest.store(kReportKey, std::memory_order_relaxed);
+            fmt::print("[bugreport] requested ({})\n", SDL_GetKeyName(g_bindings.bugReportKey));
+          }
         } else if (g_bindings.fastForwardKey != SDLK_UNKNOWN &&
                    event.key.keysym.sym == g_bindings.fastForwardKey) {
           if (!event.key.repeat) {
@@ -2814,6 +3004,21 @@ int main(int argc, char *argv[]) {
                                                  padFamilyOf(event.cbutton.which)))
           held.set(ps1::input::HeldButtons::PadButtons, btn,
                    event.type == SDL_CONTROLLERBUTTONDOWN, padSink);
+        if (event.cbutton.button < 32) {
+          const uint32_t bit = 1u << event.cbutton.button;
+          padDownMask = event.type == SDL_CONTROLLERBUTTONDOWN ? padDownMask | bit
+                                                               : padDownMask & ~bit;
+          const bool chord = g_bindings.bugReportChordHeld(padDownMask);
+          if (chord && !reportChordHeld) {
+            g_bugReportRequest.store(kReportPad, std::memory_order_relaxed);
+            fmt::print("[bugreport] requested (controller)\n");
+            // A fast-forward button in the chord is not a fast-forward hold.
+            const auto &c = g_bindings.bugReportChord;
+            if (std::find(c.begin(), c.end(), g_bindings.fastForwardButton) != c.end())
+              r3.cancel();
+          }
+          reportChordHeld = chord;
+        }
         break;
       case SDL_CONTROLLERAXISMOTION:
         notePromptChange(
@@ -2846,6 +3051,8 @@ int main(int argc, char *argv[]) {
         // Whatever the pads held is let go: a button, stick or R3 held as the
         // pad dropped would otherwise stay down.
         r3.cancel();
+        padDownMask = 0;
+        reportChordHeld = false;
         held.releaseSource(ps1::input::HeldButtons::PadButtons, padSink);
         held.releaseSource(ps1::input::HeldButtons::Stick, padSink);
         held.releaseSource(ps1::input::HeldButtons::RightStick, padSink);
@@ -3129,6 +3336,13 @@ int main(int argc, char *argv[]) {
   ps1::metrics::dumpJson();
   reportClocks(frameCount);
   dumpWriteGuard();
+  // A bug report asked for just before quitting is finished first: the exit
+  // below may _Exit, which would cut the writer thread off mid-folder.
+  if (g_bugReports.busy()) {
+    fmt::print("[bugreport] finishing the report in progress...\n");
+    if (!g_bugReports.waitIdle(10000))
+      fmt::print(stderr, "[bugreport] still writing after 10 s; it may be incomplete\n");
+  }
 
   // Cleanup
 

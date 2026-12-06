@@ -20,6 +20,15 @@ bool parseNumber(const std::string &s, uint32_t &out) {
   return true;
 }
 
+// A pad button, or one of the host's pseudo-buttons (`ff`, `report`).
+uint16_t pseudoOrPad(const std::string &name) {
+  if (name == "ff")
+    return InputScript::kFastForward;
+  if (name == "report")
+    return InputScript::kBugReport;
+  return padButtonFromName(name);
+}
+
 // Splits "<body>/<n>" into body and n (kept when there's no slash).
 bool splitSlash(std::string &body, uint32_t &n) {
   const std::size_t slash = body.find('/');
@@ -68,8 +77,8 @@ InputScript InputScript::parse(const std::string &spec, std::vector<std::string>
           }
           retry.resize(at);
         }
-        s.retryButton = retry == "ff" ? kFastForward : padButtonFromName(retry);
-        if (s.retryButton == 0) {
+        s.retryButton = pseudoOrPad(retry);
+        if (s.retryButton == 0 || s.retryButton == kBugReport) {
           bad(item, "unknown retry button");
           continue;
         }
@@ -103,7 +112,7 @@ InputScript InputScript::parse(const std::string &spec, std::vector<std::string>
         bad(item, "bad /<hold> VBlanks");
         continue;
       }
-      s.button = what == "ff" ? kFastForward : padButtonFromName(what);
+      s.button = pseudoOrPad(what);
       if (s.button == 0) {
         bad(item, "unknown button");
         continue;
