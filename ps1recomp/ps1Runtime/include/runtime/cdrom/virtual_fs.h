@@ -8,6 +8,7 @@
 
 #include <filesystem>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <vector>
@@ -23,8 +24,13 @@ public:
   // CCD, MDS, ECM, CHD, PBP).  On failure lastError() says why.
   virtual bool loadDisc(const std::filesystem::path &imagePath);
   const std::string &lastError() const { return lastError_; }
-  // The mounted image (nullptr when none).
+  // The mounted image (nullptr when none).  Its formats keep decode caches
+  // (CHD hunk, ECM sector, PBP block, file position), so reading through it
+  // directly needs lockImage() held while other threads may use the disc.
   DiscImage *image() const { return image_.get(); }
+  std::unique_lock<std::recursive_mutex> lockImage() const {
+    return std::unique_lock<std::recursive_mutex>(mutex_);
+  }
 
   // Release the mounted disc and close its file.
   void unloadDisc();
@@ -45,6 +51,9 @@ public:
   uint32_t getCurrentDisc() const { return currentDiscIndex_; }
 
 private:
+  // Serialises every use of the shared image (the CD controller and the
+  // host may read from different threads).
+  mutable std::recursive_mutex mutex_;
   std::unique_ptr<DiscImage> image_;
   std::unique_ptr<Iso9660Parser> isoParser_;
   std::unique_ptr<ExeExtractor> exeExtractor_;

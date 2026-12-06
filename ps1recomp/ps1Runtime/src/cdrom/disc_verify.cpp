@@ -238,6 +238,34 @@ const char *verdictName(Verdict v) {
   return "?";
 }
 
+std::optional<Verdict> verdictFromName(const std::string &name) {
+  for (Verdict v : {Verdict::Good, Verdict::BadDump, Verdict::UnknownRelease,
+                    Verdict::WrongDisc, Verdict::NotPlayable})
+    if (name == verdictName(v))
+      return v;
+  return std::nullopt;
+}
+
+std::string imageCacheKey(const DiscImage &disc, const fs::path &image) {
+  auto stamp = [](const fs::path &p) {
+    std::error_code e1, e2, e3;
+    const auto abs = fs::absolute(p, e1);
+    const auto size = fs::file_size(p, e2);
+    const auto mtime = fs::last_write_time(p, e3).time_since_epoch().count();
+    return fmt::format("{}|{}|{}", e1 ? p.generic_string() : abs.generic_string(),
+                       e2 ? 0 : uint64_t(size), e3 ? 0 : int64_t(mtime));
+  };
+  // files() are names in the image's directory (cue/ccd/mds sheets only
+  // resolve files there); the image itself is always the first.
+  std::string key = stamp(image);
+  for (const auto &name : disc.files()) {
+    const fs::path p = image.parent_path() / detail::utf8Path(name);
+    if (p.filename() != image.filename())
+      key += "|" + stamp(p);
+  }
+  return key;
+}
+
 bool hasSubchannelSidecar(const fs::path &image) {
   std::error_code ec;
   for (const char *ext : {".sbi", ".SBI", ".sub", ".SUB"}) {
@@ -319,20 +347,20 @@ VerifyReport verifyDisc(DiscImage &disc, const DumpDb &db, const VerifyOptions &
     return r;
   }
 
-  // Data track: everything up to the end of track 1.
-  uint32_t end = disc.getTotalSectors();
+  // Data track: everything up to the end of track 1, and never more than a
+  // CD holds (the owner table below is sized by it).
+  uint32_t end = std::min(disc.getTotalSectors(), kMaxDiscSectors);
   if (!disc.tracks().empty()) {
     const auto &t1 = disc.tracks().front();
-    end = std::min(end, t1.start + t1.length);
+    end = uint32_t(std::min<uint64_t>(end, uint64_t(t1.start) + t1.length));
   }
   auto files = listFiles(disc);
   std::vector<int32_t> owner(end, -1);
   for (size_t i = 0; i < files.size(); ++i)
-    for (uint32_t k = 0; k < files[i].sectors; ++k) {
-      const uint32_t l = files[i].lba + k;
-      if (l < end && owner[l] < 0)
+    for (uint64_t l = files[i].lba; l < uint64_t(files[i].lba) + files[i].sectors && l < end;
+         ++l)
+      if (owner[l] < 0)
         owner[l] = int32_t(i);
-    }
   // Sectors outside every file (system area, directories, data the game
   // reads by sector number) are checked as ranges.
   for (uint32_t lba = 0; lba < end;) {
@@ -424,12 +452,14 @@ VerifyReport verifyDisc(DiscImage &disc, const DumpDb &db, const VerifyOptions &
   }
 
   if (r.verdict == Verdict::Good) {
-    if (r.match->libcrypt && !disc.hasSubchannel() && !opt.sidecarSubchannel)
-      r.details.push_back(
-          "this PAL disc is LibCrypt-protected and the image has no subchannel "
-          "data: put the disc's .sbi file (from redump) beside the image, or dump "
-          "it with subchannels (CloneCD .sub / CHD), or the game may hang at NOW "
-          "LOADING");
+    if (r.match->libcrypt)
+      r.details.push_back(fmt::format(
+          "this PAL disc is LibCrypt-protected; LibCrypt (.sbi files and "
+          "subchannel data) isn't supported yet, so the game may hang or "
+          "misbehave where it checks the protection{}",
+          disc.hasSubchannel() || opt.sidecarSubchannel
+              ? " (the subchannel data found with the image isn't used yet)"
+              : ""));
     return r;
   }
 
@@ -476,14 +506,6 @@ VerifyReport verifyDisc(DiscImage &disc, const DumpDb &db, const VerifyOptions &
 
 namespace {
 
-std::string cacheKey(const fs::path &image) {
-  std::error_code ec;
-  const auto abs = fs::absolute(image, ec);
-  const auto size = fs::file_size(image, ec);
-  const auto mtime = fs::last_write_time(image, ec).time_since_epoch().count();
-  return fmt::format("{}|{}|{}", abs.string(), size, mtime);
-}
-
 void printReport(const VerifyReport &r, bool cached) {
   const bool good = r.verdict == Verdict::Good;
   std::FILE *out = good ? stdout : stderr;
@@ -505,8 +527,30 @@ void BackgroundVerifier::start(const fs::path &image, DumpDb db, const fs::path 
   if (thread_.joinable())
     return;
   thread_ = std::thread([this, image, db = std::move(db), cacheFile] {
-    const std::string key = cacheKey(image);
-    // Cached verdict for this exact file?
+    // Verification is advisory: nothing it meets (a damaged image, a full
+    // disk, bad_alloc) may take the game down with std::terminate.
+    try {
+      run(image, db, cacheFile);
+    } catch (const std::exception &e) {
+      fmt::print(stderr, "[disc] verification stopped: {}\n", e.what());
+    } catch (...) {
+      fmt::print(stderr, "[disc] verification stopped: unknown error\n");
+    }
+    done_ = true;
+  });
+}
+
+void BackgroundVerifier::run(const fs::path &image, const DumpDb &db,
+                             const fs::path &cacheFile) {
+  {
+    std::string err;
+    auto disc = DiscImage::open(image, &err);
+    if (!disc) {
+      fmt::print(stderr, "[disc] verification: {}\n", err);
+      return;
+    }
+    const std::string key = imageCacheKey(*disc, image);
+    // Cached verdict for these exact files?
     {
       std::ifstream in(cacheFile);
       std::string line;
@@ -518,30 +562,23 @@ void BackgroundVerifier::start(const fs::path &image, DumpDb db, const fs::path 
         std::istringstream fields(line.substr(tab + 1));
         std::string verdict;
         std::getline(fields, verdict, '\t');
+        const auto v = verdictFromName(verdict);
+        if (!v)
+          continue; // an older or damaged entry: verify again
+        r.verdict = *v;
         std::getline(fields, r.summary, '\t');
         for (std::string d; std::getline(fields, d, '\t');)
           r.details.push_back(d);
-        r.verdict = verdict == "good" ? Verdict::Good : Verdict::BadDump;
         printReport(r, true);
-        done_ = true;
         return;
       }
-    }
-    std::string err;
-    auto disc = DiscImage::open(image, &err);
-    if (!disc) {
-      fmt::print(stderr, "[disc] verification: {}\n", err);
-      done_ = true;
-      return;
     }
     VerifyOptions opt;
     opt.sidecarSubchannel = hasSubchannelSidecar(image);
     opt.progress = [this](uint32_t, uint32_t) { return !stop_.load(); };
     const auto r = verifyDisc(*disc, db, opt);
-    if (stop_) {
-      done_ = true;
+    if (stop_)
       return;
-    }
     printReport(r, false);
     std::error_code ec;
     if (!cacheFile.parent_path().empty())
@@ -553,8 +590,7 @@ void BackgroundVerifier::start(const fs::path &image, DumpDb db, const fs::path 
         out << '\t' << d;
       out << '\n';
     }
-    done_ = true;
-  });
+  }
 }
 
 } // namespace ps1::cdrom

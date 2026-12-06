@@ -100,12 +100,14 @@ public:
     hunk_.resize(hunkBytes_);
 
     uint32_t lba = 0, chdFrame = 0;
-    for (uint32_t i = 0;; ++i) {
+    for (uint32_t i = 0; i < 99; ++i) {
       char meta[256] = {};
       uint32_t len = 0, tag = 0;
       uint8_t flags = 0;
       int track = 0, frames = 0, pregap = 0, postgap = 0;
-      char type[64] = {}, subtype[64] = {}, pgtype[64] = {}, pgsub[64] = {};
+      // As large as the metadata itself, so no %s field can overflow.
+      char type[sizeof meta] = {}, subtype[sizeof meta] = {}, pgtype[sizeof meta] = {},
+           pgsub[sizeof meta] = {};
       if (chd_get_metadata(chd_, CDROM_TRACK_METADATA2_TAG, i, meta, sizeof meta - 1,
                            &len, &tag, &flags) == CHDERR_NONE) {
         if (std::sscanf(meta, CDROM_TRACK_METADATA2_FORMAT, &track, type, subtype,
@@ -120,7 +122,15 @@ public:
         break;
       }
       ChdType t;
-      if (!parseType(type, t))
+      const bool knownSub = subtype[0] == 0 || std::strcmp(subtype, "NONE") == 0 ||
+                            std::strcmp(subtype, "RW") == 0 ||
+                            std::strcmp(subtype, "RW_RAW") == 0;
+      if (!parseType(type, t) || !knownSub || track < 1 || track > 99 || frames <= 0 ||
+          uint32_t(frames) > kMaxDiscSectors || pregap < 0 ||
+          uint32_t(pregap) > kMaxDiscSectors || postgap < 0 ||
+          uint32_t(postgap) > kMaxDiscSectors ||
+          uint64_t(lba) + uint64_t(pregap) + uint64_t(frames) + uint64_t(postgap) >
+              kMaxDiscSectors)
         return badMeta(name, meta, error);
       const bool pregapStored = pgtype[0] == 'V';
       DiscTrack dt;
@@ -238,8 +248,12 @@ public:
     const ChdTrack *t = locate(lba, frame);
     if (!t || !t->sub)
       return false;
-    // CHD stores raw interleaved subchannel (one byte per bit-column);
-    // convert to CloneCD's deinterleaved P..W order.
+    // Assumes SUBTYPE RW_RAW: raw interleaved subchannel (one byte per
+    // bit-column), converted to CloneCD's deinterleaved P..W order.
+    // TODO: SUBTYPE RW is stored cooked (already deinterleaved by
+    // chdman) and would need a plain copy instead; tell the two apart by
+    // the metadata before anything (LibCrypt) relies on this.  Nothing
+    // reads the subchannel yet.
     std::memset(out, 0, 96);
     const uint8_t *sub = frame + 2352;
     for (int i = 0; i < 96; ++i)

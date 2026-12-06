@@ -30,6 +30,8 @@ namespace {
 
 constexpr uint32_t kBlockSectors = 16;
 constexpr uint32_t kBlockBytes = kBlockSectors * 2352; // 0x9300
+// Deflate's worst case adds 5 bytes per stored 64 KiB block plus a header.
+constexpr uint32_t kDeflateSlack = 1024;
 
 uint32_t le32(const uint8_t *p) {
   return uint32_t(p[0]) | uint32_t(p[1]) << 8 | uint32_t(p[2]) << 16 | uint32_t(p[3]) << 24;
@@ -102,6 +104,8 @@ public:
     }
     if (tracks_.empty() || leadout == 0)
       return fail(error, fmt::format("{}: no TOC in the disc image", name_));
+    if (leadout > kMaxDiscSectors)
+      return fail(error, fmt::format("{}: TOC lead-out past the end of a CD (damaged?)", name_));
     totalSectors_ = leadout;
     for (size_t i = 0; i < tracks_.size(); ++i) {
       const uint32_t end = i + 1 < tracks_.size() ? tracks_[i + 1].start : leadout;
@@ -133,8 +137,13 @@ public:
       if (b >= index_.size())
         return std::nullopt;
       const auto &e = index_[b];
+      // Check the entry before allocating: a block never compresses to
+      // more than a few bytes over its raw size, and must lie in the file.
+      if (e.size == 0 || e.size > kBlockBytes + kDeflateSlack ||
+          base_ + e.offset + e.size > fileSize_)
+        return std::nullopt;
       std::vector<uint8_t> comp(e.size);
-      if (e.size == 0 || !rd(base_ + e.offset, comp.data(), comp.size()))
+      if (!rd(base_ + e.offset, comp.data(), comp.size()))
         return std::nullopt;
       if (e.size == kBlockBytes) {
         std::memcpy(block_.data(), comp.data(), kBlockBytes);

@@ -8,6 +8,7 @@
 #include "runtime/cdrom/virtual_fs.h"
 
 #include <array>
+#include <chrono>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -345,8 +346,10 @@ TEST_F(DiscImageTest, CloneCdWithSubchannel) {
 
 // --- Alcohol MDS/MDF --------------------------------------------------------
 
-TEST_F(DiscImageTest, AlcoholMdsMdf) {
-  write("Game.mdf", bytesOf(disc));
+namespace {
+
+// A one-track Alcohol 120% v1 descriptor for "*.mdf" (the MDF beside it).
+std::vector<uint8_t> makeMds() {
   std::vector<uint8_t> m(0x200, 0);
   std::memcpy(m.data(), "MEDIA DESCRIPTOR", 16);
   m[0x10] = 1;    // version 1.x
@@ -380,12 +383,57 @@ TEST_F(DiscImageTest, AlcoholMdsMdf) {
   m[0x1D0] = 0xE0;     // name at 0x1E0
   m[0x1D1] = 0x01;
   std::memcpy(&m[0x1E0], "*.mdf", 5);
+  return m;
+}
+
+void put32le(std::vector<uint8_t> &m, size_t at, uint32_t v) {
+  for (int i = 0; i < 4; ++i)
+    m[at + i] = uint8_t(v >> (8 * i));
+}
+
+} // namespace
+
+TEST_F(DiscImageTest, AlcoholMdsMdf) {
+  write("Game.mdf", bytesOf(disc));
+  const auto m = makeMds();
   write("Game.mds", std::string(m.begin(), m.end()));
   auto img = open(dir / "Game.mds");
   ASSERT_TRUE(img);
   EXPECT_EQ(img->format(), "Alcohol (MDS/MDF)");
   ASSERT_EQ(img->tracks().size(), 1u);
   expectSameSectors(*img);
+}
+
+// Offsets near 4 GiB used to wrap in 32-bit bounds checks and read far
+// outside the descriptor.
+TEST_F(DiscImageTest, MdsOffsetsNearFourGigabytesAreRejected) {
+  write("Game.mdf", bytesOf(disc));
+  const size_t track1 = 0x70 + 3 * 80;
+  struct Case {
+    size_t at;
+    uint32_t value;
+    const char *message; // nullptr: opens, with the field ignored
+  } cases[] = {
+      {0x50, 0xFFFFFFF0u, "session block out of range"},
+      {track1 + 0x34, 0xFFFFFFF8u, "track without a data file"},
+      {track1 + 0x0C, 0xFFFFFFFCu, nullptr}, // extra block: skipped
+      {track1 + 0x24, 0xFFFFFF00u, "larger than a CD"},
+      {0x1C4, 0xFFFFFFF0u, "larger than a CD"}, // track length
+  };
+  for (const auto &c : cases) {
+    auto m = makeMds();
+    put32le(m, c.at, c.value);
+    write("Game.mds", std::string(m.begin(), m.end()));
+    std::string err;
+    auto img = DiscImage::open(dir / "Game.mds", &err);
+    if (c.message) {
+      EXPECT_FALSE(img) << std::hex << c.at;
+      EXPECT_NE(err.find(c.message), std::string::npos) << err;
+    } else {
+      ASSERT_TRUE(img) << err;
+      EXPECT_EQ(img->getTotalSectors(), kSectors);
+    }
+  }
 }
 
 // --- ECM --------------------------------------------------------------------
@@ -429,14 +477,17 @@ void be64(std::string &s, size_t at, uint64_t v) {
 }
 
 // An uncompressed CHD v5 CD image (the layout chdman writes with -c none).
-std::string makeChd(const std::vector<Raw> &disc) {
+// `metaOverride` replaces the track metadata (to craft bad headers).
+std::string makeChd(const std::vector<Raw> &disc, const std::string &metaOverride = {}) {
   const uint32_t frame = 2448, perHunk = 8, hunkBytes = frame * perHunk;
   const uint32_t frames = uint32_t(disc.size());
   const uint32_t padded = (frames + 3) / 4 * 4;
   const uint32_t hunks = (padded + perHunk - 1) / perHunk;
-  const std::string meta = "TRACK:1 TYPE:MODE2_RAW SUBTYPE:NONE FRAMES:" +
-                           std::to_string(frames) +
-                           " PREGAP:0 PGTYPE:MODE1 PGSUB:RW POSTGAP:0";
+  const std::string meta = !metaOverride.empty()
+                               ? metaOverride
+                               : "TRACK:1 TYPE:MODE2_RAW SUBTYPE:NONE FRAMES:" +
+                                     std::to_string(frames) +
+                                     " PREGAP:0 PGTYPE:MODE1 PGSUB:RW POSTGAP:0";
   std::string f(124, '\0');
   std::memcpy(&f[0], "MComprHD", 8);
   be32(f, 8, 124);
@@ -471,6 +522,29 @@ TEST_F(DiscImageTest, ChdReadsTracksAndSectors) {
   ASSERT_EQ(img->tracks().size(), 1u);
   EXPECT_EQ(img->getTotalSectors(), kSectors);
   expectSameSectors(*img);
+}
+
+// Track metadata fields used to be scanned into 64-byte buffers (a long
+// TYPE overflowed the stack), and negative or huge FRAMES were accepted.
+TEST_F(DiscImageTest, ChdWithCraftedTrackMetadataIsRejected) {
+  const std::string tail = " PREGAP:0 PGTYPE:MODE1 PGSUB:RW POSTGAP:0";
+  const std::string longWord(150, 'X'); // well past the old 64 bytes
+  const std::string metas[] = {
+      "TRACK:1 TYPE:MODE2_RAW" + longWord + " SUBTYPE:NONE FRAMES:40" + tail,
+      "TRACK:1 TYPE:MODE2_RAW SUBTYPE:" + longWord + " FRAMES:40 PREGAP:0 PGTYPE:" +
+          longWord.substr(0, 20) + " PGSUB:RW POSTGAP:0",
+      "TRACK:1 TYPE:MODE2_RAW SUBTYPE:NONE FRAMES:-40" + tail,
+      "TRACK:1 TYPE:MODE2_RAW SUBTYPE:NONE FRAMES:4000000" + tail,
+      "TRACK:1 TYPE:MODE2_RAW SUBTYPE:NONE FRAMES:40 PREGAP:-150 PGTYPE:MODE1 PGSUB:RW "
+      "POSTGAP:0",
+      "TRACK:-1 TYPE:MODE2_RAW SUBTYPE:NONE FRAMES:40" + tail,
+  };
+  for (const auto &meta : metas) {
+    ASSERT_LT(meta.size(), 255u) << "must fit libchdr's metadata buffer";
+    std::string err;
+    EXPECT_FALSE(DiscImage::open(write("crafted.chd", makeChd(disc, meta)), &err)) << meta;
+    EXPECT_NE(err.find("crafted.chd"), std::string::npos) << err;
+  }
 }
 
 TEST_F(DiscImageTest, NotACdChdIsRejected) {
@@ -540,6 +614,29 @@ TEST_F(DiscImageTest, UnencryptedPbp) {
   EXPECT_EQ(img->getTotalSectors(), kSectors);
   expectSameSectors(*img);
   EXPECT_EQ(identify(*img).serial, "SLUS-12345");
+}
+
+// A block index entry claiming a 4 GiB block used to be allocated before it
+// was checked against the file.
+TEST_F(DiscImageTest, PbpWithCraftedBlockIndexFailsThoseSectorsOnly) {
+  std::string f = makePbp(disc);
+  const size_t entry0 = 0x28 + 0x4000;   // block 0 (LBAs 0-15)
+  le32(f, entry0 + 4, 0xFFFFFFFFu);      // size
+  le32(f, entry0 + 32, 0xFFFFFF00u);     // block 1's offset: past the file
+  auto img = open(write("EBOOT.PBP", f));
+  ASSERT_TRUE(img);
+  EXPECT_FALSE(img->readSector(0));
+  EXPECT_FALSE(img->readSector(16));
+  auto s = img->readSector(32); // block 2 is intact
+  ASSERT_TRUE(s);
+  EXPECT_EQ(0, std::memcmp(s->raw, disc[32].data(), 2352));
+  // A lead-out past 99:59:74 is refused.
+  std::string g = makePbp(disc);
+  const size_t a2 = 0x28 + 0x800 + 2 * 10;
+  g[a2 + 7] = char(0x99), g[a2 + 8] = char(0x99), g[a2 + 9] = char(0x99);
+  std::string err;
+  EXPECT_FALSE(DiscImage::open(write("BIG.PBP", g), &err));
+  EXPECT_NE(err.find("lead-out"), std::string::npos) << err;
 }
 
 TEST_F(DiscImageTest, FormatsForLaterSayWhatToUse) {
@@ -642,4 +739,83 @@ TEST_F(DiscImageTest, VirtualFsMountsAnyFormat) {
     ASSERT_TRUE(s);
     EXPECT_EQ(s->raw[0x12], 0x64); // the XA subheader survives
   }
+}
+
+// --- robustness of verification ---------------------------------------------
+
+namespace {
+
+// An image whose header claims about 4 billion sectors (what a damaged
+// descriptor could say); only the first kSectors exist.
+class HugeImage : public DiscImage {
+public:
+  explicit HugeImage(const std::vector<Raw> &d) : disc_(d) {
+    totalSectors_ = 0xFFFFFFF0u;
+    DiscTrack t;
+    t.number = 1;
+    t.start = 0;
+    t.length = 0xFFFFFFF0u;
+    tracks_.push_back(t);
+    files_.push_back("huge.bin");
+  }
+  std::optional<Sector> readSector(uint32_t lba) override {
+    if (lba >= disc_.size())
+      return std::nullopt;
+    Sector s;
+    std::memcpy(s.raw, disc_[lba].data(), 2352);
+    return s;
+  }
+
+private:
+  const std::vector<Raw> &disc_;
+};
+
+} // namespace
+
+TEST_F(DiscImageTest, VerifyStopsAtTheLargestPossibleCd) {
+  HugeImage img(disc);
+  const auto r = verifyDisc(img, dbFor(disc));
+  EXPECT_EQ(r.verdict, Verdict::BadDump);
+  EXPECT_LE(r.sectors, kMaxDiscSectors);
+}
+
+TEST_F(DiscImageTest, CueTimesPastNinetyNineMinutesAreRejected) {
+  write("t.bin", bytesOf(disc));
+  for (const char *msf :
+       {"100:00:00", "4294967295:00:00", "99999999999:00:00", "-1:00:00", "00:60:00",
+        "00:00:75"}) {
+    std::string err;
+    EXPECT_FALSE(DiscImage::open(write("t.cue", std::string("FILE \"t.bin\" BINARY\n"
+                                                            "  TRACK 01 MODE2/2352\n"
+                                                            "    INDEX 01 ") +
+                                                    msf + "\n"),
+                                 &err))
+        << msf;
+  }
+}
+
+TEST_F(DiscImageTest, VerdictCacheCoversEveryFileAndKeepsTheVerdict) {
+  for (Verdict v : {Verdict::Good, Verdict::BadDump, Verdict::UnknownRelease,
+                    Verdict::WrongDisc, Verdict::NotPlayable})
+    EXPECT_EQ(verdictFromName(verdictName(v)), v);
+  EXPECT_FALSE(verdictFromName("excellent"));
+
+  write("k.bin", bytesOf(disc));
+  const auto cue = write("k.cue", "FILE \"k.bin\" BINARY\n  TRACK 01 MODE2/2352\n"
+                                  "    INDEX 01 00:00:00\n");
+  auto img = open(cue);
+  ASSERT_TRUE(img);
+  const auto before = imageCacheKey(*img, cue);
+  EXPECT_NE(before.find("k.bin"), std::string::npos) << before;
+  // The cue is untouched; only the BIN changes.
+  write("k.bin", bytesOf(disc) + std::string(2352, '\0'));
+  EXPECT_NE(imageCacheKey(*img, cue), before);
+}
+
+TEST_F(DiscImageTest, BackgroundVerifierReportsAMissingImageWithoutThrowing) {
+  BackgroundVerifier v;
+  v.start(dir / "missing.cue", dbFor(disc), dir / "cache.txt");
+  for (int i = 0; i < 500 && !v.done(); ++i)
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  EXPECT_TRUE(v.done());
 }

@@ -25,6 +25,10 @@ namespace ps1::cdrom {
 
 enum class TrackKind { Audio, Mode1, Mode2 };
 
+// The most sectors a CD can hold (100 minutes; Vagrant Story has 319151).
+// Image headers claiming more are rejected, and verification stops there.
+constexpr uint32_t kMaxDiscSectors = 450000;
+
 struct DiscTrack {
   uint8_t number = 0;
   TrackKind kind = TrackKind::Mode2;

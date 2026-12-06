@@ -237,9 +237,17 @@ public:
     sources_.push_back(std::move(s));
     return sources_.back().get();
   }
+  // Nothing past kMaxDiscSectors: a crafted or non-CD image can't make
+  // lba + count wrap.
   void add(Segment s) {
-    if (s.count)
-      segments_.push_back(s);
+    if (s.lba >= kMaxDiscSectors || s.count == 0)
+      return;
+    if (uint64_t(s.lba) + s.count > kMaxDiscSectors) {
+      warn(fmt::format("the image is larger than a CD; sectors past {} are ignored",
+                       kMaxDiscSectors));
+      s.count = kMaxDiscSectors - s.lba;
+    }
+    segments_.push_back(s);
   }
   void finish() {
     std::sort(segments_.begin(), segments_.end(),
@@ -252,8 +260,9 @@ public:
         hasSub_ = true;
     // Track lengths run to the next track's pregap (or the disc end).
     for (size_t i = 0; i < tracks_.size(); ++i) {
+      const auto &n = tracks_[std::min(i + 1, tracks_.size() - 1)];
       const uint32_t end = i + 1 < tracks_.size()
-                               ? tracks_[i + 1].start - tracks_[i + 1].pregap
+                               ? (n.start > n.pregap ? n.start - n.pregap : 0)
                                : totalSectors_;
       tracks_[i].length = end > tracks_[i].start ? end - tracks_[i].start : 0;
     }
@@ -402,9 +411,12 @@ std::optional<uint32_t> parseMsf(const std::string &s) {
   unsigned m = 0, sec = 0, f = 0;
   char c1 = 0, c2 = 0;
   std::istringstream in(s);
-  if (!(in >> m >> c1 >> sec >> c2 >> f) || c1 != ':' || c2 != ':' || sec >= 60 || f >= 75)
+  // Minutes stop at 99 (a CD's MSF range), so the product can't overflow;
+  // "-1" reads as a huge unsigned and fails the same check.
+  if (!(in >> m >> c1 >> sec >> c2 >> f) || c1 != ':' || c2 != ':' || m > 99 || sec >= 60 ||
+      f >= 75)
     return std::nullopt;
-  return m * 60 * 75 + sec * 75 + f;
+  return uint32_t(m) * 60 * 75 + sec * 75 + f;
 }
 
 struct CueTrack {
@@ -798,7 +810,8 @@ std::unique_ptr<DiscImage> openMds(const fs::path &mdsPath, std::string *error) 
     return bad("MDS version 2 (MDX/encrypted) isn't supported");
   const uint16_t sessions = le16(&d[0x14]);
   const uint32_t sessOff = le32(&d[0x50]);
-  if (sessOff + 24 > d.size() || sessions == 0)
+  // Offsets are compared as 64-bit: a crafted 0xFFFFFFF0 must not wrap.
+  if (uint64_t(sessOff) + 24 > d.size() || sessions == 0)
     return bad("session block out of range");
 
   auto img = std::make_unique<SegmentedImage>();
@@ -827,12 +840,15 @@ std::unique_ptr<DiscImage> openMds(const fs::path &mdsPath, std::string *error) 
     const uint32_t numFiles = le32(t + 0x30);
     const uint32_t fileOff = le32(t + 0x34);
     uint32_t pregap = 0, length = 0;
-    if (extraOff && extraOff + 8 <= d.size()) {
+    if (extraOff && uint64_t(extraOff) + 8 <= d.size()) {
       pregap = le32(&d[extraOff]);
       length = le32(&d[extraOff + 4]);
     }
-    if (numFiles == 0 || fileOff + 16 > d.size())
+    if (numFiles == 0 || uint64_t(fileOff) + 16 > d.size())
       return bad("track without a data file");
+    if (startSector > kMaxDiscSectors || length > kMaxDiscSectors ||
+        uint64_t(startSector) + length > kMaxDiscSectors)
+      return bad("track larger than a CD");
     const uint32_t nameOff = le32(&d[fileOff]);
     const bool wide = d[fileOff + 4] != 0;
     std::string name;
@@ -878,7 +894,9 @@ std::unique_ptr<DiscImage> openMds(const fs::path &mdsPath, std::string *error) 
       return bad("unsupported sector size");
     }
     if (length == 0 && sectorSize)
-      length = uint32_t((src->size() - std::min<uint64_t>(src->size(), startOffset)) / sectorSize);
+      length = uint32_t(std::min<uint64_t>(
+          (src->size() - std::min<uint64_t>(src->size(), startOffset)) / sectorSize,
+          kMaxDiscSectors - startSector));
     Segment s;
     s.lba = startSector;
     s.count = length;

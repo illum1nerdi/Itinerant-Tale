@@ -6,6 +6,7 @@ namespace ps1::cdrom {
 VirtualFs::VirtualFs() {}
 
 bool VirtualFs::loadDisc(const std::filesystem::path &imagePath) {
+  std::lock_guard<std::recursive_mutex> lock(mutex_);
   unloadDisc();
   lastError_.clear();
   auto img = DiscImage::open(imagePath, &lastError_);
@@ -30,6 +31,7 @@ bool VirtualFs::loadDisc(const std::filesystem::path &imagePath) {
 }
 
 std::optional<Sector> VirtualFs::readSector(uint32_t lba) {
+  std::lock_guard<std::recursive_mutex> lock(mutex_);
   if (!image_)
     return std::nullopt;
   return image_->readSector(lba);
@@ -37,6 +39,7 @@ std::optional<Sector> VirtualFs::readSector(uint32_t lba) {
 
 std::optional<std::vector<uint8_t>>
 VirtualFs::readFile(const std::string &filepath) {
+  std::lock_guard<std::recursive_mutex> lock(mutex_);
   if (!isoParser_ || !image_)
     return std::nullopt;
 
@@ -64,6 +67,7 @@ VirtualFs::readFile(const std::string &filepath) {
 }
 
 std::optional<std::string> VirtualFs::getBootPath() {
+  std::lock_guard<std::recursive_mutex> lock(mutex_);
   if (!exeExtractor_)
     return std::nullopt;
   auto bootOpt = exeExtractor_->getBootExecutablePath();
@@ -74,6 +78,7 @@ std::optional<std::string> VirtualFs::getBootPath() {
 }
 
 void VirtualFs::unloadDisc() {
+  std::lock_guard<std::recursive_mutex> lock(mutex_);
   exeExtractor_.reset();
   isoParser_.reset();
   image_.reset();

@@ -1371,7 +1371,10 @@ int main(int argc, char *argv[]) {
       fmt::print(stderr, "[disc] can't read the known-dump table: {}\n", err);
       return;
     }
-    const auto id = ps1::cdrom::identify(*fs.image());
+    const auto id = [&] {
+      auto lock = fs.lockImage();
+      return ps1::cdrom::identify(*fs.image());
+    }();
     const bool known = id.filesystem && db->knowsSerial(id.serial);
     if (!id.filesystem || id.serial.empty())
       fmt::print(stderr,

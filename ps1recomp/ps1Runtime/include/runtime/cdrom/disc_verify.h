@@ -94,6 +94,11 @@ enum class Verdict {
   NotPlayable,    // can't hold what the game needs (2048-byte ISO)
 };
 const char *verdictName(Verdict v);
+// The inverse of verdictName(); nullopt for anything else.
+std::optional<Verdict> verdictFromName(const std::string &name);
+// A key that changes when any file of the image changes: every file's
+// absolute path, size and modification time.
+std::string imageCacheKey(const DiscImage &disc, const std::filesystem::path &image);
 
 struct VerifyReport {
   Verdict verdict = Verdict::UnknownRelease;
@@ -115,6 +120,7 @@ struct VerifyOptions {
   // Called now and then with (sectors done, total); return false to stop.
   std::function<bool(uint32_t, uint32_t)> progress;
   // Subchannel data for LibCrypt exists beside the image (.sbi/.sub).
+  // Only mentioned in the report: LibCrypt isn't emulated yet.
   bool sidecarSubchannel = false;
 };
 
@@ -134,6 +140,8 @@ public:
   bool done() const { return done_.load(); }
 
 private:
+  void run(const std::filesystem::path &image, const DumpDb &db,
+           const std::filesystem::path &cacheFile);
   std::thread thread_;
   std::atomic<bool> stop_{false};
   std::atomic<bool> done_{false};
