@@ -24,6 +24,7 @@ import datetime
 import glob
 import os
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -128,6 +129,9 @@ def main():
                     help="memory card directory (PS1_MEMCARD_DIR); default: empty cards "
                          "in the run directory, so saves never change a run. Give e.g. "
                          "'memcards' to keep cards between runs (save, then load)")
+    ap.add_argument("--card", default="",
+                    help="memory card image copied to card1.mcd in the run's fresh card "
+                         "directory (a regress fixture: a save to load from)")
     ap.add_argument("--tag", default="smoke")
     ap.add_argument("--build-only", action="store_true",
                     help="build the runtime and exit (non-zero if the build fails)")
@@ -170,6 +174,9 @@ def main():
             env["PS1_GP0_EVERY"] = str(a.shots)
     env["PS1_MEMCARD_DIR"] = (os.path.join(REPO, a.memcards) if a.memcards
                               else os.path.join(out, "memcards"))
+    if a.card:
+        os.makedirs(env["PS1_MEMCARD_DIR"], exist_ok=True)
+        shutil.copyfile(a.card, os.path.join(env["PS1_MEMCARD_DIR"], "card1.mcd"))
     if a.input:
         env["PS1_INPUT_SCRIPT"] = a.input
     if not a.full_intro:

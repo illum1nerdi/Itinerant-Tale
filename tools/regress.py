@@ -6,7 +6,12 @@
     python -I tools/regress.py first-fight-menu every-submenu
     python -I tools/regress.py --list
 
-Checkpoints live in configs/regress.toml (format described there). Each runs
+Checkpoints live in configs/regress.toml (format described there). A
+checkpoint with `from_save = "<fixture>"` starts from a memory-card save made
+at the first fight instead of replaying the opening; the card is made on first
+use (and again if it fails to load) under game_assets/test_fixtures/, which is
+ignored and guarded like every other game save. `--make-fixtures` remakes them
+all. Each runs
 tools/smoke.py with a tag of regress-<name>; the verdict reads that run's
 run.log and screenshots. Exit status 0 only if every selected checkpoint
 passed. Runs are sequential: they share the CPU, and timing matters.
@@ -23,6 +28,9 @@ import tomllib
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CONFIG = os.path.join(REPO, "configs", "regress.toml")
+FIXTURES = os.path.join(REPO, "game_assets", "test_fixtures")
+# What the card holds after a save: the directory entry of VS's save file.
+SAVE_MARK = b"BASLUS-01040VAG1"
 
 # Failures in any checkpoint.
 GLOBAL_FORBID = [
@@ -45,6 +53,40 @@ def load(path):
         m["env"] = list(d.get("env", [])) + list(c.get("env", []))
         out.append(m)
     return out
+
+
+def load_fixtures(path):
+    with open(path, "rb") as f:
+        return tomllib.load(f).get("fixture", {})
+
+
+def fixture_path(name):
+    return os.path.join(FIXTURES, name + ".mcd")
+
+
+def make_fixture(name, fx):
+    """Play the fixture's script from boot and keep the card it saved to slot 1.
+
+    Returns an error string, or None once game_assets/test_fixtures/<name>.mcd exists."""
+    print(f"  making fixture '{name}' ({fx['seconds']} s) ...", flush=True)
+    cp = dict(fx, name="fixture-" + name)
+    cp["env"] = list(fx.get("env", []))
+    run_dir, problems = run(cp, False, None)
+    if not run_dir:
+        return "fixture run made no run directory"
+    card = os.path.join(run_dir, "memcards", "card1.mcd")
+    try:
+        data = open(card, "rb").read()
+    except OSError:
+        return "fixture run left no card1.mcd"
+    if SAVE_MARK not in data:
+        return f"fixture run saved nothing ({os.path.relpath(run_dir, REPO)})"
+    if problems:
+        return "fixture run failed: " + "; ".join(problems)
+    os.makedirs(FIXTURES, exist_ok=True)
+    with open(fixture_path(name), "wb") as f:
+        f.write(data)
+    return None
 
 
 def display_lit(run_dir, tail=5):
@@ -81,16 +123,25 @@ def script(cp):
     return ",".join(parts)
 
 
-def run(cp, build):
+def run(cp, build, fixtures):
+    """One smoke run. With `from_save`, its card is copied in and the
+    fixture's `load` script runs first (`fixtures`: the [fixture] tables)."""
     tag = "regress-" + cp["name"]
     cmd = [sys.executable, "-I", os.path.join(REPO, "tools", "smoke.py"),
            "-s", str(cp["seconds"]), "--speed", str(cp["speed"]),
            "--shots", str(cp.get("shots", 0)), "--tag", tag]
     if build:
         cmd.append("--build")
-    if script(cp):
-        cmd += ["--input", script(cp)]
-    for kv in cp["env"]:
+    steps = script(cp)
+    env = list(cp["env"])
+    if cp.get("from_save"):
+        steps = ",".join(p for p in (fixtures[cp["from_save"]]["load"], steps) if p)
+        cmd += ["--card", fixture_path(cp["from_save"])]
+        # The default Cross taps would cancel the LOAD screens.
+        env = [kv for kv in env if not kv.startswith("PS1_AUTO_CROSS=")]
+    if steps:
+        cmd += ["--input", steps]
+    for kv in env:
         cmd += ["--env", kv]
     started = time.time()
     subprocess.run(cmd, cwd=REPO, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
@@ -122,11 +173,17 @@ def run(cp, build):
     return run_dir, problems
 
 
+REBUILT = set()  # fixtures already remade after a failure in this run
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("names", nargs="*", help="checkpoints to run (default: all)")
     ap.add_argument("--build", action="store_true", help="rebuild the runtime first")
     ap.add_argument("--list", action="store_true", help="list the checkpoints")
+    ap.add_argument("--make-fixtures", action="store_true",
+                    help="remake every memory-card fixture the selected checkpoints use "
+                         "(default: only the missing ones, and any that fails to load)")
     ap.add_argument("--config", default=CONFIG, help="checkpoint file (default: %(default)s)")
     a = ap.parse_args()
     cps = load(a.config)
@@ -149,15 +206,54 @@ def main():
         if r.returncode != 0:
             print("build failed; no checkpoints run")
             return 1
+    fixtures = load_fixtures(a.config)
+    made = set()
+
+    def ensure(name):
+        """The fixture exists (made now if missing or --make-fixtures); False if it can't be."""
+        if name in made:
+            return True
+        if name not in fixtures:
+            print(f"  unknown fixture '{name}'")
+            return False
+        if a.make_fixtures or not os.path.exists(fixture_path(name)):
+            err = make_fixture(name, fixtures[name])
+            if err:
+                print("  " + err)
+                return False
+        made.add(name)
+        return True
+
     results = []
+    timings = []
     for i, cp in enumerate(cps):
         print(f"[{i + 1}/{len(cps)}] {cp['name']} ({cp['seconds']} s) ...", flush=True)
-        run_dir, problems = run(cp, False)
+        t0 = time.time()
+        fx = cp.get("from_save")
+        if fx and not ensure(fx):
+            results.append((cp["name"], None, [f"fixture '{fx}' could not be made"]))
+            print("  FAIL")
+            continue
+        run_dir, problems = run(cp, False, fixtures)
+        if problems and fx and fx not in REBUILT:
+            # The save may be stale (the game's save format or the load path
+            # changed): remake it once and retry before calling it a failure.
+            REBUILT.add(fx)
+            print("  failed from the saved card; remaking the fixture and retrying", flush=True)
+            made.discard(fx)
+            a.make_fixtures = True
+            ok = ensure(fx)
+            a.make_fixtures = False
+            if ok:
+                run_dir, problems = run(cp, False, fixtures)
+        timings.append((cp["name"], time.time() - t0))
         results.append((cp["name"], run_dir, problems))
         print(("  PASS" if not problems else "  FAIL") +
               (f"  {os.path.relpath(run_dir, REPO)}" if run_dir else ""), flush=True)
         for p in problems:
             print("    " + p)
+    for name, secs in timings:
+        print(f"  {name:<22} {secs:6.1f} s")
     failed = [r for r in results if r[2]]
     print(f"\n{len(results) - len(failed)}/{len(results)} checkpoints passed")
     return 1 if failed else 0
