@@ -404,3 +404,51 @@ TEST_F(CdromCommandTest, CancelPendingInterruptDropsTheSecondResponse) {
 }
 
 } // namespace
+
+// Fast loading: plain data reads deliver at kFastSectorCycles; streams
+// (ReadS) and XA-ADPCM reads keep the drive's real period.
+TEST_F(CdromCommandTest, FastLoadingSpeedsUpPlainDataReadsOnly) {
+  cd.setFastLoad(true);
+  send(0x0E, {0x80});
+  ack();
+  send(0x06); // ReadN
+  EXPECT_EQ(cd.getCyclesPerSector(), CdromController::kFastSectorCycles);
+  EXPECT_EQ(cd.getRealCyclesPerSector(), 33868800u / 150);
+  send(0x1B); // ReadS
+  EXPECT_EQ(cd.getCyclesPerSector(), 33868800u / 150) << "streams keep real time";
+  send(0x0E, {0xC0}); // XA-ADPCM on
+  send(0x06);
+  EXPECT_EQ(cd.getCyclesPerSector(), 33868800u / 150) << "XA reads keep real time";
+}
+
+TEST_F(CdromCommandTest, SetmodeDuringAFastReadAppliesToTheNextSector) {
+  cd.setFastLoad(true);
+  send(0x0E, {0x80});
+  ack();
+  send(0x06);
+  ack();
+  EXPECT_EQ(cd.getCyclesPerSector(), CdromController::kFastSectorCycles);
+  send(0x0E, {0xC0}); // XA on mid-read
+  EXPECT_EQ(cd.getCyclesPerSector(), 33868800u / 150);
+}
+
+// The seek before the first sector stays real-time: libds installs its
+// sector handler only after ReadN's GetStat completes (cmdReadN).
+TEST_F(CdromCommandTest, FastLoadingKeepsTheRealSeekDelay) {
+  FilledFs fs;
+  cd.attachVirtualFs(&fs);
+  cd.setFastLoad(true);
+  send(0x0E, {0x80});
+  ack();
+  send(0x06);
+  ack();
+  // The first sector comes 4 real sector times after ReadN, as without fast
+  // loading; ticks of 10000 cycles step through that window.
+  const uint32_t real = 33868800u / 150;
+  for (uint32_t t = 0; t + 10000 < 4 * real; t += 10000)
+    cd.tick(10000);
+  EXPECT_FALSE(cd.hasSectorReady()) << "first sector before 4 real sector times";
+  for (int i = 0; i < 40 && !cd.hasSectorReady(); ++i)
+    cd.tick(100000);
+  EXPECT_TRUE(cd.hasSectorReady());
+}

@@ -208,7 +208,7 @@ void hle_libcd_CdRead(recomp_context *ctx) {
           uint32_t before = state.cdRemaining;
           bios->drainCdromEventQueue();
           if (state.cdRemaining == before)
-            cdrom->tick(cdrom->getCyclesPerSector());
+            cdrom->tick(cdrom->getRealCyclesPerSector());
           if (state.cdRemaining < before) {
             stall = 0;
             // Sector consumed by the HLE copy: ACK so tick() can deliver

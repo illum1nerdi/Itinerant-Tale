@@ -84,6 +84,16 @@ public:
   // the wall clock, but the game thread's response time doesn't, so the
   // overrun hold below is measured in unscaled time.
   void setSpeed(double speed) { speed_ = speed > 0 ? speed : 1.0; }
+  // Fast loading: plain data reads (ReadN with XA-ADPCM off) deliver a
+  // sector every kFastSectorCycles instead of the drive's real period.
+  // Streaming (ReadS: movies) and XA reads keep real timing, and so do the
+  // seek before the first sector and the hold on a sector the game hasn't
+  // taken, so the game still sees one sector at a time.
+  // Set at start-up (not locked: not for toggling while running).
+  void setFastLoad(bool on) { fastLoad_ = on; }
+  // Up to ~2800 sectors/s while the game waits on the read; at most
+  // kBankSectors per drive tick otherwise.
+  static constexpr uint32_t kFastSectorCycles = 12000;
   // Statistics: sectors read off the disc / delivered to the data FIFO.
   uint32_t sectorsRead() const { return sectorsRead_; }
   uint32_t sectorsDelivered() const { return sectorsDelivered_; }
@@ -160,6 +170,11 @@ public:
   uint32_t getCyclesPerSector() const {
     std::lock_guard<std::recursive_mutex> lk(mtx_);
     return cyclesPerSector_;
+  }
+  /// The drive's own period at 1x/2x, whatever fast loading delivers at.
+  uint32_t getRealCyclesPerSector() const {
+    std::lock_guard<std::recursive_mutex> lk(mtx_);
+    return realCyclesPerSector_;
   }
 
   // XA-ADPCM callback for SPU
@@ -268,7 +283,10 @@ private:
 
   // Timing
   uint32_t cyclesUntilResponse_ = 0;
-  uint32_t cyclesPerSector_ = 0; // depends on 1x/2x speed
+  uint32_t cyclesPerSector_ = 0; // delivery period: real, or fast (setFastLoad)
+  uint32_t realCyclesPerSector_ = 0; // the drive's period at 1x/2x
+  bool fastLoad_ = false;
+  void applySectorPeriod();
   int32_t readCycleCounter_ = 0; // signed: negative = startup seek delay
   bool waitingForAck_ = false;   // true after INT1 until game acknowledges
 

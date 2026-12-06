@@ -662,7 +662,7 @@ void Bios::drainPendingCallbacksSlow() {
         // If the above didn't fire an INT1 (no accumulated cycles), feed
         // one sector's worth of cycles so reads don't stall at 1/frame.
         if (cdIntPending_.load(std::memory_order_relaxed) == 0) {
-          cdrom_->tick(cdrom_->getCyclesPerSector());
+          cdrom_->tick(cdrom_->getRealCyclesPerSector());
         }
       } else {
         // Read complete -- stop the CDROM so it doesn't generate more INT1s.

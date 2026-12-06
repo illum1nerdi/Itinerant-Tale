@@ -17,6 +17,10 @@ memcard_dir = "memcards"
 # configs/hle_disable.txt (VSyncCallback) and configs/idle_loops.txt (v_wait)
 # assume this is on: turning it off alone leaves the game stuck in v_wait.
 native_irq = true
+# Fast loading: plain data reads (NOW LOADING, room loads) deliver sectors at
+# ~2800/s instead of the drive's 150/s; movies (ReadS) and XA audio keep
+# real timing. PS1_FAST_LOAD=0 turns it off for a run.
+fast_load = true
 
 [input]
 # Non-zero while Ashley is in first-person view: the right stick then drives

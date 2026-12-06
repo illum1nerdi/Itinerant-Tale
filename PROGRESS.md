@@ -73,6 +73,15 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - MENU8's "OK" cell (176,112) is an arrow plate, not a button; checked by decoding a local VRAM dump.
   - Details in docs/notes/button-icons.md.
   - Still to do: seeing the Status/ability menus' icons on screen. Two scripted attempts missed the menu, because battle timing varies run to run (`runs/20261206-041229-status-icons`, `-041415-status-icons2`; no icon sprites drawn, still in the fight).
+- **Fast loading (Loop 21).** `CdromController::setFastLoad`: plain data reads (ReadN, XA bit off) deliver every 12,000 cycles. Streams, XA reads, the 4-real-sector first-sector delay and the overrun hold keep real timing. A mid-read Setmode re-applies the period.
+  - On for VS via `configs/vagrant_story.toml` `fast_load`, rather than a framework default (reviewer).
+  - Measured at 1× with `PS1_MOVIE_STATS`:
+    - Boot: 385 sectors in the first second vs 102–145/s before.
+    - New Game: 379/270/92/47 sectors over the first 4 s vs ~70–150/s over 8 s (`runs/20261206-044540-s1-base` vs `-045550-s1-fastcfg`).
+  - Sound is the same: the `PS1_SPU_STATS` key-ons and peaks match (`-044826-spu-base` / `-044907-spu-fast`). Screens are right: opening cutscene and Leá Monde fade-in.
+  - The game, not the drive, now caps it at ~380 sectors/s.
+  - Reviewer pass done; fixes applied: kept the exact first-sector timing, Setmode mid-read, config-gated default.
+  - Tests: 3 new; full suite 1288/1288.
   - Known test failure, pre-existing and not from this change: `HijackedReturnAddress.OrdinaryIndirectJumpStillReturns` still expects the plain return from before external-`$ra` resumes.
 
 ## 2026-12-05: Loop 16, movie data rate and dropped frames; display blanking

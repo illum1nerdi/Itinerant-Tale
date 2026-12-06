@@ -852,6 +852,15 @@ int main(int argc, char *argv[]) {
             cdromCtrl.setGatedDelivery(true); // INT1 only via the yield-point hook
           fmt::print("[Config] native_irq: interrupts go to the game's own libetc handler\n");
         }
+        // Fast loading: plain data reads deliver ~2800 sectors/s; movies and
+        // XA audio keep the drive's real rate. PS1_FAST_LOAD=0/1 overrides.
+        bool fast = rt.contains("fast_load") && toml::find<bool>(rt, "fast_load");
+        if (const char *e = std::getenv("PS1_FAST_LOAD"); e && *e)
+          fast = std::strcmp(e, "0") != 0;
+        if (fast) {
+          cdromCtrl.setFastLoad(true);
+          fmt::print("[Config] fast_load: data reads at ~2800 sectors/s\n");
+        }
       }
     } catch (const std::exception &e) {
       fmt::print(stderr, "Failed to read [runtime] from config: {}\n", e.what());

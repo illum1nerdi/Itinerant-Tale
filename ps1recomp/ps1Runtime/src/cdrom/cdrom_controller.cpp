@@ -58,7 +58,7 @@ void CdromController::reset() {
   fifoLoaded_ = false;
   holdCycles_ = 0;
   cyclesUntilResponse_ = 0;
-  cyclesPerSector_ = 33868800 / 75; // ~451584 cycles per sector at 1x
+  cyclesPerSector_ = realCyclesPerSector_ = 33868800 / 75; // ~451584 cycles per sector at 1x
   readCycleCounter_ = 0;
   xaFilterFile_ = 0;
   xaFilterChannel_ = 0;
@@ -395,8 +395,8 @@ void CdromController::tick(uint32_t cycles) {
     if (sectorReady_) {
       // At most one sector time per tick: a single long slice (up to six
       // frames) must not expire the hold before the game had a chance to run.
-      holdCycles_ += std::min(static_cast<uint32_t>(cycles / speed_), cyclesPerSector_);
-      if (holdCycles_ < cyclesPerSector_ * 4)
+      holdCycles_ += std::min(static_cast<uint32_t>(cycles / speed_), realCyclesPerSector_);
+      if (holdCycles_ < realCyclesPerSector_ * 4)
         return;
       CDROM_LOG("[CDROM] overrun: lba {} never read, dropped\n", currentLba_ - 1);
       sectorReady_ = false;
@@ -646,7 +646,8 @@ void CdromController::cmdReadN() {
   holdCycles_ = 0;
   CDROM_LOG("[CDROM] ReadN from lba={}\n", currentLba_);
   // Speed: bit7 of mode = double speed
-  cyclesPerSector_ = (mode_ & 0x80) ? (33868800 / 150) : (33868800 / 75);
+  realCyclesPerSector_ = (mode_ & 0x80) ? (33868800 / 150) : (33868800 / 75);
+  applySectorPeriod();
   // Seek delay before the first sector: 3 sector times (~20 ms at 2x), still
   // shorter than a real drive's seek. The drive is ticked once per frame
   // (~2.5 sectors at 2x), so the first INT1 lands two frames after ReadN.
@@ -654,12 +655,22 @@ void CdromController::cmdReadN() {
   // installs its sector handler once that completes, so a sector arriving in
   // the very next tick was dropped and the handler then saw sector N+1 where
   // it expected N, and restarted the read forever (Vagrant Story boot).
-  readCycleCounter_ = -3 * static_cast<int32_t>(cyclesPerSector_);
+  // Real time even when loading fast (libds needs it, see above): the first
+  // sector comes 4 real sector times after ReadN either way (3 of seek, then
+  // one delivery period, which fast loading shortens).
+  readCycleCounter_ =
+      -static_cast<int32_t>(4 * realCyclesPerSector_ - cyclesPerSector_);
+}
+
+void CdromController::applySectorPeriod() {
+  const bool fast = fastLoad_ && !streaming_ && !(mode_ & 0x40);
+  cyclesPerSector_ = fast ? kFastSectorCycles : realCyclesPerSector_;
 }
 
 void CdromController::cmdReadS() {
   cmdReadN(); // Same as ReadN for our purposes
   streaming_ = true;
+  applySectorPeriod(); // streams (movies) keep the real rate
 }
 
 void CdromController::cmdStop() {
@@ -742,6 +753,12 @@ void CdromController::cmdSetMode() {
   if (!paramFifo_.empty()) {
     mode_ = paramFifo_[0];
     xaFilterEnabled_ = (mode_ & (1 << 4)) != 0;
+  }
+  // A mode change during a read applies from the next sector (XA on: back
+  // to real time).
+  if (state_ == CdromState::ReadingData) {
+    realCyclesPerSector_ = (mode_ & 0x80) ? (33868800 / 150) : (33868800 / 75);
+    applySectorPeriod();
   }
   CDROM_LOG("[CDROM] SetMode: mode_=0x{:02X}\n", mode_);
   pushResponse(INT_ACKNOWLEDGE, {buildStatusByte()});

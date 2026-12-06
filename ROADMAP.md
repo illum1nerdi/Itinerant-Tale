@@ -101,6 +101,11 @@ Order matters here. Reach gameplay first, then do controller support **before an
   - *Done when:* a run reaches the title menu within ~3 s of game start, and New Game still works from there.
 - [ ] **Fast loading, VagrantStory-Port style.** Data sectors (ReadN, not XA/streaming) arrive every 24,000 cycles at 1× (12,000 at 2×), but only after the game has taken the previous sector; streaming and XA keep real timing. Replaces the speed-based load turbo, which breaks the sound driver at 8×.
   - *Done when:* NOW LOADING screens take well under a second with sound and FMV unaffected.
+  - **Loop 21, first part (on for VS: `[runtime] fast_load = true`, `PS1_FAST_LOAD=0` turns it off):**
+    - Plain data reads deliver a sector every 12,000 cycles. ReadS streams and XA reads keep the drive's rate, and so do the seek and the overrun hold.
+    - At 1×: boot load ~3 s → ~1 s, New Game load ~8 s → ~3–4 s. Sound is unchanged.
+    - **Still open:** the game now consumes at most ~380 sectors/s ("capped" drive time in `PS1_MOVIE_STATS`), so the limit is per-sector work on the game side.
+    - Waking the idle sleep on a banked sector changed nothing (tried, reverted). The next step is to find where the game thread spends a sector's time.
 - [ ] **Gameplay bug reports (user request, 2026-12-05).** Once the game looks finished, the user plays it and finds bugs; they need a way to hand over what happened. Design in `docs/notes/bug-reports.md`.
 - [ ] **Fast forward (user request, 2026-12-05; moved up because it speeds up every test run).** Run the game faster than real time while a button is held, or as a toggle, for example 2×, 4× or unlimited.
   - **How:** stop pacing the host loop to 60 Hz and run several guest frames per presented frame. The guest's timers stay tied to guest frames, so the game logic doesn't notice.
