@@ -461,6 +461,39 @@ static double currentSpeed() {
   return s;
 }
 
+// `PS1_WAV=<path>`: record the mixer's output (44.1 kHz stereo S16) to a WAV
+// file, so a run's sound can be listened to or measured afterwards. The
+// header's sizes are patched on every write, so a killed run leaves a
+// playable file.
+static void recordAudio(const uint8_t *data, int len) {
+  static const char *path = std::getenv("PS1_WAV");
+  if (!path || !*path)
+    return;
+  static std::FILE *f = nullptr;
+  static uint32_t bytes = 0;
+  if (!f) {
+    f = std::fopen(path, "wb");
+    if (!f) {
+      path = nullptr;
+      return;
+    }
+    const uint8_t header[44] = {'R', 'I', 'F', 'F', 0, 0, 0, 0, 'W', 'A', 'V', 'E',
+                                'f', 'm', 't', ' ', 16, 0, 0, 0, 1, 0, 2, 0,
+                                0x44, 0xAC, 0, 0, 0x10, 0xB1, 2, 0, 4, 0, 16, 0,
+                                'd', 'a', 't', 'a', 0, 0, 0, 0};
+    std::fwrite(header, 1, sizeof header, f);
+  }
+  std::fwrite(data, 1, len, f);
+  bytes += static_cast<uint32_t>(len);
+  const uint32_t riff = bytes + 36;
+  std::fseek(f, 4, SEEK_SET);
+  std::fwrite(&riff, 4, 1, f);
+  std::fseek(f, 40, SEEK_SET);
+  std::fwrite(&bytes, 4, 1, f);
+  std::fseek(f, 0, SEEK_END);
+  std::fflush(f);
+}
+
 static void audioCallback(void * /*userdata*/, uint8_t *stream, int len) {
   if (!g_spu || g_spuOnGameThread.load(std::memory_order_relaxed)) {
     std::memset(stream, 0, len);
@@ -468,6 +501,7 @@ static void audioCallback(void * /*userdata*/, uint8_t *stream, int len) {
   }
   uint32_t numSamples = len / (2 * sizeof(int16_t)); // stereo S16
   g_spu->generateSamples(reinterpret_cast<int16_t *>(stream), numSamples);
+  recordAudio(stream, len);
   // Muted fast forward still runs the mixer, so voices and envelopes stay
   // in step for when it is let go.
   if (g_fastForwardMute.load(std::memory_order_relaxed) &&

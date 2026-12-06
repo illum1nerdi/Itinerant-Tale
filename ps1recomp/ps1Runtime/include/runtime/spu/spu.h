@@ -42,6 +42,10 @@ struct Voice {
 
   AdsrPhase adsrPhase = AdsrPhase::Off;
   int32_t adsrVolume = 0; // 0..0x7FFF
+  uint32_t adsrCounter = 0; // envelope rate counter (SPU::envelopeTick)
+  // Volume sweep state (VOLL/VOLR with bit 15 set): the current level.
+  int32_t sweepLeft = 0, sweepRight = 0;
+  uint32_t sweepCounterLeft = 0, sweepCounterRight = 0;
   int32_t adsrTarget = 0;
   int32_t adsrRate = 0;
 
@@ -73,6 +77,16 @@ struct ReverbConfig {
 // SPU Class
 class SPU {
 public:
+  /// One 44.1 kHz step of the SPU's envelope generator (ADSR phases and
+  /// volume sweeps share it; psx-spx "SPU Envelope Operation"). `shift`
+  /// 0..31 and `step` 0..3 are the register fields; level stays 0..0x7FFF.
+  static void envelopeTick(int32_t &level, uint32_t &counter, int shift, int step,
+                           bool exponential, bool decrease);
+  /// The volume a VOLL/VOLR/MVOLL/MVOLR register gives this sample: fixed
+  /// mode (bit 15 clear) is bits 0-14 as volume/2; sweep mode runs the
+  /// envelope from the current level.
+  static int32_t volumeTick(uint16_t reg, int32_t &level, uint32_t &counter);
+
   SPU();
   ~SPU();
 
@@ -150,8 +164,10 @@ private:
   // Control Registers
   uint16_t spuCtrl_ = 0; // SPUCNT (0x1F801D80)
   uint16_t spuStat_ = 0; // SPUSTAT (0x1F801D86)
-  int16_t mainVolL_ = 0; // Main Volume Left
+  int16_t mainVolL_ = 0; // Main Volume Left (register as written)
   int16_t mainVolR_ = 0; // Main Volume Right
+  int32_t mainSweepL_ = 0, mainSweepR_ = 0; // sweep-mode levels
+  uint32_t mainSweepCounterL_ = 0, mainSweepCounterR_ = 0;
   uint16_t irqAddr_ = 0; // IRQ trigger address (in 8-byte units)
   bool irqPending_ = false;
 

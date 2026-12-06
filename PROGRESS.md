@@ -10,6 +10,22 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 - **Dual-screen layout (asked 2026-12-05).** Which elements should move to the bottom screen by default? My proposal: the area map and HP/MP/RISK always; menus (equipment, inventory, workshop) open on the bottom screen while the game keeps running on top; the Chain/Defense gauges and target info stay on the top screen, because you watch them during combat timing. Not blocking: this needs the Android build, the hardware renderer and the HUD/UI work first.
 - **DLSS Frame Generation and the GPL (asked 2026-12-05).** NVIDIA's Streamline/DLSS SDK is proprietary. This project is GPL-3.0 (from ps1-recomp), and shipping a GPL program linked to a proprietary SDK is a licence problem; the GPL's system-library exception probably doesn't cover it. Options: (a) FSR 3 only (MIT, works on every vendor's GPU); (b) DLSS loaded as an optional plugin the user installs separately; (c) get ps1-recomp's authors to agree to a licence exception. Nothing is blocked yet: frame generation needs the hardware renderer first. Recommendation: (a) now, revisit (b) later.
 
+## 2026-12-06: Loop 24, sound accuracy pass (user request: SFX glitch)
+
+- **SPU envelope and volume fixes** (psx-spx "SPU Envelope Operation"). The old ADSR had three bugs:
+  - Decay read the sustain level from the wrong half of the register (ADSR2 bits 0-3 instead of ADSR1 bits 0-3).
+  - Release read its rate from bits 4-8 instead of 0-4.
+  - Slow rates had no rate counter: any shift above 11 became 1 step per sample, so slow attacks, sustains and releases ran up to hundreds of times too fast.
+  - One `envelopeTick` now drives ADSR and the volume sweeps.
+  - Voice and main volumes are "register × 2" in fixed mode. Sweep mode (bit 15) runs the envelope; it used to be mixed as a negative volume.
+  - Output level is now about 4× what it was. During the intro's music the mix peaks 1–4% over full scale (clip-dump probe: 32836–34092 against 32767). The voices all have plausible game volumes, and the hardware also clamps at that point.
+  - Tests: 6 new and 3 corrected; 1310/1310 runtime tests pass.
+- **Measurement:**
+  - `PS1_SPU_STATS` now also counts key-ons re-latched before the mixer drained them, start-address writes under a latched key-on, and key-offs under a latched key-on. In the first fight they are 0 in almost every second, 1–3 in a few. The once-per-callback key-on drain is not the main problem.
+  - `PS1_WAV=<path>` records the mixer output to a WAV file.
+  - Runs: `runs/20261206-094618-sfx-measure`, `runs/20261206-095604-sfx-env`.
+- Next: Gaussian interpolation (the mixer steps between samples) and reverb (not produced at all).
+
 ## 2026-12-06: Loop 23, past the wyvern (two recompiler return bugs)
 - **Winning the first fight** with ○ repeated every 20 VBlanks works. But the game then sat on the "Visual Effects Supervisor" credit card forever (`runs/20261206-075258-fight-win2`). The game loop was alive, VRAM never changed again, and the last CD read was ZONE004.ZND. The same happens at 4x (`runs/20261206-080320-credits-4x`), so it isn't the 8x sound-driver issue.
 - **Bug 1, dispatch miss 0x800E7540.** BATTLE `func_800E678C` copies `$ra` into `$t8` and returns with `jr $t8`. That was emitted as a dispatch to a mid-caller address.

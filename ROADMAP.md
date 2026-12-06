@@ -223,6 +223,11 @@ Order matters here. Reach gameplay first, then do controller support **before an
   - *Done when:* both options work in the Settings menu and a gradient scene shows the difference.
 
 - [ ] **Sound accuracy pass (after the render bugs).** User, 2026-12-05: music sounds right, but SFX glitch and sometimes the wrong effect plays. Suspects: voice allocation and key-on/key-off ordering within a tick, ADSR, sample start/loop addresses, pitch, noise, reverb, SPU IRQ. Compare against an emulator (PCSX-Redux/DuckStation) on the same scene.
+  - [x] ADSR and volume sweeps per psx-spx (Loop 24): sustain level and release-rate fields were misread, and slow rates had no counter.
+  - [ ] Gaussian interpolation.
+  - [ ] Reverb (registers are stored but nothing is mixed).
+  - [ ] Key-on/off retired at sample time rather than once per audio callback (measured as rare; low priority).
+  - [ ] User listening test.
 
 ## Phase 3: Enhancements
 - [ ] **Hardware renderer.** Replace the VRAM-upload presenter with a GPU renderer that consumes GP0 primitives directly. This is required for widescreen and internal resolution scaling. Vulkan first, OpenGL as the fallback (see the Vulkan presenter item in Phase 1).

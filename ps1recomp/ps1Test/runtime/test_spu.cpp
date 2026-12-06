@@ -665,29 +665,30 @@ TEST_F(SpuVoiceTest, ExponentialAttackSlowsDownAboveLevel6000) {
 }
 
 TEST_F(SpuVoiceTest, DecayFallsExponentiallyToTheSustainLevel) {
-  // Decay shift 0: -8 SHL 11 scaled by level/8000h, from 7FFFh straight to
-  // the sustain level 7 => (7+1)*800h = 4000h.
+  // Decay shift 0: -8 SHL 11 = -4000h scaled by level/8000h, so 7FFFh drops
+  // to 3FFFh, where level/800h = 7 is the sustain level: decay ends there
+  // (the level isn't snapped to 4000h).
   loopBlock(0);
   keyOnVoice(0, /*lo=*/0x0007, /*hi=*/0x0007);
   step(3); // attack to 7FFFh
-  EXPECT_EQ(step(), 0x4000);
+  EXPECT_EQ(step(), 0x3FFF);
 }
 
 TEST_F(SpuVoiceTest, LinearSustainIncreaseAtShift11AddsSeven) {
   // Sustain shift 11, step 0, increase: 7 SHL 0 = +7 per tick.
   loopBlock(0);
   keyOnVoice(0, /*lo=*/0x0007, /*hi=*/0x0B07);
-  step(4); // attack + decay to 4000h
-  EXPECT_EQ(step(), 0x4007);
-  EXPECT_EQ(step(), 0x400E);
+  step(4); // attack + decay to 3FFFh
+  EXPECT_EQ(step(), 0x3FFF + 7);
+  EXPECT_EQ(step(), 0x3FFF + 14);
 }
 
 TEST_F(SpuVoiceTest, SustainDecreaseLowersTheLevel) {
   loopBlock(0);
-  keyOnVoice(0, /*lo=*/0x0007, /*hi=*/0x4007); // linear decrease, shift 0
+  keyOnVoice(0, /*lo=*/0x0007, /*hi=*/0x4807); // linear decrease, shift 8
   step(4);
   const uint16_t a = step();
-  EXPECT_LT(a, 0x4000);
+  EXPECT_LT(a, 0x3FFF);
   EXPECT_LT(step(), a);
 }
 
@@ -1017,4 +1018,55 @@ TEST_F(SpuMetricsTest, KeyOnIsCountedPerVoiceWhenTheLatchIsRetired) {
   step();
 
   EXPECT_EQ(ps1::metrics::get("spu.key_on.21"), 1u);
+}
+
+// The register fields the envelope reads (psx-spx 1F801C08h/0Ah): sustain
+// level in the low half's bits 0-3, release shift in the high half's 0-4.
+TEST_F(SpuVoiceTest, SustainLevelComesFromTheLowHalf) {
+  // lo sustain level 3 => decay stops once level/800h <= 3; hi has 0xF in
+  // its low nibble, which must not be read as the sustain level. Sustain
+  // shift 1Fh step 3 (hi 1FC0h) never moves, so the level stays put.
+  loopBlock(0);
+  keyOnVoice(0, /*lo=*/0x0003, /*hi=*/0x1FCF);
+  step(3); // attack to 7FFFh
+  uint16_t level = 0;
+  for (int i = 0; i < 20; ++i)
+    level = step();
+  EXPECT_LE(level >> 11, 3);
+}
+
+TEST_F(SpuVoiceTest, ReleaseShiftIsTheHighHalfsLowFiveBits) {
+  // Release shift 1Fh (slowest) in hi bits 0-4, linear: after key-off the
+  // level barely moves. The old decoding read bits 4-8 (= 1, fast) instead.
+  loopBlock(0);
+  keyOnVoice(0, /*lo=*/0x000F, /*hi=*/0x001F);
+  step(3);
+  spu.writeRegister(0x1F801D8C, 0x0001); // KOFF voice 0
+  const uint16_t after = step(50);
+  EXPECT_GT(after, 0x7F00);
+}
+
+TEST(SpuEnvelope, SlowShiftsStepOnlyWhenTheCounterOverflows) {
+  // Shift 13: the counter grows by 8000h >> 2 = 2000h a tick, so +7 lands
+  // every 4th tick instead of a smaller step every tick.
+  int32_t level = 0;
+  uint32_t counter = 0;
+  for (int t = 1; t <= 8; ++t) {
+    ps1::spu::SPU::envelopeTick(level, counter, 13, 0, false, false);
+    EXPECT_EQ(level, (t / 4) * 7) << "tick " << t;
+  }
+}
+
+TEST(SpuEnvelope, FixedVolumeIsTwiceTheRegister) {
+  int32_t level = 0;
+  uint32_t counter = 0;
+  EXPECT_EQ(ps1::spu::SPU::volumeTick(0x3FFF, level, counter), 0x7FFE);
+  EXPECT_EQ(ps1::spu::SPU::volumeTick(0x4000, level, counter), -0x8000);
+}
+
+TEST(SpuEnvelope, SweepModeRampsFromTheCurrentLevel) {
+  // Sweep, linear increase, shift 0, step 0: +7 SHL 11 a tick from level 1000h.
+  int32_t level = 0x1000;
+  uint32_t counter = 0;
+  EXPECT_EQ(ps1::spu::SPU::volumeTick(0x8000, level, counter), 0x1000 + (7 << 11));
 }
