@@ -744,6 +744,9 @@ TEST_F(SpuVoiceTest, EndxHighHalfReportsVoicesAbove15) {
 }
 
 TEST_F(SpuVoiceTest, NoiseModeVoicePlaysNoiseInsteadOfItsSamples) {
+  // Noise shift Fh: the highest noise frequency (at shift 0 it changes
+  // only every 32768 samples).
+  spu.writeRegister(0x1F801DAA, 0xFC00);
   // NON bit set: the voice outputs the noise generator, not its ADPCM data.
   loopBlock(0); // all-zero samples
   spu.writeRegister(0x1F801D80, 0x3FFF);
@@ -884,6 +887,9 @@ TEST_F(SpuVoiceTest, PitchModulationHighHalfCoversVoicesAbove15) {
 }
 
 TEST_F(SpuVoiceTest, NoiseModeHighHalfCoversVoicesAbove15) {
+  // Noise shift Fh: the highest noise frequency (at shift 0 it changes
+  // only every 32768 samples).
+  spu.writeRegister(0x1F801DAA, 0xFC00);
   loopBlock(0); // all-zero samples
   spu.writeRegister(0x1F801D80, 0x3FFF);
   spu.writeRegister(0x1F801D82, 0x3FFF);
@@ -1089,4 +1095,99 @@ TEST(SpuGauss, IndexZeroLeansOnTheOlderSample) {
   const int32_t onNew = ps1::spu::SPU::gaussianInterpolate(0, 0, 0, 0, 20000);
   EXPECT_EQ(onOlder, (0x59B3 * 20000) >> 15);
   EXPECT_LE(onNew, 0);
+}
+
+// Reverb (psx-spx "SPU Reverb Formula").
+namespace {
+// A minimal reverb: ESA at 7F000h, one comb tap reading what the same-side
+// reflection wrote, full input/output volumes.
+void simpleReverb(ps1::spu::SPU &spu, uint16_t spucnt) {
+  auto reg = [&](int idx, uint16_t v) { spu.writeRegister(0x1F801DC0 + 2 * idx, v); };
+  spu.writeRegister(0x1F801DA2, 0xFE00); // ESA = FE00h * 8 = 7F000h
+  reg(2, 0x7FFF);  // vIIR
+  reg(3, 0x7FFF);  // vCOMB1
+  reg(10, 0x0010); // mLSAME
+  reg(11, 0x0010); // mRSAME
+  reg(12, 0x0010); // mLCOMB1 reads where mLSAME writes
+  reg(13, 0x0010); // mRCOMB1
+  reg(30, 0x7FFF); // vLIN
+  reg(31, 0x7FFF); // vRIN
+  spu.writeRegister(0x1F801D84, 0x7FFF); // EVOLL
+  spu.writeRegister(0x1F801D86, 0x7FFF); // EVOLR
+  spu.writeRegister(0x1F801D80, 0x3FFF); // main volume
+  spu.writeRegister(0x1F801D82, 0x3FFF);
+  spu.writeRegister(0x1F801DAA, spucnt);
+}
+} // namespace
+
+TEST_F(SpuVoiceTest, ReverbAddsAWetSignalForReverbVoices) {
+  auto run = [this](bool reverbVoice) {
+    spu.reset();
+    simpleReverb(spu, 0xC080); // SPU on, unmuted, reverb master enable
+    loopBlock(0x1000, 0x00, 0x77);
+    spu.writeRegister(voiceReg(0, 0x00), 0x3FFF);
+    spu.writeRegister(voiceReg(0, 0x02), 0x3FFF);
+    spu.writeRegister(0x1F801D98, reverbVoice ? 1 : 0);
+    keyOnVoice(0, /*lo=*/0x00FF, /*hi=*/0x1FC0, /*start=*/0x1000 / 8);
+    int64_t energy = 0;
+    for (int b = 0; b < 8; ++b) {
+      spu.generateSamples(out, 64);
+      for (int i = 0; i < 128; ++i)
+        energy += static_cast<int64_t>(out[i]) * out[i];
+    }
+    return energy;
+  };
+  const int64_t dry = run(false), wet = run(true);
+  EXPECT_GT(dry, 0);
+  EXPECT_NE(wet, dry) << "a reverb voice should change the output";
+}
+
+TEST_F(SpuVoiceTest, ReverbWritesNothingWithTheMasterEnableOff) {
+  simpleReverb(spu, 0xC000); // bit 7 clear
+  loopBlock(0x1000, 0x00, 0x77);
+  spu.writeRegister(voiceReg(0, 0x00), 0x3FFF);
+  spu.writeRegister(voiceReg(0, 0x02), 0x3FFF);
+  spu.writeRegister(0x1F801D98, 1);
+  keyOnVoice(0, 0x00FF, 0x1FC0, 0x1000 / 8);
+  for (int b = 0; b < 8; ++b)
+    spu.generateSamples(out, 64);
+  const uint8_t *ram = spu.soundRamPtr();
+  bool anyWritten = false;
+  for (uint32_t a = 0x7F000; a < 0x80000; ++a)
+    anyWritten |= ram[a] != 0;
+  EXPECT_FALSE(anyWritten);
+}
+
+// Noise generator (psx-spx "Noise Generator").
+TEST_F(SpuVoiceTest, NoiseSwingsBothWaysAndFollowsTheShift) {
+  auto sweep = [this](uint16_t spucnt) {
+    spu.reset();
+    spu.writeRegister(0x1F801D80, 0x3FFF);
+    spu.writeRegister(0x1F801D82, 0x3FFF);
+    spu.writeRegister(0x1F801DAA, spucnt);
+    spu.writeRegister(0x1F801D94, 0x0001); // NON: voice 0 plays noise
+    spu.writeRegister(voiceReg(0, 0x00), 0x3FFF);
+    spu.writeRegister(voiceReg(0, 0x02), 0x3FFF);
+    loopBlock(0);
+    keyOnVoice(0, /*lo=*/0x00FF, /*hi=*/0x1FC0);
+    int changes = 0, neg = 0, pos = 0;
+    int16_t last = 0;
+    for (int b = 0; b < 8; ++b) {
+      spu.generateSamples(out, 512);
+      for (int i = 0; i < 1024; i += 2) {
+        changes += out[i] != last;
+        last = out[i];
+        neg += out[i] < 0;
+        pos += out[i] > 0;
+      }
+    }
+    if (spucnt & 0x2000) { // fast enough to fill the 16-bit register
+      EXPECT_GT(neg, 0) << std::hex << spucnt;
+      EXPECT_GT(pos, 0) << std::hex << spucnt;
+    }
+    return changes;
+  };
+  const int fast = sweep(0xC000 | (0xF << 10)); // highest frequency
+  const int slow = sweep(0xC000 | (0x6 << 10));
+  EXPECT_GT(fast, slow * 4);
 }

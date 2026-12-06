@@ -29,7 +29,14 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - The history carries across ADPCM blocks. A key-on starts from silence.
   - Pitch is capped at 4000h, as on hardware.
   - Measured on the fight scene: the high-frequency share (difference energy / energy) falls from 0.295 to 0.168 at the same RMS (`runs/20261206-100857-sfx-gauss`). That is the stepping noise gone.
-- Next: reverb (not produced at all).
+- **Reverb:**
+  - Implemented from the psx-spx formula: same-side and cross reflections, four combs and two all-pass filters, run at 22.05 kHz over the ring buffer in sound RAM, with the documented 39-tap filter on input and output.
+  - Only reverb-enabled voices (EON) feed it. Its output joins the mix before the main volume. SPUCNT bit 7 gates writes to the buffer.
+  - VS uses it everywhere: ESA EA44h, EVOL 4A00h–4E00h, vIIR 6000h, most music voices routed in.
+  - In game the level stays stable (RMS 3086 vs 3259 without reverb), and near-silent samples drop from 5.0% to 4.1% as the tails fill the gaps (`runs/20261206-101904-sfx-reverb`).
+- **Noise generator** rewritten to the documented algorithm. The old one was a 15-bit right-shift register that never went negative and ignored the noise-frequency shift.
+- Tests: 1315 pass; new ones cover reverb wiring and gating, and noise sign and frequency. `PS1_SPU_STATS` also prints EVOL, ESA, EON and vIIR.
+- Analysis venv with numpy: `$LOCALAPPDATA/Temp/claude/.../scratchpad/venv` (the msys Python is PEP 668-managed).
 
 ## 2026-12-06: Loop 23, past the wyvern (two recompiler return bugs)
 - **Winning the first fight** with ○ repeated every 20 VBlanks works. But the game then sat on the "Visual Effects Supervisor" credit card forever (`runs/20261206-075258-fight-win2`). The game loop was alive, VRAM never changed again, and the last CD read was ZONE004.ZND. The same happens at 4x (`runs/20261206-080320-credits-4x`), so it isn't the 8x sound-driver issue.

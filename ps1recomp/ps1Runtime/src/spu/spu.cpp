@@ -40,7 +40,14 @@ void SPU::reset() {
   transferAddr_ = 0;
   transferCtrl_ = 0;
   reverb_ = ReverbConfig{};
-  noiseLevel_ = -1;
+  reverbBufferAddr_ = 0;
+  reverbOddTick_ = false;
+  reverbRingPos_ = 0;
+  std::fill(std::begin(reverbInL_), std::end(reverbInL_), int16_t{0});
+  std::fill(std::begin(reverbInR_), std::end(reverbInR_), int16_t{0});
+  std::fill(std::begin(reverbOutHistL_), std::end(reverbOutHistL_), int16_t{0});
+  std::fill(std::begin(reverbOutHistR_), std::end(reverbOutHistR_), int16_t{0});
+  noiseLevel_ = 0;
   noiseTimer_ = 0;
   noiseStep_ = 0;
   xaBuffer_.clear();
@@ -211,6 +218,7 @@ void SPU::writeRegister(uint32_t addr, uint16_t val) {
   // Reverb work area start
   case 0x1A2:
     reverb_.workAreaStart = val;
+    reverbBufferAddr_ = static_cast<uint32_t>(val) * 8; // "also sets the current buffer address"
     break;
 
   // IRQ address
@@ -729,17 +737,140 @@ void SPU::tickAdsr(Voice &v) {
   v.currentVolume = static_cast<uint16_t>(v.adsrVolume);
 }
 
+// Reverb
+//
+// psx-spx "SPU Reverb Formula": a stereo reverberator over a ring buffer in
+// sound RAM (ESA*8 .. 7FFFFh), run at 22050 Hz. Register addresses are in
+// 8-byte units relative to the current buffer address; volumes are signed
+// 16-bit, products are divided by 8000h, and values written to RAM saturate.
+// Input and output are resampled with the documented 39-tap FIR.
+
+namespace {
+
+constexpr int16_t kReverbFir[39] = {
+    -0x0001, 0, 0x0002, 0, -0x000A, 0, 0x0023, 0, -0x0067, 0, 0x010A, 0, -0x0268, 0,
+    0x0534, 0, -0x0B90, 0, 0x2806, 0x4000, 0x2806, 0, -0x0B90, 0, 0x0534, 0, -0x0268,
+    0, 0x010A, 0, -0x0067, 0, 0x0023, 0, -0x000A, 0, 0x0002, 0, -0x0001,
+};
+
+// The reverb register file (1F801DC0h + 2*index).
+enum ReverbReg {
+  dAPF1, dAPF2, vIIR, vCOMB1, vCOMB2, vCOMB3, vCOMB4, vWALL,
+  vAPF1, vAPF2, mLSAME, mRSAME, mLCOMB1, mRCOMB1, mLCOMB2, mRCOMB2,
+  dLSAME, dRSAME, mLDIFF, mRDIFF, mLCOMB3, mRCOMB3, mLCOMB4, mRCOMB4,
+  dLDIFF, dRDIFF, mLAPF1, mRAPF1, mLAPF2, mRAPF2, vLIN, vRIN,
+};
+
+int32_t sat16(int32_t v) { return std::clamp(v, -32768, 32767); }
+int32_t mul(int32_t a, int32_t vol) { return (a * vol) >> 15; }
+
+int32_t firAt(const int16_t ring[64], uint32_t newest) {
+  int32_t acc = 0;
+  for (int k = 0; k < 39; ++k)
+    acc += kReverbFir[k] * ring[(newest - k) & 63];
+  return acc >> 15;
+}
+
+} // namespace
+
+int16_t SPU::reverbRead(uint32_t rel, int32_t extraBytes) const {
+  const uint32_t base = static_cast<uint32_t>(reverb_.workAreaStart) * 8;
+  const uint32_t size = SOUND_RAM_SIZE - base;
+  if (size == 0)
+    return 0;
+  const int64_t off = static_cast<int64_t>(reverbBufferAddr_) - base + rel + extraBytes;
+  const uint32_t addr = base + static_cast<uint32_t>(((off % size) + size) % size);
+  return static_cast<int16_t>(soundRam_[addr & ~1u] | (soundRam_[(addr & ~1u) + 1] << 8));
+}
+
+void SPU::reverbWrite(uint32_t rel, int32_t value) {
+  if (!(spuCtrl_ & 0x80)) // SPUCNT bit 7: reverb master enable (buffer writes)
+    return;
+  const uint32_t base = static_cast<uint32_t>(reverb_.workAreaStart) * 8;
+  const uint32_t size = SOUND_RAM_SIZE - base;
+  if (size == 0)
+    return;
+  const int64_t off = static_cast<int64_t>(reverbBufferAddr_) - base + rel;
+  const uint32_t addr = (base + static_cast<uint32_t>(((off % size) + size) % size)) & ~1u;
+  const int16_t v = static_cast<int16_t>(sat16(value));
+  soundRam_[addr] = static_cast<uint8_t>(v & 0xFF);
+  soundRam_[addr + 1] = static_cast<uint8_t>((v >> 8) & 0xFF);
+}
+
+void SPU::reverbTick(int32_t inL, int32_t inR, int32_t &outL, int32_t &outR) {
+  const uint32_t pos = reverbRingPos_ = (reverbRingPos_ + 1) & 63;
+  reverbInL_[pos] = static_cast<int16_t>(sat16(inL));
+  reverbInR_[pos] = static_cast<int16_t>(sat16(inR));
+
+  reverbOddTick_ = !reverbOddTick_;
+  int32_t wetL = 0, wetR = 0; // this tick's 22.05 kHz result, or 0 between them
+  if (reverbOddTick_) {
+    const uint16_t *r = reverb_.regs;
+    auto V = [r](int i) { return static_cast<int32_t>(static_cast<int16_t>(r[i])); };
+    auto M = [r](int i) { return static_cast<uint32_t>(r[i]) * 8; };
+
+    const int32_t Lin = mul(firAt(reverbInL_, pos), V(vLIN));
+    const int32_t Rin = mul(firAt(reverbInR_, pos), V(vRIN));
+
+    // Same side and different side reflections.
+    auto reflect = [&](int dst, int32_t in, int src) {
+      const int32_t prev = reverbRead(M(dst), -2);
+      reverbWrite(M(dst), mul(in + mul(reverbRead(M(src)), V(vWALL)) - prev, V(vIIR)) + prev);
+    };
+    reflect(mLSAME, Lin, dLSAME);
+    reflect(mRSAME, Rin, dRSAME);
+    reflect(mLDIFF, Lin, dRDIFF);
+    reflect(mRDIFF, Rin, dLDIFF);
+
+    // Early echo: four combs.
+    int32_t Lout = mul(reverbRead(M(mLCOMB1)), V(vCOMB1)) + mul(reverbRead(M(mLCOMB2)), V(vCOMB2)) +
+                   mul(reverbRead(M(mLCOMB3)), V(vCOMB3)) + mul(reverbRead(M(mLCOMB4)), V(vCOMB4));
+    int32_t Rout = mul(reverbRead(M(mRCOMB1)), V(vCOMB1)) + mul(reverbRead(M(mRCOMB2)), V(vCOMB2)) +
+                   mul(reverbRead(M(mRCOMB3)), V(vCOMB3)) + mul(reverbRead(M(mRCOMB4)), V(vCOMB4));
+
+    // Late reverb: two all-pass filters.
+    auto apf = [&](int32_t x, int m, int d, int vol) {
+      const int32_t delayed = reverbRead(M(m) - M(d));
+      x = sat16(x - mul(delayed, V(vol)));
+      reverbWrite(M(m), x);
+      return sat16(mul(x, V(vol)) + delayed);
+    };
+    Lout = apf(apf(Lout, mLAPF1, dAPF1, vAPF1), mLAPF2, dAPF2, vAPF2);
+    Rout = apf(apf(Rout, mRAPF1, dAPF1, vAPF1), mRAPF2, dAPF2, vAPF2);
+
+    wetL = Lout;
+    wetR = Rout;
+
+    const uint32_t base = static_cast<uint32_t>(reverb_.workAreaStart) * 8;
+    reverbBufferAddr_ = std::max(base, (reverbBufferAddr_ + 2) & 0x7FFFE);
+  }
+
+  // Upsample: zero-stuffed history through the same FIR, doubled for the
+  // zeros.
+  reverbOutHistL_[pos] = static_cast<int16_t>(sat16(wetL));
+  reverbOutHistR_[pos] = static_cast<int16_t>(sat16(wetR));
+  outL = sat16(firAt(reverbOutHistL_, pos) * 2);
+  outR = sat16(firAt(reverbOutHistR_, pos) * 2);
+}
+
 // Noise Generator
 
 void SPU::tickNoiseGenerator() {
-  // PS1 noise generator is a 15-bit LFSR
-  noiseTimer_++;
-  if (noiseTimer_ >= noiseStep_ + 4) {
-    noiseTimer_ = 0;
-    // LFSR: bit15 = bit0 XOR bit1, then shift right
-    uint32_t bit = (noiseLevel_ ^ (noiseLevel_ >> 1)) & 1;
-    noiseLevel_ = (noiseLevel_ >> 1) | (bit << 14);
-  }
+  // psx-spx "Noise Generator": SPUCNT bits 9-8 are the step (4..7), bits
+  // 13-10 the shift (frequency); noiseStep_ holds SPUCNT bits 13-8. The
+  // output is the whole 16-bit register, signed.
+  const int32_t step = 4 + (noiseStep_ & 3);
+  const int32_t shift = (noiseStep_ >> 2) & 0xF;
+  noiseTimer_ -= step;
+  if (noiseTimer_ >= 0)
+    return;
+  const uint32_t level = static_cast<uint16_t>(noiseLevel_);
+  const uint32_t parity =
+      ((level >> 15) ^ (level >> 12) ^ (level >> 11) ^ (level >> 10) ^ 1) & 1;
+  noiseLevel_ = static_cast<int16_t>(static_cast<uint16_t>((level << 1) | parity));
+  noiseTimer_ += 0x20000 >> shift;
+  if (noiseTimer_ < 0)
+    noiseTimer_ += 0x20000 >> shift;
 }
 
 // Per-Voice Processing
@@ -853,11 +984,16 @@ void SPU::generateSamples(int16_t *outputBuffer, uint32_t numSamples) {
     tickNoiseGenerator();
 
     // Mix all 24 voices
+    int32_t revInL = 0, revInR = 0;
     for (uint32_t i = 0; i < NUM_VOICES; i++) {
       int32_t voiceL = 0, voiceR = 0;
       processVoice(i, voiceL, voiceR, prevOutput);
       mixL += voiceL;
       mixR += voiceR;
+      if ((reverbOn_ >> i) & 1) {
+        revInL += voiceL;
+        revInR += voiceR;
+      }
 
       // Store output for pitch modulation of next voice
       if (voices_[i].adsrPhase != AdsrPhase::Off) {
@@ -880,6 +1016,14 @@ void SPU::generateSamples(int16_t *outputBuffer, uint32_t numSamples) {
       mixL += cdDaBuffer_[cdDaReadPos_];
       mixR += cdDaBuffer_[cdDaReadPos_ + 1];
       cdDaReadPos_ += 2;
+    }
+
+    // Reverb: its output (times EVOL) joins the mix before the main volume.
+    {
+      int32_t wetL = 0, wetR = 0;
+      reverbTick(revInL, revInR, wetL, wetR);
+      mixL += mul(wetL, reverb_.volumeLeft);
+      mixR += mul(wetR, reverb_.volumeRight);
     }
 
     // Apply master volume
@@ -926,9 +1070,11 @@ void SPU::generateSamples(int16_t *outputBuffer, uint32_t numSamples) {
         nonzero += soundRam_[i] != 0 || soundRam_[i + 2] != 0;
       fmt::print(stderr,
                  "[spu-stats] peak={} active={} keyOnsSeen={} lostKeyOns={} addrAfterKeyOn={} "
-                 "keyOnOffClash={} SPUCNT=0x{:04X} mainVol={}/{} xaQueued={} ramBlocksUsed={}\n",
+                 "keyOnOffClash={} SPUCNT=0x{:04X} mainVol={}/{} EVOL={}/{} ESA=0x{:04X} EON=0x{:06X} vIIR=0x{:04X} "
+                 "xaQueued={} ramBlocksUsed={}\n",
                  peak, active, s_keyOnsForStats, s_lostKeyOns, s_addrAfterKeyOn, s_keyOnOffClash,
-                 spuCtrl_, mainVolL_, mainVolR_, xaBuffer_.size(), nonzero);
+                 spuCtrl_, mainVolL_, mainVolR_, reverb_.volumeLeft, reverb_.volumeRight,
+                 reverb_.workAreaStart, reverbOn_, reverb_.regs[2], xaBuffer_.size(), nonzero);
       samples = 0;
       s_keyOnsForStats = 0;
       s_lostKeyOns = s_addrAfterKeyOn = s_keyOnOffClash = 0;

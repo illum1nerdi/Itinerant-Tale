@@ -197,7 +197,7 @@ private:
 
   // Noise Generator
   int32_t noiseLevel_ = 0;
-  uint32_t noiseTimer_ = 0;
+  int32_t noiseTimer_ = 0;
   uint32_t noiseStep_ = 0;
 
   // XA/CD-DA buffers
@@ -209,6 +209,15 @@ private:
   // Thread safety
   mutable std::mutex mutex_;
 
+  // Reverb unit state (psx-spx "SPU Reverb Formula").
+  uint32_t reverbBufferAddr_ = 0; // byte address, steps by 2 at 22.05 kHz
+  bool reverbOddTick_ = false;
+  // 44.1 kHz history for the 39-tap resampling filter: the input, and the
+  // output zero-stuffed between the 22.05 kHz results.
+  int16_t reverbInL_[64] = {}, reverbInR_[64] = {};
+  int16_t reverbOutHistL_[64] = {}, reverbOutHistR_[64] = {};
+  uint32_t reverbRingPos_ = 0;
+
   // Internal Methods
   void processVoice(uint32_t voiceIdx, int32_t &outL, int32_t &outR,
                     int16_t prevVoiceOutput);
@@ -218,6 +227,11 @@ private:
   void keyOnVoice(uint32_t idx);
   void keyOffVoice(uint32_t idx);
   void tickNoiseGenerator();
+  /// One 44.1 kHz step of the reverb unit: `inL/inR` is the mix of the
+  /// reverb-enabled voices; returns the reverb's output before EVOL.
+  void reverbTick(int32_t inL, int32_t inR, int32_t &outL, int32_t &outR);
+  int16_t reverbRead(uint32_t rel, int32_t extraBytes = 0) const;
+  void reverbWrite(uint32_t rel, int32_t value);
 
   // ADPCM filter coefficients (5 pairs)
   static constexpr int32_t ADPCM_FILTER_POS[5] = {0, 60, 115, 98, 122};
