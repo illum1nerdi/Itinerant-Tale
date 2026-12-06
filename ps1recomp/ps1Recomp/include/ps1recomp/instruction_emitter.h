@@ -86,6 +86,14 @@ public:
     m_idleLoops = std::move(branches);
   }
 
+  /// Backward branches whose yield keeps the host clock running but
+  /// dispatches nothing (`Bios::pumpOnly()`): loops inside a window the guest
+  /// assumes no interrupt can land in, which only holds on hardware because
+  /// the window is microseconds long. Idle loops take precedence.
+  void setPumpOnlyBranches(std::set<uint32_t> branches) {
+    m_pumpOnly = std::move(branches);
+  }
+
   /// Emit a single instruction as C++ code
   /// @param inst  Decoded instruction
   /// @param pc    Address of this instruction
@@ -127,6 +135,7 @@ public:
 private:
   FuncResolver m_resolver;
   std::set<uint32_t> m_idleLoops;
+  std::set<uint32_t> m_pumpOnly;
 
   std::string defaultFuncName(uint32_t addr) const;
 };

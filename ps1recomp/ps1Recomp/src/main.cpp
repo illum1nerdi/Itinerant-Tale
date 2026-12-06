@@ -587,6 +587,16 @@ int main(int argc, char *argv[]) {
       fmt::print("Idle loops ([[idle_loops]]): {}\n", idle.size());
       emitter.setIdleLoops(std::move(idle));
     }
+    // [[pump_only]] address = "0x..." -- backward branches that yield without
+    // dispatching (see InstructionEmitter::setPumpOnlyBranches).
+    if (config.contains("pump_only")) {
+      std::set<uint32_t> pump;
+      for (const auto &e : toml::find<std::vector<toml::value>>(config, "pump_only"))
+        pump.insert(static_cast<uint32_t>(
+            std::stoul(toml::find<std::string>(e, "address"), nullptr, 16)));
+      fmt::print("Pump-only yields ([[pump_only]]): {}\n", pump.size());
+      emitter.setPumpOnlyBranches(std::move(pump));
+    }
 
     fmt::print("Recompiling {} functions...\n", functions.size());
 

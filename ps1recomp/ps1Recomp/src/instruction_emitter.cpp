@@ -806,6 +806,8 @@ std::string InstructionEmitter::emitFunction(const RecompFunction &func) const {
                  "{ if (ctx->bios) ctx->bios->idleWait(); " +
                  code.substr(gotoPos, semiPos + 1 - gotoPos) + " }" +
                  code.substr(semiPos + 1);
+        } else if (brTarget <= addr && m_pumpOnly.count(addr)) {
+          yieldCode = "    if (ctx->bios) ctx->bios->pumpOnly();\n";
         } else if (brTarget <= addr) {
           yieldCode =
               "    if (ctx->bios) ctx->bios->drainPendingCallbacks();\n";

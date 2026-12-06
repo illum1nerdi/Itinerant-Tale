@@ -1,0 +1,6 @@
+# Backward branches that yield without dispatching interrupts (tools/regen.py
+# -> [[pump_only]]; Bios::pumpOnly keeps the host clock running). For loops
+# inside a window the game assumes is interrupt-free because on hardware it
+# lasts microseconds.
+
+0x8002579C  # libds parcpy: _DsPacket2 (0x80023DAC) and DsCommand (0x80023B34) copy a queue entry's params between writing its cmd and its paramPtr; an IRQ burst landing here dispatched Setloc with a NULL paramPtr, CD_cw refused it (-2) and libds stalled with no retry (opening-load hang, docs/notes/cd-loader.md)

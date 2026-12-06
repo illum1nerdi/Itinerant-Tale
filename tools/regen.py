@@ -35,6 +35,7 @@ ENTRY_HOOKS = os.path.join(REPO, "configs", "entry_hooks.txt")
 PATCHES = os.path.join(REPO, "configs", "patches.txt")
 LOCAL_JUMPS = os.path.join(REPO, "configs", "local_jumps.txt")
 IDLE = os.path.join(REPO, "configs", "idle_loops.txt")
+PUMP_ONLY = os.path.join(REPO, "configs", "pump_only.txt")
 JOBS = str(os.cpu_count() or 8)
 
 
@@ -286,6 +287,18 @@ def append_idle_loops(toml_path):
     print(f"idle_loops: {len(loops)}")
 
 
+def append_pump_only(toml_path):
+    """Append configs/pump_only.txt to the toml as [[pump_only]] tables."""
+    branches = addr_list(PUMP_ONLY)
+    if not branches:
+        return
+    with open(toml_path, "a", encoding="utf-8", newline="\n") as f:
+        f.write("\n# From configs/pump_only.txt (tools/regen.py)\n")
+        for a in branches:
+            f.write(f'[[pump_only]]\naddress = "0x{a:08X}"\n\n')
+    print(f"pump_only: {len(branches)}")
+
+
 def append_overlays(toml_path):
     """Append [[overlays]] for configs/overlays.txt (tools/gen_overlays.py)."""
     import gen_overlays
@@ -337,6 +350,7 @@ def main():
     append_patches(toml, [x for x in a.patches.split(",") if x])
     append_local_jumps(toml)
     append_idle_loops(toml)
+    append_pump_only(toml)
     append_overlays(toml)
     run([RECOMP, rel(toml), "generated/recompiled_out.cpp"],
         log=os.path.join(GEN, "recomp.log"))
