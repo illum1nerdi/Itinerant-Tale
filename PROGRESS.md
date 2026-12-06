@@ -43,7 +43,8 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - A KOFF within one 240 Hz driver tick (183 samples) of its KON is held back to that tick. Writes from several ticks can reach one mix together (a catch-up after a stall, fast forward, lockstep), and a one-tick note must still sound. A new KON cancels the held-back KOFF.
   - Reviewer pass: two should-fix findings (bunched ticks silencing notes; ENDX re-set before a queued KON lands), both fixed with tests. Nits fixed as well: O(1) readback of 0Ch/0Eh, the dead latches removed, `reset()` now locks.
   - **Evidence:** queue depth at most ~550 writes per mix. Notes keyed off within 64 samples happen only under fast forward and at boot (all voices keyed off for initialisation), never at 1× (`runs/20261206-104105-sfx-queue`). Tests 1318 pass; `regress.py` 5/5 including past-the-wyvern.
-- Analysis venv with numpy: `$LOCALAPPDATA/Temp/claude/.../scratchpad/venv` (the msys Python is PEP 668-managed).
+- **Framebuffer effects started (user's next priority):** both known cases are already fixed. The logos are separate screens with fades (`runs/20261206-110404-logos`), and the balloons were fixed in Loop 15. The ROADMAP item now starts with a GP0 feature audit.
+- Analysis venv (numpy and Pillow) on the native Windows Python 3.13 (`py -3.13 -m venv`). MSYS's Python is PEP 668-managed and has no Pillow wheels.
 
 ## 2026-12-06: Loop 23, past the wyvern (two recompiler return bugs)
 - **Winning the first fight** with ○ repeated every 20 VBlanks works. But the game then sat on the "Visual Effects Supervisor" credit card forever (`runs/20261206-075258-fight-win2`). The game loop was alive, VRAM never changed again, and the last CD read was ZONE004.ZND. The same happens at 4x (`runs/20261206-080320-credits-4x`), so it isn't the 8x sound-driver issue.
