@@ -12,7 +12,9 @@
  *  - 4-bit: 8 blocks of 28 samples a portion (mono: blocks in order; stereo:
  *    even blocks left, odd blocks right). 8-bit: 4 blocks.
  *  - Sample = (t << (12 - shift)) for 4-bit, ((t << 8) >> shift) for 8-bit,
- *    plus (old*f0 + older*f1 + 32) / 64, clamped to 16 bits. Shift 13..15
+ *    plus (old*f0 + older*f1 + 32) >> 6 (psx-spx writes /64; an arithmetic
+ *    shift rounds negative values down, as the hardware does), clamped to
+ *    16 bits. Shift 13..15
  *    acts as 9. XA has four filters (0..3).
  *  - The coding-info subheader byte: bits 0-1 mono/stereo, bit 2 18.9 kHz,
  *    bits 4-5 8-bit.

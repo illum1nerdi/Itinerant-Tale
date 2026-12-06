@@ -335,6 +335,15 @@ void CdromController::deliverIfDue() {
 void CdromController::tick(uint32_t cycles) {
   std::lock_guard<std::recursive_mutex> lk(mtx_);
   ++tickCalls_;
+  // Is the game still taking sectors? (passSectors only moves on once it
+  // has stopped.)
+  if (sectorsTaken_ != takenSeen_) {
+    takenSeen_ = sectorsTaken_;
+    cyclesSinceTake_ = 0;
+    overrunSinceTake_ = false;
+  } else if (state_ == CdromState::ReadingData) {
+    cyclesSinceTake_ += cycles;
+  }
   // Process pending command after delay
   if (commandPending_ && cyclesUntilResponse_ > 0) {
     if (cycles >= cyclesUntilResponse_) {
@@ -380,7 +389,7 @@ void CdromController::tick(uint32_t cycles) {
                              ? std::min<int64_t>(int64_t(readCycleCounter_) + cycles, 0)
                              : int64_t(readCycleCounter_) + cycles;
     if (want > bankCap) {
-      if (mode_ & 0x40)
+      if (gameStoppedTaking())
         passSectors(want - bankCap);
       else
         stalledCycles_ += uint64_t(want - bankCap);
@@ -411,6 +420,7 @@ void CdromController::tick(uint32_t cycles) {
       CDROM_LOG("[CDROM] overrun: lba {} never read, dropped\n", currentLba_ - 1);
       sectorReady_ = false;
       ++overrunDrops_;
+      overrunSinceTake_ = true;
       if (overrunHook_)
         overrunHook_(currentLba_ - 1);
     }
@@ -436,7 +446,7 @@ void CdromController::tick(uint32_t cycles) {
         readCycleCounter_ >= static_cast<int32_t>(cyclesPerSector_)) {
       const int32_t bankCap = static_cast<int32_t>(cyclesPerSector_) * kBankSectors;
       if (readCycleCounter_ > bankCap) {
-        if (mode_ & 0x40)
+        if (gameStoppedTaking())
           passSectors(readCycleCounter_ - bankCap);
         else
           cappedCycles_ += uint64_t(readCycleCounter_ - bankCap);
@@ -453,7 +463,7 @@ void CdromController::tick(uint32_t cycles) {
       // from overflowing the int32.
       const int32_t bankCap = static_cast<int32_t>(cyclesPerSector_) * kBankSectors;
       if (readCycleCounter_ > bankCap) {
-        if (mode_ & 0x40)
+        if (gameStoppedTaking())
           passSectors(readCycleCounter_ - bankCap);
         else
           cappedCycles_ += uint64_t(readCycleCounter_ - bankCap);
@@ -502,8 +512,10 @@ void CdromController::tick(uint32_t cycles) {
 
 // XA-ADPCM
 
-// With XA-ADPCM on, drive time beyond the bank isn't dropped: the disc keeps
-// turning, so the head moves on past the sectors the game had no room for.
+// With XA-ADPCM on, once the game has stopped taking sectors
+// (gameStoppedTaking), drive time beyond the bank isn't dropped: the disc
+// keeps turning, so the head moves on past the sectors the game has no
+// room for.
 // On hardware the decoder takes XA sectors whatever the host is doing, and a
 // data sector that finds an interrupt still pending is lost (psx-spx
 // "Data/ADPCM Sector Filtering/Delivery"). Vagrant Story's title screen
@@ -511,6 +523,20 @@ void CdromController::tick(uint32_t cycles) {
 // carries the title music on while the game no longer takes the video
 // sectors, and holding the drive for them played ~2 XA sectors a second.
 // The banked sectors stay in front of the head, still deliverable.
+//
+// A host hitch alone (the game thread late, as during a movie) doesn't
+// count as stopping: the bank overflows, but the game takes every sector
+// once it runs again, so the time is dropped as before and no data sector
+// is lost. The game has stopped when the overrun hold has dropped a sector
+// it never took, or when it has taken none for two banks of drive time
+// (more than the longest slice the host catches up, six frames).
+bool CdromController::gameStoppedTaking() const {
+  if (!(mode_ & 0x40))
+    return false;
+  return overrunSinceTake_ ||
+         cyclesSinceTake_ >= uint64_t(cyclesPerSector_) * kBankSectors * 2;
+}
+
 void CdromController::passSectors(int64_t cycles) {
   passCycles_ += cycles;
   while (passCycles_ >= int64_t(cyclesPerSector_)) {
@@ -766,11 +792,14 @@ void CdromController::startRead(bool streaming) {
   // the current sector after queueing the next read.
   sectorReady_ = false;
   holdCycles_ = 0;
-  // A new stream starts from a clean decoder history.
+  // A new read starts the passing / play-ahead bookkeeping afresh.
   passCycles_ = 0;
   xaAheadLba_ = 0;
-  xaDecoder_.reset();
-  xaResampler_.reset();
+  takenSeen_ = sectorsTaken_;
+  cyclesSinceTake_ = 0;
+  overrunSinceTake_ = false;
+  // The decoder and resampler keep their history (as the hardware's do):
+  // resetting it here clicked when a game loops a stream with ReadS.
   CDROM_LOG("[CDROM] ReadN from lba={}\n", currentLba_);
   // Speed: bit7 of mode = double speed
   realCyclesPerSector_ = (mode_ & 0x80) ? (33868800 / 150) : (33868800 / 75);
@@ -837,6 +866,8 @@ void CdromController::cmdPause() {
 
 void CdromController::cmdInit() {
   state_ = CdromState::Idle;
+  xaDecoder_.reset();
+  xaResampler_.reset();
   mode_ = 0;
   motorOn_ = true;
 

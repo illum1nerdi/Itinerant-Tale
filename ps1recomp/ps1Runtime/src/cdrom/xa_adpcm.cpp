@@ -42,7 +42,7 @@ uint32_t decodeSector(const uint8_t *data, uint8_t codingInfo, DecoderState &st,
             t -= 16;
           s = (t * 4096) >> shift; // 4-bit expanded by <<12, then >>shift
         }
-        s += (old * f0 + older * f1 + 32) / 64;
+        s += (old * f0 + older * f1 + 32) >> 6; // arithmetic: rounds down
         s = std::clamp(s, -32768, 32767);
         dst[n[ch]++] = static_cast<int16_t>(s);
         older = old;

@@ -338,6 +338,10 @@ private:
   bool isAdpcmSector(const uint8_t *raw) const;
   void playXaSector(const uint8_t *raw);
   void passSectors(int64_t cycles);
+  bool gameStoppedTaking() const;
+  uint32_t takenSeen_ = 0;          // sectorsTaken_ at the last check
+  uint64_t cyclesSinceTake_ = 0;    // drive time since the game took one
+  bool overrunSinceTake_ = false;   // the hold dropped one since then
   void playXaAhead();
   uint32_t xaAheadLba_ = 0;     // XA sectors below this already played ahead
   int64_t passCycles_ = 0;      // drive time not yet a whole passed sector

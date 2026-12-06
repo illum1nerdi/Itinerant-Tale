@@ -1697,6 +1697,13 @@ int main(int argc, char *argv[]) {
       // drive time on every gap over 16667/speed us while VBlanks caught up.
       const double speed = currentSpeed();
       const int64_t guestUs = static_cast<int64_t>(std::min<int64_t>(us, kMaxSliceUs) * speed);
+      // CD audio queued at the old speed would play late (or early) for the
+      // rest of the stream: start afresh.
+      static double lastSpeed = speed;
+      if (speed != lastSpeed) {
+        lastSpeed = speed;
+        spu.flushCdAudio();
+      }
       cdromCtrl.setSpeed(speed);
       cdromCtrl.tick(static_cast<uint32_t>(guestUs * 338688 / 10000));
     };

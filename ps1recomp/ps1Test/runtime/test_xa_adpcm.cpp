@@ -75,8 +75,8 @@ TEST(XaDecoder, Stereo4BitSplitsNibblesLeftRight) {
 }
 
 // The prediction filters, worked by hand: filter 1 (f0=60) from an impulse
-// of 4096: (4096*60+32)/64 = 3840, (3840*60+32)/64 = 3600. Filter 2
-// (115, -52): (4096*115+32)/64 = 7360, (7360*115 - 4096*52 + 32)/64 = 9897.
+// of 4096: (4096*60+32)>>6 = 3840, (3840*60+32)>>6 = 3600. Filter 2
+// (115, -52): (4096*115+32)>>6 = 7360, (7360*115 - 4096*52 + 32)>>6 = 9897.
 TEST(XaDecoder, FiltersMatchHandWorkedValues) {
   for (int filter : {1, 2}) {
     std::vector<uint8_t> s(0x914, 0);
@@ -94,6 +94,20 @@ TEST(XaDecoder, FiltersMatchHandWorkedValues) {
       EXPECT_EQ(L[2], 9897);
     }
   }
+}
+
+// The filter term is an arithmetic shift, so negative values round down:
+// from -4096, (-4096*60 + 32) >> 6 = -245728 >> 6 = -3840 (a /64 would
+// give -3839), then (-3840*60 + 32) >> 6 = -230368 >> 6 = -3600 (-3599.5).
+TEST(XaDecoder, FilterRoundsNegativeValuesDown) {
+  std::vector<uint8_t> s(0x914, 0);
+  s[4] = 0x10;  // block 0: filter 1, shift 0
+  s[16] = 0x0F; // first sample t=-1, rest 0
+  xa::DecoderState st;
+  xa::decodeSector(s.data(), 0x00, st, L.data(), R.data());
+  EXPECT_EQ(L[0], -4096);
+  EXPECT_EQ(L[1], -3840);
+  EXPECT_EQ(L[2], -3600);
 }
 
 TEST(XaDecoder, ClampsAndTreatsShift13To15As9) {
@@ -210,6 +224,8 @@ public:
       sub[1] = 1;
       sub[2] = 0x08; // data
       s.raw[24] = 0xDA;
+      s.raw[25] = static_cast<uint8_t>(lba); // payload +13/+14: the LBA
+      s.raw[26] = static_cast<uint8_t>(lba >> 8);
     }
     std::memcpy(sub + 4, sub, 4);
     return s;
@@ -222,6 +238,7 @@ protected:
   XaFs fs;
   std::vector<int16_t> pcm;
   int int1 = 0, dataNotAudio = 0;
+  std::vector<uint32_t> dataLbas; // data sectors taken, in order
   void SetUp() override {
     cd.attachVirtualFs(&fs);
     cd.setInterruptCallback([this](uint8_t t) { int1 += t == INT_DATA_READY; });
@@ -244,18 +261,28 @@ protected:
     send(0x0E, {mode});
     send(0x02, {0x00, 0x02, 0x00});
     send(0x1B); // ReadS
-    for (int i = 0; i < sectors + 8; ++i) {
+    run(sectors + 8);
+  }
+  // `sectors` sector times, taking every data sector the drive announces.
+  void run(int sectors) {
+    for (int i = 0; i < sectors; ++i) {
       cd.tick(cd.getCyclesPerSector());
-      if (cd.hasSectorReady()) {
-        uint8_t buf[2340];
-        cd.writeRegister(0x1F801800, 0);
-        cd.writeRegister(0x1F801803, 0x80); // BFRD
-        const uint32_t n = cd.takeSectorPayload(buf, sizeof buf);
-        // 2340-byte mode: subheader at +4, submode at +6.
-        if (n == 2340 && buf[6] != 0x08)
-          ++dataNotAudio;
-        ack();
-      }
+      take();
+    }
+  }
+  void take() {
+    while (cd.hasSectorReady()) {
+      uint8_t buf[2340];
+      cd.writeRegister(0x1F801800, 0);
+      cd.writeRegister(0x1F801803, 0x80); // BFRD
+      const uint32_t n = cd.takeSectorPayload(buf, sizeof buf);
+      // 2340-byte mode: subheader at +4, submode at +6.
+      if (n == 2340 && buf[6] != 0x08)
+        ++dataNotAudio;
+      else if (n == 2340)
+        dataLbas.push_back(buf[13] | (buf[14] << 8));
+      ack();
+      cd.tick(0); // a banked sector may follow at once
     }
   }
 };
@@ -348,8 +375,10 @@ TEST_F(XaControllerTest, XaStreamKeepsDiscPaceWhenTheGameStalls) {
   for (int i = 0; i < 400; ++i)
     cd.tick(cd.getCyclesPerSector());
   // 1 in 4 sectors is channel 1 audio, and it plays at the disc's time, the
-  // banked sectors' too: ~397 sector times after the seek, LBAs 0..396.
-  EXPECT_GE(cd.xaSectorsPlayed(), 98u);
+  // banked sectors' too: ~397 sector times after the seek, LBAs 0..396,
+  // less the time between the bank filling (16) and the game counting as
+  // stopped (32 sector times without a take), which is dropped.
+  EXPECT_GE(cd.xaSectorsPlayed(), 90u);
   EXPECT_LE(cd.xaSectorsPlayed(), 100u);
   EXPECT_GT(cd.passedSectors(), 250u);
   // When the game takes sectors again, the banked audio isn't played twice.
@@ -363,6 +392,56 @@ TEST_F(XaControllerTest, XaStreamKeepsDiscPaceWhenTheGameStalls) {
   }
   EXPECT_LE(cd.xaSectorsPlayed(), 111u);
   EXPECT_EQ(pcm.size(), size_t(cd.xaSectorsPlayed()) * 2352 * 2);
+}
+
+// A host hitch (the game late, then taking every sector again) overflows
+// the bank but loses no data sector: only a game that has stopped taking
+// sectors gets them passed.
+TEST_F(XaControllerTest, ShortStallLosesNoDataSectors) {
+  send(0x0D, {1, 1});
+  stream(0xE8, 20);
+  ASSERT_FALSE(dataLbas.empty());
+  // 24 sector times without servicing anything: 8 past the bank.
+  for (int i = 0; i < 24; ++i)
+    cd.tick(cd.getCyclesPerSector());
+  run(60);
+  EXPECT_EQ(cd.passedSectors(), 0u);
+  ASSERT_GT(dataLbas.size(), 30u);
+  for (size_t i = 1; i < dataLbas.size(); ++i) {
+    // Data sectors are LBA % 4 == 2 and 3: each follows the last one.
+    const uint32_t expect = dataLbas[i - 1] % 4 == 2 ? dataLbas[i - 1] + 1 : dataLbas[i - 1] + 3;
+    ASSERT_EQ(dataLbas[i], expect) << "data sector lost after " << dataLbas[i - 1];
+  }
+}
+
+// A game that acknowledges sectors but never takes them (TITLE.STR's
+// stream after the video) has the overrun hold drop them; from then on the
+// head keeps the disc's pace and the audio keeps coming.
+TEST_F(XaControllerTest, AckedButUntakenSectorsPassAtDiscPace) {
+  send(0x0D, {1, 1});
+  send(0x0E, {0xE8});
+  send(0x02, {0x00, 0x02, 0x00});
+  send(0x1B);
+  for (int i = 0; i < 400; ++i) {
+    cd.tick(cd.getCyclesPerSector());
+    ack(); // the handler runs, but has no room: no BFRD
+  }
+  EXPECT_GE(cd.xaSectorsPlayed(), 92u);
+  EXPECT_GT(cd.overrunDrops(), 0u) << "the hold fired first";
+  EXPECT_GT(cd.passedSectors(), 150u);
+}
+
+// The decoder and resampler keep their history across a new ReadS (a
+// looping stream would click on a reset): the restart's first frames carry
+// on at the DC level instead of ramping up from zero.
+TEST_F(XaControllerTest, NewReadKeepsTheResamplerHistory) {
+  send(0x0D, {1, 1});
+  stream(0xE8, 12);
+  const size_t first = pcm.size();
+  ASSERT_GT(first, 0u);
+  stream(0xE8, 12);
+  ASSERT_GT(pcm.size(), first);
+  EXPECT_NEAR(pcm[first], 4096 * 0.906, 20);
 }
 
 // CDROM bank 1 port 2 is the interrupt enable; bank 2/3 port 3 no longer
@@ -446,10 +525,40 @@ TEST(SpuCdInput, ShortStreamPlaysAfterItGoesQuiet) {
   EXPECT_EQ(nonzero, 200) << "100 frames, both channels";
 }
 
-TEST(SpuCdInput, CapDropsTheOldest) {
+// A backlog (e.g. after fast forward) is trimmed back to the target, oldest
+// first, so the audio doesn't stay late: the frames left are the newest.
+TEST(SpuCdInput, BacklogTrimsToTheTargetDroppingTheOldest) {
+  using ps1::spu::SPU;
+  SPU spu;
+  spuSetup(spu, 0xC001);
+  // Steady state: up to the target queued is kept as is.
+  auto steady = frames(SPU::kXaTargetFrames, 100, 100);
+  spu.pushXaSamples(steady.data(), static_cast<uint32_t>(steady.size()));
+  EXPECT_EQ(spu.cdAudioStats().queuedFrames, SPU::kXaTargetFrames);
+  EXPECT_EQ(spu.cdAudioStats().framesDropped, 0u);
+  // One sector more crosses the trim level: back down to the target.
+  auto newer = frames(SPU::kXaSectorFrames, 8000, 8000);
+  spu.pushXaSamples(newer.data(), static_cast<uint32_t>(newer.size()));
+  EXPECT_EQ(spu.cdAudioStats().queuedFrames, SPU::kXaTargetFrames);
+  EXPECT_EQ(spu.cdAudioStats().framesDropped, SPU::kXaSectorFrames);
+  // The oldest went: the queue now ends with the 8000s and plays them at
+  // the target's distance from the end, not after the whole backlog.
+  std::vector<int16_t> out(SPU::kXaTargetFrames * 2);
+  spu.generateSamples(out.data(), SPU::kXaTargetFrames);
+  EXPECT_NEAR(out[(SPU::kXaTargetFrames - SPU::kXaSectorFrames) * 2], 7998, 2);
+  EXPECT_NEAR(out[(SPU::kXaTargetFrames - SPU::kXaSectorFrames) * 2 - 2], 99, 2);
+}
+
+TEST(SpuCdInput, FlushDropsTheQueue) {
   ps1::spu::SPU spu;
-  auto in = frames(ps1::spu::SPU::kXaMaxFrames + 1000, 1, 1);
+  spuSetup(spu, 0xC001);
+  auto in = frames(5000, 8000, 8000);
   spu.pushXaSamples(in.data(), static_cast<uint32_t>(in.size()));
-  EXPECT_EQ(spu.cdAudioStats().queuedFrames, ps1::spu::SPU::kXaMaxFrames);
-  EXPECT_EQ(spu.cdAudioStats().framesDropped, 1000u);
+  spu.flushCdAudio();
+  EXPECT_EQ(spu.cdAudioStats().queuedFrames, 0u);
+  EXPECT_EQ(spu.cdAudioStats().framesDropped, 5000u);
+  std::vector<int16_t> out(1000 * 2);
+  spu.generateSamples(out.data(), 1000);
+  for (int16_t v : out)
+    ASSERT_EQ(v, 0);
 }

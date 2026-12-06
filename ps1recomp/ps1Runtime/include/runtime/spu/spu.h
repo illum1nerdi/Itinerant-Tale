@@ -133,15 +133,23 @@ public:
   // The drive delivers whole sectors in bursts (~53 ms of sound each at
   // 1/8 interleave), so the mixer starts on kXaPrimeFrames of backlog, or
   // on what it has once the stream goes quiet, and plays continuously from
-  // there. More than kXaMaxFrames queued (e.g. fast forward) drops the
-  // oldest.
+  // there. A backlog beyond kXaTrimFrames (fast forward, or the drive
+  // catching up in a burst) drops the oldest frames down to
+  // kXaTargetFrames, so the audio doesn't stay late for the rest of the
+  // stream. The steady state peaks just under the target (the prime level
+  // plus one 1/8-interleave sector), with one audio callback of slack.
   void pushXaSamples(const int16_t *samples, uint32_t count);
+  // Drop everything queued (the host changed speed: what's queued was
+  // timed for the old one).
+  void flushCdAudio();
   static constexpr uint32_t kXaPrimeFrames = 4096;     // ~93 ms
   static constexpr uint32_t kXaQuietFrames = 2048;     // no push for ~46 ms
-  static constexpr uint32_t kXaMaxFrames = 44100 / 2;  // 0.5 s
+  static constexpr uint32_t kXaSectorFrames = 2352;    // one 37.8 kHz stereo sector
+  static constexpr uint32_t kXaTargetFrames = kXaPrimeFrames + kXaSectorFrames;
+  static constexpr uint32_t kXaTrimFrames = kXaTargetFrames + 1024;
   // CD audio statistics: frames mixed from the XA queue, times it ran dry
   // (each stream's end counts once; more means underruns), frames dropped by
-  // the cap.
+  // the trim or a flush.
   struct CdAudioStats {
     uint64_t framesPlayed, underruns, framesDropped;
     uint32_t queuedFrames;

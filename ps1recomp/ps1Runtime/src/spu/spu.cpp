@@ -483,8 +483,8 @@ void SPU::pushXaSamples(const int16_t *samples, uint32_t count) {
   xaBuffer_.insert(xaBuffer_.end(), samples, samples + count);
   xaFramesSincePush_ = 0;
   const size_t queued = (xaBuffer_.size() - xaReadPos_) / 2;
-  if (queued > kXaMaxFrames) {
-    const size_t drop = (queued - kXaMaxFrames) * 2;
+  if (queued > kXaTrimFrames) {
+    const size_t drop = (queued - kXaTargetFrames) * 2;
     xaReadPos_ += static_cast<uint32_t>(drop);
     xaFramesDropped_ += drop / 2;
   }
@@ -492,6 +492,16 @@ void SPU::pushXaSamples(const int16_t *samples, uint32_t count) {
     xaBuffer_.erase(xaBuffer_.begin(), xaBuffer_.begin() + xaReadPos_);
     xaReadPos_ = 0;
   }
+}
+
+void SPU::flushCdAudio() {
+  std::lock_guard<std::mutex> lock(mutex_);
+  xaFramesDropped_ += (xaBuffer_.size() - xaReadPos_) / 2;
+  xaBuffer_.clear();
+  xaReadPos_ = 0;
+  xaPlaying_ = false;
+  cdDaBuffer_.clear();
+  cdDaReadPos_ = 0;
 }
 
 SPU::CdAudioStats SPU::cdAudioStats() const {
