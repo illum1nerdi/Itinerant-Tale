@@ -47,9 +47,6 @@ and the COMMAND menu, nothing samples them.
     the table at 0x800EBC88.
   - Verified with our Xbox set: `runs/20261206-031207-l2panel`,
     `disp_22600.png`. Y quantises to red, since the palette has no yellow.
-- Other code that loads the font CLUT id 0x37FB, not yet checked: MAINMENU
-  0x800FFC68, MENU8 0x80103FD8, MENUF 0x801064D4.
-
 
 ## Every other place that draws them
 
