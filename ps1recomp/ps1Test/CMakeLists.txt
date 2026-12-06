@@ -93,6 +93,7 @@ add_executable(ps1Runtime_tests
     runtime/test_active_device.cpp
     runtime/test_input_script.cpp
     runtime/test_bindings.cpp
+    runtime/test_screen_filter.cpp
     runtime/test_icon_swap.cpp
     runtime/test_cheats.cpp
     runtime/test_osd.cpp

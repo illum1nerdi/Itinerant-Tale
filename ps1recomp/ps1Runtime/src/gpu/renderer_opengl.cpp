@@ -2,6 +2,8 @@
 #include <fmt/format.h>
 #include "runtime/gpu/vram_dump.h"
 #include "runtime/gpu/osd.h"
+#include "screen_filters_glsl.h" // generated: kScreenFiltersGlsl
+#include <algorithm>
 #include <iostream>
 
 #if !defined(_WIN32)
@@ -48,36 +50,37 @@ void main() {
 }
 )";
 
-static const char *FRAGMENT_SHADER_SRC = R"(
+// The fragment shader: this GLSL 3.30 wrapper around the screen filters
+// shared with the Vulkan presenter (shaders/screen_filters.glsl, embedded at
+// build time as kScreenFiltersGlsl). The picture is the uSrcSize area at
+// uOrigin of a uTexSize texture (VRAM, or the composed 24-bit image).
+static const char *FRAGMENT_SHADER_HEAD = R"(
 #version 330 core
 out vec4 FragColor;
 in vec2 TexCoord;
 
-uniform sampler2D vramTex;
-// Uniform storing (X / 1024.0, Y / 512.0, W / 1024.0, H / 512.0)
-uniform vec4 uDisplayArea;
-// Screen pixels per PS1 pixel, per axis.
-uniform vec2 uScale;
+uniform sampler2D srcTex;
+uniform vec2 uTexSize;
+uniform vec2 uOrigin;
+uniform vec2 uSrcSize;
+uniform vec2 uOutSize;
+uniform vec2 uOutOrigin;
+uniform int uMode;
+uniform float uScanline;
 
-const vec2 kVram = vec2(1024.0, 512.0);
+vec3 srcFetch(ivec2 p) {
+    return texelFetch(srcTex, ivec2(uOrigin) + clamp(p, ivec2(0), ivec2(uSrcSize) - 1), 0).rgb;
+}
 
+// Stays inside the picture, so the other framebuffer never bleeds in.
+vec3 srcLinear(vec2 p) {
+    return texture(srcTex, (uOrigin + clamp(p, vec2(0.5), uSrcSize - 0.5)) / uTexSize).rgb;
+}
+)";
+
+static const char *FRAGMENT_SHADER_MAIN = R"(
 void main() {
-    // Map normalized TexCoord (0..1) to the actual Display Area in VRAM
-    vec2 displayCoord = vec2(
-        uDisplayArea.x + TexCoord.x * uDisplayArea.z,
-        uDisplayArea.y + TexCoord.y * uDisplayArea.w
-    );
-
-    // Sharp bilinear: each PS1 pixel stays a flat block, and only the ~1
-    // screen pixel where two blocks meet is blended -- even block widths at
-    // non-integer scales, without the blur of plain bilinear.
-    vec2 texel = displayCoord * kVram - 0.5;
-    vec2 f = clamp((fract(texel) - 0.5) * uScale + 0.5, 0.0, 1.0);
-    vec2 coord = floor(texel) + 0.5 + f;
-    // Stay inside the display area so the other framebuffer never bleeds in.
-    vec2 lo = uDisplayArea.xy * kVram + 0.5;
-    vec2 hi = (uDisplayArea.xy + uDisplayArea.zw) * kVram - 0.5;
-    FragColor = texture(vramTex, clamp(coord, lo, hi) / kVram);
+    FragColor = vec4(screenFilter(TexCoord, gl_FragCoord.xy - uOutOrigin), 1.0);
 }
 )";
 
@@ -123,7 +126,9 @@ bool RendererOpenGL::init(const std::string &windowTitle) {
   SDL_GL_SetSwapInterval(0);
 
   GLuint vs = compileShader(GL_VERTEX_SHADER, VERTEX_SHADER_SRC);
-  GLuint fs = compileShader(GL_FRAGMENT_SHADER, FRAGMENT_SHADER_SRC);
+  const std::string fragSrc =
+      std::string(FRAGMENT_SHADER_HEAD) + kScreenFiltersGlsl + FRAGMENT_SHADER_MAIN;
+  GLuint fs = compileShader(GL_FRAGMENT_SHADER, fragSrc.c_str());
   if (!linkProgram(vs, fs)) {
     return false;
   }
@@ -231,19 +236,7 @@ void RendererOpenGL::setupTexture() {
                GL_RGB, GL_UNSIGNED_BYTE, nullptr);
 }
 
-void RendererOpenGL::renderFrame() {
-  if (!window_)
-    return;
-
-  int w, h;
-  SDL_GL_GetDrawableSize(window_, &w, &h); // pixels, not points (HiDPI)
-  glViewport(0, 0, w, h);
-  glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-  glClear(GL_COLOR_BUFFER_BIT);
-
-  const Viewport vp = fitViewport(w, h);
-  glViewport(vp.x, vp.y, vp.w, vp.h);
-
+RendererOpenGL::Source RendererOpenGL::uploadSnapshot() {
   // Upload display snapshot (captured at VBlank) to texture.
   // Always upload regardless of the display-enable flag: our HLE BIOS does not
   // always re-send GP1(0x03) after a GPU reset, so isDisplayEnabled() can stay
@@ -255,35 +248,28 @@ void RendererOpenGL::renderFrame() {
                   GL_RGBA, GL_UNSIGNED_SHORT_1_5_5_5_REV,
                   snapVram_.data());
 
-  glUseProgram(shaderProgram_);
-
-  // Setup display area uniforms based on GP1, as of the VRAM snapshot.
-  const uint32_t vramX = ds.x0, vramY = ds.y0;
-
-  // Never auto-detect vramX: the default (0,0) from reset is correct when the
-  // game doesn't send GP1(0x05). Games that store textures at x=320+ would
-  // fool a pixel-count heuristic into showing the texture page instead of the
+  // The display area from GP1, as of the VRAM snapshot. Never auto-detect
+  // the origin: the default (0,0) from reset is correct when the game doesn't
+  // send GP1(0x05). Games that store textures at x=320+ would fool a
+  // pixel-count heuristic into showing the texture page instead of the
   // actual framebuffer.
+  Source src{vramTexture_, static_cast<float>(ds.x0), static_cast<float>(ds.y0), 320, 240};
 
   // Derive width/height from GPUSTAT only when the game explicitly set
   // GP1(0x08). Otherwise keep the 320x240 default -- many games render 320px
   // wide without ever sending GP1(0x08) (the GPUSTAT reset value of hres=0
   // means "256px" but those bits are meaningless until the game configures them).
-  const uint32_t stat = ds.stat;
   // Shared with the display dump (vram_dump.cpp), including the vertical
   // display range crop.
   uint32_t dispW = 320, dispH = 240;
   displaySize(ds, dispW, dispH);
-  const int currentW = static_cast<int>(dispW);
-  const int currentH = static_cast<int>(dispH);
-
-  float uX = vramX / 1024.0f;
-  float uY = vramY / 512.0f;
+  src.w = static_cast<int>(dispW);
+  src.h = static_cast<int>(dispH);
 
   // 24-bit display (GPUSTAT bit 21): the display area is a packed RGB888
   // byte stream, not 15-bit pixels. Compose it on the CPU (shared with the
   // display dump) and sample that image from its own texture instead.
-  if (ds.modeSet && (stat & (1u << 21))) {
+  if (ds.modeSet && (ds.stat & (1u << 21))) {
     uint32_t cw = 0, ch = 0;
     composeDisplay(ds, snapVram_.data(), rgbBuf_, cw, ch);
     drawOsd(rgbBuf_, cw, ch, osd().fastForward.load(std::memory_order_relaxed));
@@ -291,22 +277,95 @@ void RendererOpenGL::renderFrame() {
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, cw, ch, GL_RGB, GL_UNSIGNED_BYTE,
                     rgbBuf_.data());
-    uX = 0.0f;
-    uY = 0.0f;
+    src.tex = rgbTexture_;
+    src.x = 0.0f;
+    src.y = 0.0f;
   }
-  float uW = currentW / 1024.0f;
-  float uH = currentH / 512.0f;
+  return src;
+}
 
-  GLint loc = glGetUniformLocation(shaderProgram_, "uDisplayArea");
-  glUniform4f(loc, uX, uY, uW, uH);
-  glUniform2f(glGetUniformLocation(shaderProgram_, "uScale"),
-              static_cast<float>(vp.w) / currentW,
-              static_cast<float>(vp.h) / currentH);
+// Clears the bound framebuffer (`fbW` x `fbH`) to black and draws the
+// picture through `filter` into its 4:3 box.
+void RendererOpenGL::drawPicture(const Source &src, int fbW, int fbH, ScreenFilter filter) {
+  glViewport(0, 0, fbW, fbH);
+  glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+  glClear(GL_COLOR_BUFFER_BIT);
+  const Viewport vp = fitViewport(fbW, fbH);
+  if (vp.w <= 0 || vp.h <= 0 || src.w <= 0 || src.h <= 0)
+    return;
+  glViewport(vp.x, vp.y, vp.w, vp.h);
+
+  glUseProgram(shaderProgram_);
+  glActiveTexture(GL_TEXTURE0);
+  glBindTexture(GL_TEXTURE_2D, src.tex);
+  glUniform1i(glGetUniformLocation(shaderProgram_, "srcTex"), 0);
+  glUniform2f(glGetUniformLocation(shaderProgram_, "uTexSize"),
+              static_cast<float>(GPU::VRAM_WIDTH), static_cast<float>(GPU::VRAM_HEIGHT));
+  glUniform2f(glGetUniformLocation(shaderProgram_, "uOrigin"), src.x, src.y);
+  glUniform2f(glGetUniformLocation(shaderProgram_, "uSrcSize"), static_cast<float>(src.w),
+              static_cast<float>(src.h));
+  glUniform2f(glGetUniformLocation(shaderProgram_, "uOutSize"), static_cast<float>(vp.w),
+              static_cast<float>(vp.h));
+  glUniform2f(glGetUniformLocation(shaderProgram_, "uOutOrigin"), static_cast<float>(vp.x),
+              static_cast<float>(vp.y));
+  glUniform1i(glGetUniformLocation(shaderProgram_, "uMode"), screenFilterMode(filter));
+  glUniform1f(glGetUniformLocation(shaderProgram_, "uScanline"),
+              filterSettings().scanlineStrength.load(std::memory_order_relaxed));
 
   glBindVertexArray(vao_);
   glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_INT, 0);
+}
 
+void RendererOpenGL::renderFrame() {
+  if (!window_)
+    return;
+  int w, h;
+  SDL_GL_GetDrawableSize(window_, &w, &h); // pixels, not points (HiDPI)
+  const Source src = uploadSnapshot();
+  drawPicture(src, w, h, filterSettings().current());
   SDL_GL_SwapWindow(window_);
+}
+
+bool RendererOpenGL::capture(const std::vector<ScreenFilter> &filters, uint32_t w, uint32_t h,
+                             std::vector<std::vector<uint8_t>> &images) {
+  images.assign(filters.size(), {});
+  if (!window_ || w == 0 || h == 0 || w > 8192 || h > 8192)
+    return false;
+  while (glGetError() != GL_NO_ERROR) {
+  }
+  GLuint tex = 0, fbo = 0;
+  glGenTextures(1, &tex);
+  glBindTexture(GL_TEXTURE_2D, tex);
+  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, static_cast<GLsizei>(w), static_cast<GLsizei>(h), 0,
+               GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+  glGenFramebuffers(1, &fbo);
+  glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+  glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+
+  // One snapshot for every filter, so they all show the same frame.
+  const Source src = uploadSnapshot();
+  std::vector<uint8_t> flipped(static_cast<size_t>(w) * h * 3);
+  const size_t row = static_cast<size_t>(w) * 3;
+  glPixelStorei(GL_PACK_ALIGNMENT, 1);
+  for (size_t i = 0; i < filters.size(); ++i) {
+    drawPicture(src, static_cast<int>(w), static_cast<int>(h), filters[i]);
+    // GL rows run bottom-up.
+    glReadPixels(0, 0, static_cast<GLsizei>(w), static_cast<GLsizei>(h), GL_RGB,
+                 GL_UNSIGNED_BYTE, flipped.data());
+    auto &rgb = images[i];
+    rgb.resize(flipped.size());
+    for (uint32_t y = 0; y < h; ++y)
+      std::copy_n(&flipped[(h - 1 - y) * row], row, &rgb[y * row]);
+  }
+
+  glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  glDeleteFramebuffers(1, &fbo);
+  glDeleteTextures(1, &tex);
+  if (glGetError() != GL_NO_ERROR) {
+    images.assign(filters.size(), {});
+    return false;
+  }
+  return !filters.empty();
 }
 
 bool RendererOpenGL::processEvents() {

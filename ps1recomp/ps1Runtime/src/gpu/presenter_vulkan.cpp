@@ -10,9 +10,15 @@
 #include <SDL2/SDL_vulkan.h>
 
 #include <algorithm>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <fmt/format.h>
+
+// SPIR-V of shaders/present.vert and present.frag, compiled at build time
+// (kPresentVertSpv, kPresentFragSpv; see ps1Runtime/CMakeLists.txt).
+#include "present_vert.spv.h"
+#include "present_frag.spv.h"
 
 namespace ps1::gpu {
 
@@ -69,7 +75,36 @@ namespace ps1::gpu {
   X(vkCreateImage)                                                                                 \
   X(vkDestroyImage)                                                                                \
   X(vkGetImageMemoryRequirements)                                                                  \
-  X(vkBindImageMemory)
+  X(vkBindImageMemory)                                                                             \
+  X(vkCmdCopyImageToBuffer)                                                                        \
+  X(vkCreateImageView)                                                                             \
+  X(vkDestroyImageView)                                                                            \
+  X(vkCreateSampler)                                                                               \
+  X(vkDestroySampler)                                                                              \
+  X(vkCreateRenderPass)                                                                            \
+  X(vkDestroyRenderPass)                                                                           \
+  X(vkCreateFramebuffer)                                                                           \
+  X(vkDestroyFramebuffer)                                                                          \
+  X(vkCreateShaderModule)                                                                          \
+  X(vkDestroyShaderModule)                                                                         \
+  X(vkCreateDescriptorSetLayout)                                                                   \
+  X(vkDestroyDescriptorSetLayout)                                                                  \
+  X(vkCreateDescriptorPool)                                                                        \
+  X(vkDestroyDescriptorPool)                                                                       \
+  X(vkAllocateDescriptorSets)                                                                      \
+  X(vkUpdateDescriptorSets)                                                                        \
+  X(vkCreatePipelineLayout)                                                                        \
+  X(vkDestroyPipelineLayout)                                                                       \
+  X(vkCreateGraphicsPipelines)                                                                     \
+  X(vkDestroyPipeline)                                                                             \
+  X(vkCmdBeginRenderPass)                                                                          \
+  X(vkCmdEndRenderPass)                                                                            \
+  X(vkCmdBindPipeline)                                                                             \
+  X(vkCmdBindDescriptorSets)                                                                       \
+  X(vkCmdPushConstants)                                                                            \
+  X(vkCmdSetViewport)                                                                              \
+  X(vkCmdSetScissor)                                                                               \
+  X(vkCmdDraw)
 
 struct VulkanState {
   PFN_vkGetInstanceProcAddr getInstanceProcAddr = nullptr;
@@ -112,7 +147,47 @@ struct VulkanState {
   VkImage pre = VK_NULL_HANDLE;
   VkDeviceMemory preMem = VK_NULL_HANDLE;
   uint32_t preW = 0, preH = 0;
+
+  // Screen filters (any filter but "none"): a fragment-shader pass that
+  // samples the source image and draws into the swapchain image's viewport.
+  // Missing (null pipeline) if any of it failed: filters then fall back to
+  // the blit path, with one log line.
+  VkImageView srcView = VK_NULL_HANDLE;
+  VkSampler sampler = VK_NULL_HANDLE;
+  VkDescriptorSetLayout setLayout = VK_NULL_HANDLE;
+  VkDescriptorPool descPool = VK_NULL_HANDLE;
+  VkDescriptorSet descSet = VK_NULL_HANDLE;
+  VkPipelineLayout pipeLayout = VK_NULL_HANDLE;
+  VkRenderPass renderPass = VK_NULL_HANDLE; // for passFormat
+  VkPipeline pipeline = VK_NULL_HANDLE;
+  VkFormat passFormat = VK_FORMAT_UNDEFINED;
+  std::vector<VkImageView> swapViews;      // one per swapchain image
+  std::vector<VkFramebuffer> framebuffers; // one per swapchain image
+
+  // Offscreen target and readback buffer for capture().
+  VkImage capImg = VK_NULL_HANDLE;
+  VkDeviceMemory capMem = VK_NULL_HANDLE;
+  VkImageView capView = VK_NULL_HANDLE;
+  VkFramebuffer capFb = VK_NULL_HANDLE;
+  uint32_t capW = 0, capH = 0;
+  VkFormat capFormat = VK_FORMAT_UNDEFINED;
+  VkBuffer readback = VK_NULL_HANDLE;
+  VkDeviceMemory readbackMem = VK_NULL_HANDLE;
+  uint8_t *readbackPtr = nullptr;
+  VkDeviceSize readbackSize = 0;
 };
+
+// Push constants of present.frag (std430 layout: vec2s at 0/8/16/24, then
+// the int and the float).
+struct FilterPush {
+  float srcW, srcH;
+  float outW, outH;
+  float texW, texH;
+  float outX, outY;
+  int32_t mode;
+  float scanline;
+};
+static_assert(sizeof(FilterPush) == 40);
 
 namespace {
 
@@ -131,16 +206,19 @@ int32_t findMemory(const VulkanState &v, uint32_t typeBits, VkMemoryPropertyFlag
   return -1;
 }
 
-bool createImage(VulkanState &v, uint32_t w, uint32_t h, VkImage &img, VkDeviceMemory &mem) {
+bool createImage(VulkanState &v, uint32_t w, uint32_t h, VkImage &img, VkDeviceMemory &mem,
+                 VkImageUsageFlags usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                                           VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                 VkFormat format = kImageFormat) {
   VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
   ci.imageType = VK_IMAGE_TYPE_2D;
-  ci.format = kImageFormat;
+  ci.format = format;
   ci.extent = {w, h, 1};
   ci.mipLevels = 1;
   ci.arrayLayers = 1;
   ci.samples = VK_SAMPLE_COUNT_1_BIT;
   ci.tiling = VK_IMAGE_TILING_OPTIMAL;
-  ci.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+  ci.usage = usage;
   ci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
   ci.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
   if (v.vkCreateImage(v.device, &ci, nullptr, &img) != VK_SUCCESS)
@@ -171,6 +249,291 @@ void barrier(VulkanState &v, VkImage img, VkImageLayout from, VkImageLayout to,
   b.image = img;
   b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
   v.vkCmdPipelineBarrier(v.cmd, srcStage, dstStage, 0, 0, nullptr, 0, nullptr, 1, &b);
+}
+
+VkImageView createView(VulkanState &v, VkImage img, VkFormat format) {
+  VkImageViewCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+  ci.image = img;
+  ci.viewType = VK_IMAGE_VIEW_TYPE_2D;
+  ci.format = format;
+  ci.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+  VkImageView view = VK_NULL_HANDLE;
+  if (v.vkCreateImageView(v.device, &ci, nullptr, &view) != VK_SUCCESS)
+    return VK_NULL_HANDLE;
+  return view;
+}
+
+VkFramebuffer createFramebuffer(VulkanState &v, VkImageView view, uint32_t w, uint32_t h) {
+  VkFramebufferCreateInfo ci{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
+  ci.renderPass = v.renderPass;
+  ci.attachmentCount = 1;
+  ci.pAttachments = &view;
+  ci.width = w;
+  ci.height = h;
+  ci.layers = 1;
+  VkFramebuffer fb = VK_NULL_HANDLE;
+  if (v.vkCreateFramebuffer(v.device, &ci, nullptr, &fb) != VK_SUCCESS)
+    return VK_NULL_HANDLE;
+  return fb;
+}
+
+VkShaderModule createModule(VulkanState &v, const uint32_t *code, size_t bytes) {
+  VkShaderModuleCreateInfo ci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+  ci.codeSize = bytes;
+  ci.pCode = code;
+  VkShaderModule m = VK_NULL_HANDLE;
+  if (v.vkCreateShaderModule(v.device, &ci, nullptr, &m) != VK_SUCCESS)
+    return VK_NULL_HANDLE;
+  return m;
+}
+
+// The format-independent half of the filter pass: the source image's view,
+// a linear sampler, the descriptor set and the pipeline layout.
+bool initFilterResources(VulkanState &v) {
+  if (!(v.srcView = createView(v, v.src, kImageFormat)))
+    return false;
+  VkSamplerCreateInfo sci{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+  sci.magFilter = VK_FILTER_LINEAR;
+  sci.minFilter = VK_FILTER_LINEAR;
+  sci.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+  sci.addressModeU = sci.addressModeV = sci.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+  sci.maxLod = 0.0f;
+  if (v.vkCreateSampler(v.device, &sci, nullptr, &v.sampler) != VK_SUCCESS)
+    return false;
+
+  VkDescriptorSetLayoutBinding bind{};
+  bind.binding = 0;
+  bind.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+  bind.descriptorCount = 1;
+  bind.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+  VkDescriptorSetLayoutCreateInfo lci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+  lci.bindingCount = 1;
+  lci.pBindings = &bind;
+  if (v.vkCreateDescriptorSetLayout(v.device, &lci, nullptr, &v.setLayout) != VK_SUCCESS)
+    return false;
+
+  VkDescriptorPoolSize ps{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1};
+  VkDescriptorPoolCreateInfo pci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+  pci.maxSets = 1;
+  pci.poolSizeCount = 1;
+  pci.pPoolSizes = &ps;
+  if (v.vkCreateDescriptorPool(v.device, &pci, nullptr, &v.descPool) != VK_SUCCESS)
+    return false;
+  VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+  ai.descriptorPool = v.descPool;
+  ai.descriptorSetCount = 1;
+  ai.pSetLayouts = &v.setLayout;
+  if (v.vkAllocateDescriptorSets(v.device, &ai, &v.descSet) != VK_SUCCESS)
+    return false;
+  VkDescriptorImageInfo ii{v.sampler, v.srcView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+  VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+  w.dstSet = v.descSet;
+  w.dstBinding = 0;
+  w.descriptorCount = 1;
+  w.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+  w.pImageInfo = &ii;
+  v.vkUpdateDescriptorSets(v.device, 1, &w, 0, nullptr);
+
+  VkPushConstantRange range{VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(FilterPush)};
+  VkPipelineLayoutCreateInfo plci{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+  plci.setLayoutCount = 1;
+  plci.pSetLayouts = &v.setLayout;
+  plci.pushConstantRangeCount = 1;
+  plci.pPushConstantRanges = &range;
+  return v.vkCreatePipelineLayout(v.device, &plci, nullptr, &v.pipeLayout) == VK_SUCCESS;
+}
+
+void destroyRenderPass(VulkanState &v) {
+  if (v.pipeline)
+    v.vkDestroyPipeline(v.device, v.pipeline, nullptr);
+  if (v.renderPass)
+    v.vkDestroyRenderPass(v.device, v.renderPass, nullptr);
+  v.pipeline = VK_NULL_HANDLE;
+  v.renderPass = VK_NULL_HANDLE;
+  v.passFormat = VK_FORMAT_UNDEFINED;
+}
+
+// The render pass (one colour attachment of `format`, cleared to black, left
+// in COLOR_ATTACHMENT_OPTIMAL for the caller to transition) and the
+// pipeline for it.
+bool initRenderPass(VulkanState &v, VkFormat format) {
+  if (v.passFormat == format && v.pipeline)
+    return true;
+  destroyRenderPass(v);
+  if (!v.pipeLayout)
+    return false;
+
+  VkAttachmentDescription att{};
+  att.format = format;
+  att.samples = VK_SAMPLE_COUNT_1_BIT;
+  att.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+  att.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+  att.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+  att.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+  att.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+  att.finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+  VkAttachmentReference ref{0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+  VkSubpassDescription sub{};
+  sub.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+  sub.colorAttachmentCount = 1;
+  sub.pColorAttachments = &ref;
+  // The layout transition at the start waits for the swapchain semaphore,
+  // which the submit waits on at the colour-output stage.
+  VkSubpassDependency dep{};
+  dep.srcSubpass = VK_SUBPASS_EXTERNAL;
+  dep.dstSubpass = 0;
+  dep.srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+  dep.dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+  dep.srcAccessMask = 0;
+  dep.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+  VkRenderPassCreateInfo rci{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
+  rci.attachmentCount = 1;
+  rci.pAttachments = &att;
+  rci.subpassCount = 1;
+  rci.pSubpasses = &sub;
+  rci.dependencyCount = 1;
+  rci.pDependencies = &dep;
+  if (v.vkCreateRenderPass(v.device, &rci, nullptr, &v.renderPass) != VK_SUCCESS)
+    return false;
+
+  VkShaderModule vs = createModule(v, kPresentVertSpv, sizeof(kPresentVertSpv));
+  VkShaderModule fs = createModule(v, kPresentFragSpv, sizeof(kPresentFragSpv));
+  bool ok = vs && fs;
+  if (ok) {
+    VkPipelineShaderStageCreateInfo stages[2]{};
+    stages[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
+    stages[0].module = vs;
+    stages[0].pName = "main";
+    stages[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+    stages[1].module = fs;
+    stages[1].pName = "main";
+    VkPipelineVertexInputStateCreateInfo vi{
+        VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+    VkPipelineInputAssemblyStateCreateInfo ia{
+        VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
+    ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+    VkPipelineViewportStateCreateInfo vps{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
+    vps.viewportCount = 1;
+    vps.scissorCount = 1;
+    VkPipelineRasterizationStateCreateInfo rs{
+        VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
+    rs.polygonMode = VK_POLYGON_MODE_FILL;
+    rs.cullMode = VK_CULL_MODE_NONE;
+    rs.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+    rs.lineWidth = 1.0f;
+    VkPipelineMultisampleStateCreateInfo ms{
+        VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
+    ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+    VkPipelineColorBlendAttachmentState cba{};
+    cba.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
+                         VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+    VkPipelineColorBlendStateCreateInfo cb{
+        VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
+    cb.attachmentCount = 1;
+    cb.pAttachments = &cba;
+    const VkDynamicState dyn[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+    VkPipelineDynamicStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
+    ds.dynamicStateCount = 2;
+    ds.pDynamicStates = dyn;
+    VkGraphicsPipelineCreateInfo gci{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+    gci.stageCount = 2;
+    gci.pStages = stages;
+    gci.pVertexInputState = &vi;
+    gci.pInputAssemblyState = &ia;
+    gci.pViewportState = &vps;
+    gci.pRasterizationState = &rs;
+    gci.pMultisampleState = &ms;
+    gci.pColorBlendState = &cb;
+    gci.pDynamicState = &ds;
+    gci.layout = v.pipeLayout;
+    gci.renderPass = v.renderPass;
+    gci.subpass = 0;
+    ok = v.vkCreateGraphicsPipelines(v.device, VK_NULL_HANDLE, 1, &gci, nullptr, &v.pipeline) ==
+         VK_SUCCESS;
+  }
+  if (vs)
+    v.vkDestroyShaderModule(v.device, vs, nullptr);
+  if (fs)
+    v.vkDestroyShaderModule(v.device, fs, nullptr);
+  if (!ok) {
+    v.pipeline = VK_NULL_HANDLE;
+    destroyRenderPass(v);
+    return false;
+  }
+  v.passFormat = format;
+  return true;
+}
+
+void destroyCapture(VulkanState &v) {
+  if (v.capFb)
+    v.vkDestroyFramebuffer(v.device, v.capFb, nullptr);
+  if (v.capView)
+    v.vkDestroyImageView(v.device, v.capView, nullptr);
+  if (v.capImg)
+    v.vkDestroyImage(v.device, v.capImg, nullptr);
+  if (v.capMem)
+    v.vkFreeMemory(v.device, v.capMem, nullptr);
+  if (v.readback)
+    v.vkDestroyBuffer(v.device, v.readback, nullptr);
+  if (v.readbackMem)
+    v.vkFreeMemory(v.device, v.readbackMem, nullptr); // unmaps
+  v.capFb = VK_NULL_HANDLE;
+  v.capView = VK_NULL_HANDLE;
+  v.capImg = VK_NULL_HANDLE;
+  v.capMem = VK_NULL_HANDLE;
+  v.readback = VK_NULL_HANDLE;
+  v.readbackMem = VK_NULL_HANDLE;
+  v.readbackPtr = nullptr;
+  v.readbackSize = 0;
+  v.capW = v.capH = 0;
+  v.capFormat = VK_FORMAT_UNDEFINED;
+}
+
+// The offscreen capture target: `w` x `h` of `format` (the swapchain's, so
+// the same render pass and pipeline draw into it), and a host-visible
+// readback buffer for it.
+bool ensureCapture(VulkanState &v, uint32_t w, uint32_t h, VkFormat format) {
+  if (v.capImg && v.capW == w && v.capH == h && v.capFormat == format &&
+      (v.capFb || !v.renderPass))
+    return true;
+  destroyCapture(v);
+  if (!createImage(v, w, h, v.capImg, v.capMem,
+                   VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                       VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                   format))
+    return false;
+  if (v.renderPass) {
+    if (!(v.capView = createView(v, v.capImg, format)) ||
+        !(v.capFb = createFramebuffer(v, v.capView, w, h)))
+      return false;
+  }
+  VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+  bci.size = static_cast<VkDeviceSize>(w) * h * 4;
+  bci.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+  bci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+  if (v.vkCreateBuffer(v.device, &bci, nullptr, &v.readback) != VK_SUCCESS)
+    return false;
+  VkMemoryRequirements req;
+  v.vkGetBufferMemoryRequirements(v.device, v.readback, &req);
+  const int32_t type =
+      findMemory(v, req.memoryTypeBits,
+                 VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+  VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+  ai.allocationSize = req.size;
+  ai.memoryTypeIndex = static_cast<uint32_t>(type);
+  void *mapped = nullptr;
+  if (type < 0 || v.vkAllocateMemory(v.device, &ai, nullptr, &v.readbackMem) != VK_SUCCESS ||
+      v.vkBindBufferMemory(v.device, v.readback, v.readbackMem, 0) != VK_SUCCESS ||
+      v.vkMapMemory(v.device, v.readbackMem, 0, VK_WHOLE_SIZE, 0, &mapped) != VK_SUCCESS)
+    return false;
+  v.readbackPtr = static_cast<uint8_t *>(mapped);
+  v.readbackSize = bci.size;
+  v.capW = w;
+  v.capH = h;
+  v.capFormat = format;
+  return true;
 }
 
 } // namespace
@@ -351,8 +714,13 @@ bool PresenterVulkan::init(const std::string &windowTitle) {
     return fail("staging memory");
   v.stagingPtr = static_cast<uint8_t *>(mapped);
 
-  if (!createImage(v, kSrcW, kSrcH, v.src, v.srcMem))
+  if (!createImage(v, kSrcW, kSrcH, v.src, v.srcMem,
+                   VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+                       VK_IMAGE_USAGE_SAMPLED_BIT))
     return fail("source image");
+  // Not fatal: without it the filters fall back to the default blit path.
+  if (!initFilterResources(v))
+    fmt::print(stderr, "[Vulkan] screen-filter resources failed; filters unavailable\n");
   if (!createSwapchain())
     return false; // createSwapchain set failure_
   failure_.clear();
@@ -427,7 +795,11 @@ bool PresenterVulkan::createSwapchain() {
   ci.imageColorSpace = chosen.colorSpace;
   ci.imageExtent = extent;
   ci.imageArrayLayers = 1;
-  ci.imageUsage = VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+  // Colour attachment too, for the screen filters' render pass (core Vulkan
+  // guarantees it for swapchains).
+  const bool canRender = caps.supportedUsageFlags & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+  ci.imageUsage = VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+                  (canRender ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT : 0u);
   ci.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
   ci.preTransform = caps.currentTransform;
   ci.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
@@ -454,14 +826,55 @@ bool PresenterVulkan::createSwapchain() {
   for (auto &s : v.renderDone)
     if (v.vkCreateSemaphore(v.device, &sci, nullptr, &s) != VK_SUCCESS)
       return fail("swapchain semaphores");
+
+  // Screen filters: the render pass and pipeline for this format, and a
+  // framebuffer per swapchain image. Failing here only disables filters.
+  bool filtersOk = canRender && v.pipeLayout && initRenderPass(v, chosen.format);
+  if (filtersOk) {
+    for (VkImage img : v.swapImages) {
+      VkImageView view = createView(v, img, chosen.format);
+      VkFramebuffer fb = view ? createFramebuffer(v, view, extent.width, extent.height)
+                              : VK_NULL_HANDLE;
+      v.swapViews.push_back(view);
+      v.framebuffers.push_back(fb);
+      filtersOk = filtersOk && view && fb;
+    }
+  }
+  if (!filtersOk) {
+    if (!filterWarned_)
+      fmt::print(stderr, "[Vulkan] screen-filter pipeline unavailable; filters show the "
+                         "default look\n");
+    filterWarned_ = true;
+    for (VkFramebuffer fb : v.framebuffers)
+      if (fb)
+        v.vkDestroyFramebuffer(v.device, fb, nullptr);
+    for (VkImageView view : v.swapViews)
+      if (view)
+        v.vkDestroyImageView(v.device, view, nullptr);
+    v.framebuffers.clear();
+    v.swapViews.clear();
+  }
   needRecreate_ = false;
   return true;
+}
+
+bool PresenterVulkan::filtersReady() const {
+  const VulkanState &v = *vk_;
+  return v.pipeline && v.framebuffers.size() == v.swapImages.size() && !v.framebuffers.empty();
 }
 
 void PresenterVulkan::destroySwapchain() {
   if (!vk_ || !vk_->device)
     return;
   VulkanState &v = *vk_;
+  for (VkFramebuffer fb : v.framebuffers)
+    if (fb)
+      v.vkDestroyFramebuffer(v.device, fb, nullptr);
+  for (VkImageView view : v.swapViews)
+    if (view)
+      v.vkDestroyImageView(v.device, view, nullptr);
+  v.framebuffers.clear();
+  v.swapViews.clear();
   for (VkSemaphore s : v.renderDone)
     if (s)
       v.vkDestroySemaphore(v.device, s, nullptr);
@@ -489,6 +902,222 @@ bool PresenterVulkan::ensurePrescale(uint32_t w, uint32_t h) {
     return false;
   v.preW = w;
   v.preH = h;
+  return true;
+}
+
+// Nearest integer prescale to at least the viewport size (the blit path
+// then blits it down linearly: flat PS1 pixels with only the seams blended).
+bool PresenterVulkan::preparePrescale(const Viewport &vp, uint32_t w, uint32_t h) {
+  VulkanState &v = *vk_;
+  const uint32_t maxDim = v.props.limits.maxImageDimension2D;
+  uint32_t kx = std::max<uint32_t>(1, (static_cast<uint32_t>(vp.w) + w - 1) / w);
+  uint32_t ky = std::max<uint32_t>(1, (static_cast<uint32_t>(vp.h) + h - 1) / h);
+  kx = std::max<uint32_t>(1, std::min(kx, maxDim / w));
+  ky = std::max<uint32_t>(1, std::min(ky, maxDim / h));
+  if (!ensurePrescale(w * kx, h * ky)) {
+    fmt::print(stderr, "[Vulkan] prescale image {}x{} failed\n", w * kx, h * ky);
+    return false;
+  }
+  return true;
+}
+
+// RGB888 -> RGBA8 into the staging buffer.
+void PresenterVulkan::fillStaging(const std::vector<uint8_t> &rgb, uint32_t w, uint32_t h) {
+  VulkanState &v = *vk_;
+  for (uint32_t i = 0, n = w * h; i < n; ++i) {
+    v.stagingPtr[i * 4 + 0] = rgb[i * 3 + 0];
+    v.stagingPtr[i * 4 + 1] = rgb[i * 3 + 1];
+    v.stagingPtr[i * 4 + 2] = rgb[i * 3 + 2];
+    v.stagingPtr[i * 4 + 3] = 0xFF;
+  }
+}
+
+// staging -> source image, left ready for the blits (TRANSFER_SRC) or for
+// the filter shader (SHADER_READ_ONLY).
+void PresenterVulkan::recordUpload(uint32_t w, uint32_t h, bool forShader) {
+  VulkanState &v = *vk_;
+  constexpr VkPipelineStageFlags T = VK_PIPELINE_STAGE_TRANSFER_BIT;
+  constexpr VkImageLayout DST = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+  constexpr VkAccessFlags W = VK_ACCESS_TRANSFER_WRITE_BIT;
+  barrier(v, v.src, VK_IMAGE_LAYOUT_UNDEFINED, DST, 0, W, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, T);
+  VkBufferImageCopy copy{};
+  copy.bufferRowLength = w;
+  copy.bufferImageHeight = h;
+  copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+  copy.imageExtent = {w, h, 1};
+  v.vkCmdCopyBufferToImage(v.cmd, v.staging, v.src, DST, 1, &copy);
+  if (forShader)
+    barrier(v, v.src, DST, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, W,
+            VK_ACCESS_SHADER_READ_BIT, T, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+  else
+    barrier(v, v.src, DST, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, W, VK_ACCESS_TRANSFER_READ_BIT,
+            T, T);
+}
+
+// The default look: nearest integer prescale, black bars, then the linear
+// blit into the 4:3 viewport of `dst` (left in TRANSFER_DST).
+static void recordBlit(VulkanState &v, VkImage dst, const Viewport &vp, uint32_t w,
+                       uint32_t h) {
+  constexpr VkPipelineStageFlags T = VK_PIPELINE_STAGE_TRANSFER_BIT;
+  constexpr VkImageLayout DST = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+  constexpr VkImageLayout SRC = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+  constexpr VkAccessFlags W = VK_ACCESS_TRANSFER_WRITE_BIT;
+  constexpr VkAccessFlags R = VK_ACCESS_TRANSFER_READ_BIT;
+
+  // nearest integer prescale
+  barrier(v, v.pre, VK_IMAGE_LAYOUT_UNDEFINED, DST, 0, W, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, T);
+  VkImageBlit up{};
+  up.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+  up.srcOffsets[1] = {static_cast<int32_t>(w), static_cast<int32_t>(h), 1};
+  up.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+  up.dstOffsets[1] = {static_cast<int32_t>(v.preW), static_cast<int32_t>(v.preH), 1};
+  v.vkCmdBlitImage(v.cmd, v.src, SRC, v.pre, DST, 1, &up, VK_FILTER_NEAREST);
+  barrier(v, v.pre, DST, SRC, W, R, T, T);
+
+  // black bars, then the linear blit into the 4:3 viewport
+  barrier(v, dst, VK_IMAGE_LAYOUT_UNDEFINED, DST, 0, W, T, T);
+  const VkClearColorValue black{{0.0f, 0.0f, 0.0f, 1.0f}};
+  const VkImageSubresourceRange whole{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+  v.vkCmdClearColorImage(v.cmd, dst, DST, &black, 1, &whole);
+  barrier(v, dst, DST, DST, W, W, T, T);
+  VkImageBlit down{};
+  down.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+  down.srcOffsets[1] = {static_cast<int32_t>(v.preW), static_cast<int32_t>(v.preH), 1};
+  down.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+  down.dstOffsets[0] = {vp.x, vp.y, 0};
+  down.dstOffsets[1] = {vp.x + vp.w, vp.y + vp.h, 1};
+  v.vkCmdBlitImage(v.cmd, v.pre, SRC, dst, DST, 1, &down, VK_FILTER_LINEAR);
+}
+
+// A screen filter: clear `fb` (`ext`) to black and draw the picture through
+// the shader into the viewport (left in COLOR_ATTACHMENT_OPTIMAL).
+static void recordFilter(VulkanState &v, VkFramebuffer fb, VkExtent2D ext, const Viewport &vp,
+                         ScreenFilter filter, uint32_t w, uint32_t h) {
+  VkClearValue clear{};
+  clear.color = {{0.0f, 0.0f, 0.0f, 1.0f}};
+  VkRenderPassBeginInfo rbi{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+  rbi.renderPass = v.renderPass;
+  rbi.framebuffer = fb;
+  rbi.renderArea = {{0, 0}, ext};
+  rbi.clearValueCount = 1;
+  rbi.pClearValues = &clear;
+  v.vkCmdBeginRenderPass(v.cmd, &rbi, VK_SUBPASS_CONTENTS_INLINE);
+  v.vkCmdBindPipeline(v.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, v.pipeline);
+  v.vkCmdBindDescriptorSets(v.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, v.pipeLayout, 0, 1,
+                            &v.descSet, 0, nullptr);
+  const VkViewport viewport{static_cast<float>(vp.x), static_cast<float>(vp.y),
+                            static_cast<float>(vp.w), static_cast<float>(vp.h), 0.0f, 1.0f};
+  v.vkCmdSetViewport(v.cmd, 0, 1, &viewport);
+  const VkRect2D scissor{{vp.x, vp.y}, {static_cast<uint32_t>(vp.w), static_cast<uint32_t>(vp.h)}};
+  v.vkCmdSetScissor(v.cmd, 0, 1, &scissor);
+  FilterPush push{};
+  push.srcW = static_cast<float>(w);
+  push.srcH = static_cast<float>(h);
+  push.outW = static_cast<float>(vp.w);
+  push.outH = static_cast<float>(vp.h);
+  push.texW = static_cast<float>(kSrcW);
+  push.texH = static_cast<float>(kSrcH);
+  push.outX = static_cast<float>(vp.x);
+  push.outY = static_cast<float>(vp.y);
+  push.mode = screenFilterMode(filter);
+  push.scanline = filterSettings().scanlineStrength.load(std::memory_order_relaxed);
+  v.vkCmdPushConstants(v.cmd, v.pipeLayout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof push, &push);
+  v.vkCmdDraw(v.cmd, 3, 1, 0, 0);
+  v.vkCmdEndRenderPass(v.cmd);
+}
+
+bool PresenterVulkan::capture(const std::vector<ScreenFilter> &filters, uint32_t outW,
+                              uint32_t outH, std::vector<std::vector<uint8_t>> &images) {
+  images.assign(filters.size(), {});
+  if (!vk_ || !vk_->device || outW == 0 || outH == 0)
+    return false;
+  VulkanState &v = *vk_;
+  const uint32_t maxDim = v.props.limits.maxImageDimension2D;
+  if (outW > maxDim || outH > maxDim)
+    return false;
+
+  // The same picture renderFrame shows: the last VBlank snapshot, with the
+  // OSD. Taken once, so every filter shows the same frame.
+  uint32_t w = 0, h = 0;
+  DisplayState ds;
+  gpu_.copyDisplaySnapshot(snapVram_, ds);
+  composeDisplay(ds, snapVram_.data(), capRgb_, w, h);
+  drawOsd(capRgb_, w, h, osd().fastForward.load(std::memory_order_relaxed));
+  if (w == 0 || h == 0 || w > kSrcW || h > kSrcH)
+    return false;
+  bool any = false;
+  for (size_t i = 0; i < filters.size(); ++i)
+    any = captureOne(filters[i], outW, outH, w, h, images[i]) || any;
+  return any;
+}
+
+// One filter of capture(): capRgb_ (w x h) through `filter` into `out`.
+bool PresenterVulkan::captureOne(ScreenFilter filter, uint32_t outW, uint32_t outH, uint32_t w,
+                                 uint32_t h, std::vector<uint8_t> &out) {
+  VulkanState &v = *vk_;
+  const bool shaded = filter != ScreenFilter::None;
+  if (shaded && !v.pipeline)
+    return false;
+  if (v.submitted) {
+    v.vkWaitForFences(v.device, 1, &v.inFlight, VK_TRUE, UINT64_MAX);
+    v.vkResetFences(v.device, 1, &v.inFlight);
+    v.submitted = false;
+  }
+  // The pipeline's format (the swapchain's), so the same pipeline draws it.
+  const VkFormat format = v.pipeline ? v.passFormat : kImageFormat;
+  if (!ensureCapture(v, outW, outH, format) || (shaded && !v.capFb))
+    return false;
+  const Viewport vp = fitViewport(static_cast<int>(outW), static_cast<int>(outH));
+  if (vp.w <= 0 || vp.h <= 0)
+    return false;
+  if (!shaded && !preparePrescale(vp, w, h))
+    return false;
+  fillStaging(capRgb_, w, h);
+
+  v.vkResetCommandBuffer(v.cmd, 0);
+  VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+  bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+  v.vkBeginCommandBuffer(v.cmd, &bi);
+  recordUpload(w, h, shaded);
+  constexpr VkPipelineStageFlags T = VK_PIPELINE_STAGE_TRANSFER_BIT;
+  if (shaded) {
+    recordFilter(v, v.capFb, {outW, outH}, vp, filter, w, h);
+    barrier(v, v.capImg, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+            VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+            VK_ACCESS_TRANSFER_READ_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, T);
+  } else {
+    recordBlit(v, v.capImg, vp, w, h);
+    barrier(v, v.capImg, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_ACCESS_TRANSFER_WRITE_BIT,
+            VK_ACCESS_TRANSFER_READ_BIT, T, T);
+  }
+  VkBufferImageCopy copy{};
+  copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+  copy.imageExtent = {outW, outH, 1};
+  v.vkCmdCopyImageToBuffer(v.cmd, v.capImg, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, v.readback, 1,
+                           &copy);
+  VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+  mb.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+  mb.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+  v.vkCmdPipelineBarrier(v.cmd, T, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &mb, 0, nullptr, 0, nullptr);
+  v.vkEndCommandBuffer(v.cmd);
+
+  VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+  si.commandBufferCount = 1;
+  si.pCommandBuffers = &v.cmd;
+  if (v.vkQueueSubmit(v.queue, 1, &si, v.inFlight) != VK_SUCCESS)
+    return false;
+  v.vkWaitForFences(v.device, 1, &v.inFlight, VK_TRUE, UINT64_MAX);
+  v.vkResetFences(v.device, 1, &v.inFlight);
+
+  const bool bgr = format == VK_FORMAT_B8G8R8A8_UNORM;
+  out.resize(static_cast<size_t>(outW) * outH * 3);
+  for (size_t i = 0, n = static_cast<size_t>(outW) * outH; i < n; ++i) {
+    const uint8_t *p = v.readbackPtr + i * 4;
+    out[i * 3 + 0] = bgr ? p[2] : p[0];
+    out[i * 3 + 1] = p[1];
+    out[i * 3 + 2] = bgr ? p[0] : p[2];
+  }
   return true;
 }
 
@@ -527,29 +1156,17 @@ void PresenterVulkan::renderFrame() {
       return; // minimised, or not complete yet
   }
 
-  // Nearest integer prescale to at least the viewport size, then a linear
-  // blit down to it: flat PS1 pixels with only the seams blended.
   const Viewport vp = fitViewport(static_cast<int>(v.extent.width),
                                   static_cast<int>(v.extent.height));
   if (vp.w <= 0 || vp.h <= 0)
     return;
-  const uint32_t maxDim = v.props.limits.maxImageDimension2D;
-  uint32_t kx = std::max<uint32_t>(1, (static_cast<uint32_t>(vp.w) + w - 1) / w);
-  uint32_t ky = std::max<uint32_t>(1, (static_cast<uint32_t>(vp.h) + h - 1) / h);
-  kx = std::max<uint32_t>(1, std::min(kx, maxDim / w));
-  ky = std::max<uint32_t>(1, std::min(ky, maxDim / h));
-  if (!ensurePrescale(w * kx, h * ky)) {
-    fmt::print(stderr, "[Vulkan] prescale image {}x{} failed\n", w * kx, h * ky);
+  // "none" keeps the transfer-only blit path; the other filters draw with
+  // the fragment shader (when its pipeline exists).
+  const ScreenFilter filter = filterSettings().current();
+  const bool shaded = filter != ScreenFilter::None && filtersReady();
+  if (!shaded && !preparePrescale(vp, w, h))
     return;
-  }
-
-  // RGB888 -> RGBA8 into the staging buffer.
-  for (uint32_t i = 0, n = w * h; i < n; ++i) {
-    v.stagingPtr[i * 4 + 0] = rgb_[i * 3 + 0];
-    v.stagingPtr[i * 4 + 1] = rgb_[i * 3 + 1];
-    v.stagingPtr[i * 4 + 2] = rgb_[i * 3 + 2];
-    v.stagingPtr[i * 4 + 3] = 0xFF;
-  }
+  fillStaging(rgb_, w, h);
 
   uint32_t idx = 0;
   VkResult r = v.vkAcquireNextImageKHR(v.device, v.swapchain, UINT64_MAX, v.imageReady,
@@ -568,52 +1185,23 @@ void PresenterVulkan::renderFrame() {
   VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
   bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
   v.vkBeginCommandBuffer(v.cmd, &bi);
-
-  constexpr VkPipelineStageFlags T = VK_PIPELINE_STAGE_TRANSFER_BIT;
-  constexpr VkImageLayout DST = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-  constexpr VkImageLayout SRC = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-  constexpr VkAccessFlags W = VK_ACCESS_TRANSFER_WRITE_BIT;
-  constexpr VkAccessFlags R = VK_ACCESS_TRANSFER_READ_BIT;
-
-  // 1. staging -> source image
-  barrier(v, v.src, VK_IMAGE_LAYOUT_UNDEFINED, DST, 0, W, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, T);
-  VkBufferImageCopy copy{};
-  copy.bufferRowLength = w;
-  copy.bufferImageHeight = h;
-  copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-  copy.imageExtent = {w, h, 1};
-  v.vkCmdCopyBufferToImage(v.cmd, v.staging, v.src, DST, 1, &copy);
-  barrier(v, v.src, DST, SRC, W, R, T, T);
-
-  // 2. nearest integer prescale
-  barrier(v, v.pre, VK_IMAGE_LAYOUT_UNDEFINED, DST, 0, W, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, T);
-  VkImageBlit up{};
-  up.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-  up.srcOffsets[1] = {static_cast<int32_t>(w), static_cast<int32_t>(h), 1};
-  up.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-  up.dstOffsets[1] = {static_cast<int32_t>(v.preW), static_cast<int32_t>(v.preH), 1};
-  v.vkCmdBlitImage(v.cmd, v.src, SRC, v.pre, DST, 1, &up, VK_FILTER_NEAREST);
-  barrier(v, v.pre, DST, SRC, W, R, T, T);
-
-  // 3. black bars, then the linear blit into the 4:3 viewport
-  barrier(v, swapImg, VK_IMAGE_LAYOUT_UNDEFINED, DST, 0, W, T, T);
-  const VkClearColorValue black{{0.0f, 0.0f, 0.0f, 1.0f}};
-  const VkImageSubresourceRange whole{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-  v.vkCmdClearColorImage(v.cmd, swapImg, DST, &black, 1, &whole);
-  barrier(v, swapImg, DST, DST, W, W, T, T);
-  VkImageBlit down{};
-  down.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-  down.srcOffsets[1] = {static_cast<int32_t>(v.preW), static_cast<int32_t>(v.preH), 1};
-  down.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-  down.dstOffsets[0] = {vp.x, vp.y, 0};
-  down.dstOffsets[1] = {vp.x + vp.w, vp.y + vp.h, 1};
-  v.vkCmdBlitImage(v.cmd, v.pre, SRC, swapImg, DST, 1, &down, VK_FILTER_LINEAR);
-  barrier(v, swapImg, DST, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, W, 0, T,
-          VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT);
+  recordUpload(w, h, shaded);
+  if (shaded) {
+    recordFilter(v, v.framebuffers[idx], v.extent, vp, filter, w, h);
+    barrier(v, swapImg, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+            VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, 0,
+            VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT);
+  } else {
+    recordBlit(v, swapImg, vp, w, h);
+    barrier(v, swapImg, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+            VK_ACCESS_TRANSFER_WRITE_BIT, 0, VK_PIPELINE_STAGE_TRANSFER_BIT,
+            VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT);
+  }
   v.vkEndCommandBuffer(v.cmd);
 
   VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
-  const VkPipelineStageFlags waitStage = T;
+  const VkPipelineStageFlags waitStage =
+      shaded ? VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT : VK_PIPELINE_STAGE_TRANSFER_BIT;
   si.waitSemaphoreCount = 1;
   si.pWaitSemaphores = &v.imageReady;
   si.pWaitDstStageMask = &waitStage;
@@ -651,6 +1239,18 @@ void PresenterVulkan::destroy() {
     if (v.device) {
       v.vkDeviceWaitIdle(v.device);
       destroySwapchain();
+      destroyCapture(v);
+      destroyRenderPass(v);
+      if (v.pipeLayout)
+        v.vkDestroyPipelineLayout(v.device, v.pipeLayout, nullptr);
+      if (v.descPool)
+        v.vkDestroyDescriptorPool(v.device, v.descPool, nullptr); // frees descSet
+      if (v.setLayout)
+        v.vkDestroyDescriptorSetLayout(v.device, v.setLayout, nullptr);
+      if (v.sampler)
+        v.vkDestroySampler(v.device, v.sampler, nullptr);
+      if (v.srcView)
+        v.vkDestroyImageView(v.device, v.srcView, nullptr);
       if (v.pre)
         v.vkDestroyImage(v.device, v.pre, nullptr);
       if (v.preMem)

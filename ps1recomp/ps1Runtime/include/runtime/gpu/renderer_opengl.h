@@ -28,6 +28,8 @@ public:
 
   const char *name() const override { return "OpenGL"; }
   SDL_Window *window() const override { return window_; }
+  bool capture(const std::vector<ScreenFilter> &filters, uint32_t w, uint32_t h,
+               std::vector<std::vector<uint8_t>> &images) override;
 
 private:
   GPU &gpu_;
@@ -50,6 +52,15 @@ private:
 
   void setupGeometry();
   void setupTexture();
+
+  // The picture to draw: the w x h area at (x, y) of texture `tex`.
+  struct Source {
+    GLuint tex;
+    float x, y;
+    int w, h;
+  };
+  Source uploadSnapshot();
+  void drawPicture(const Source &src, int fbW, int fbH, ScreenFilter filter);
 };
 
 } // namespace ps1::gpu

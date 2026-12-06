@@ -4,9 +4,12 @@
 // Vulkan (the default) and OpenGL 3.3 (the fallback). See makePresenter.
 
 #include "runtime/gpu/gpu.h"
+#include "runtime/gpu/screen_filter.h"
 #include <SDL2/SDL.h>
+#include <cstdint>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace ps1::gpu {
 
@@ -47,6 +50,19 @@ public:
 
   // The host window (null before init / after destroy).
   virtual SDL_Window *window() const = 0;
+
+  // Takes the last VBlank snapshot once and renders it through each of
+  // `filters` into an offscreen `w` x `h` image (the picture in its 4:3 box,
+  // black bars around it), read back as RGB888, top row first: exactly what
+  // the window would show at that size, the same frame in every image. For
+  // screenshots of the filters (PS1_SHOT_FILTERS). `images[i]` is left empty
+  // when filters[i] failed. Call between frames, on the presenting thread;
+  // false if unsupported or nothing could be captured.
+  virtual bool capture(const std::vector<ScreenFilter> &filters, uint32_t w, uint32_t h,
+                       std::vector<std::vector<uint8_t>> &images) {
+    (void)filters, (void)w, (void)h, (void)images;
+    return false;
+  }
 };
 
 // Pick the backend: `requested` is "vulkan", "opengl" or "" (default:

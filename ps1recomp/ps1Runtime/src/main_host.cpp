@@ -47,6 +47,7 @@
 #include <runtime/input/input_script.h>
 #include <runtime/debug/cheats.h>
 #include <runtime/gpu/osd.h>
+#include <runtime/gpu/screen_filter.h>
 #include <runtime/mdec/mdec.h>
 #include <runtime/memory.h>
 #include <runtime/config.h>
@@ -561,6 +562,11 @@ static void loadControls() {
   fmt::print("[input] controls: {} ({} change{})\n", path, applied, applied == 1 ? "" : "s");
   for (const auto &e : errors)
     fmt::print(stderr, "[input] controls.toml: {}\n", e);
+  // [display]: the screen filter (runtime/gpu/screen_filter.h).
+  errors.clear();
+  ps1::gpu::applyDisplayToml(text, ps1::gpu::filterSettings(), errors);
+  for (const auto &e : errors)
+    fmt::print(stderr, "[display] controls.toml: {}\n", e);
 }
 
 static void printControllerBindings() {
@@ -700,6 +706,9 @@ int main(int argc, char *argv[]) {
   std::string explicit_disc_path;
   std::string config_path;
   std::string renderer_name; // --renderer vulkan|opengl (default: Vulkan)
+  // --filter none|bilinear|scanlines|crt|lcd (default: controls.toml
+  // [display] filter, else none); PS1_FILTER likewise, below --filter.
+  std::string filter_name;
   g_baseSpeed = parseSpeed(std::getenv("PS1_SPEED"), 1.0);
   g_ffSpeed = parseSpeed(std::getenv("PS1_FF_SPEED"), 4.0);
   if (const char *e = std::getenv("PS1_SKIP_INTRO"))
@@ -709,6 +718,8 @@ int main(int argc, char *argv[]) {
       config_path = argv[++i];
     } else if (std::string(argv[i]) == "--renderer" && i + 1 < argc) {
       renderer_name = argv[++i];
+    } else if (std::string(argv[i]) == "--filter" && i + 1 < argc) {
+      filter_name = argv[++i];
     } else if (std::string(argv[i]) == "--speed" && i + 1 < argc) {
       g_baseSpeed = parseSpeed(argv[++i], 1.0);
     } else if (std::string(argv[i]) == "--skipintro") {
@@ -770,6 +781,29 @@ int main(int argc, char *argv[]) {
   fmt::print("ps1Runtime -- PS1 Hardware Simulation (Full Integration)\n");
   loadGameControls(config_path);
   loadControls();
+  // Screen filter: --filter, then PS1_FILTER, override controls.toml.
+  {
+    auto &fs = ps1::gpu::filterSettings();
+    if (filter_name.empty())
+      if (const char *e = std::getenv("PS1_FILTER"))
+        filter_name = e;
+    ps1::gpu::ScreenFilter f;
+    if (!filter_name.empty()) {
+      if (ps1::gpu::parseScreenFilter(filter_name, f))
+        fs.set(f);
+      else
+        fmt::print(stderr, "[display] unknown filter '{}' (none, bilinear, scanlines, crt, lcd)\n",
+                   filter_name);
+    }
+    if (const char *e = std::getenv("PS1_SCANLINES")) {
+      const float s = std::strtof(e, nullptr);
+      if (s >= 0.0f && s <= 1.0f)
+        fs.scanlineStrength.store(s, std::memory_order_relaxed);
+    }
+    fmt::print("[display] filter: {} (F3 / Shift+F3 cycle; F4 scanline strength {:.2f})\n",
+               ps1::gpu::screenFilterName(fs.current()),
+               fs.scanlineStrength.load(std::memory_order_relaxed));
+  }
   // [fast_forward] settings; PS1_FF_SPEED still overrides for test runs.
   if (!std::getenv("PS1_FF_SPEED"))
     g_ffSpeed = g_bindings.fastForwardSpeed;
@@ -2359,6 +2393,22 @@ int main(int argc, char *argv[]) {
           gpu.setDedither(!gpu.dedither());
           fmt::print("[display] dithering {}\n",
                      gpu.dedither() ? "off" : "on (game default)");
+        } else if (event.key.keysym.sym == SDLK_F3 && !event.key.repeat) {
+          // Screen filter: F3 next, Shift+F3 previous.
+          auto &fs = ps1::gpu::filterSettings();
+          fs.set(ps1::gpu::cycleScreenFilter(fs.current(),
+                                             (event.key.keysym.mod & KMOD_SHIFT) ? -1 : 1));
+          fmt::print("[display] filter: {}\n", ps1::gpu::screenFilterName(fs.current()));
+        } else if (event.key.keysym.sym == SDLK_F4 && !event.key.repeat) {
+          // Scanline strength: 25%, 50%, 75%, 100%, then round again
+          // (Shift+F4 goes down).
+          auto &fs = ps1::gpu::filterSettings();
+          const float cur = fs.scanlineStrength.load(std::memory_order_relaxed);
+          int step = static_cast<int>(cur * 4.0f + 0.5f) +
+                     ((event.key.keysym.mod & KMOD_SHIFT) ? -1 : 1);
+          step = step > 4 ? 1 : step < 1 ? 4 : step;
+          fs.scanlineStrength.store(step * 0.25f, std::memory_order_relaxed);
+          fmt::print("[display] scanline strength {:.2f}\n", step * 0.25f);
         } else if (g_bindings.fastForwardKey != SDLK_UNKNOWN &&
                    event.key.keysym.sym == g_bindings.fastForwardKey) {
           if (!event.key.repeat) {
@@ -2543,6 +2593,48 @@ int main(int argc, char *argv[]) {
         // window shows.
         ps1::gpu::writeDisplaySnapshotPpm(gpu,
                     fmt::format("{}/disp_{:05}.ppm", shotDir, vblanks).c_str());
+        // The window's look: the same snapshot through the screen filters,
+        // rendered by the presenter offscreen at PS1_SHOT_FILTER_SIZE (WxH,
+        // default 1280x960) into filt_<vblank>_<filter>.ppm. Which filters:
+        // PS1_SHOT_FILTERS ("all", or a list like "crt,lcd"); by default the
+        // current one, when it isn't "none".
+        static const std::vector<ps1::gpu::ScreenFilter> shotFilters = [] {
+          std::vector<std::string> errors;
+          std::vector<ps1::gpu::ScreenFilter> v;
+          if (const char *e = std::getenv("PS1_SHOT_FILTERS"))
+            v = ps1::gpu::parseScreenFilterList(e, errors);
+          for (const auto &err : errors)
+            fmt::print(stderr, "[display] PS1_SHOT_FILTERS: {}\n", err);
+          return v;
+        }();
+        static const std::pair<uint32_t, uint32_t> shotFilterSize = [] {
+          unsigned w = 1280, h = 960;
+          if (const char *e = std::getenv("PS1_SHOT_FILTER_SIZE"))
+            if (std::sscanf(e, "%ux%u", &w, &h) != 2 || w == 0 || h == 0 || w > 8192 ||
+                h > 8192)
+              w = 1280, h = 960;
+          return std::pair<uint32_t, uint32_t>{w, h};
+        }();
+        std::vector<ps1::gpu::ScreenFilter> want = shotFilters;
+        if (want.empty() && ps1::gpu::filterSettings().current() != ps1::gpu::ScreenFilter::None)
+          want.push_back(ps1::gpu::filterSettings().current());
+        std::vector<std::vector<uint8_t>> pix;
+        const auto [fw, fh] = shotFilterSize;
+        if (!want.empty())
+          renderer.capture(want, fw, fh, pix); // one snapshot for all of them
+        for (size_t i = 0; i < pix.size(); ++i) {
+          const char *name = ps1::gpu::screenFilterName(want[i]);
+          if (pix[i].empty()) {
+            fmt::print(stderr, "[display] filter shot '{}' failed\n", name);
+            continue;
+          }
+          const std::string path = fmt::format("{}/filt_{:05}_{}.ppm", shotDir, vblanks, name);
+          if (std::FILE *out = std::fopen(path.c_str(), "wb")) {
+            std::fprintf(out, "P6\n%u %u\n255\n", fw, fh);
+            std::fwrite(pix[i].data(), 1, pix[i].size(), out);
+            std::fclose(out);
+          }
+        }
       }
     }
 

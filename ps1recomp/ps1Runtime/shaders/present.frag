@@ -1,0 +1,39 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+// Vulkan presenter, filtered path: the screen filter over the composed
+// picture. The source image holds the picture at (0,0); see
+// screen_filters.glsl for the interface, and FilterPush in
+// presenter_vulkan.cpp for the push-constant layout.
+
+layout(location = 0) in vec2 vUv;
+layout(location = 0) out vec4 outColor;
+
+layout(set = 0, binding = 0) uniform sampler2D srcTex;
+
+layout(push_constant) uniform Push {
+  vec2 srcSize;
+  vec2 outSize;
+  vec2 texSize;
+  vec2 outOrigin;
+  int mode;
+  float scanline;
+} pc;
+
+#define uSrcSize pc.srcSize
+#define uOutSize pc.outSize
+#define uMode pc.mode
+#define uScanline pc.scanline
+
+vec3 srcFetch(ivec2 p) {
+  return texelFetch(srcTex, clamp(p, ivec2(0), ivec2(pc.srcSize) - 1), 0).rgb;
+}
+
+vec3 srcLinear(vec2 p) {
+  return texture(srcTex, clamp(p, vec2(0.5), pc.srcSize - 0.5) / pc.texSize).rgb;
+}
+
+#include "screen_filters.glsl"
+
+void main() {
+  outColor = vec4(screenFilter(vUv, gl_FragCoord.xy - pc.outOrigin), 1.0);
+}

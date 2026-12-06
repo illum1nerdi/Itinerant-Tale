@@ -170,6 +170,12 @@ button that reached the pad from one that never got there.
 
 <kbd>F2</kbd> turns the PS1 dithering pattern off and on.
 
+<kbd>F3</kbd> (<kbd>Shift</kbd>+<kbd>F3</kbd> backwards) cycles the screen
+filter: none (sharp pixels), bilinear, scanlines, CRT and LCD.
+<kbd>F4</kbd> (<kbd>Shift</kbd>+<kbd>F4</kbd> down) steps the scanline strength
+in quarters. The start-up filter comes from `--filter <name>`, `PS1_FILTER`, or
+`[display] filter` in `controls.toml` (see `configs/controls.example.toml`).
+
 ### Gamepads (XInput)
 
 Any controller SDL2 recognises works: Xbox 360/One/Series pads, XInput-mode

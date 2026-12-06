@@ -9,7 +9,9 @@
 Each run writes runs/<stamp>-<tag>/ (gitignored):
     run.log       full stdout+stderr (runtime output is unbuffered on Windows)
     shots/*.png   full 1024x512 VRAM filmstrip (shot_*) and the displayed
-                  image (disp_*), named by guest VBlank
+                  image (disp_*), named by guest VBlank; with a screen filter
+                  (--env PS1_FILTER=crt, or PS1_SHOT_FILTERS=all) also the
+                  window's look per filter (filt_<vblank>_<filter>)
     summary.txt   what the console prints: exit, progress, error census, shots
 
 Exit status: 0 if the game ran until the timeout (or exited cleanly), 1 if it
@@ -178,14 +180,15 @@ def main():
     clocks = [l for l in lines if l.startswith("[clocks]")]
 
     # shot_*: the whole VRAM; disp_*: what the display shows (display area,
-    # 15- or 24-bit).
-    shot_rows, disp_rows = [], []
+    # 15- or 24-bit); filt_*: the window's look through a screen filter.
+    shot_rows, disp_rows, filt_rows = [], [], []
     for ppm in sorted(glob.glob(os.path.join(shots, "*.ppm"))):
         png = ppm[:-4] + ".png"
         b = ppm_to_png(ppm, png)
         os.remove(ppm)
         name = os.path.basename(png)
-        (disp_rows if name.startswith("disp_") else shot_rows).append((name, b))
+        (disp_rows if name.startswith("disp_") else
+         filt_rows if name.startswith("filt_") else shot_rows).append((name, b))
 
     tail, seen = [], set()
     for l in reversed(lines):
@@ -234,6 +237,8 @@ def main():
         lit = [s for s in disp_rows if s[1] and s[1] > 2]
         rep.append(f"  display non-black: {len(lit)}/{len(disp_rows)}"
                    + (f"  first lit: {lit[0][0]}  last lit: {lit[-1][0]}" if lit else ""))
+    if filt_rows:
+        rep.append(f"  filter shots: {len(filt_rows)}  last: {filt_rows[-1][0]}")
     rep.append("log tail (distinct):")
     rep += ["  " + l[:200] for l in tail]
     report = "\n".join(rep)

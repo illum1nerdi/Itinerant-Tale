@@ -28,6 +28,7 @@ add_library(ps1Runtime_lib STATIC
     src/gpu/vram_dump.cpp
     src/gpu/icon_swap.cpp
     src/gpu/osd.cpp
+    src/gpu/screen_filter.cpp
     src/debug/cheats.cpp
     src/spu/spu.cpp
     src/dma/dma.cpp
@@ -68,6 +69,63 @@ target_link_libraries(ps1Runtime_lib
     PUBLIC fmt::fmt SDL2::SDL2
     PRIVATE toml11::toml11
 )
+
+# ---------------------------------------------------------------------------
+# Presenter shaders (screen filters). shaders/screen_filters.glsl is shared:
+#  - OpenGL compiles it at runtime; it is embedded as a string below.
+#  - Vulkan needs SPIR-V: present.vert/present.frag (which #include it) are
+#    compiled at build time with glslangValidator (msys2:
+#    mingw-w64-x86_64-glslang; Linux: glslang-tools). Without it, the build
+#    uses the pre-built copies in shaders/spv/; after changing a shader, run
+#    `cmake --build <dir> --target update_spirv` to refresh them.
+# ---------------------------------------------------------------------------
+set(PS1_SHADER_DIR ${CMAKE_CURRENT_SOURCE_DIR}/shaders)
+set(PS1_SHADER_OUT ${CMAKE_CURRENT_BINARY_DIR}/shaders)
+file(MAKE_DIRECTORY ${PS1_SHADER_OUT})
+
+file(READ ${PS1_SHADER_DIR}/screen_filters.glsl PS1_FILTER_GLSL)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+             ${PS1_SHADER_DIR}/screen_filters.glsl)
+file(WRITE ${PS1_SHADER_OUT}/screen_filters_glsl.h.tmp
+     "// Generated from shaders/screen_filters.glsl by CMake. Do not edit.\n"
+     "#pragma once\n"
+     "static const char kScreenFiltersGlsl[] = R\"glsl(\n${PS1_FILTER_GLSL})glsl\";\n")
+configure_file(${PS1_SHADER_OUT}/screen_filters_glsl.h.tmp
+               ${PS1_SHADER_OUT}/screen_filters_glsl.h COPYONLY)
+
+find_program(PS1_GLSLANG NAMES glslangValidator glslang)
+if(PS1_GLSLANG)
+    set(PS1_SPV_DIR ${PS1_SHADER_OUT}/spv)
+    file(MAKE_DIRECTORY ${PS1_SPV_DIR})
+    set(PS1_SPV_HEADERS)
+    foreach(stage vert frag)
+        set(out ${PS1_SPV_DIR}/present_${stage}.spv.h)
+        if(stage STREQUAL "vert")
+            set(var kPresentVertSpv)
+        else()
+            set(var kPresentFragSpv)
+        endif()
+        add_custom_command(
+            OUTPUT ${out}
+            COMMAND ${PS1_GLSLANG} -V -g0 --target-env vulkan1.1 --vn ${var}
+                    -I${PS1_SHADER_DIR} -o ${out} ${PS1_SHADER_DIR}/present.${stage}
+            DEPENDS ${PS1_SHADER_DIR}/present.${stage} ${PS1_SHADER_DIR}/screen_filters.glsl
+            COMMENT "SPIR-V: present.${stage}"
+            VERBATIM)
+        list(APPEND PS1_SPV_HEADERS ${out})
+    endforeach()
+    add_custom_target(ps1_spirv DEPENDS ${PS1_SPV_HEADERS})
+    add_dependencies(ps1Runtime_lib ps1_spirv)
+    add_custom_target(update_spirv
+        COMMAND ${CMAKE_COMMAND} -E copy ${PS1_SPV_HEADERS} ${PS1_SHADER_DIR}/spv/
+        DEPENDS ps1_spirv
+        COMMENT "Refreshing the pre-built SPIR-V in shaders/spv/")
+else()
+    set(PS1_SPV_DIR ${PS1_SHADER_DIR}/spv)
+    message(STATUS "glslangValidator not found: Vulkan shaders come from the "
+                   "pre-built SPIR-V in ${PS1_SPV_DIR}")
+endif()
+target_include_directories(ps1Runtime_lib PRIVATE ${PS1_SPV_DIR} ${PS1_SHADER_OUT})
 
 # Recompiled output generation (manual; see CONTRIBUTING.md)
 # Auto-generation from spinningCube is disabled when using custom game configs.
