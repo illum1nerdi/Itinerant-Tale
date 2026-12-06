@@ -27,7 +27,7 @@ std::optional<Sector> BinReader::readSector(uint32_t sectorAddress) {
   }
 
   Sector sector;
-  file_.seekg(sectorAddress * SECTOR_SIZE_RAW, std::ios::beg);
+  file_.seekg(std::streamoff(sectorAddress) * std::streamoff(SECTOR_SIZE_RAW), std::ios::beg);
   if (!file_.read(reinterpret_cast<char *>(sector.raw), SECTOR_SIZE_RAW)) {
     return std::nullopt;
   }

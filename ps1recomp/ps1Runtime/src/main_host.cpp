@@ -32,6 +32,7 @@
 #include <runtime/psyq/psyq_registry.h>
 #include <runtime/psyq/psyq_state.h>
 #include <runtime/cdrom/cdrom_controller.h>
+#include <runtime/cdrom/disc_verify.h>
 #include <runtime/cdrom/virtual_fs.h>
 #include <runtime/cpu_context.h>
 #include <runtime/dma/dma.h>
@@ -849,6 +850,9 @@ int main(int argc, char *argv[]) {
           input_path = toml::find<std::string>(disc, "exe_path");
         if (disc.contains("cue_path"))
           explicit_disc_path = toml::find<std::string>(disc, "cue_path");
+        // Any image format (BIN/CUE, CHD, ECM, CCD, MDS, PBP, ISO).
+        if (disc.contains("image"))
+          explicit_disc_path = toml::find<std::string>(disc, "image");
       }
     } catch (const std::exception &e) {
       fmt::print(stderr, "Failed to parse config: {}\n", e.what());
@@ -1336,11 +1340,67 @@ int main(int argc, char *argv[]) {
     return 1;
   }
 
+  // The player's disc image: PS1_DISC overrides the config's [disc] image.
+  if (const char *e = std::getenv("PS1_DISC"); e && *e)
+    explicit_disc_path = e;
+  // Checks the mounted disc against the known-good dumps ([disc]
+  // known_dumps): its identity now, the full hash on a background thread
+  // (cached per image file in game_assets/disc_verify.txt).
+  ps1::cdrom::BackgroundVerifier discVerifier;
+  auto checkDisc = [&](const std::string &imagePath) {
+    std::string dbPath;
+    bool verify = true;
+    if (!config_path.empty()) {
+      try {
+        auto cfg = toml::parse(config_path);
+        if (cfg.contains("disc")) {
+          auto &disc = toml::find(cfg, "disc");
+          dbPath = toml::find_or<std::string>(disc, "known_dumps", "");
+          verify = toml::find_or<bool>(disc, "verify", true);
+        }
+      } catch (const std::exception &) {
+      }
+    }
+    if (const char *e = std::getenv("PS1_DISC_VERIFY"))
+      verify = std::strcmp(e, "0") != 0;
+    if (dbPath.empty() || !fs.image())
+      return;
+    std::string err;
+    auto db = ps1::cdrom::DumpDb::load(dbPath, &err);
+    if (!db) {
+      fmt::print(stderr, "[disc] can't read the known-dump table: {}\n", err);
+      return;
+    }
+    const auto id = ps1::cdrom::identify(*fs.image());
+    const bool known = id.filesystem && db->knowsSerial(id.serial);
+    if (!id.filesystem || id.serial.empty())
+      fmt::print(stderr,
+                 "[disc] ERROR: {} is not a PlayStation game disc (no {}); {} "
+                 "needs its own disc\n",
+                 imagePath, id.filesystem ? "SYSTEM.CNF" : "ISO 9660 file system",
+                 db->game);
+    else if (!known)
+      fmt::print(stderr, "[disc] ERROR: {} is {}, not {} (expected {})\n", imagePath,
+                 id.serial, db->game, db->serialList());
+    else
+      fmt::print("[disc] {} ({})\n", db->game, id.serial);
+    if (fs.image()->cooked())
+      fmt::print(stderr,
+                 "[disc] ERROR: {} has 2048-byte sectors: {}'s XA audio and "
+                 "movie sectors are missing. Use a raw BIN/CUE or a CHD made "
+                 "from one\n",
+                 imagePath, db->game);
+    if (verify && known && !fs.image()->cooked())
+      discVerifier.start(imagePath, std::move(*db),
+                         std::filesystem::path("game_assets") / "disc_verify.txt");
+  };
+
   // Auto-load corresponding Disc Image if running a extracted .boot.exe
   if (!explicit_disc_path.empty()) {
     // Disc image was explicitly provided as first argument
     if (fs.loadDisc(explicit_disc_path)) {
       fmt::print("[CDROM] Mounted disc image: {}\n", explicit_disc_path);
+      checkDisc(explicit_disc_path);
     } else {
       fmt::print(stderr, "[CDROM] WARNING: Could not mount disc image: {}\n",
                  explicit_disc_path);
@@ -1358,9 +1418,11 @@ int main(int argc, char *argv[]) {
             "[CDROM] WARNING: Could not mount corresponding disc image: {}\n",
             disc_path);
       }
-    } else if (disc_path.ends_with(".bin") || disc_path.ends_with(".cue")) {
+    } else if (disc_path.ends_with(".bin") || disc_path.ends_with(".cue") ||
+               disc_path.ends_with(".chd") || disc_path.ends_with(".ecm")) {
       if (fs.loadDisc(disc_path)) {
         fmt::print("[CDROM] Mounted disc image: {}\n", disc_path);
+        checkDisc(disc_path);
       }
     }
   }

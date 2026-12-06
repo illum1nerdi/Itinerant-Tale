@@ -6,69 +6,38 @@ namespace ps1::cdrom {
 VirtualFs::VirtualFs() {}
 
 bool VirtualFs::loadDisc(const std::filesystem::path &imagePath) {
-  auto ext = imagePath.extension().string();
-  if (ext == ".cue" || ext == ".CUE") {
-    return loadCue(imagePath);
-  } else if (ext == ".bin" || ext == ".BIN" || ext == ".iso" || ext == ".ISO") {
-    binReader_ = std::make_unique<BinReader>();
-    if (!binReader_->open(imagePath)) {
-      return false;
-    }
-
-    isoParser_ = std::make_unique<Iso9660Parser>(*binReader_);
-    if (isoParser_->initialize()) {
-      fmt::print("[CDROM] Filesystem montado (BIN/ISO) a partir de {}\n",
-                 imagePath.filename().string());
-      exeExtractor_ = std::make_unique<ExeExtractor>(*binReader_, *isoParser_);
-    }
-    return true;
-  }
-
-  // Unsupported format for now (.chd, .pbp, etc.)
-  return false;
-}
-
-bool VirtualFs::loadCue(const std::filesystem::path &cuePath) {
-  auto parsedTracks = CueParser::parse(cuePath);
-  if (!parsedTracks)
-    return false;
-
-  tracks_ = *parsedTracks;
-
-  if (tracks_.empty())
-    return false;
-
-  fmt::print("[CDROM] {} trilha(s) detectada(s) no CUE.\n", tracks_.size());
-
-  // For simplistic MVP, we assume the first data track contains the ISO9660
-  // filesystem and is stored in a referenced BIN file in the same directory as
-  // the CUE.
-  auto binPath = cuePath.parent_path() / tracks_[0].file;
-
-  binReader_ = std::make_unique<BinReader>();
-  if (!binReader_->open(binPath)) {
+  unloadDisc();
+  lastError_.clear();
+  auto img = DiscImage::open(imagePath, &lastError_);
+  if (!img) {
+    fmt::print(stderr, "[CDROM] {}\n", lastError_);
     return false;
   }
+  image_ = std::move(img);
+  fmt::print("[CDROM] {}: {}, {} track(s), {} sectors{}\n",
+             imagePath.filename().string(), image_->format(),
+             image_->tracks().size(), image_->getTotalSectors(),
+             image_->hasSubchannel() ? ", subchannel" : "");
+  for (const auto &w : image_->warnings())
+    fmt::print(stderr, "[CDROM] WARNING: {}\n", w);
 
-  isoParser_ = std::make_unique<Iso9660Parser>(*binReader_);
+  isoParser_ = std::make_unique<Iso9660Parser>(*image_);
   if (isoParser_->initialize()) {
-    fmt::print(
-        "[CDROM] Filesystem montado a partir da primeira trilha de dados.\n");
-    exeExtractor_ = std::make_unique<ExeExtractor>(*binReader_, *isoParser_);
+    fmt::print("[CDROM] ISO 9660 file system mounted.\n");
+    exeExtractor_ = std::make_unique<ExeExtractor>(*image_, *isoParser_);
   }
-
   return true;
 }
 
 std::optional<Sector> VirtualFs::readSector(uint32_t lba) {
-  if (!binReader_)
+  if (!image_)
     return std::nullopt;
-  return binReader_->readSector(lba);
+  return image_->readSector(lba);
 }
 
 std::optional<std::vector<uint8_t>>
 VirtualFs::readFile(const std::string &filepath) {
-  if (!isoParser_ || !binReader_)
+  if (!isoParser_ || !image_)
     return std::nullopt;
 
   auto entryOpt = isoParser_->findFile(filepath);
@@ -82,7 +51,7 @@ VirtualFs::readFile(const std::string &filepath) {
       (entryOpt->data_length + SECTOR_SIZE_DATA - 1) / SECTOR_SIZE_DATA;
 
   for (uint32_t i = 0; i < sectors_to_read; ++i) {
-    auto sector = binReader_->readSector(entryOpt->extent_lba + i);
+    auto sector = image_->readSector(entryOpt->extent_lba + i);
     if (!sector)
       return std::nullopt;
 
@@ -107,7 +76,7 @@ std::optional<std::string> VirtualFs::getBootPath() {
 void VirtualFs::unloadDisc() {
   exeExtractor_.reset();
   isoParser_.reset();
-  binReader_.reset();
+  image_.reset();
   tracks_.clear();
 }
 
@@ -115,11 +84,7 @@ bool VirtualFs::swapDisc(const std::filesystem::path &newImagePath) {
   fmt::print("[CDROM] Swapping disc to: {}\n",
              newImagePath.filename().string());
 
-  // Reset current state
-  exeExtractor_.reset();
-  isoParser_.reset();
-  binReader_.reset();
-  tracks_.clear();
+  unloadDisc();
 
   // Track the new disc
   discPaths_.push_back(newImagePath);

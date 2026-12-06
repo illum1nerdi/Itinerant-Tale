@@ -1,5 +1,7 @@
 #pragma once
 
+#include "runtime/cdrom/sector_reader.h"
+
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -9,25 +11,12 @@
 
 namespace ps1::cdrom {
 
-// A standard CD-ROM RAW sector is 2352 bytes.
-constexpr size_t SECTOR_SIZE_RAW = 2352;
-// Common data payload size for Mode 2 Form 1 or Mode 1
-constexpr size_t SECTOR_SIZE_DATA = 2048;
-
-struct Sector {
-  uint8_t raw[SECTOR_SIZE_RAW];
-
-  // Helper to get the 2048 bytes of user data
-  // Assuming Mode 2 Form 1 for standard PS1 data tracks
-  std::span<const uint8_t> getDataMode2Form1() const {
-    return {raw + 24, SECTOR_SIZE_DATA};
-  }
-};
-
-class BinReader {
+// A single raw 2352-byte-per-sector image file (the simplest SectorReader).
+// DiscImage::open() handles every other format.
+class BinReader : public SectorReader {
 public:
   BinReader() = default;
-  ~BinReader() = default;
+  ~BinReader() override = default;
 
   // Opens a .bin file for reading. Returns true on success.
   bool open(const std::filesystem::path &binPath);
@@ -36,10 +25,10 @@ public:
   void close();
 
   // Reads a specific sector (0-indexed). Returns false if out of bounds.
-  std::optional<Sector> readSector(uint32_t sectorAddress);
+  std::optional<Sector> readSector(uint32_t sectorAddress) override;
 
   // Returns the total number of sectors in the file
-  uint32_t getTotalSectors() const;
+  uint32_t getTotalSectors() const override;
 
 private:
   std::ifstream file_;

@@ -1,8 +1,13 @@
 #!/usr/bin/env python3
-"""Extract files from a PS1 MODE2/2352 BIN image (ISO 9660).
+"""Extract files from a PS1 disc image (ISO 9660).
 
 Usage:
     python tools/extract_disc.py "ISO/Vagrant Story (USA).bin" extracted/ [--filter .PRG,.BIN]
+
+A raw MODE2/2352 BIN (or a CUE naming one) is read directly.  Any other
+format the runtime reads (CHD, ECM, CCD/IMG, MDS/MDF, PBP, ISO, multi-file
+CUE) is first converted to a temporary BIN with the ps1disc tool (built with
+the game: build/game/ps1recomp/ps1Runtime/ps1disc.exe).
 
 Only Form 1 user data (2048 bytes/sector) is extracted, which is correct for
 executables, overlays and ordinary data files.  XA audio and STR movies are
@@ -10,9 +15,13 @@ interleaved Form 2 sectors; pass --raw to dump those as full 2352-byte
 sectors instead.
 """
 import argparse
+import glob
 import os
+import shutil
 import struct
+import subprocess
 import sys
+import tempfile
 
 SECTOR = 2352
 FORM1_OFF = 24  # 12 sync + 4 header + 8 subheader
@@ -70,6 +79,66 @@ def list_files(f):
     return files
 
 
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def single_bin_of_cue(cue):
+    """The BIN of a one-file, one-track MODE2/2352 cue, else None."""
+    files, tracks = [], []
+    with open(cue, encoding="utf-8-sig", errors="replace") as f:
+        for line in f:
+            words = line.strip().split()
+            if not words:
+                continue
+            kw = words[0].upper()
+            if kw == "FILE":
+                rest = line.strip()[4:].strip()
+                name = rest[1:rest.index('"', 1)] if rest.startswith('"') else rest.rsplit(None, 1)[0]
+                files.append(name)
+            elif kw == "TRACK":
+                tracks.append(words[2].upper() if len(words) > 2 else "")
+    if len(files) != 1 or not tracks or tracks[0] != "MODE2/2352":
+        return None
+    path = os.path.join(os.path.dirname(cue), files[0].replace("\\", "/"))
+    return path if os.path.isfile(path) else None
+
+
+def find_ps1disc():
+    for pattern in ("build/game/ps1recomp/ps1Runtime/ps1disc*",
+                    "build/tools/ps1Runtime/ps1disc*", "build/*/ps1Runtime/ps1disc*"):
+        for p in glob.glob(os.path.join(REPO, pattern)):
+            if os.path.isfile(p) and not p.endswith((".d", ".obj", ".o")):
+                return p
+    return None
+
+
+def raw_bin(image, tmpdir):
+    """A path to a raw 2352-byte-per-sector BIN of `image`."""
+    ext = os.path.splitext(image)[1].lower()
+    if ext == ".bin" and os.path.getsize(image) % SECTOR == 0:
+        with open(image, "rb") as f:
+            f.seek(16 * SECTOR + FORM1_OFF + 1)
+            if f.read(5) == b"CD001":
+                return image
+    if ext == ".cue":
+        b = single_bin_of_cue(image)
+        if b:
+            return b
+    tool = find_ps1disc()
+    if not tool:
+        sys.exit(f"{image}: not a plain BIN; build ps1disc (cmake --build build/game "
+                 "--target ps1disc) to read other image formats")
+    out = os.path.join(tmpdir, "disc.bin")
+    env = dict(os.environ)
+    mingw = r"C:\msys64\mingw64\bin"
+    if os.path.isdir(mingw):
+        env["PATH"] = mingw + os.pathsep + env.get("PATH", "")
+    r = subprocess.run([tool, "convert", image, out], env=env)
+    if r.returncode not in (0, 1) or not os.path.exists(out):
+        sys.exit(f"{image}: ps1disc could not read the image")
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("bin")
@@ -80,7 +149,15 @@ def main():
     args = ap.parse_args()
 
     suffixes = [s.upper() for s in args.filter.split(",") if s]
-    with open(args.bin, "rb") as f:
+    tmpdir = tempfile.mkdtemp(prefix="extract_disc_")
+    try:
+        extract(args, suffixes, raw_bin(args.bin, tmpdir))
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+
+
+def extract(args, suffixes, image):
+    with open(image, "rb") as f:
         files = list_files(f)
         for path, lba, size in files:
             if suffixes and not any(path.upper().endswith(s) for s in suffixes):

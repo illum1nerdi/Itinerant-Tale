@@ -17,7 +17,7 @@ Planned enhancements:
 - **Save states**, plus debug tools for testing (warp, full inventory, max stats)
 - **Android**, including dual-screen handhelds, with the map and status shown on the second screen
 
-> **You need your own copy of the game.** This repository contains **no** Square Enix code, art, audio or data. You supply a disc image of *Vagrant Story* (USA, SLUS-01040), and everything game-specific is generated from it on your own machine.
+> **You need your own copy of the game.** This repository contains **no** Square Enix code, art, audio or data. You supply a disc image of *Vagrant Story* (USA, SLUS-01040), and everything game-specific is generated from it on your own machine. BIN/CUE, CHD, ECM, CloneCD (CCD/IMG/SUB), Alcohol (MDS/MDF) and PBP images all work; the game checks yours against the known-good dumps and tells you if it is the wrong disc, a bad dump, or a 2048-byte ISO that lacks the audio and movie sectors (`ps1disc verify <image>` does the same from the command line).
 
 ## Status
 
@@ -44,7 +44,7 @@ The full plan is in [ROADMAP.md](ROADMAP.md). Dated progress notes are in [PROGR
 ## How it works
 
 ```
-Your disc image (.bin/.cue)
+Your disc image (BIN/CUE, CHD, ECM, CCD, MDS, PBP)
       │  tools/extract_disc.py
       ▼
 extracted/            boot EXE + overlays (local only, never committed)
@@ -80,7 +80,7 @@ This project stands on the work of the PS1 preservation and recompilation commun
 - **[recomp-ui](https://github.com/RetroPortingToolKit/recomp-ui)**: a UI framework for recompilation projects.
 - **[vagrantstory_recomp](https://github.com/riotashley81-jpg/vagrantstory_recomp)** and **[VagrantStory-Port](https://github.com/AliGothenburg/VagrantStory-Port)**: other *Vagrant Story* port efforts. They showed where the hard problems are.
 - **[Macross VF-X2 Recomp](https://github.com/Tzeentchnet/Macross-VFX2-Recomp)**, **[DisruptorRecomp](https://github.com/RecompTeam/DisruptorRecomp)** and **[Simpsons Wrestling Recompiled](https://github.com/TekRantGaming/simpsons-wrestling-recompiled)**: fellow PS1 recompilation ports with practical answers to widescreen, frame-rate and loading problems.
-- The **[psx-spx](https://psx-spx.consoledev.net/)** hardware documentation, and the libraries this project uses: SDL2, Vulkan-Headers, {fmt}, toml11, ELFIO and GoogleTest.
+- The **[psx-spx](https://psx-spx.consoledev.net/)** hardware documentation, and the libraries this project uses: SDL2, Vulkan-Headers, libchdr, {fmt}, toml11, ELFIO and GoogleTest.
 
 Most of these projects are used as **references only**: we study ideas and documented facts and write our own code. Code from other projects is used only where its license allows it, with attribution. See [THIRD_PARTY.md](THIRD_PARTY.md) for the exact list and licenses.
 

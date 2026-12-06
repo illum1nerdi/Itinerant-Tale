@@ -1,16 +1,42 @@
 find_package(SDL2 REQUIRED)
 find_package(OpenGL REQUIRED)
 
+# Disc images (every format), ISO 9660 and dump verification.  No SDL, so
+# command-line tools can use it.
+add_library(ps1Disc_lib STATIC
+    src/cdrom/cue_parser.cpp
+    src/cdrom/bin_reader.cpp
+    src/cdrom/iso9660.cpp
+    src/cdrom/exe_extractor.cpp
+    src/cdrom/cd_sector.cpp
+    src/cdrom/disc_image.cpp
+    src/cdrom/disc_image_ecm.cpp
+    src/cdrom/disc_image_chd.cpp
+    src/cdrom/disc_image_pbp.cpp
+    src/cdrom/disc_verify.cpp
+)
+target_include_directories(ps1Disc_lib
+    PUBLIC include
+    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/libchdr/deps/miniz-3.1.2
+)
+target_link_libraries(ps1Disc_lib
+    PUBLIC fmt::fmt
+    PRIVATE toml11::toml11 chdr-static miniz
+)
+
+# Disc-image tool: info / verify / convert / list / file hashes.
+add_executable(ps1disc src/tools/ps1disc.cpp)
+target_link_libraries(ps1disc PRIVATE ps1Disc_lib fmt::fmt)
+if(MINGW)
+    target_link_options(ps1disc PRIVATE -static-libgcc -static-libstdc++ -static)
+endif()
+
 # Runtime library (shared between exe and tests)
 add_library(ps1Runtime_lib STATIC
     src/gte.cpp
     src/metrics.cpp
     src/gool/emu_compat.cpp
     src/gool/gool_interp.cpp
-    src/cdrom/cue_parser.cpp
-    src/cdrom/bin_reader.cpp
-    src/cdrom/iso9660.cpp
-    src/cdrom/exe_extractor.cpp
     src/cdrom/virtual_fs.cpp
     src/cdrom/cdrom_controller.cpp
     src/cdrom/xa_adpcm.cpp
@@ -68,7 +94,7 @@ target_include_directories(ps1Runtime_lib
 )
 
 target_link_libraries(ps1Runtime_lib
-    PUBLIC fmt::fmt SDL2::SDL2
+    PUBLIC ps1Disc_lib fmt::fmt SDL2::SDL2
     PRIVATE toml11::toml11
 )
 

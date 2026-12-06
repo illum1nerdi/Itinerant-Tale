@@ -11,7 +11,7 @@ namespace ps1::cdrom {
 
 class ExeExtractor {
 public:
-  ExeExtractor(BinReader &reader, Iso9660Parser &isoParser);
+  ExeExtractor(SectorReader &reader, Iso9660Parser &isoParser);
 
   // Reads SYSTEM.CNF and extracts the BOOT path (e.g. "cdrom:\SLUS_123.45;1")
   std::optional<std::string> getBootExecutablePath();
@@ -20,7 +20,7 @@ public:
   std::optional<std::vector<uint8_t>> extractExecutable();
 
 private:
-  BinReader &reader_;
+  SectorReader &reader_;
   Iso9660Parser &isoParser_;
 };
 

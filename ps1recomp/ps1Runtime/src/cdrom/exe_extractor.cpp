@@ -5,7 +5,7 @@
 
 namespace ps1::cdrom {
 
-ExeExtractor::ExeExtractor(BinReader &reader, Iso9660Parser &isoParser)
+ExeExtractor::ExeExtractor(SectorReader &reader, Iso9660Parser &isoParser)
     : reader_(reader), isoParser_(isoParser) {}
 
 std::optional<std::string> ExeExtractor::getBootExecutablePath() {

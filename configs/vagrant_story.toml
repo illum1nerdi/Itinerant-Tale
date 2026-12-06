@@ -5,8 +5,16 @@ name = "Vagrant Story"
 serial = "SLUS-01040"
 
 [disc]
-cue_path = "ISO/Vagrant Story (USA).cue"
+# The player's disc image, in any format: BIN/CUE, CHD, ECM (.bin.ecm),
+# CloneCD (.ccd), Alcohol (.mds), PBP or ISO.  PS1_DISC overrides it.
+image = "ISO/Vagrant Story (USA).cue"
 exe_path = "extracted/SLUS_010.40"
+# Known-good dumps (hashes only).  The image is identified at start-up and
+# fully hashed once on a background thread; the verdict is cached in
+# game_assets/disc_verify.txt.  verify = false (or PS1_DISC_VERIFY=0) skips
+# the hash.
+known_dumps = "configs/vagrant_story_dumps.toml"
+verify = true
 
 [paths]
 memcard_dir = "memcards"

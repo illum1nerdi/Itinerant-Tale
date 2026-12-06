@@ -5,7 +5,7 @@
 
 namespace ps1::cdrom {
 
-Iso9660Parser::Iso9660Parser(BinReader &reader) : reader_(reader) {}
+Iso9660Parser::Iso9660Parser(SectorReader &reader) : reader_(reader) {}
 
 bool Iso9660Parser::initialize() {
   // Primary Volume Descriptor represents sector 16

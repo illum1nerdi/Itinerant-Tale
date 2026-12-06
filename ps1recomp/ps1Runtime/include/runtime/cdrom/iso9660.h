@@ -17,7 +17,7 @@ struct Iso9660DirEntry {
 
 class Iso9660Parser {
 public:
-  Iso9660Parser(BinReader &reader);
+  Iso9660Parser(SectorReader &reader);
 
   // Parses the volume descriptor to find the root directory
   bool initialize();
@@ -34,7 +34,7 @@ public:
   uint32_t getRootLength() const { return root_length_; }
 
 private:
-  BinReader &reader_;
+  SectorReader &reader_;
   uint32_t root_lba_ = 0;
   uint32_t root_length_ = 0;
 

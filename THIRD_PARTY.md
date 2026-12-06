@@ -35,6 +35,7 @@ This file lists all code in this repository that came from other projects, and t
 | toml11 | https://github.com/ToruNiina/toml11 | MIT ([LICENSE](ps1recomp/third_party/toml11/LICENSE)) |
 | GoogleTest | https://github.com/google/googletest | BSD 3-Clause ([LICENSE](ps1recomp/third_party/googletest/LICENSE)) |
 | Vulkan-Headers (v1.4.370; headers only, for the Vulkan presenter) | https://github.com/KhronosGroup/Vulkan-Headers | Apache-2.0 or MIT, per file ([LICENSE.md](ps1recomp/third_party/Vulkan-Headers/LICENSE.md)) |
+| libchdr (commit 72db197; reads CHD disc images; its bundled LZMA SDK, miniz, zstd and dr_flac come with it) | https://github.com/rtissera/libchdr | BSD 3-Clause ([LICENSE.txt](ps1recomp/third_party/libchdr/LICENSE.txt)); bundled: LZMA SDK public domain, miniz MIT, zstd BSD (dual BSD/GPLv2), dr_flac public domain / MIT-0. All GPL-3.0-compatible. miniz's inflate also reads PBP images. |
 
 ### Linked at build time (not vendored)
 
@@ -59,6 +60,10 @@ We studied these projects for ideas, designs and documented facts about the PS1 
 | [DisruptorRecomp](https://github.com/RecompTeam/DisruptorRecomp) | MIT (except `framework/patches`, non-commercial) | Ideas |
 | [Simpsons Wrestling Recompiled](https://github.com/TekRantGaming/simpsons-wrestling-recompiled) | GPL-3.0 | Ideas |
 | [psx-spx](https://psx-spx.consoledev.net/) | Documentation | PS1 hardware and BIOS reference |
+| [redump.org](http://redump.org/) | Database (facts) | Track hashes of known-good Vagrant Story dumps in `configs/vagrant_story_dumps.toml` (hashes only) |
+| [cdemu / libmirage](https://github.com/cdemu/cdemu) | GPL-2.0+ | Layout of Alcohol MDS files (struct offsets); no code copied |
+| [pcsx_rearmed](https://github.com/libretro/pcsx_rearmed) | GPL-2.0 | Layout of PBP (popstation) images: PSAR/TOC/block-index offsets; no code copied |
+| ECMA-130, ECM format by Neill Corlett | Standard / format description | CD sector EDC/ECC and the ECM chunk format; our `cd_sector.cpp` and ECM reader/writer are our own code |
 
 More detail on what each project contributed is in [docs/references.md](docs/references.md).
 

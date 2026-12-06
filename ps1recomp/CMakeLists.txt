@@ -28,6 +28,12 @@ endif()
 add_subdirectory(third_party/ELFIO)
 add_subdirectory(third_party/toml11)
 add_subdirectory(third_party/fmt)
+# libchdr (BSD-3-Clause; bundles LZMA SDK (public domain), miniz (MIT),
+# zstd (BSD) and dr_flac (public domain)): CHD disc images.  C code.
+enable_language(C)
+set(CHDR_WANT_TESTS OFF CACHE BOOL "" FORCE)
+set(INSTALL_STATIC_LIBS OFF CACHE BOOL "" FORCE)
+add_subdirectory(third_party/libchdr EXCLUDE_FROM_ALL)
 
 # Project components
 add_subdirectory(ps1Analyzer)
