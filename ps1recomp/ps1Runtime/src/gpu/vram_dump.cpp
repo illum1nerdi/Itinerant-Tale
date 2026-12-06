@@ -39,13 +39,17 @@ bool writeVramPpm(const GPU &gpu, const char *path) {
 }
 
 void displaySize(const GPU &gpu, uint32_t &w, uint32_t &h) {
+  displaySize(gpu.liveDisplayState(), w, h);
+}
+
+void displaySize(const DisplayState &ds, uint32_t &w, uint32_t &h) {
   // GPUSTAT reflects GP1(0x08) only once the game has sent it; many games
   // draw 320 wide without it (see the presenter).
   w = 320;
   h = 240;
-  if (!gpu.isDisplayModeSet())
+  if (!ds.modeSet)
     return;
-  const uint32_t stat = gpu.readGPUSTAT();
+  const uint32_t stat = ds.stat;
   // 480 lines need vertical resolution (bit 19) and interlace (bit 22);
   // bit 20 is the video mode (PAL).
   const bool lines480 = (stat & (1u << 19)) && (stat & (1u << 22));
@@ -55,8 +59,7 @@ void displaySize(const GPU &gpu, uint32_t &w, uint32_t &h) {
   // The vertical display range (GP1 07) sets how many scanlines show the
   // display area: a 224-line movie in a 240-line mode shows 224, not 16
   // lines of whatever VRAM follows. Doubled in 480-line interlaced mode.
-  uint32_t x1, x2, y1, y2;
-  gpu.getDisplayRange(x1, x2, y1, y2);
+  const uint32_t y1 = ds.y1, y2 = ds.y2;
   if (y2 > y1) {
     const uint32_t lines = (y2 - y1) * (lines480 ? 2u : 1u);
     if (lines >= 16 && lines < h)
@@ -66,13 +69,17 @@ void displaySize(const GPU &gpu, uint32_t &w, uint32_t &h) {
 
 void composeDisplay(const GPU &gpu, const Color16 *vram, std::vector<uint8_t> &rgb,
                     uint32_t &w, uint32_t &h) {
+  composeDisplay(gpu.liveDisplayState(), vram, rgb, w, h);
+}
+
+void composeDisplay(const DisplayState &ds, const Color16 *vram, std::vector<uint8_t> &rgb,
+                    uint32_t &w, uint32_t &h) {
   constexpr uint32_t VW = GPU::VRAM_WIDTH, VH = GPU::VRAM_HEIGHT;
-  displaySize(gpu, w, h);
-  uint32_t x0, y0;
-  gpu.getDisplayArea(x0, y0);
-  const bool rgb24 = gpu.isDisplayModeSet() && (gpu.readGPUSTAT() & (1u << 21));
+  displaySize(ds, w, h);
+  const uint32_t x0 = ds.x0, y0 = ds.y0;
+  const bool rgb24 = ds.modeSet && (ds.stat & (1u << 21));
   rgb.assign(static_cast<size_t>(w) * h * 3, 0);
-  if (gpu.isDisplayBlanked())
+  if (ds.blanked)
     return; // display off: black
   for (uint32_t y = 0; y < h; ++y) {
     const Color16 *line = vram + ((y0 + y) % VH) * VW;
@@ -103,6 +110,22 @@ bool writeDisplayPpm(const GPU &gpu, const char *path) {
   std::vector<uint8_t> rgb;
   uint32_t w = 0, h = 0;
   composeDisplay(gpu, gpu.getVRAM(), rgb, w, h);
+  std::FILE *f = std::fopen(path, "wb");
+  if (!f)
+    return false;
+  std::fprintf(f, "P6\n%u %u\n255\n", w, h);
+  std::fwrite(rgb.data(), 1, rgb.size(), f);
+  std::fclose(f);
+  return true;
+}
+
+bool writeDisplaySnapshotPpm(const GPU &gpu, const char *path) {
+  std::vector<Color16> vram;
+  DisplayState ds;
+  gpu.copyDisplaySnapshot(vram, ds);
+  std::vector<uint8_t> rgb;
+  uint32_t w = 0, h = 0;
+  composeDisplay(ds, vram.data(), rgb, w, h);
   std::FILE *f = std::fopen(path, "wb");
   if (!f)
     return false;

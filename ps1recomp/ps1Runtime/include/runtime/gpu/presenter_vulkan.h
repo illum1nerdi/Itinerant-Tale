@@ -49,6 +49,7 @@ private:
   bool needRecreate_ = false;    // swapchain out of date / suboptimal
   int lastDrawW_ = 0, lastDrawH_ = 0;
   std::vector<uint8_t> rgb_; // composed RGB888 display
+  std::vector<Color16> snapVram_; // VRAM of the snapshot being presented
 };
 
 } // namespace ps1::gpu

@@ -247,16 +247,17 @@ void RendererOpenGL::renderFrame() {
   // Always upload regardless of the display-enable flag: our HLE BIOS does not
   // always re-send GP1(0x03) after a GPU reset, so isDisplayEnabled() can stay
   // false even though VRAM has valid content.
+  DisplayState ds;
+  gpu_.copyDisplaySnapshot(snapVram_, ds);
   glBindTexture(GL_TEXTURE_2D, vramTexture_);
   glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, GPU::VRAM_WIDTH, GPU::VRAM_HEIGHT,
                   GL_RGBA, GL_UNSIGNED_SHORT_1_5_5_5_REV,
-                  gpu_.getDisplayVRAM());
+                  snapVram_.data());
 
   glUseProgram(shaderProgram_);
 
-  // Setup display area uniforms based on GP1
-  uint32_t vramX, vramY;
-  gpu_.getDisplayArea(vramX, vramY);
+  // Setup display area uniforms based on GP1, as of the VRAM snapshot.
+  const uint32_t vramX = ds.x0, vramY = ds.y0;
 
   // Never auto-detect vramX: the default (0,0) from reset is correct when the
   // game doesn't send GP1(0x05). Games that store textures at x=320+ would
@@ -267,11 +268,11 @@ void RendererOpenGL::renderFrame() {
   // GP1(0x08). Otherwise keep the 320x240 default -- many games render 320px
   // wide without ever sending GP1(0x08) (the GPUSTAT reset value of hres=0
   // means "256px" but those bits are meaningless until the game configures them).
-  uint32_t stat = gpu_.readGPUSTAT();
+  const uint32_t stat = ds.stat;
   // Shared with the display dump (vram_dump.cpp), including the vertical
   // display range crop.
   uint32_t dispW = 320, dispH = 240;
-  displaySize(gpu_, dispW, dispH);
+  displaySize(ds, dispW, dispH);
   const int currentW = static_cast<int>(dispW);
   const int currentH = static_cast<int>(dispH);
 
@@ -281,9 +282,9 @@ void RendererOpenGL::renderFrame() {
   // 24-bit display (GPUSTAT bit 21): the display area is a packed RGB888
   // byte stream, not 15-bit pixels. Compose it on the CPU (shared with the
   // display dump) and sample that image from its own texture instead.
-  if (gpu_.isDisplayModeSet() && (stat & (1u << 21))) {
+  if (ds.modeSet && (stat & (1u << 21))) {
     uint32_t cw = 0, ch = 0;
-    composeDisplay(gpu_, gpu_.getDisplayVRAM(), rgbBuf_, cw, ch);
+    composeDisplay(ds, snapVram_.data(), rgbBuf_, cw, ch);
     glBindTexture(GL_TEXTURE_2D, rgbTexture_);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, cw, ch, GL_RGB, GL_UNSIGNED_BYTE,

@@ -78,6 +78,17 @@ void GPU::snapshotDisplayBuffer() {
     std::fill(displayVram_.begin(), displayVram_.end(), Color16{0});
   else
     std::copy(vram_.begin(), vram_.end(), displayVram_.begin());
+  displaySnap_ = liveDisplayState();
+}
+
+DisplayState GPU::liveDisplayState() const {
+  DisplayState d;
+  d.stat = readGPUSTAT();
+  getDisplayArea(d.x0, d.y0);
+  getDisplayRange(d.x1, d.x2, d.y1, d.y2);
+  d.modeSet = isDisplayModeSet();
+  d.blanked = isDisplayBlanked();
+  return d;
 }
 
 uint32_t GPU::readGPUSTAT() const { return gpuStat_; }

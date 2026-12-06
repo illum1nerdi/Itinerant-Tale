@@ -46,6 +46,16 @@ struct TexCoord {
   uint8_t v;
 };
 
+// What the display shows: GPUSTAT, display area (GP1 05), display range
+// (GP1 06/07) and on/off. The presenters read the copy taken with the VRAM
+// snapshot at VBlank: pairing that VRAM with the live display area showed the
+// buffer still being drawn whenever the game flipped in between (the title
+// menu's highlight flickered).
+struct DisplayState {
+  uint32_t stat = 0, x0 = 0, y0 = 0, x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+  bool modeSet = false, blanked = false;
+};
+
 /**
  * @brief PS1 GPU state machine + 1024x512 VRAM + draw/display environment.
  *
@@ -102,6 +112,20 @@ public:
 
   // Get the display-safe snapshot (captured at VBlank)
   const Color16 *getDisplayVRAM() const { return displayVram_.data(); }
+  // The display state now, and as of the last snapshotDisplayBuffer().
+  DisplayState liveDisplayState() const;
+  DisplayState displayStateSnapshot() const {
+    std::lock_guard<std::mutex> lock(displayMutex_);
+    return displaySnap_;
+  }
+  // The last VBlank snapshot's VRAM and display state, read together under
+  // the lock (presenters and display dumps: a VRAM copy from one VBlank with
+  // the state of another shows the half-drawn back buffer).
+  void copyDisplaySnapshot(std::vector<Color16> &vram, DisplayState &ds) const {
+    std::lock_guard<std::mutex> lock(displayMutex_);
+    vram.assign(displayVram_.begin(), displayVram_.end());
+    ds = displaySnap_;
+  }
 
   // Snapshot the current display region into the display buffer.
   // Call this at VBlank time from the main thread.
@@ -157,6 +181,7 @@ private:
 
   // Mutex for snapshot buffer access
   mutable std::mutex displayMutex_;
+  DisplayState displaySnap_;
 
   // GPU status registers
   uint32_t gpuStat_;

@@ -498,7 +498,9 @@ void PresenterVulkan::renderFrame() {
 
   // Compose the display area (15- or 24-bit) exactly as the display dump does.
   uint32_t w = 0, h = 0;
-  composeDisplay(gpu_, gpu_.getDisplayVRAM(), rgb_, w, h);
+  DisplayState ds;
+  gpu_.copyDisplaySnapshot(snapVram_, ds);
+  composeDisplay(ds, snapVram_.data(), rgb_, w, h);
   if (w == 0 || h == 0 || w > kSrcW || h > kSrcH)
     return;
 

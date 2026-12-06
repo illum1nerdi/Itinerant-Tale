@@ -1381,6 +1381,8 @@ int main(int argc, char *argv[]) {
       spu.clearIrq();
     }
 
+    // Snapshot first: the presenter wakes on the counter bump below.
+    gpu.snapshotDisplayBuffer();
     {
       uint32_t newCount = ps1::psyq::psyq_state().vsyncCounter.fetch_add(
           1, std::memory_order_release) + 1;
@@ -1700,7 +1702,6 @@ int main(int argc, char *argv[]) {
         fmt::print(stderr, "[poke] 0x{:08X}: 0x{:X} -> 0x{:X}\n", poke[0],
                    poke[1], poke[2]);
       }
-      gpu.snapshotDisplayBuffer();
       gpu.onVBlank();
       input.latchFrame();
       bios.updatePadBuffers();
@@ -1967,8 +1968,8 @@ int main(int argc, char *argv[]) {
     }
     renderer.renderFrame();
     if (pacingLog) {
-      uint32_t dx = 0, dy = 0;
-      gpu.getDisplayArea(dx, dy);
+      const auto ds = gpu.displayStateSnapshot();
+      const uint32_t dx = ds.x0, dy = ds.y0;
       std::fprintf(pacingLog, "%.3f %u %u\n",
                    std::chrono::duration<double, std::milli>(
                        std::chrono::steady_clock::now() - g_runStart)
@@ -2026,7 +2027,9 @@ int main(int argc, char *argv[]) {
         ps1::gpu::writeVramPpm(gpu,
                     fmt::format("{}/shot_{:05}.ppm", shotDir, vblanks).c_str());
         // What the display shows (display area, 15- or 24-bit).
-        ps1::gpu::writeDisplayPpm(gpu,
+        // The presented frame (the VBlank snapshot), so shots show what the
+        // window shows.
+        ps1::gpu::writeDisplaySnapshotPpm(gpu,
                     fmt::format("{}/disp_{:05}.ppm", shotDir, vblanks).c_str());
       }
     }

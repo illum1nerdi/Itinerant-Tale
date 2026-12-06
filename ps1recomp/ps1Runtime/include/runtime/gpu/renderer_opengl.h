@@ -40,6 +40,7 @@ private:
   // 24-bit display mode (MDEC movies): the composed RGB888 image.
   GLuint rgbTexture_ = 0;
   std::vector<uint8_t> rgbBuf_;
+  std::vector<Color16> snapVram_; // VRAM of the snapshot being presented
 
   // Compile a shader stage
   GLuint compileShader(GLenum type, const char *source);

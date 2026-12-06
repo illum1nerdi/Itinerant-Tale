@@ -16,13 +16,21 @@ bool writeVramPpm(const GPU &gpu, const char *path);
 /// Visible size of the display from GP1(0x08) (320x240 until the game sets a
 /// mode) -- the presenter and the display dump agree on it.
 void displaySize(const GPU &gpu, uint32_t &w, uint32_t &h);
+void displaySize(const DisplayState &ds, uint32_t &w, uint32_t &h);
 
 /// The displayed image as RGB888, `w` x `h`, read from `vram` at the display
 /// area: 15-bit pixels, or packed 24-bit (GPUSTAT bit 21, used by MDEC movies).
 void composeDisplay(const GPU &gpu, const Color16 *vram, std::vector<uint8_t> &rgb,
                     uint32_t &w, uint32_t &h);
+/// The same for a display state captured with `vram` (the presenters pass
+/// GPU::displayStateSnapshot() with getDisplayVRAM()).
+void composeDisplay(const DisplayState &ds, const Color16 *vram, std::vector<uint8_t> &rgb,
+                    uint32_t &w, uint32_t &h);
 
 /// Write the displayed image (composeDisplay of live VRAM) as a P6 PPM.
 bool writeDisplayPpm(const GPU &gpu, const char *path);
+/// The same for the last VBlank snapshot (GPU::copyDisplaySnapshot): exactly
+/// what the window presents.
+bool writeDisplaySnapshotPpm(const GPU &gpu, const char *path);
 
 } // namespace ps1::gpu
