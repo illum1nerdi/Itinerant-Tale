@@ -35,7 +35,10 @@ Newest entry first. One entry per work session or loop iteration. State what cha
     - Fixed: the `ori` form is recognised. Stubs for branches and `j` out of a function now resume at in-function `$ra` targets too: 0x800E4B70 and a few others leave through such branches, found by the reviewer. A `$ra` write between `lui` and `ori` ends the pair.
     - Running the whole list reaches hand-written routines that are pointer-only. The new `configs/overlay_functions.txt` (read by `tools/gen_overlays.py`) lists them: 0x800E50C8, 0x800E5100 and 0x800E5110 (these two switch `$sp` to the scratchpad and back), 0x800DBA4C and 0x800E4908.
     - Result: `$sp` stays at 0x801FFxxx through VBlank 36000, or in the scratchpad during render callbacks, as intended. The only dispatch miss left is the old 0x800E7540 (`runs/20261206-022945-nocheck`, `-023447-menu-fixed4`).
-  - **Now:** Triangle opens the menu. The scene dims, and BATTLE calls into the MENU overlay (misses at 0x800FA448, 0x800FAAC8 and 0x8010044C from `vs_battle_loadMenuPrg`/`updateMenu`), which isn't compiled yet. Next: add the MENU overlays to `configs/overlays.txt`.
+  - **Menu works.** MAINMENU and the MENUx submenus (MENU6 isn't on the disc) are now in `configs/overlays.txt`. Triangle opens the COMMAND menu (Items / Status / Data / Options / Quick Manual), drawn correctly, with no dispatch misses besides 0x800E7540 (`runs/20261206-024035-menu-open2`, `disp_22711.png`).
+    - The menu closes again after about 200 VBlanks, probably from `PS1_AUTO_CROSS`.
+    - The first fight now plays out: with no input, Ashley reaches Game Over by VBlank ~27800 (`runs/20261206-023841-menu-open`). Before, the battle froze because the callback list stopped after its first entry.
+    - The COMMAND menu shows no button icons, so the on-screen icon check needs a screen that does (Quick Manual, tutorial text). Next.
   - Known test failure, pre-existing and not from this change: `HijackedReturnAddress.OrdinaryIndirectJumpStillReturns` still expects the plain return from before external-`$ra` resumes.
 
 ## 2026-12-05: Loop 16, movie data rate and dropped frames; display blanking

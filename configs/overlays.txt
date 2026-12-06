@@ -1,9 +1,26 @@
 # Overlays the recompiler compiles (tools/gen_overlays.py, appended by tools/regen.py).
-# Names are tools/vsmap.py modules. Menus (MENU*) and effect plugins (PLG*)
-# come with their ROADMAP items, to keep build times down until they're needed.
+# Names are tools/vsmap.py modules. Effect plugins (PLG*) come with their
+# ROADMAP item, to keep build times down until they're needed.
 TITLE
 BATTLE
 ENDING
 INITBTL
 EFFPURGE
 SCREFF2
+# The in-game menu (Triangle): MAINMENU at 0x800F9800, submenus at 0x80102800.
+MAINMENU
+MENU0
+MENU1
+MENU2
+MENU3
+MENU4
+MENU5
+MENU6
+MENU7
+MENU8
+MENU9
+MENUB
+MENUC
+MENUD
+MENUE
+MENUF
