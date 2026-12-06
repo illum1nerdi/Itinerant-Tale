@@ -220,3 +220,40 @@ turbo = true
   EXPECT_DOUBLE_EQ(b.fastForwardSpeed, 4.0);
   EXPECT_FALSE(b.fastForwardMute);
 }
+
+TEST(PromptSchedule, OneNameHoldsFromTheStart) {
+  PromptSchedule s;
+  std::string err;
+  ASSERT_TRUE(s.parse("xbox", err)) << err;
+  EXPECT_EQ(s.at(0), 1 + static_cast<int>(PadFamily::Xbox));
+  EXPECT_EQ(s.at(99999), 1 + static_cast<int>(PadFamily::Xbox));
+}
+
+TEST(PromptSchedule, SwitchesAtTheGivenVBlanks) {
+  PromptSchedule s;
+  std::string err;
+  ASSERT_TRUE(s.parse("keyboard,22600:playstation,23000:off", err)) << err;
+  EXPECT_EQ(s.at(0), 0);
+  EXPECT_EQ(s.at(22599), 0);
+  EXPECT_EQ(s.at(22600), 1 + static_cast<int>(PadFamily::PlayStation));
+  EXPECT_EQ(s.at(23000), -1);
+}
+
+TEST(PromptSchedule, NothingBeforeTheFirstStep) {
+  PromptSchedule s;
+  std::string err;
+  ASSERT_TRUE(s.parse("500:nintendo", err)) << err;
+  EXPECT_FALSE(s.at(499).has_value());
+  EXPECT_EQ(s.at(500), 1 + static_cast<int>(PadFamily::Nintendo));
+}
+
+TEST(PromptSchedule, RejectsUnknownSetsAndStepsBackInTime) {
+  PromptSchedule s;
+  std::string err;
+  EXPECT_FALSE(s.parse("gamecube", err));
+  EXPECT_FALSE(s.parse("100:xbox,50:keyboard", err));
+  EXPECT_FALSE(s.parse("x1:xbox", err));
+  int sel = 99;
+  EXPECT_TRUE(promptSelectionFromName("Generic", sel));
+  EXPECT_EQ(sel, 1 + static_cast<int>(PadFamily::Generic));
+}

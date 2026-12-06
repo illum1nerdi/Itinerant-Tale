@@ -22,6 +22,14 @@ uint32_t be32(const uint8_t *p) {
   return uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3];
 }
 
+std::array<uint16_t, 16> readClut(GPU &gpu, int x, int y) {
+  std::array<uint16_t, 16> clut{};
+  const Color16 *vram = gpu.getVRAM();
+  for (int i = 0; i < 16; ++i)
+    clut[i] = vram[y * GPU::VRAM_WIDTH + x + i].raw;
+  return clut;
+}
+
 std::vector<uint8_t> readFile(const std::string &path) {
   std::ifstream f(path, std::ios::binary);
   return {std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>()};
@@ -207,15 +215,44 @@ void IconSwap::setPage(int wordX, int wordY, int clutX, int clutY) {
 
 void IconSwap::addSlot(const IconSlot &slot) { slots_.push_back(SlotState{slot, {}, 0, {}}); }
 
-int IconSwap::apply(GPU &gpu, const Chooser &choose) {
+void IconSwap::setClutColours(const std::string &family, std::map<int, uint16_t> entries) {
+  clutColours_[family] = std::move(entries);
+}
+
+bool IconSwap::applyClut(GPU &gpu, const std::string &family, std::array<uint16_t, 16> &clut) {
+  if (!clutStockCrc_)
+    return false;
+  const uint32_t crc = crc32Words(clut.data(), clut.size());
+  if (crc == clutStockCrc_) { // the game's own (perhaps re-uploaded)
+    clutStock_ = clut;
+    haveClutStock_ = true;
+    clutOurs_ = 0;
+  } else if (!clutOurs_ || crc != clutOurs_ || !haveClutStock_) {
+    return false; // not the stock CLUT and not ours: leave it alone
+  }
+  std::array<uint16_t, 16> want = clutStock_;
+  if (auto it = clutColours_.find(family); it != clutColours_.end())
+    for (const auto &[k, v] : it->second)
+      if (k >= 1 && k < 16)
+        want[k] = v;
+  clutOurs_ = want == clutStock_ ? 0 : crc32Words(want.data(), want.size());
+  if (want == clut)
+    return false;
+  gpu.writeVramWords(clutX_, clutY_, 16, 1, want.data());
+  clut = want;
+  return true;
+}
+
+int IconSwap::apply(GPU &gpu, const Chooser &choose, const std::string &family) {
   const Color16 *vram = gpu.getVRAM();
-  std::array<uint16_t, 16> clut{};
-  for (int i = 0; i < 16; ++i)
-    clut[i] = vram[clutY_ * GPU::VRAM_WIDTH + clutX_ + i].raw;
-  const uint32_t clutCrc = crc32Words(clut.data(), clut.size());
+  std::array<uint16_t, 16> pageClut = readClut(gpu, clutX_, clutY_);
+  clutWritten_ = applyClut(gpu, family, pageClut);
   int written = 0;
   for (auto &s : slots_) {
     const IconSlot &sl = s.slot;
+    const std::array<uint16_t, 16> clut =
+        sl.clutX >= 0 ? readClut(gpu, sl.clutX, sl.clutY) : pageClut;
+    const uint32_t clutCrc = crc32Words(clut.data(), clut.size());
     const int wx = pageX_ + sl.tx / 4, wy = pageY_ + sl.ty, ww = sl.w / 4;
     std::vector<uint16_t> cur(size_t(ww) * sl.h);
     for (int j = 0; j < sl.h; ++j)
@@ -230,11 +267,11 @@ int IconSwap::apply(GPU &gpu, const Chooser &choose) {
       continue; // not the stock icon and not ours: leave it alone
     }
 
-    auto [family, name] = choose(sl.button);
+    const auto [slotFamily, name] = choose(sl.button);
     const Family *fam = nullptr;
     const std::array<int, 4> *r = nullptr;
-    if (!family.empty()) {
-      auto f = families_.find(family);
+    if (!slotFamily.empty()) {
+      auto f = families_.find(slotFamily);
       if (f != families_.end()) {
         // The rect of the slot's size: inline for text glyphs; otherwise
         // native, or the short variant (a 16x16 keycap in a 16x12 L1 slot).
@@ -254,7 +291,7 @@ int IconSwap::apply(GPU &gpu, const Chooser &choose) {
       }
     }
     const std::string key =
-        r ? fmt::format("{}/{}/{:08x}", family, name, clutCrc) : std::string();
+        r ? fmt::format("{}/{}/{:08x}", slotFamily, name, clutCrc) : std::string();
     if (key == s.key)
       continue;
     std::vector<uint16_t> words =

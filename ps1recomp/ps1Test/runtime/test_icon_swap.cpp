@@ -194,3 +194,79 @@ TEST(IconSwap, AShortVariantFillsASlotOfItsSize) {
   EXPECT_EQ(f.swap.apply(*f.gpu, [](uint16_t) { return std::pair<std::string, std::string>{"keyboard", "key_q"}; }), 1);
   EXPECT_EQ(f.word(), 0x3333) << "the red short variant, not the white 16x16 one";
 }
+
+TEST(IconSwap, ASlotWithItsOwnClutIsQuantisedAgainstThatOne) {
+  // VS prints its inline glyphs through a text palette, not the icon CLUT.
+  Fixture f;
+  const std::array<uint16_t, 16> textClut = {0x0000, 0x0421, 0x0421, 0x0421, 0x0421, 0x7FFF};
+  f.gpu->writeVramWords(896, 222, 16, 1, textClut.data());
+  std::vector<uint16_t> stock(4 * 4, 0x0F0F);
+  f.gpu->writeVramWords(768, 98, 4, 4, stock.data());
+  IconSlot slot{0, 98, 16, 4, ps1::input::BTN_CIRCLE, false,
+                crc32Words(stock.data(), stock.size())};
+  slot.clutX = 896;
+  slot.clutY = 222;
+  f.swap.addSlot(slot);
+  f.swap.apply(*f.gpu, [](uint16_t) { return std::pair<std::string, std::string>{"xbox", "white"}; });
+  EXPECT_EQ(f.gpu->getVRAM()[98 * GPU::VRAM_WIDTH + 768].raw, 0x5555)
+      << "white -> entry 5 of the text palette, not entry 2 of the page CLUT";
+}
+
+namespace {
+std::array<uint16_t, 16> clutAt(const GPU &gpu) {
+  std::array<uint16_t, 16> c{};
+  for (int i = 0; i < 16; ++i)
+    c[i] = gpu.getVRAM()[223 * GPU::VRAM_WIDTH + 944 + i].raw;
+  return c;
+}
+} // namespace
+
+TEST(IconSwap, RecoloursTheClutForAFamilyAndRestoresIt) {
+  Fixture f;
+  f.uploadStock();
+  f.swap.setClutGuard(crc32Words(kClut.data(), kClut.size()));
+  f.swap.setClutColours("xbox", {{3, 0x03FF}}); // red -> yellow
+  f.swap.addFamily("playstation", solid(16, 4, 255, 255, 255), {{"red", {0, 0, 16, 4}}}, {});
+  std::string family = "xbox";
+  auto choose = [&](uint16_t) { return std::pair<std::string, std::string>{family, "red"}; };
+
+  EXPECT_EQ(f.swap.apply(*f.gpu, choose, family), 1);
+  EXPECT_TRUE(f.swap.clutWritten());
+  EXPECT_EQ(clutAt(*f.gpu)[3], 0x03FF);
+  EXPECT_EQ(clutAt(*f.gpu)[2], kClut[2]) << "other entries untouched";
+  EXPECT_EQ(f.swap.apply(*f.gpu, choose, family), 0) << "steady: no rewrite";
+  EXPECT_FALSE(f.swap.clutWritten());
+
+  family = "playstation"; // no colours of its own: the stock CLUT again
+  f.swap.apply(*f.gpu, choose, family);
+  EXPECT_EQ(clutAt(*f.gpu), kClut);
+
+  family = "xbox";
+  f.swap.apply(*f.gpu, choose, family);
+  family.clear(); // the game's own icons: stock CLUT, stock icon
+  f.swap.apply(*f.gpu, choose, family);
+  EXPECT_EQ(clutAt(*f.gpu), kClut);
+  EXPECT_EQ(f.word(), 0x1212);
+}
+
+TEST(IconSwap, LeavesAClutItDoesNotRecogniseAlone) {
+  Fixture f;
+  f.uploadStock();
+  f.swap.setClutGuard(0x12345678); // not this CLUT's CRC
+  f.swap.setClutColours("xbox", {{3, 0x03FF}});
+  f.swap.apply(*f.gpu, [](uint16_t) { return std::pair<std::string, std::string>{"xbox", "red"}; },
+               "xbox");
+  EXPECT_EQ(clutAt(*f.gpu), kClut);
+}
+
+TEST(IconSwap, RecolouredClutFollowsAReuploadOfTheStockOne) {
+  Fixture f;
+  f.uploadStock();
+  f.swap.setClutGuard(crc32Words(kClut.data(), kClut.size()));
+  f.swap.setClutColours("xbox", {{3, 0x03FF}});
+  auto choose = [](uint16_t) { return std::pair<std::string, std::string>{"xbox", "red"}; };
+  f.swap.apply(*f.gpu, choose, "xbox");
+  f.gpu->writeVramWords(944, 223, 16, 1, kClut.data()); // the game reloads it
+  f.swap.apply(*f.gpu, choose, "xbox");
+  EXPECT_EQ(clutAt(*f.gpu)[3], 0x03FF);
+}

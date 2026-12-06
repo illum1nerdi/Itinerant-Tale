@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
 #include <utility>
 
 namespace ps1::input {
@@ -57,6 +58,64 @@ const char *padButtonName(uint16_t button) {
     if (b == button)
       return s;
   return "none";
+}
+
+bool promptSelectionFromName(std::string_view name, int &selection) {
+  const std::string n = lower(name);
+  if (n == "off") {
+    selection = -1;
+    return true;
+  }
+  if (n == "keyboard") {
+    selection = 0;
+    return true;
+  }
+  for (auto f : {PadFamily::Generic, PadFamily::Xbox, PadFamily::PlayStation, PadFamily::Nintendo})
+    if (n == iconFamily(f)) {
+      selection = 1 + static_cast<int>(f);
+      return true;
+    }
+  return false;
+}
+
+bool PromptSchedule::parse(std::string_view text, std::string &err) {
+  steps_.clear();
+  while (!text.empty()) {
+    const size_t comma = text.find(',');
+    std::string_view step = text.substr(0, comma);
+    text = comma == std::string_view::npos ? std::string_view{} : text.substr(comma + 1);
+    uint32_t from = 0;
+    if (const size_t colon = step.find(':'); colon != std::string_view::npos) {
+      const std::string num(step.substr(0, colon));
+      char *end = nullptr;
+      const unsigned long v = std::strtoul(num.c_str(), &end, 10);
+      if (num.empty() || *end) {
+        err = fmt::format("bad VBlank in '{}'", step);
+        return false;
+      }
+      from = static_cast<uint32_t>(v);
+      step = step.substr(colon + 1);
+    }
+    int sel = 0;
+    if (!promptSelectionFromName(step, sel)) {
+      err = fmt::format("unknown icon set '{}'", step);
+      return false;
+    }
+    if (!steps_.empty() && from < steps_.back().first) {
+      err = fmt::format("step '{}' goes back in time", step);
+      return false;
+    }
+    steps_.emplace_back(from, sel);
+  }
+  return true;
+}
+
+std::optional<int> PromptSchedule::at(uint32_t vblank) const {
+  std::optional<int> sel;
+  for (const auto &[from, s] : steps_)
+    if (from <= vblank)
+      sel = s;
+  return sel;
 }
 
 const char *iconFamily(PadFamily family) {

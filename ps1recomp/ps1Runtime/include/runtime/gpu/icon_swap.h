@@ -10,6 +10,16 @@
 // The stock pixels are kept in memory (never on disk) so the original can
 // come back. Anything else in the rect is left alone.
 //
+// A slot may name its own CLUT: Vagrant Story prints its inline button glyphs
+// as text characters through the text palettes (grey ramps), not the icon
+// CLUT, so those slots are quantised against a text palette instead.
+//
+// The page CLUT itself can be recoloured per family (`setClutColours`): an
+// entry that only the stock icons use (VS: pink, for the square) can become a
+// colour our icons need (Xbox Y yellow). Only a CLUT whose CRC is the stock
+// one (`setClutGuard`), or the one we wrote, is ever touched, and the stock
+// entries come back for any other family.
+//
 // Icons come from assets/icons/ (tools/make_button_icons.py): <family>.png
 // atlases and icons.toml rects. The native atlases are PNGs with stored
 // (uncompressed) zlib blocks, so decodeStoredPng needs no zlib.
@@ -49,6 +59,7 @@ struct IconSlot {
   uint16_t button = 0;              // PS1 pad button the icon shows
   bool inlineStyle = false;         // the atlas's 12x9 inline variant
   uint32_t stockCrc = 0;            // crc32Words of the game's own icon
+  int clutX = -1, clutY = -1;       // CLUT to quantise against; -1: the page's
 };
 
 class IconSwap {
@@ -66,11 +77,21 @@ public:
   void addSlot(const IconSlot &slot);
   bool empty() const { return slots_.empty() || families_.empty(); }
 
+  /// The CRC-32 (crc32Words) of the page CLUT as the game uploads it. Without
+  /// it the CLUT is never written.
+  void setClutGuard(uint32_t stockCrc) { clutStockCrc_ = stockCrc; }
+  /// While `family` is shown, page CLUT entry k (1..15) becomes colour v
+  /// (15-bit BGR) for each (k, v).
+  void setClutColours(const std::string &family, std::map<int, uint16_t> entries);
+
   /// (family, icon name) for a PS1 button, or an empty family for the
   /// game's own icon.
   using Chooser = std::function<std::pair<std::string, std::string>(uint16_t button)>;
   /// Repaints the slots that need it; returns how many were written.
-  int apply(GPU &gpu, const Chooser &choose);
+  /// `family`: the family on show, for setClutColours.
+  int apply(GPU &gpu, const Chooser &choose, const std::string &family = {});
+  /// Whether the last apply() wrote the page CLUT.
+  bool clutWritten() const { return clutWritten_; }
 
 private:
   struct Family {
@@ -83,9 +104,16 @@ private:
     uint32_t ours = 0;           // crc of what we last painted (0: nothing)
     std::string key;             // what that was
   };
+  /// The page CLUT for `family`: recoloured, restored, or left alone.
+  bool applyClut(GPU &gpu, const std::string &family, std::array<uint16_t, 16> &clut);
+
   std::map<std::string, Family> families_;
   std::vector<SlotState> slots_;
   int pageX_ = 0, pageY_ = 0, clutX_ = 0, clutY_ = 0;
+  uint32_t clutStockCrc_ = 0, clutOurs_ = 0;
+  std::array<uint16_t, 16> clutStock_{};
+  bool haveClutStock_ = false, clutWritten_ = false;
+  std::map<std::string, std::map<int, uint16_t>> clutColours_;
 };
 
 } // namespace ps1::gpu

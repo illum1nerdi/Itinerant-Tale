@@ -10,8 +10,10 @@
 #include <SDL2/SDL_keycode.h>
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <runtime/input/active_device.h>
@@ -78,6 +80,27 @@ std::string promptIconName(const Bindings &bindings, uint16_t button, bool keybo
 /// The icon family for a pad family: "xbox", "playstation", "nintendo",
 /// "generic".
 const char *iconFamily(PadFamily family);
+
+/// The icon set on show, as one number (main_host hands it to the game
+/// thread): -1 the game's own icons, 0 keyboard keycaps, 1 + PadFamily a
+/// pad family's. From a name ("off", "keyboard", "xbox", "playstation",
+/// "nintendo", "generic"); false for any other name.
+bool promptSelectionFromName(std::string_view name, int &selection);
+
+/// `PS1_PROMPTS` for test runs: one icon set by name ("xbox"), or a schedule
+/// that switches sets at given VBlanks ("keyboard,22600:xbox,23000:off"), to
+/// check live switching without a real pad.
+class PromptSchedule {
+public:
+  /// False (and `err`) on a bad step; steps must not go back in time.
+  bool parse(std::string_view text, std::string &err);
+  bool empty() const { return steps_.empty(); }
+  /// The selection at `vblank`, or nullopt before the first step.
+  std::optional<int> at(uint32_t vblank) const;
+
+private:
+  std::vector<std::pair<uint32_t, int>> steps_;
+};
 
 /// A PS1 pad button by name ("cross", "l1", "start", ...), or 0.
 uint16_t padButtonFromName(std::string_view name);

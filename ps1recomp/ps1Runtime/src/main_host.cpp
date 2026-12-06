@@ -8,6 +8,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <climits>
 #include <csignal>
 #include <runtime/platform_compat.h>
 #if PS1_HAVE_POSIX_SIGNALS
@@ -1072,8 +1073,21 @@ int main(int argc, char *argv[]) {
           slot.button = ps1::input::padButtonFromName(s.at("button").as_string());
           slot.inlineStyle = s.contains("inline") && s.at("inline").as_boolean();
           slot.stockCrc = static_cast<uint32_t>(s.at("stock_crc").as_integer());
+          if (s.contains("clut")) { // a text palette, not the page CLUT
+            slot.clutX = static_cast<int>(s.at("clut").at(0).as_integer());
+            slot.clutY = static_cast<int>(s.at("clut").at(1).as_integer());
+          }
           iconSwap.addSlot(slot);
         }
+        if (pi.contains("clut_crc"))
+          iconSwap.setClutGuard(static_cast<uint32_t>(toml::find(pi, "clut_crc").as_integer()));
+        if (pi.contains("clut_colours"))
+          for (const auto &[family, entries] : toml::find(pi, "clut_colours").as_table()) {
+            std::map<int, uint16_t> colours;
+            for (const auto &[k, v] : entries.as_table())
+              colours[std::stoi(k)] = static_cast<uint16_t>(v.as_integer());
+            iconSwap.setClutColours(family, std::move(colours));
+          }
         // assets/icons beside the executable (a shipped build), or in the
         // working directory or a few levels up (a build tree).
         std::vector<std::string> dirs;
@@ -1876,21 +1890,36 @@ int main(int argc, char *argv[]) {
           }
         }
       }
-      // Prompt icons: every 10 VBlanks, repaint the game's button icons for
-      // the device in use (cheap when nothing changed: a CRC per slot).
-      if (!iconSwap.empty() && v % 10 == 0) {
-        const int sel = g_promptIcons.load(std::memory_order_relaxed);
+      // Prompt icons: repaint the game's button icons for the device in use
+      // at once when it changes, and every 10 VBlanks in case the game
+      // reloaded them (cheap when nothing changed: a CRC per slot).
+      // `PS1_PROMPTS` may schedule switches for test runs (bindings.h).
+      static const ps1::input::PromptSchedule promptSchedule = [] {
+        ps1::input::PromptSchedule s;
+        std::string err;
+        if (const char *e = std::getenv("PS1_PROMPTS"); e && !s.parse(e, err))
+          fmt::print(stderr, "[icons] PS1_PROMPTS ignored: {}\n", err);
+        return s;
+      }();
+      static int lastPromptSel = INT_MIN;
+      int sel = g_promptIcons.load(std::memory_order_relaxed);
+      if (auto scheduled = promptSchedule.at(v))
+        sel = *scheduled;
+      if (!iconSwap.empty() && (v % 10 == 0 || sel != lastPromptSel)) {
+        lastPromptSel = sel;
         const bool keyboard = sel == 0;
         const auto family = static_cast<ps1::input::PadFamily>(sel > 0 ? sel - 1 : 0);
+        const std::string familyName =
+            sel < 0 ? std::string() : keyboard ? "keyboard" : ps1::input::iconFamily(family);
         const int n = iconSwap.apply(gpu, [&](uint16_t button) -> std::pair<std::string, std::string> {
           if (sel < 0)
             return {};
-          return {keyboard ? "keyboard" : ps1::input::iconFamily(family),
-                  ps1::input::promptIconName(g_bindings, button, keyboard, family)};
-        });
-        if (n)
-          fmt::print("[icons] repainted {} slot{} ({})\n", n, n == 1 ? "" : "s",
-                     sel < 0 ? "game's own" : keyboard ? "keyboard" : ps1::input::iconFamily(family));
+          return {familyName, ps1::input::promptIconName(g_bindings, button, keyboard, family)};
+        }, familyName);
+        if (n || iconSwap.clutWritten())
+          fmt::print("[icons] repainted {} slot{} ({}){} at vsync {}\n", n, n == 1 ? "" : "s",
+                     sel < 0 ? "game's own" : familyName,
+                     iconSwap.clutWritten() ? " and the CLUT" : "", v);
       }
       // PS1_VRAM_EVERY=<n>: raw VRAM (1024x512 16-bit words, little-endian) as
       // vram_<vblank>.bin. Unlike the PPM dumps it keeps bit 15, which 4-bit
