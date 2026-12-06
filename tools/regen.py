@@ -192,7 +192,8 @@ def append_patches(toml_path, sets):
     The recompiler replaces the word it translates (never the bytes that
     overlay verification compares) and fails if the original word differs
     from <expected> or the patch lands in no function. The "default" set is
-    always on; others (e.g. "dev") only with --patches.
+    always on; others (e.g. "dev") only with --patches. A "flag:<name>" set is
+    always compiled in, switched at run time by that runtime flag.
     """
     if not os.path.exists(PATCHES):
         return
@@ -209,7 +210,8 @@ def append_patches(toml_path, sets):
                 sys.exit(f"patches: malformed line (want '<set> <module> <address> "
                          f"<expected> <replacement>'): {line.strip()}")
             pset, module, addr, expected, repl = parts
-            if pset not in enabled:
+            flag = pset[5:] if pset.startswith("flag:") else ""
+            if pset not in enabled and not flag:
                 continue
             addr, expected, repl = (int(x, 16) for x in (addr, expected, repl))
             if addr & 3:
@@ -217,7 +219,8 @@ def append_patches(toml_path, sets):
             note = note.replace("\\", "/").replace('"', "'")
             f.write(f'[[patches]]\nset = "{pset}"\nmodule = "{module}"\n'
                     f'address = "0x{addr:08X}"\nexpected = "0x{expected:08X}"\n'
-                    f'replacement = "0x{repl:08X}"\nnote = "{note}"\n\n')
+                    f'replacement = "0x{repl:08X}"\nnote = "{note}"\n'
+                    + (f'flag = "{flag}"\n' if flag else "") + "\n")
             n += 1
     print(f"patches: {n} (sets: {', '.join(sorted(enabled))})")
 

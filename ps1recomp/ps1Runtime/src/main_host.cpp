@@ -408,6 +408,9 @@ static std::atomic<bool> g_spuOnGameThread{false};
 // timing intact. Input scripts are keyed to VBlank counts and stay in step.
 //
 //   --speed <x> / PS1_SPEED=<x>   base speed (default 1; e.g. 4, 0.5, max)
+//   --skipintro / PS1_SKIP_INTRO=1  only the fade-out of each logo (flagged
+//                                   patch "skipintro"), and START pressed
+//                                   once the intro movie is playing
 //   PS1_FF_SPEED=<x>              speed while Tab is held (default 4)
 //
 // `max` means 64x: in practice as fast as the host can run the game. Sound
@@ -428,6 +431,7 @@ static std::atomic<bool> g_fastForwardHeld{false};
 // reads file data (ReadN, not a movie or XA stream), and for a short tail
 // after it, so the gaps between a load's files don't drop out of it.
 static double g_loadSpeed = 1.0;
+static bool g_skipIntro = false;
 static std::atomic<int> g_loadTurboFrames{0};
 static constexpr int kLoadTurboTail = 30;
 static double currentSpeed() {
@@ -571,6 +575,8 @@ int main(int argc, char *argv[]) {
   g_baseSpeed = parseSpeed(std::getenv("PS1_SPEED"), 1.0);
   g_ffSpeed = parseSpeed(std::getenv("PS1_FF_SPEED"), 4.0);
   g_loadSpeed = parseSpeed(std::getenv("PS1_LOAD_SPEED"), 1.0);
+  if (const char *e = std::getenv("PS1_SKIP_INTRO"))
+    g_skipIntro = *e && std::strcmp(e, "0") != 0;
   for (int i = 1; i < argc; i++) {
     if (std::string(argv[i]) == "--config" && i + 1 < argc) {
       config_path = argv[++i];
@@ -578,12 +584,17 @@ int main(int argc, char *argv[]) {
       renderer_name = argv[++i];
     } else if (std::string(argv[i]) == "--speed" && i + 1 < argc) {
       g_baseSpeed = parseSpeed(argv[++i], 1.0);
+    } else if (std::string(argv[i]) == "--skipintro") {
+      g_skipIntro = true;
     } else if (input_path.empty()) {
       input_path = argv[i];
     } else if (explicit_disc_path.empty()) {
       explicit_disc_path = argv[i];
     }
   }
+
+  if (g_skipIntro)
+    recomp_set_flag("skipintro", true);
 
   // If only a TOML config is provided, read paths from it
   if (input_path.empty() && !config_path.empty()) {
@@ -1343,6 +1354,38 @@ int main(int argc, char *argv[]) {
     {
       uint32_t newCount = ps1::psyq::psyq_state().vsyncCounter.fetch_add(
           1, std::memory_order_release) + 1;
+      // PS1_GP0_EVERY=<n> (with PS1_SHOT_DIR): every n VBlanks, write the GP0
+      // packets of the next frame that draws something to gp0_<vblank>.txt,
+      // so each filmstrip shot has the primitives that made it. At high
+      // speed VBlanks bunch up and many intervals draw nothing, hence "next
+      // frame that draws".
+      {
+        static const uint32_t gp0Every = [] {
+          const char *e = std::getenv("PS1_GP0_EVERY");
+          return e ? static_cast<uint32_t>(std::strtoul(e, nullptr, 10)) : 0u;
+        }();
+        static bool gp0Pending = false;
+        static uint32_t gp0ArmedAt = 0; // names the file after its shot
+        if (gp0Every) {
+          if (gp0Pending && gpu.packetLogLines() >= 32) {
+            const char *dir = std::getenv("PS1_SHOT_DIR");
+            const std::string path =
+                fmt::format("{}/gp0_{:05}.txt", dir ? dir : ".", gp0ArmedAt);
+            if (std::FILE *f = std::fopen(path.c_str(), "wb")) {
+              const std::string log = gpu.takePacketLog();
+              std::fwrite(log.data(), 1, log.size(), f);
+              std::fclose(f);
+            }
+            gp0Pending = false;
+          }
+          if (newCount % gp0Every == 0 && !gp0Pending) {
+            gp0Pending = true;
+            gp0ArmedAt = newCount;
+          }
+          gpu.takePacketLog(); // start each interval empty
+          gpu.setPacketDump(gp0Pending);
+        }
+      }
       ps1::psyq::psyq_state().vblankPending.store(
           true, std::memory_order_release);
       ps1::psyq::applyRootCounterTicks(&ctx, 1);
@@ -1352,6 +1395,35 @@ int main(int argc, char *argv[]) {
       }
       if (vblankCounterMirror != 0) {
         memory.write32(vblankCounterMirror, newCount);
+      }
+      // --skipintro, movie part: the game skips the intro FMV on START. Once
+      // the MDEC has decoded a few frames' worth, tap START (once a second
+      // until the movie stops) -- only before the title menu has ever shown,
+      // i.e. only for the first movie of the session.
+      if (g_skipIntro) {
+        // A movie decodes every few VBlanks (15 fps), so "playing" means
+        // decodes for 30 VBlanks with no gap over 20.
+        static uint32_t lastDecodes = 0, lastDecodeAt = 0, movieStart = 0, tapAt = 0,
+                        taps = 0;
+        const uint32_t d = mdec.decodeCount();
+        if (d != lastDecodes) {
+          lastDecodes = d;
+          lastDecodeAt = newCount;
+          if (movieStart == 0)
+            movieStart = newCount;
+        } else if (movieStart != 0 && newCount - lastDecodeAt > 20) {
+          movieStart = 0;
+        }
+        if (taps < 5 && movieStart != 0 && newCount - movieStart >= 30 && tapAt == 0) {
+          input.press(ps1::input::BTN_START, 0);
+          tapAt = newCount;
+          ++taps;
+          fmt::print(stderr, "[skipintro] START @vsync={} (movie playing)\n", newCount);
+        } else if (tapAt != 0 && newCount == tapAt + 20) { // long enough at any speed
+          input.release(ps1::input::BTN_START, 0);
+        } else if (tapAt != 0 && newCount >= tapAt + 60) {
+          tapAt = 0;
+        }
       }
       if (autoStartVsync != 0) {
         if (newCount == autoStartVsync) {

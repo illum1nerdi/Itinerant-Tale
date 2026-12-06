@@ -91,6 +91,9 @@ def main():
     ap.add_argument("-s", "--seconds", type=float, default=20)
     ap.add_argument("--build", action="store_true", help="rebuild the runtime first")
     ap.add_argument("--shots", type=int, default=60, help="VRAM dump every N vblanks (0=off)")
+    ap.add_argument("--gp0", action="store_true",
+                    help="with each shot, write the GP0 packets of the next frame that "
+                         "draws to shots/gp0_<vblank>.txt (PS1_GP0_EVERY)")
     ap.add_argument("--input", default="", help='PS1_INPUT_SCRIPT, e.g. "600:start,700:cross"')
     ap.add_argument("--env", action="append", default=[], help="extra KEY=VALUE")
     ap.add_argument("--speed", default="",
@@ -98,6 +101,8 @@ def main():
     ap.add_argument("--load-speed", default="",
                     help="load turbo while the CD reads file data (PS1_LOAD_SPEED; experimental, "
                          "hangs NOW LOADING at 8x as of 2026-12-05)")
+    ap.add_argument("--full-intro", action="store_true",
+                    help="play the logos and intro movie (default: --skipintro)")
     ap.add_argument("--tag", default="smoke")
     ap.add_argument("--no-permissive", action="store_true",
                     help="do not set PS1_HLE_PERMISSIVE / PS1_DISPATCH_PERMISSIVE")
@@ -123,8 +128,12 @@ def main():
     if a.shots:
         env["PS1_SHOT_EVERY"] = str(a.shots)
         env["PS1_SHOT_DIR"] = shots
+        if a.gp0:
+            env["PS1_GP0_EVERY"] = str(a.shots)
     if a.input:
         env["PS1_INPUT_SCRIPT"] = a.input
+    if not a.full_intro:
+        env["PS1_SKIP_INTRO"] = "1"
     if a.speed:
         env["PS1_SPEED"] = a.speed
     if a.load_speed:

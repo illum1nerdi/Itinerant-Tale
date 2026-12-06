@@ -601,6 +601,14 @@ std::string InstructionEmitter::emitFunction(const RecompFunction &func) const {
   // BATTLE's self-modified compares sit in delay slots).
   auto emitAt = [&](const Instruction &inst, uint32_t addr) {
     std::string code = emitInstruction(inst, addr);
+    for (const auto &rp : func.runtimePatches) {
+      if (rp.address != addr)
+        continue;
+      const std::string patched =
+          emitInstruction(MipsDecoder::decode(rp.replacement), addr);
+      code = fmt::format("if (recomp_flag(\"{}\")) {{ {} }} else {{ {} }}", rp.flag,
+                         patched, code);
+    }
     // Self-modified immediate: the game rewrites this instruction's low
     // halfword, so read it from RAM each time instead of baking it in.
     if (std::find(func.smcImmediates.begin(), func.smcImmediates.end(), addr) !=

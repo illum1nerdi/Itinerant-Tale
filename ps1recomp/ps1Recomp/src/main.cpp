@@ -338,7 +338,7 @@ int main(int argc, char *argv[]) {
     // A mismatch with `expected`, or a patch that lands in no function,
     // fails the build.
     struct CodePatch {
-      std::string module, note;
+      std::string module, note, flag; // flag: runtime-switched (see RuntimePatch)
       uint32_t address, expected, replacement;
       int applied = 0;
     };
@@ -352,11 +352,23 @@ int main(int argc, char *argv[]) {
         cp.expected = std::stoul(toml::find<std::string>(p, "expected"), nullptr, 16);
         cp.replacement = std::stoul(toml::find<std::string>(p, "replacement"), nullptr, 16);
         cp.note = p.contains("note") ? toml::find<std::string>(p, "note") : "";
+        cp.flag = p.contains("flag") ? toml::find<std::string>(p, "flag") : "";
+        if (!cp.flag.empty()) {
+          const Instruction a = MipsDecoder::decode(cp.expected);
+          const Instruction b = MipsDecoder::decode(cp.replacement);
+          if (a.category == InstrCategory::Branch || b.category == InstrCategory::Branch ||
+              a.category == InstrCategory::Jump || b.category == InstrCategory::Jump) {
+            fmt::print(stderr, "FATAL: flagged patch {} 0x{:08X}: branches can't be switched\n",
+                       cp.module, cp.address);
+            std::exit(1);
+          }
+        }
         codePatches.push_back(cp);
       }
       fmt::print("Code patches ([[patches]]): {}\n", codePatches.size());
     }
-    auto applyPatches = [&](const std::string &module, uint32_t addr, uint32_t &word) {
+    auto applyPatches = [&](const std::string &module, uint32_t addr, uint32_t &word,
+                            RecompFunction &fn) {
       for (auto &cp : codePatches) {
         if (cp.address != addr || cp.module != module)
           continue;
@@ -366,7 +378,10 @@ int main(int argc, char *argv[]) {
                      module, addr, cp.note, cp.expected, word);
           std::exit(1);
         }
-        word = cp.replacement;
+        if (cp.flag.empty())
+          word = cp.replacement;
+        else
+          fn.runtimePatches.push_back({addr, cp.replacement, cp.flag});
         ++cp.applied;
       }
     };
@@ -601,7 +616,7 @@ int main(int argc, char *argv[]) {
         const uint8_t *ptr = section->data + offset + (i * 4);
         rfunc.instructions[i] =
             ptr[0] | (ptr[1] << 8) | (ptr[2] << 16) | (ptr[3] << 24);
-        applyPatches("BOOT", addr + i * 4, rfunc.instructions[i]);
+        applyPatches("BOOT", addr + i * 4, rfunc.instructions[i], rfunc);
 
         Instruction inst = MipsDecoder::decode(rfunc.instructions[i]);
         if (inst.category == InstrCategory::Branch) {
@@ -1060,7 +1075,7 @@ int main(int argc, char *argv[]) {
               const uint8_t *ptr = code + bOff + (ii * 4);
               rfunc.instructions[ii] =
                   ptr[0] | (ptr[1] << 8) | (ptr[2] << 16) | (ptr[3] << 24);
-              applyPatches(ovl_name, bStart + ii * 4, rfunc.instructions[ii]);
+              applyPatches(ovl_name, bStart + ii * 4, rfunc.instructions[ii], rfunc);
 
               Instruction inst = MipsDecoder::decode(rfunc.instructions[ii]);
               if (inst.category == InstrCategory::Branch) {

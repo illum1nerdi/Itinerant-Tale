@@ -40,6 +40,13 @@ void psyq_dispatch(const char *name, recomp_context *ctx);
 void psyq_register_entry_hook(const char *name, PsyqHleFn fn);
 void psyq_entry_hook(const char *name, recomp_context *ctx);
 
+// Runtime flags for flagged code patches (configs/patches.txt, set
+// "flag:<name>"): the recompiler emits both the original and the patched
+// instruction and picks one with recomp_flag("<name>"). Flags come from
+// PS1_FLAGS (comma-separated) and recomp_set_flag (e.g. --skipintro).
+bool recomp_flag(const char *name);
+void recomp_set_flag(const char *name, bool on);
+
 /// Register the built-in HLE implementations that ship with ps1Runtime.
 /// Idempotent -- repeated calls are no-ops after the first.
 /// Call once from `main_host.cpp` after `ps1::psyq::configure(...)`.

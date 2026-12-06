@@ -54,6 +54,14 @@ struct RecompFunction {
   // Instructions whose 16-bit immediate the game rewrites at run time
   // (overlay `smc_immediates`): emitted with the immediate read from RAM.
   std::vector<uint32_t> smcImmediates;
+  // Flagged patches ([[patches]] with `flag`): at `address`, run
+  // `replacement` instead of the original word while recomp_flag(flag) is
+  // set. Only non-branch instructions.
+  struct RuntimePatch {
+    uint32_t address, replacement;
+    std::string flag;
+  };
+  std::vector<RuntimePatch> runtimePatches;
 };
 
 // Function call resolver

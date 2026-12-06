@@ -63,6 +63,39 @@ void psyq_entry_hook(const char *name, recomp_context *ctx) {
     ctx->r[i] = saved[i];
 }
 
+namespace {
+std::unordered_map<std::string, bool> &flagTable() {
+  static std::unordered_map<std::string, bool> t = [] {
+    std::unordered_map<std::string, bool> m;
+    if (const char *e = std::getenv("PS1_FLAGS")) {
+      std::string all(e);
+      size_t pos = 0;
+      while (pos <= all.size()) {
+        size_t comma = all.find(',', pos);
+        if (comma == std::string::npos)
+          comma = all.size();
+        if (comma > pos)
+          m[all.substr(pos, comma - pos)] = true;
+        pos = comma + 1;
+      }
+    }
+    return m;
+  }();
+  return t;
+}
+} // namespace
+
+// Called from translated code (the game thread); set once at startup.
+bool recomp_flag(const char *name) {
+  const auto &t = flagTable();
+  if (t.empty())
+    return false;
+  auto it = t.find(name);
+  return it != t.end() && it->second;
+}
+
+void recomp_set_flag(const char *name, bool on) { flagTable()[name] = on; }
+
 // Permissive mode: when env var PS1_HLE_PERMISSIVE=1 is set, missing HLE
 // implementations log once-per-name and return a NOP instead of aborting.
 // Useful for incremental group-by-group integration (e.g. measuring 1.A

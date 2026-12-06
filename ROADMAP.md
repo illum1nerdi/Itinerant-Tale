@@ -84,11 +84,19 @@ Order matters here. Reach gameplay first, then do controller support **before an
 - [ ] New Game → first area (BATTLE.PRG overlay, MAP/ZND loading, EVENT scripts). Skip or stub movies if needed.
   *Done when:* a scripted input reaches player control in the first room.
   - 2026-12-05 (Loop 13): the opening cutscene now plays (field, characters, first dialogue line), 0 dispatch misses until the dialogue advances. Open defects in the opening, reported by the user:
-    - **Dialogue bubbles are mangled:** torn balloon shapes, stray "STR INT AGL" labels and vertical streaks over the scene (`runs/20261205-180631-field-first`).
+    - ~~**Dialogue bubbles are mangled**~~ **fixed (Loop 14):** the GPU parsed poly-lines (GP0 48-4F/58-5F, the balloon outlines) as one fixed-size segment, so the terminator and the balloon's fill triangles after it were decoded as garbage. Balloons and text boxes now draw cleanly (`runs/20261205-192327-polyline`).
     - **Background polygons missing:** scenes that should show 3D background geometry show only a red gradient.
     - **Intro FMV runs at a fraction of its correct speed** (see the MDEC/STR item).
-    - **No audio at all** (user report, 2026-12-05): the SDL device opens at 44.1 kHz and the SPU is mixed on the audio thread, but nothing is audible. Find where it breaks: SPU RAM uploads (DMA4 / manual FIFO), key-ons, SPUCNT enable/unmute, main/voice volumes, or the mixer.
+    - ~~**No audio at all**~~ **fixed (Loop 14):** the sound driver's root-counter event was never delivered (`docs/notes/sound-driver.md`). Music sounds right; **SFX are glitchy and sometimes the wrong sound plays** (user, 2026-12-05). Sound pass after the render bugs, see Phase 2 "Sound accuracy".
     - **Logo sequence overlaps:** after the first Now Loading screen, the Squaresoft logo is drawn over the "Published by Square Electronic Arts" screen instead of after it (they should be separate screens, probably with a fade between them). Suspect: missing fade (semi-transparent or subtractive black quad, or a fill) in the software GPU, which may also explain the dialogue bubbles.
+- [x] **`--skipintro` (user request, 2026-12-05): boot straight to the title menu.** Done (Loop 15): title menu at VBlank ~1020 instead of ~4500; the rest is load time (next item). Every test run spends ~30 s on the publisher/developer logos and the intro FMV.
+  - **Logos:** TITLE's logo loop (`_displayPublisherAndDeveloper`) counts frames in s2 and ends at 364 (`slti v0,s2,364` at 0x8006F6EC); the fade-out starts at 331, and the first logo never reads the pad. vagrantstory_recomp jumps s2 to 331 there when a skip button is held (`docs/port-maps/vagrantstory_recomp.md` §6). We need an equivalent hook at that address (or patch the compare).
+  - **Intro FMV:** the game itself skips it on START (VagrantStory-Port README); the runtime presses START once the movie is running.
+  - Exposed as `--skipintro` / `PS1_SKIP_INTRO=1`, on by default in `smoke.py`, off by default for players (a setting later).
+  - *Done when:* a run reaches the title menu within ~3 s of game start, and New Game still works from there.
+- [ ] **Fast loading, VagrantStory-Port style.** Data sectors (ReadN, not XA/streaming) arrive every 24,000 cycles at 1× (12,000 at 2×), but only after the game has taken the previous sector; streaming and XA keep real timing. Replaces the speed-based load turbo, which breaks the sound driver at 8×.
+  - *Done when:* NOW LOADING screens take well under a second with sound and FMV unaffected.
+- [ ] **Gameplay bug reports (user request, 2026-12-05).** Once the game looks finished, the user plays it and finds bugs; they need a way to hand over what happened. Design in `docs/notes/bug-reports.md`.
 - [ ] **Fast forward (user request, 2026-12-05; moved up because it speeds up every test run).** Run the game faster than real time while a button is held, or as a toggle, for example 2×, 4× or unlimited.
   - **How:** stop pacing the host loop to 60 Hz and run several guest frames per presented frame. The guest's timers stay tied to guest frames, so the game logic doesn't notice.
   - **Audio:** mute it, or play it sped up, while fast forward is active (a setting).
@@ -156,6 +164,20 @@ Order matters here. Reach gameplay first, then do controller support **before an
 - [ ] Battle-effect plugins (`EFFECT/EFFPURGE.BIN` + non-empty `PLG*.BIN`). These are all at 0x800F9800 and already in vsmap. Include them in overlay generation and verify that spell and art effects run from recompiled code.
 - [ ] Memory card save/load round-trips.
 - [ ] Regression suite: recorded input scripts that reach checkpoints (title, first room, first battle, first menu). Run them in CI-like fashion with `tools/smoke.py`.
+
+- [ ] **Any disc-image format, with dump verification (user request, 2026-12-05).** Players supply their own copy in whatever form they have it.
+  - **Formats:** BIN/CUE (single and multi-track, incl. multi-BIN), raw ISO (2048-byte, can't hold the XA/STR sectors VS needs, so detect and warn), IMG/CCD/SUB (CloneCD), MDF/MDS (Alcohol), NRG (Nero), CDI (DiscJuggler), ECM (`.bin.ecm`), CHD (MAME, via libchdr, BSD), PBP (PSP eboot, compressed, incl. multi-disc), CSO/ZSO, and the same inside ZIP/7z archives. Cue sheets with odd paths or case are resolved like emulators do.
+  - **One reader interface** (sector-level, raw 2352 + subchannel where the format has it) behind the existing CD-ROM controller and `extract_disc`, so every tool works on every format.
+  - **Verification:** hash every file in the image's ISO 9660 tree (and each track) and compare against a table of known-good hashes for each release (NTSC-U SLUS-01040, PAL SLES, JP SLPS, demos). The table holds only hashes and file names, no game data. Redump's published track hashes give the whole-disc check. Report: "verified good dump", "differs in N files: <names> (likely problems in <areas>)", or "unknown release". Also flag missing subchannel/LibCrypt data for PAL discs (VagrantStory-Port notes the PAL disc hangs at NOW LOADING without its .sbi).
+  - *Done when:* each format above boots to the title screen, and a deliberately corrupted image is reported with the right file names.
+- [ ] **Texture and model replacement, with dumpers (user request, 2026-12-05).** Let users supply HD textures and higher-quality 3D models.
+  - **Dumpers:** command-line tools that read the user's disc image (any format above) and export the game's textures (TIM, and the textures inside MPD/ZND/WEP/SHP files, with their CLUTs) to PNG, and models (WEP weapons, SHP characters, MPD rooms) to glTF, each named by a stable content hash. Output stays on the user's machine, never in this repo.
+  - **Texture replacement at runtime:** the renderer identifies a texture by hashing its VRAM page region and CLUT when it's uploaded (as DuckStation and Beetle do), and draws the user's PNG (any resolution) instead. Needs the hardware renderer.
+  - **Model replacement:** match the game's model data by hash at load time and draw the replacement mesh (glTF, with its own textures and higher poly count) with the original skeleton/animation where it has one. Needs mapping the game's model formats (rood-reverse has the file formats).
+  - **Packs:** a folder per pack with a manifest; enable and order packs in the Settings menu.
+  - *Done when:* a test pack replaces one character's textures and one weapon's model in-game, and the dumpers round-trip a sample of each format.
+
+- [ ] **Sound accuracy pass (after the render bugs).** User, 2026-12-05: music sounds right, but SFX glitch and sometimes the wrong effect plays. Suspects: voice allocation and key-on/key-off ordering within a tick, ADSR, sample start/loop addresses, pitch, noise, reverb, SPU IRQ. Compare against an emulator (PCSX-Redux/DuckStation) on the same scene.
 
 ## Phase 3: Enhancements
 - [ ] **Hardware renderer.** Replace the VRAM-upload presenter with a GPU renderer that consumes GP0 primitives directly. This is required for widescreen and internal resolution scaling. Vulkan first, OpenGL as the fallback (see the Vulkan presenter item in Phase 1).

@@ -30,6 +30,8 @@ public:
 
   // Status
   bool isBusy() const { return busy_; }
+  // Decode commands seen so far (a movie is playing while this advances).
+  uint32_t decodeCount() const { return decodeCount_; }
   bool dataInFull() const { return inputBuffer_.size() >= 0xFFFF; }
   bool dataOutEmpty() const { return outputBuffer_.empty(); }
 
@@ -44,6 +46,7 @@ private:
 
   // Current command
   uint32_t currentCommand_ = 0;
+  uint32_t decodeCount_ = 0;
   bool outputDepth24_ = false; // depth field == 2
   bool outputSigned_ = false;
   uint8_t outputDepth_ = 3;    // command bits 28-27: 0=4bit 1=8bit 2=24bit 3=15bit

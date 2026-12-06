@@ -8158,6 +8158,15 @@ address = "0x8002DCC4"
 
 
 # From configs/patches.txt (tools/regen.py)
+[[patches]]
+set = "flag:skipintro"
+module = "TITLE"
+address = "0x8006F634"
+expected = "0x00009021"
+replacement = "0x2412014B"
+note = "--skipintro: only the fade-out of each logo"
+flag = "skipintro"
+
 
 # From configs/local_jumps.txt (tools/regen.py)
 [[local_jumps]]

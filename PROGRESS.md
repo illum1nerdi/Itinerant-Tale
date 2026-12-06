@@ -5,8 +5,18 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 ---
 
 ## Questions for the user
+
+- **Bug-report hotkeys (2026-12-05):** the plan in `docs/notes/bug-reports.md` uses F9 and the controller chord L3+R3 to save a report bundle. OK, or different buttons? Should it ask for a one-line note on the spot, or later? Always-on recording costs a few MB an hour of disk; always on, or a setting?
 - **Dual-screen layout (asked 2026-12-05).** Which elements should move to the bottom screen by default? My proposal: the area map and HP/MP/RISK always; menus (equipment, inventory, workshop) open on the bottom screen while the game keeps running on top; the Chain/Defense gauges and target info stay on the top screen, because you watch them during combat timing. Not blocking: this needs the Android build, the hardware renderer and the HUD/UI work first.
 - **DLSS Frame Generation and the GPL (asked 2026-12-05).** NVIDIA's Streamline/DLSS SDK is proprietary. This project is GPL-3.0 (from ps1-recomp), and shipping a GPL program linked to a proprietary SDK is a licence problem; the GPL's system-library exception probably doesn't cover it. Options: (a) FSR 3 only (MIT, works on every vendor's GPU); (b) DLSS loaded as an optional plugin the user installs separately; (c) get ps1-recomp's authors to agree to a licence exception. Nothing is blocked yet: frame generation needs the hardware renderer first. Recommendation: (a) now, revisit (b) later.
+
+## 2026-12-05: Loop 15, speech balloons; --skipintro; port maps
+- **Speech balloons fixed.** A per-frame GP0 capture (`smoke.py --gp0`, new) showed the balloon outlines are poly-lines (GP0 48/58). The GPU parsed each as one fixed-size segment, so the terminator `55555555` was decoded as a new command that swallowed the balloon's fill triangles, and later words drew streaks and stray "STR INT AGL" label sprites. Poly-lines are now read until their terminator and drawn segment by segment as vertices arrive (Gouraud too). Evidence: `runs/20261205-192327-polyline` (disp_10800, disp_12000: clean balloons and text boxes).
+- **Also in the GPU:** the top-left fill rule (right and bottom edges excluded), and sprites wrap UVs at 8 bits, blend only texels with bit 15 set, and modulate by the command colour. Reviewer pass: polyline state cleared on GPU reset and GP1(01h), poly-lines logged, no length cap.
+- **`--skipintro`** (`PS1_SKIP_INTRO`, default on in `smoke.py`; `--full-intro` to play it): a runtime-flagged code patch makes each logo play only its fade-out, and START is pressed once the intro movie has decoded for 30 VBlanks. The title menu is up at VBlank ~1020 instead of ~4500 (`runs/20261205-193003-skipintro`).
+  - New recompiler feature: `flag:<name>` patch sets in `configs/patches.txt` compile both instruction versions and pick one with `recomp_flag("<name>")` at run time (`PS1_FLAGS`, `recomp_set_flag`).
+- **Port maps:** background agents mapped VagrantStory-Port and vagrantstory_recomp/psxrecomp in full (`docs/port-maps/`).
+- **ROADMAP:** fast loading VSP-style, gameplay bug reports (`docs/notes/bug-reports.md`), sound accuracy pass (user: SFX glitch, wrong effects), any disc-image format with dump verification, texture/model replacement with dumpers.
 
 ## 2026-12-05: Loop 14, the opening cutscene plays; sound; fast forward
 - **Why the field stayed black:** BATTLE 0x800E6F9C "calls" 0x800DC638 with `$ra` set by hand to 0x800DB888, its own register-restore tail shared by cross-jumping. The recompiled code returned without running that tail, so s0-s5 and sp leaked; three frames up, `func_80089DC0` read garbage in s4 and took the "script warp resume" path without requesting the room's entry event. Found with the new write log and per-call r20 probes.

@@ -140,6 +140,7 @@ void MDEC::processCommand(uint32_t cmd) {
 
   case 1: // Decode macroblock(s)
     currentCommand_ = cmd;
+    ++decodeCount_;
     // psx-spx: bits 28-27 output depth (0=4bit, 1=8bit, 2=24bit, 3=15bit),
     // bit 26 signed, bit 25 set bit 15. Reading bit 27 alone decoded 24-bit
     // STR frames (depth 2) as 15-bit.
