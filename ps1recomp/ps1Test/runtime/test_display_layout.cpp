@@ -21,92 +21,132 @@ void expectRect(const Viewport &vp, int x, int y, int w, int h) {
 }
 } // namespace
 
+constexpr Scaling kInt = Scaling::Integer;
+
 // The user's numbers: 320x224 gameplay is 4x on 1080p and 6x on 1440p.
 TEST(DisplayLayout, IntegerGameplayOn1080pIs4x) {
-  EXPECT_EQ(integerScale(1920, 1080, 320, 224), 4);
-  expectRect(layoutPicture(1920, 1080, 320, 224, Scaling::Integer), 320, 92, 1280, 896);
+  EXPECT_EQ(integerScale(1920, 1080, 320, 224, false), 4);
+  expectRect(layoutPicture(1920, 1080, 320, 224, false, kInt), 320, 92, 1280, 896);
 }
 
 TEST(DisplayLayout, IntegerGameplayOn1440pIs6x) {
-  EXPECT_EQ(integerScale(2560, 1440, 320, 224), 6);
-  expectRect(layoutPicture(2560, 1440, 320, 224, Scaling::Integer), 320, 48, 1920, 1344);
+  EXPECT_EQ(integerScale(2560, 1440, 320, 224, false), 6);
+  expectRect(layoutPicture(2560, 1440, 320, 224, false, kInt), 320, 48, 1920, 1344);
 }
 
 TEST(DisplayLayout, IntegerOn4kAndHandhelds) {
-  // 2160 / 224 = 9.6 -> 9x; 3840 / 320 = 12, so height decides.
-  expectRect(layoutPicture(3840, 2160, 320, 224, Scaling::Integer), 480, 72, 2880, 2016);
+  // 2160 / 240 = 9; 3840 / 320 = 12, so height decides.
+  expectRect(layoutPicture(3840, 2160, 320, 224, false, kInt), 480, 72, 2880, 2016);
   // Steam Deck 1280x800: 3x (960x672).
-  expectRect(layoutPicture(1280, 800, 320, 224, Scaling::Integer), 160, 64, 960, 672);
+  expectRect(layoutPicture(1280, 800, 320, 224, false, kInt), 160, 64, 960, 672);
   // A 1920x1200 handheld: 5x.
-  expectRect(layoutPicture(1920, 1200, 320, 224, Scaling::Integer), 160, 40, 1600, 1120);
+  expectRect(layoutPicture(1920, 1200, 320, 224, false, kInt), 160, 40, 1600, 1120);
 }
 
 TEST(DisplayLayout, IntegerPortraitPanelIsLimitedByWidth) {
   // A portrait 1080x1920 panel: 1080 / 320 = 3.
-  expectRect(layoutPicture(1080, 1920, 320, 224, Scaling::Integer), 60, 624, 960, 672);
+  expectRect(layoutPicture(1080, 1920, 320, 224, false, kInt), 60, 624, 960, 672);
 }
 
 TEST(DisplayLayout, IntegerTestWindow800x600Is2x) {
-  expectRect(layoutPicture(800, 600, 320, 224, Scaling::Integer), 80, 76, 640, 448);
-  expectRect(layoutPicture(800, 600, 320, 240, Scaling::Integer), 80, 60, 640, 480);
+  expectRect(layoutPicture(800, 600, 320, 224, false, kInt), 80, 76, 640, 448);
+  expectRect(layoutPicture(800, 600, 320, 240, false, kInt), 80, 60, 640, 480);
 }
 
 // Every PS1 mode spans the same TV area, so the 512x448 interlaced title and
-// 640x480 get the same rectangle as the 320-wide modes: no jump on a switch.
+// 640x480 get the same rectangle as the 320-wide modes. Interlace is the
+// GPU's 480-line flag, not a guess from the height.
 TEST(DisplayLayout, LogicalSizeOfEachMode) {
   auto eq = [](PictureSize p, int w, int h) {
     EXPECT_EQ(p.w, w);
     EXPECT_EQ(p.h, h);
   };
-  eq(logicalPictureSize(320, 224), 320, 224);
-  eq(logicalPictureSize(320, 240), 320, 240);
-  eq(logicalPictureSize(512, 448), 320, 224);
-  eq(logicalPictureSize(512, 480), 320, 240);
-  eq(logicalPictureSize(640, 480), 320, 240);
-  eq(logicalPictureSize(256, 240), 320, 240);
-  eq(logicalPictureSize(368, 240), 322, 240);
-  eq(logicalPictureSize(300, 200), 300, 200); // unknown width: as is
+  eq(logicalPictureSize(320, 224, false), 320, 224);
+  eq(logicalPictureSize(320, 240, false), 320, 240);
+  eq(logicalPictureSize(512, 448, true), 320, 224);
+  eq(logicalPictureSize(512, 480, true), 320, 240);
+  eq(logicalPictureSize(640, 480, true), 320, 240);
+  eq(logicalPictureSize(256, 240, false), 320, 240);
+  eq(logicalPictureSize(368, 240, false), 322, 240);
+  eq(logicalPictureSize(300, 200, false), 300, 200); // unknown width: as is
+  // A tall progressive picture is not halved.
+  eq(logicalPictureSize(320, 300, false), 320, 300);
 }
 
-TEST(DisplayLayout, ModeChangeKeepsTheRectangle) {
-  const Viewport game = layoutPicture(1920, 1080, 320, 224, Scaling::Integer);
-  const Viewport title = layoutPicture(1920, 1080, 512, 448, Scaling::Integer);
-  expectRect(title, game.x, game.y, game.w, game.h);
-  // 320x240 (boot) is 4x too: 1280x960.
-  expectRect(layoutPicture(1920, 1080, 320, 240, Scaling::Integer), 320, 60, 1280, 960);
+TEST(DisplayLayout, ScaleEnvelopeIsAtLeast320x240) {
+  auto eq = [](PictureSize p, int w, int h) {
+    EXPECT_EQ(p.w, w);
+    EXPECT_EQ(p.h, h);
+  };
+  eq(scaleEnvelope({320, 224}), 320, 240);
+  eq(scaleEnvelope({320, 240}), 320, 240);
+  eq(scaleEnvelope({322, 240}), 322, 240);
+  eq(scaleEnvelope({320, 256}), 320, 256); // PAL
 }
 
-TEST(DisplayLayout, TinyWindowFallsBackToTheLargestBoxOfTheShape) {
-  // Exactly 1x.
-  expectRect(layoutPicture(320, 224, 320, 224, Scaling::Integer), 0, 0, 320, 224);
-  // Smaller than 1x: shrink, keeping 320:224, never empty.
-  EXPECT_EQ(integerScale(200, 300, 320, 224), 0);
-  const Viewport vp = layoutPicture(200, 300, 320, 224, Scaling::Integer);
-  EXPECT_EQ(vp.w, 200);
-  EXPECT_EQ(vp.h, 140);
-  EXPECT_EQ(vp.y, 80);
-  const Viewport wide = layoutPicture(1000, 100, 320, 224, Scaling::Integer);
-  EXPECT_EQ(wide.h, 100);
-  EXPECT_EQ(wide.w, 142);
-  EXPECT_EQ(wide.x, (1000 - 142) / 2);
-  const Viewport dot = layoutPicture(1, 1, 320, 224, Scaling::Integer);
+// The scale never changes when the game switches between 224-line, 240-line
+// and 448-line interlaced modes: the picture keeps its width and scale, and
+// only its height (and bars) differ. Displays where 224 lines alone would
+// fit one more multiple (2560x1600, 1600x900) are the ones that used to jump.
+struct ModeSwitchCase {
+  int outW, outH, k;
+};
+
+class ModeSwitch : public ::testing::TestWithParam<ModeSwitchCase> {};
+
+TEST_P(ModeSwitch, ScaleStaysPut) {
+  const auto c = GetParam();
+  const int x = (c.outW - 320 * c.k) / 2;
+  EXPECT_EQ(integerScale(c.outW, c.outH, 320, 224, false), c.k);
+  EXPECT_EQ(integerScale(c.outW, c.outH, 320, 240, false), c.k);
+  EXPECT_EQ(integerScale(c.outW, c.outH, 512, 448, true), c.k);
+  const int y224 = (c.outH - 224 * c.k) / 2, y240 = (c.outH - 240 * c.k) / 2;
+  expectRect(layoutPicture(c.outW, c.outH, 320, 224, false, kInt), x, y224, 320 * c.k,
+             224 * c.k);
+  expectRect(layoutPicture(c.outW, c.outH, 320, 240, false, kInt), x, y240, 320 * c.k,
+             240 * c.k);
+  expectRect(layoutPicture(c.outW, c.outH, 512, 448, true, kInt), x, y224, 320 * c.k,
+             224 * c.k);
+  expectRect(layoutPicture(c.outW, c.outH, 640, 480, true, kInt), x, y240, 320 * c.k,
+             240 * c.k);
+}
+
+INSTANTIATE_TEST_SUITE_P(DisplayLayout, ModeSwitch,
+                         ::testing::Values(ModeSwitchCase{1920, 1080, 4},
+                                           ModeSwitchCase{2560, 1440, 6},
+                                           ModeSwitchCase{2560, 1600, 6}, // 224 alone: 7
+                                           ModeSwitchCase{1600, 900, 3},  // 224 alone: 4
+                                           ModeSwitchCase{1440, 900, 3},  // 224 alone: 4
+                                           ModeSwitchCase{5120, 1440, 6},
+                                           ModeSwitchCase{800, 600, 2}));
+
+TEST(DisplayLayout, TinyWindowScalesTheEnvelopeDown) {
+  // The envelope (320x240) at exactly 1x.
+  expectRect(layoutPicture(320, 240, 320, 224, false, kInt), 0, 8, 320, 224);
+  // Smaller: the envelope shrinks to fit, the picture by the same fraction
+  // (never empty).
+  EXPECT_EQ(integerScale(200, 300, 320, 224, false), 0);
+  expectRect(layoutPicture(200, 300, 320, 224, false, kInt), 0, 80, 200, 140);
+  // 1000x100: 100 / 240 of the envelope; 133x93 for 320x224.
+  expectRect(layoutPicture(1000, 100, 320, 224, false, kInt), 433, 3, 133, 93);
+  const Viewport dot = layoutPicture(1, 1, 320, 224, false, kInt);
   EXPECT_GE(dot.w, 1);
   EXPECT_GE(dot.h, 1);
 }
 
 TEST(DisplayLayout, FitIsTheFourThreeBox) {
-  expectRect(layoutPicture(1920, 1080, 320, 224, Scaling::Fit), 240, 0, 1440, 1080);
-  expectRect(layoutPicture(1920, 1080, 512, 448, Scaling::Fit), 240, 0, 1440, 1080);
-  expectRect(layoutPicture(400, 1000, 320, 224, Scaling::Fit), 0, 350, 400, 300);
+  expectRect(layoutPicture(1920, 1080, 320, 224, false, Scaling::Fit), 240, 0, 1440, 1080);
+  expectRect(layoutPicture(1920, 1080, 512, 448, true, Scaling::Fit), 240, 0, 1440, 1080);
+  expectRect(layoutPicture(400, 1000, 320, 224, false, Scaling::Fit), 0, 350, 400, 300);
 }
 
 TEST(DisplayLayout, StretchFillsTheWindow) {
-  expectRect(layoutPicture(1920, 1080, 320, 224, Scaling::Stretch), 0, 0, 1920, 1080);
+  expectRect(layoutPicture(1920, 1080, 320, 224, false, Scaling::Stretch), 0, 0, 1920, 1080);
 }
 
 TEST(DisplayLayout, EmptyInputsGiveAnEmptyRect) {
-  expectRect(layoutPicture(0, 1080, 320, 224, Scaling::Integer), 0, 0, 0, 0);
-  expectRect(layoutPicture(1920, 1080, 0, 0, Scaling::Fit), 0, 0, 0, 0);
+  expectRect(layoutPicture(0, 1080, 320, 224, false, kInt), 0, 0, 0, 0);
+  expectRect(layoutPicture(1920, 1080, 0, 0, false, Scaling::Fit), 0, 0, 0, 0);
 }
 
 TEST(DisplayLayout, NamesRoundTripAndCycle) {

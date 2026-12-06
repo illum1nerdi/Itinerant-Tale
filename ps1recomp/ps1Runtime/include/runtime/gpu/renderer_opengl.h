@@ -56,11 +56,13 @@ private:
   void setupGeometry();
   void setupTexture();
 
-  // The picture to draw: the w x h area at (x, y) of texture `tex`.
+  // The picture to draw: the w x h area at (x, y) of texture `tex`;
+  // `lines480`: a 480-line interlaced mode (displayLines480).
   struct Source {
     GLuint tex;
     float x, y;
     int w, h;
+    bool lines480 = false;
   };
   Source uploadSnapshot();
   void drawPicture(const Source &src, int fbW, int fbH, const FilterParams &filter);

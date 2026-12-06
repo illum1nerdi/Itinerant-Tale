@@ -53,28 +53,41 @@ bool parseWindowMode(std::string_view name, WindowMode &out);
 /// The picture's size in square pixels of the PS1's 320-wide, progressive
 /// modes. Every PS1 mode spans the same width and height of a TV: a 512-wide
 /// pixel is 5/8 of a 320-wide one (dot clock dividers 10/8/7/5/4 for widths
-/// 256/320/368/512/640), and a 480-line interlaced line is half as tall. So
-/// 320x224 stays 320x224, the 512x448 title is 320x224 too, 640x480 and
-/// 256x240 are 320x240, and the integer-scaled picture keeps its size and
-/// shape when the game changes mode. Unknown widths keep their size.
+/// 256/320/368/512/640), and a line of a 480-line (`interlaced`: GPUSTAT
+/// bits 19 and 22) mode is half as tall. So 320x224 stays 320x224, the
+/// 512x448 interlaced title is 320x224 too, 640x480 and 256x240 are 320x240.
+/// Unknown widths keep their size.
 struct PictureSize {
   int w, h;
 };
-PictureSize logicalPictureSize(int srcW, int srcH);
+PictureSize logicalPictureSize(int srcW, int srcH, bool interlaced);
+
+/// The integer scale is taken from this envelope, not the picture itself: at
+/// least 320x240 (the logical picture, if larger). So a 224-line and a
+/// 240-line mode get the same multiple, and the picture never changes scale
+/// when the game switches between them (the 224-line one just has taller
+/// black bars). The cost: where 224 lines would fit one more multiple than
+/// 240 (2560x1600: 7x vs 6x; 1600x900 and 1440x900: 4x vs 3x; 2880x1800:
+/// 8x vs 7x), the 224-line picture is one multiple smaller. 1080p (4x),
+/// 1440p (6x), 4K (9x), 1280x800 (3x), 1920x1200 (5x), 1680x1050 (4x), 720p
+/// and 768p (3x) lose nothing.
+PictureSize scaleEnvelope(const PictureSize &logical);
 
 /// The largest centred 4:3 box inside `w` x `h` (Scaling::Fit).
 Viewport fitViewport(int w, int h);
 
-/// The whole multiple of the logical picture size (logicalPictureSize) that
-/// fits `outW` x `outH`; 0 when even 1x does not fit.
-int integerScale(int outW, int outH, int srcW, int srcH);
+/// The whole multiple of the scale envelope (scaleEnvelope of the logical
+/// picture size) that fits `outW` x `outH`; 0 when even 1x does not fit.
+int integerScale(int outW, int outH, int srcW, int srcH, bool interlaced);
 
-/// Where a `srcW` x `srcH` PS1 picture goes in an `outW` x `outH` window:
+/// Where a `srcW` x `srcH` PS1 picture (`interlaced`: a 480-line mode) goes
+/// in an `outW` x `outH` window:
 ///   Integer: integerScale() x the logical size, centred. A window smaller
-///            than 1x gets the largest box of the logical shape instead.
+///            than the envelope at 1x scales it down to fit instead (the
+///            same fraction for every mode).
 ///   Fit:     fitViewport().
 ///   Stretch: the whole window.
 /// An empty window or source gives an empty rectangle.
-Viewport layoutPicture(int outW, int outH, int srcW, int srcH, Scaling s);
+Viewport layoutPicture(int outW, int outH, int srcW, int srcH, bool interlaced, Scaling s);
 
 } // namespace ps1::gpu

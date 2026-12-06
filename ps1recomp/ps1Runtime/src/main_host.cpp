@@ -569,6 +569,36 @@ static void loadControls() {
     fmt::print(stderr, "[display] controls.toml: {}\n", e);
 }
 
+// The host handles these keys before the bindings (the SDL event loop), so a
+// pad button or fast forward bound to one never fires: say so at start-up.
+static void warnReservedKeys() {
+  struct Reserved {
+    SDL_Keycode key;
+    const char *use;
+  };
+  static constexpr Reserved kReserved[] = {
+      {SDLK_ESCAPE, "quit"},          {SDLK_F2, "dithering"},
+      {SDLK_F3, "screen filter"},     {SDLK_F4, "scanline strength"},
+      {SDLK_F5, "CRT curvature"},     {SDLK_F6, "video signal"},
+      {SDLK_F7, "scaling"},           {SDLK_F11, "full screen"},
+  };
+  auto use = [](SDL_Keycode k) -> const char * {
+    for (const auto &r : kReserved)
+      if (r.key == k)
+        return r.use;
+    return nullptr;
+  };
+  for (const auto &b : g_bindings.keys())
+    if (const char *u = use(b.key))
+      fmt::print(stderr,
+                 "[input] controls.toml: {} is reserved ({}); its binding to {} is ignored\n",
+                 SDL_GetKeyName(b.key), u, ps1::input::padButtonName(b.button));
+  if (const char *u = use(g_bindings.fastForwardKey))
+    fmt::print(stderr,
+               "[input] controls.toml: {} is reserved ({}); fast forward on it is ignored\n",
+               SDL_GetKeyName(g_bindings.fastForwardKey), u);
+}
+
 static void printControllerBindings() {
   fmt::print("[pad] controller layout (by position, SDL names){}:\n",
              g_bindings.nintendoSwap ? ", Nintendo A/B and X/Y swapped" : "");
@@ -818,6 +848,7 @@ int main(int argc, char *argv[]) {
   fmt::print("ps1Runtime -- PS1 Hardware Simulation (Full Integration)\n");
   loadGameControls(config_path);
   loadControls();
+  warnReservedKeys();
   // Screen filter: --filter, then PS1_FILTER, override controls.toml.
   {
     auto &fs = ps1::gpu::filterSettings();

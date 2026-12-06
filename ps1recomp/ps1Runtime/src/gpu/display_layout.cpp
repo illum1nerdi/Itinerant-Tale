@@ -83,7 +83,7 @@ bool parseWindowMode(std::string_view name, WindowMode &out) {
   return false;
 }
 
-PictureSize logicalPictureSize(int srcW, int srcH) {
+PictureSize logicalPictureSize(int srcW, int srcH, bool interlaced) {
   // GPU clocks per pixel for each horizontal resolution; 320 (8) is the base.
   int w = srcW;
   switch (srcW) {
@@ -93,11 +93,14 @@ PictureSize logicalPictureSize(int srcW, int srcH) {
   case 640: w = 320; break; // 640 * 4 / 8
   default: break;
   }
-  // 480-line modes are interlaced: two fields of half-height lines. The
-  // display range can crop them (448), so anything past a progressive
-  // frame's 288 lines (PAL) counts as interlaced.
-  const int h = srcH > 288 ? (srcH + 1) / 2 : srcH;
+  // 480-line modes are interlaced: two fields of half-height lines (the
+  // display range can crop them, e.g. to 448).
+  const int h = interlaced ? (srcH + 1) / 2 : srcH;
   return {w, h};
+}
+
+PictureSize scaleEnvelope(const PictureSize &logical) {
+  return {std::max(320, logical.w), std::max(240, logical.h)};
 }
 
 Viewport fitViewport(int w, int h) {
@@ -110,14 +113,15 @@ Viewport fitViewport(int w, int h) {
   return centred(w, h, vw, vh);
 }
 
-int integerScale(int outW, int outH, int srcW, int srcH) {
-  const PictureSize p = logicalPictureSize(srcW, srcH);
+int integerScale(int outW, int outH, int srcW, int srcH, bool interlaced) {
+  const PictureSize p = logicalPictureSize(srcW, srcH, interlaced);
   if (outW <= 0 || outH <= 0 || p.w <= 0 || p.h <= 0)
     return 0;
-  return std::min(outW / p.w, outH / p.h);
+  const PictureSize e = scaleEnvelope(p);
+  return std::min(outW / e.w, outH / e.h);
 }
 
-Viewport layoutPicture(int outW, int outH, int srcW, int srcH, Scaling s) {
+Viewport layoutPicture(int outW, int outH, int srcW, int srcH, bool interlaced, Scaling s) {
   if (outW <= 0 || outH <= 0 || srcW <= 0 || srcH <= 0)
     return {0, 0, 0, 0};
   switch (s) {
@@ -127,15 +131,15 @@ Viewport layoutPicture(int outW, int outH, int srcW, int srcH, Scaling s) {
     return fitViewport(outW, outH);
   case Scaling::Integer:
   default: {
-    const PictureSize p = logicalPictureSize(srcW, srcH);
-    if (const int k = integerScale(outW, outH, srcW, srcH); k >= 1)
+    const PictureSize p = logicalPictureSize(srcW, srcH, interlaced);
+    if (const int k = integerScale(outW, outH, srcW, srcH, interlaced); k >= 1)
       return centred(outW, outH, p.w * k, p.h * k);
-    // Smaller than 1x: the largest box of the picture's shape.
-    if (static_cast<long long>(outW) * p.h <= static_cast<long long>(outH) * p.w)
-      return centred(outW, outH, outW,
-                     std::max(1, static_cast<int>(static_cast<long long>(outW) * p.h / p.w)));
-    return centred(outW, outH,
-                   std::max(1, static_cast<int>(static_cast<long long>(outH) * p.w / p.h)), outH);
+    // Smaller than the envelope at 1x: shrink the envelope to fit (keeping
+    // its shape), and the picture by the same fraction.
+    const PictureSize e = scaleEnvelope(p);
+    const double f = std::min(static_cast<double>(outW) / e.w, static_cast<double>(outH) / e.h);
+    return centred(outW, outH, std::clamp(static_cast<int>(p.w * f), 1, outW),
+                   std::clamp(static_cast<int>(p.h * f), 1, outH));
   }
   }
 }

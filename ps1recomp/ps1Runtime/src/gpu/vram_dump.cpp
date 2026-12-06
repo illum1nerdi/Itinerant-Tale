@@ -43,6 +43,12 @@ void displaySize(const GPU &gpu, uint32_t &w, uint32_t &h) {
   displaySize(gpu.liveDisplayState(), w, h);
 }
 
+bool displayLines480(const DisplayState &ds) {
+  // 480 lines need vertical resolution (bit 19) and interlace (bit 22);
+  // bit 20 is the video mode (PAL).
+  return ds.modeSet && (ds.stat & (1u << 19)) && (ds.stat & (1u << 22));
+}
+
 void displaySize(const DisplayState &ds, uint32_t &w, uint32_t &h) {
   // GPUSTAT reflects GP1(0x08) only once the game has sent it; many games
   // draw 320 wide without it (see the presenter).
@@ -51,9 +57,7 @@ void displaySize(const DisplayState &ds, uint32_t &w, uint32_t &h) {
   if (!ds.modeSet)
     return;
   const uint32_t stat = ds.stat;
-  // 480 lines need vertical resolution (bit 19) and interlace (bit 22);
-  // bit 20 is the video mode (PAL).
-  const bool lines480 = (stat & (1u << 19)) && (stat & (1u << 22));
+  const bool lines480 = displayLines480(ds);
   h = lines480 ? 480 : 240;
   static constexpr uint32_t kWidths[4] = {256, 320, 512, 640};
   w = (stat & (1u << 16)) ? 368 : kWidths[(stat >> 17) & 3];

@@ -174,7 +174,9 @@ The game starts in borderless full screen on the current display, with the
 picture scaled to the largest whole multiple that fits (square pixels, centred
 on black: 320x224 is 4x on a 1080p screen, 6x on 1440p). Every PS1 display
 mode spans the same area of a TV, so the 512x448 interlaced title gets the
-same rectangle as 320x224 gameplay. <kbd>F11</kbd> or
+same rectangle as 320x224 gameplay, and the multiple is the one a 320x240
+picture gets, so switching between 224- and 240-line modes never changes the
+scale. <kbd>F11</kbd> or
 <kbd>Alt</kbd>+<kbd>Enter</kbd> switches between full screen and a window
 (`PS1_WINDOW_SCALE` x 800x600, default 2). <kbd>F7</kbd>
 (<kbd>Shift</kbd>+<kbd>F7</kbd> backwards) cycles the scaling: integer, fit

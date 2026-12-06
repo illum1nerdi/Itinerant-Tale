@@ -96,8 +96,10 @@ mode = "fullscreen"
 # How the picture is scaled to the screen:
 #   "integer"  the default: the largest whole multiple that fits, square
 #              pixels, centred on black (gameplay's 320x224 is 4x on a 1080p
-#              screen, 6x on 1440p). Every display mode of the game gets the
-#              same size, so the picture never jumps when it changes.
+#              screen, 6x on 1440p). The multiple is the one a 320x240
+#              picture would get, the same for every display mode of the
+#              game, so the picture never changes scale when the game
+#              switches mode (224-line scenes just get taller bars).
 #   "fit"      the largest 4:3 picture (the TV's shape) at any scale, pixels
 #              kept even by sharp-bilinear filtering
 #   "stretch"  the whole screen, shape ignored

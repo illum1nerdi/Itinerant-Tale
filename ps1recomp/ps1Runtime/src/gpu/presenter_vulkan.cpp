@@ -1041,9 +1041,15 @@ void PresenterVulkan::recordUpload(uint32_t w, uint32_t h, bool forShader) {
 }
 
 // The default look: nearest integer prescale, black bars, then the linear
-// blit into the picture's viewport of `dst` (left in TRANSFER_DST). With
-// integer scaling the prescale is exactly the viewport's size, so the blit
-// copies it 1:1: every PS1 pixel a sharp k x k block.
+// blit into the picture's viewport of `dst` (left in TRANSFER_DST). The
+// prescale is the smallest whole multiple of the picture at least the
+// viewport's size, so the linear blit only blends the seams. With integer
+// scaling of a 240- or 224-line, 320-wide picture the prescale is exactly
+// the viewport, and the blit copies it 1:1: every PS1 pixel a sharp k x k
+// block. It is not 1:1 for 512- and 368-wide pictures (5/8 and 7/8 of a
+// 320 pixel), for 640 at odd and 256 at non-multiple-of-4 scales, nor
+// vertically for a 448/480-line picture at an odd multiple (k/2 lines per
+// line): those blend their seams.
 static void recordBlit(VulkanState &v, VkImage dst, const Viewport &vp, uint32_t w,
                        uint32_t h) {
   constexpr VkPipelineStageFlags T = VK_PIPELINE_STAGE_TRANSFER_BIT;
@@ -1183,13 +1189,13 @@ bool PresenterVulkan::capture(const std::vector<FilterParams> &filters, uint32_t
     return false;
   bool any = false;
   for (size_t i = 0; i < filters.size(); ++i)
-    any = captureOne(filters[i], outW, outH, w, h, images[i]) || any;
+    any = captureOne(filters[i], outW, outH, w, h, displayLines480(ds), images[i]) || any;
   return any;
 }
 
 // One filter of capture(): capRgb_ (w x h) through `filter` into `out`.
 bool PresenterVulkan::captureOne(const FilterParams &filter, uint32_t outW, uint32_t outH, uint32_t w,
-                                 uint32_t h, std::vector<uint8_t> &out) {
+                                 uint32_t h, bool lines480, std::vector<uint8_t> &out) {
   VulkanState &v = *vk_;
   // A signal shot without the signal pass would be the plain picture saved
   // under the signal's name.
@@ -1209,7 +1215,8 @@ bool PresenterVulkan::captureOne(const FilterParams &filter, uint32_t outW, uint
   if (!ensureCapture(v, outW, outH, format) || (shaded && !v.capFb))
     return false;
   const Viewport vp = layoutPicture(static_cast<int>(outW), static_cast<int>(outH),
-                                    static_cast<int>(w), static_cast<int>(h), filter.scaling);
+                                    static_cast<int>(w), static_cast<int>(h), lines480,
+                                    filter.scaling);
   if (vp.w <= 0 || vp.h <= 0)
     return false;
   if (!shaded && !preparePrescale(vp, w, h))
@@ -1308,7 +1315,8 @@ void PresenterVulkan::renderFrame() {
   // Laid out every frame: follows the game's display mode and the window.
   const Viewport vp =
       layoutPicture(static_cast<int>(v.extent.width), static_cast<int>(v.extent.height),
-                    static_cast<int>(w), static_cast<int>(h), filter.scaling);
+                    static_cast<int>(w), static_cast<int>(h), displayLines480(ds),
+                    filter.scaling);
   if (vp.w <= 0 || vp.h <= 0)
     return;
   const bool shaded =

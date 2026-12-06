@@ -17,6 +17,9 @@ bool writeVramPpm(const GPU &gpu, const char *path);
 /// mode) -- the presenter and the display dump agree on it.
 void displaySize(const GPU &gpu, uint32_t &w, uint32_t &h);
 void displaySize(const DisplayState &ds, uint32_t &w, uint32_t &h);
+/// True in a 480-line interlaced mode (GPUSTAT bits 19 and 22, once the game
+/// has set a mode): its lines are half as tall on the TV (display_layout.h).
+bool displayLines480(const DisplayState &ds);
 
 /// The displayed image as RGB888, `w` x `h`, read from `vram` at the display
 /// area: 15-bit pixels, or packed 24-bit (GPUSTAT bit 21, used by MDEC movies).

@@ -5,7 +5,8 @@
 // with the display dump) and shows it. The default look (screen filter
 // "none") uses transfer-only commands:
 //   staging buffer -> source image -> nearest integer prescale -> linear blit
-//   into the swapchain image's viewport (layoutPicture; 1:1 when integer-scaled).
+//   into the swapchain image's viewport (layoutPicture; 1:1 for a 320-wide
+//   picture at integer scale).
 // The integer prescale followed by a linear blit approximates the OpenGL
 // presenter's sharp-bilinear shader. Every other screen filter is a
 // fragment-shader pass over the source image (shaders/present.frag, SPIR-V
@@ -46,7 +47,7 @@ private:
   bool ensurePrescale(uint32_t w, uint32_t h);
   bool filtersReady() const;
   bool captureOne(const FilterParams &filter, uint32_t outW, uint32_t outH, uint32_t w, uint32_t h,
-                  std::vector<uint8_t> &out);
+                  bool lines480, std::vector<uint8_t> &out);
   bool preparePrescale(const Viewport &vp, uint32_t w, uint32_t h);
   void fillStaging(const std::vector<uint8_t> &rgb, uint32_t w, uint32_t h);
   void recordUpload(uint32_t w, uint32_t h, bool forShader);

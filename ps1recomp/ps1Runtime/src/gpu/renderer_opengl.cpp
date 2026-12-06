@@ -295,6 +295,7 @@ RendererOpenGL::Source RendererOpenGL::uploadSnapshot() {
   displaySize(ds, dispW, dispH);
   src.w = static_cast<int>(dispW);
   src.h = static_cast<int>(dispH);
+  src.lines480 = displayLines480(ds);
 
   // 24-bit display (GPUSTAT bit 21): the display area is a packed RGB888
   // byte stream, not 15-bit pixels. Compose it on the CPU (shared with the
@@ -355,13 +356,13 @@ void RendererOpenGL::drawPicture(const Source &srcIn, int fbW, int fbH,
     glBindVertexArray(vao_);
     glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_INT, 0);
     glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(target));
-    src = {sigTex_, 0.0f, 0.0f, src.w, src.h};
+    src = {sigTex_, 0.0f, 0.0f, src.w, src.h, src.lines480};
   }
 
   glViewport(0, 0, fbW, fbH);
   glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
   glClear(GL_COLOR_BUFFER_BIT);
-  const Viewport vp = layoutPicture(fbW, fbH, src.w, src.h, filter.scaling);
+  const Viewport vp = layoutPicture(fbW, fbH, src.w, src.h, src.lines480, filter.scaling);
   if (vp.w <= 0 || vp.h <= 0 || src.w <= 0 || src.h <= 0)
     return;
   glViewport(vp.x, vp.y, vp.w, vp.h);
