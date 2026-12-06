@@ -13,6 +13,9 @@ namespace {
 
 constexpr const char *kNames[] = {"none", "bilinear", "scanlines", "crt", "lcd"};
 static_assert(sizeof(kNames) / sizeof(kNames[0]) == static_cast<size_t>(ScreenFilter::Count));
+constexpr const char *kSignalNames[] = {"rgb", "component", "svideo", "composite", "rf"};
+static_assert(sizeof(kSignalNames) / sizeof(kSignalNames[0]) ==
+              static_cast<size_t>(VideoSignal::Count));
 
 std::string lower(std::string_view s) {
   std::string out(s);
@@ -52,6 +55,38 @@ ScreenFilter cycleScreenFilter(ScreenFilter f, int step) {
   return static_cast<ScreenFilter>(((static_cast<int>(f) + step) % n + n) % n);
 }
 
+const char *videoSignalName(VideoSignal s) {
+  const int i = static_cast<int>(s);
+  return i >= 0 && i < static_cast<int>(VideoSignal::Count) ? kSignalNames[i] : "rgb";
+}
+
+bool parseVideoSignal(std::string_view name, VideoSignal &out) {
+  const std::string n = lower(name);
+  if (n == "rca" || n == "av") {
+    out = VideoSignal::Composite;
+    return true;
+  }
+  if (n == "s-video") {
+    out = VideoSignal::SVideo;
+    return true;
+  }
+  if (n == "ypbpr") {
+    out = VideoSignal::Component;
+    return true;
+  }
+  for (int i = 0; i < static_cast<int>(VideoSignal::Count); ++i)
+    if (n == kSignalNames[i]) {
+      out = static_cast<VideoSignal>(i);
+      return true;
+    }
+  return false;
+}
+
+VideoSignal cycleVideoSignal(VideoSignal s, int step) {
+  const int n = static_cast<int>(VideoSignal::Count);
+  return static_cast<VideoSignal>(((static_cast<int>(s) + step) % n + n) % n);
+}
+
 int applyDisplayToml(std::string_view text, FilterSettings &s, std::vector<std::string> &errors) {
   toml::value doc;
   try {
@@ -73,6 +108,15 @@ int applyDisplayToml(std::string_view text, FilterSettings &s, std::vector<std::
         continue;
       }
       s.set(f);
+    } else if (name == "signal") {
+      VideoSignal sig;
+      if (!v.is_string() || !parseVideoSignal(v.as_string(), sig)) {
+        errors.push_back(fmt::format(
+            "{}: expected \"rgb\", \"component\", \"svideo\", \"composite\" or \"rf\"",
+            where));
+        continue;
+      }
+      s.setSignal(sig);
     } else if (name == "scanline_strength" || name == "crt_curvature") {
       const double d = v.is_floating() ? v.as_floating()
                        : v.is_integer() ? static_cast<double>(v.as_integer())
@@ -100,9 +144,12 @@ float stepTenths(float v, int steps) {
 }
 
 std::string FilterShot::name() const {
-  if (crtCurvature < 0.0f)
-    return screenFilterName(filter);
-  return fmt::format("{}-c{:g}", screenFilterName(filter), crtCurvature);
+  std::string n = screenFilterName(filter);
+  if (crtCurvature >= 0.0f)
+    n += fmt::format("-c{:g}", crtCurvature);
+  if (signal >= 0)
+    n += fmt::format("+{}", videoSignalName(static_cast<VideoSignal>(signal)));
+  return n;
 }
 
 FilterParams FilterShot::params(const FilterParams &base) const {
@@ -110,7 +157,41 @@ FilterParams FilterShot::params(const FilterParams &base) const {
   p.filter = filter;
   if (crtCurvature >= 0.0f)
     p.crtCurvature = crtCurvature;
+  if (signal >= 0)
+    p.signal = static_cast<VideoSignal>(signal);
   return p;
+}
+
+std::vector<VideoSignal> parseVideoSignalList(std::string_view list,
+                                              std::vector<std::string> &errors) {
+  std::vector<VideoSignal> out;
+  size_t start = 0;
+  while (start <= list.size()) {
+    size_t end = list.find(',', start);
+    if (end == std::string_view::npos)
+      end = list.size();
+    std::string_view item = list.substr(start, end - start);
+    start = end + 1;
+    while (!item.empty() && std::isspace(static_cast<unsigned char>(item.front())))
+      item.remove_prefix(1);
+    while (!item.empty() && std::isspace(static_cast<unsigned char>(item.back())))
+      item.remove_suffix(1);
+    if (item.empty())
+      continue;
+    VideoSignal sig;
+    std::vector<VideoSignal> add;
+    if (lower(item) == "all")
+      for (int i = 0; i < static_cast<int>(VideoSignal::Count); ++i)
+        add.push_back(static_cast<VideoSignal>(i));
+    else if (parseVideoSignal(item, sig))
+      add.push_back(sig);
+    else
+      errors.push_back(fmt::format("unknown video signal \"{}\"", item));
+    for (VideoSignal a : add)
+      if (std::find(out.begin(), out.end(), a) == out.end())
+        out.push_back(a);
+  }
+  return out;
 }
 
 std::vector<FilterShot> parseScreenFilterList(std::string_view list,
@@ -158,7 +239,8 @@ std::vector<FilterShot> parseScreenFilterList(std::string_view list,
   std::vector<FilterShot> unique;
   for (const FilterShot &s : out)
     if (std::none_of(unique.begin(), unique.end(), [&](const FilterShot &u) {
-          return u.filter == s.filter && u.crtCurvature == s.crtCurvature;
+          return u.filter == s.filter && u.crtCurvature == s.crtCurvature &&
+                 u.signal == s.signal;
         }))
       unique.push_back(s);
   return unique;

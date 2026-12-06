@@ -1,7 +1,8 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 // Vulkan presenter, filtered path: the screen filter over the composed
-// picture. The source image holds the picture at (0,0); see
+// picture (stage 0), or the video-signal pass that runs before it at PS1
+// resolution (stage 1). The source image holds the picture at (0,0); see
 // screen_filters.glsl for the interface, and FilterPush in
 // presenter_vulkan.cpp for the push-constant layout.
 
@@ -18,6 +19,9 @@ layout(push_constant) uniform Push {
   int mode;
   float scanline;
   float curvature;
+  int signal;
+  float frame;
+  int stage; // 0: screen filter, 1: video-signal pass
 } pc;
 
 #define uSrcSize pc.srcSize
@@ -25,6 +29,8 @@ layout(push_constant) uniform Push {
 #define uMode pc.mode
 #define uScanline pc.scanline
 #define uCurvature pc.curvature
+#define uSignal pc.signal
+#define uFrame pc.frame
 
 vec3 srcFetch(ivec2 p) {
   return texelFetch(srcTex, clamp(p, ivec2(0), ivec2(pc.srcSize) - 1), 0).rgb;
@@ -37,5 +43,8 @@ vec3 srcLinear(vec2 p) {
 #include "screen_filters.glsl"
 
 void main() {
-  outColor = vec4(screenFilter(vUv, gl_FragCoord.xy - pc.outOrigin), 1.0);
+  if (pc.stage == 1)
+    outColor = vec4(signalPixel(ivec2(gl_FragCoord.xy)), 1.0); // viewport at (0,0)
+  else
+    outColor = vec4(screenFilter(vUv, gl_FragCoord.xy - pc.outOrigin), 1.0);
 }

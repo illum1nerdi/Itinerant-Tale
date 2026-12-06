@@ -68,6 +68,9 @@ uniform vec2 uOutOrigin;
 uniform int uMode;
 uniform float uScanline;
 uniform float uCurvature;
+uniform int uSignal;
+uniform float uFrame;
+uniform int uStage; // 0: screen filter, 1: video-signal pass
 
 vec3 srcFetch(ivec2 p) {
     return texelFetch(srcTex, ivec2(uOrigin) + clamp(p, ivec2(0), ivec2(uSrcSize) - 1), 0).rgb;
@@ -81,7 +84,10 @@ vec3 srcLinear(vec2 p) {
 
 static const char *FRAGMENT_SHADER_MAIN = R"(
 void main() {
-    FragColor = vec4(screenFilter(TexCoord, gl_FragCoord.xy - uOutOrigin), 1.0);
+    if (uStage == 1) // drawn with the viewport at (0,0), one fragment per PS1 pixel
+        FragColor = vec4(signalPixel(ivec2(gl_FragCoord.xy)), 1.0);
+    else
+        FragColor = vec4(screenFilter(TexCoord, gl_FragCoord.xy - uOutOrigin), 1.0);
 }
 )";
 
@@ -235,6 +241,20 @@ void RendererOpenGL::setupTexture() {
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
   glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB8, GPU::VRAM_WIDTH, GPU::VRAM_HEIGHT, 0,
                GL_RGB, GL_UNSIGNED_BYTE, nullptr);
+
+  // The video-signal pass's output (PS1 resolution, at (0,0)), and its FBO.
+  glGenTextures(1, &sigTex_);
+  glBindTexture(GL_TEXTURE_2D, sigTex_);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, GPU::VRAM_WIDTH, GPU::VRAM_HEIGHT, 0, GL_RGBA,
+               GL_UNSIGNED_BYTE, nullptr);
+  glGenFramebuffers(1, &sigFbo_);
+  glBindFramebuffer(GL_FRAMEBUFFER, sigFbo_);
+  glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, sigTex_, 0);
+  glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
 
 RendererOpenGL::Source RendererOpenGL::uploadSnapshot() {
@@ -287,8 +307,47 @@ RendererOpenGL::Source RendererOpenGL::uploadSnapshot() {
 
 // Clears the bound framebuffer (`fbW` x `fbH`) to black and draws the
 // picture through `filter` into its 4:3 box.
-void RendererOpenGL::drawPicture(const Source &src, int fbW, int fbH,
+void RendererOpenGL::drawPicture(const Source &srcIn, int fbW, int fbH,
                                  const FilterParams &filter) {
+  Source src = srcIn;
+  auto setUniforms = [&](const Source &s, float outW, float outH, float outX, float outY,
+                         int stage) {
+    glUseProgram(shaderProgram_);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, s.tex);
+    glUniform1i(glGetUniformLocation(shaderProgram_, "srcTex"), 0);
+    glUniform2f(glGetUniformLocation(shaderProgram_, "uTexSize"),
+                static_cast<float>(GPU::VRAM_WIDTH), static_cast<float>(GPU::VRAM_HEIGHT));
+    glUniform2f(glGetUniformLocation(shaderProgram_, "uOrigin"), s.x, s.y);
+    glUniform2f(glGetUniformLocation(shaderProgram_, "uSrcSize"), static_cast<float>(s.w),
+                static_cast<float>(s.h));
+    glUniform2f(glGetUniformLocation(shaderProgram_, "uOutSize"), outW, outH);
+    glUniform2f(glGetUniformLocation(shaderProgram_, "uOutOrigin"), outX, outY);
+    glUniform1i(glGetUniformLocation(shaderProgram_, "uMode"), screenFilterMode(filter.filter));
+    glUniform1f(glGetUniformLocation(shaderProgram_, "uScanline"),
+                clampUnit(filter.scanlineStrength));
+    glUniform1f(glGetUniformLocation(shaderProgram_, "uCurvature"),
+                clampUnit(filter.crtCurvature));
+    glUniform1i(glGetUniformLocation(shaderProgram_, "uSignal"), static_cast<int>(filter.signal));
+    glUniform1f(glGetUniformLocation(shaderProgram_, "uFrame"),
+                static_cast<float>(filter.frame & 0xFFFF));
+    glUniform1i(glGetUniformLocation(shaderProgram_, "uStage"), stage);
+  };
+
+  // Video signal: a pass at PS1 resolution into sigTex_, which the filter
+  // then reads as its source.
+  if (filter.signal != VideoSignal::Rgb && sigFbo_ && src.w > 0 && src.h > 0) {
+    GLint target = 0;
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &target);
+    glBindFramebuffer(GL_FRAMEBUFFER, sigFbo_);
+    glViewport(0, 0, src.w, src.h);
+    setUniforms(src, static_cast<float>(src.w), static_cast<float>(src.h), 0.0f, 0.0f, 1);
+    glBindVertexArray(vao_);
+    glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_INT, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(target));
+    src = {sigTex_, 0.0f, 0.0f, src.w, src.h};
+  }
+
   glViewport(0, 0, fbW, fbH);
   glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
   glClear(GL_COLOR_BUFFER_BIT);
@@ -296,24 +355,8 @@ void RendererOpenGL::drawPicture(const Source &src, int fbW, int fbH,
   if (vp.w <= 0 || vp.h <= 0 || src.w <= 0 || src.h <= 0)
     return;
   glViewport(vp.x, vp.y, vp.w, vp.h);
-
-  glUseProgram(shaderProgram_);
-  glActiveTexture(GL_TEXTURE0);
-  glBindTexture(GL_TEXTURE_2D, src.tex);
-  glUniform1i(glGetUniformLocation(shaderProgram_, "srcTex"), 0);
-  glUniform2f(glGetUniformLocation(shaderProgram_, "uTexSize"),
-              static_cast<float>(GPU::VRAM_WIDTH), static_cast<float>(GPU::VRAM_HEIGHT));
-  glUniform2f(glGetUniformLocation(shaderProgram_, "uOrigin"), src.x, src.y);
-  glUniform2f(glGetUniformLocation(shaderProgram_, "uSrcSize"), static_cast<float>(src.w),
-              static_cast<float>(src.h));
-  glUniform2f(glGetUniformLocation(shaderProgram_, "uOutSize"), static_cast<float>(vp.w),
-              static_cast<float>(vp.h));
-  glUniform2f(glGetUniformLocation(shaderProgram_, "uOutOrigin"), static_cast<float>(vp.x),
-              static_cast<float>(vp.y));
-  glUniform1i(glGetUniformLocation(shaderProgram_, "uMode"), screenFilterMode(filter.filter));
-  glUniform1f(glGetUniformLocation(shaderProgram_, "uScanline"),
-              clampUnit(filter.scanlineStrength));
-  glUniform1f(glGetUniformLocation(shaderProgram_, "uCurvature"), clampUnit(filter.crtCurvature));
+  setUniforms(src, static_cast<float>(vp.w), static_cast<float>(vp.h), static_cast<float>(vp.x),
+              static_cast<float>(vp.y), 0);
 
   glBindVertexArray(vao_);
   glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_INT, 0);
@@ -325,7 +368,9 @@ void RendererOpenGL::renderFrame() {
   int w, h;
   SDL_GL_GetDrawableSize(window_, &w, &h); // pixels, not points (HiDPI)
   const Source src = uploadSnapshot();
-  drawPicture(src, w, h, filterSettings().params());
+  FilterParams params = filterSettings().params();
+  params.frame = frames_++;
+  drawPicture(src, w, h, params);
   SDL_GL_SwapWindow(window_);
 }
 
@@ -401,6 +446,14 @@ void RendererOpenGL::destroy() {
   if (rgbTexture_) {
     glDeleteTextures(1, &rgbTexture_);
     rgbTexture_ = 0;
+  }
+  if (sigFbo_) {
+    glDeleteFramebuffers(1, &sigFbo_);
+    sigFbo_ = 0;
+  }
+  if (sigTex_) {
+    glDeleteTextures(1, &sigTex_);
+    sigTex_ = 0;
   }
 
   if (glContext_) {

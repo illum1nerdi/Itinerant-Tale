@@ -709,6 +709,9 @@ int main(int argc, char *argv[]) {
   // --filter none|bilinear|scanlines|crt|lcd (default: controls.toml
   // [display] filter, else none); PS1_FILTER likewise, below --filter.
   std::string filter_name;
+  // --signal rgb|component|svideo|composite|rf (the video connection; default:
+  // controls.toml [display] signal, else rgb); PS1_SIGNAL likewise.
+  std::string signal_name;
   g_baseSpeed = parseSpeed(std::getenv("PS1_SPEED"), 1.0);
   g_ffSpeed = parseSpeed(std::getenv("PS1_FF_SPEED"), 4.0);
   if (const char *e = std::getenv("PS1_SKIP_INTRO"))
@@ -720,6 +723,8 @@ int main(int argc, char *argv[]) {
       renderer_name = argv[++i];
     } else if (std::string(argv[i]) == "--filter" && i + 1 < argc) {
       filter_name = argv[++i];
+    } else if (std::string(argv[i]) == "--signal" && i + 1 < argc) {
+      signal_name = argv[++i];
     } else if (std::string(argv[i]) == "--speed" && i + 1 < argc) {
       g_baseSpeed = parseSpeed(argv[++i], 1.0);
     } else if (std::string(argv[i]) == "--skipintro") {
@@ -809,11 +814,26 @@ int main(int argc, char *argv[]) {
     };
     unitEnv("PS1_SCANLINES", fs.scanlineStrength);
     unitEnv("PS1_CRT_CURVATURE", fs.crtCurvature);
+    // Video signal: --signal, then PS1_SIGNAL; an unknown name keeps the
+    // setting.
+    if (signal_name.empty())
+      if (const char *e = std::getenv("PS1_SIGNAL"))
+        signal_name = e;
+    ps1::gpu::VideoSignal sig;
+    if (!signal_name.empty()) {
+      if (ps1::gpu::parseVideoSignal(signal_name, sig))
+        fs.setSignal(sig);
+      else
+        fmt::print(stderr,
+                   "[display] unknown signal '{}' (rgb, component, svideo, composite, rf)\n",
+                   signal_name);
+    }
     fmt::print("[display] filter: {} (F3 / Shift+F3 cycle; F4 scanline strength {:.2f}; "
-               "F5 CRT curvature {:.1f})\n",
+               "F5 CRT curvature {:.1f}); signal: {} (F6 / Shift+F6 cycle)\n",
                ps1::gpu::screenFilterName(fs.current()),
                fs.scanlineStrength.load(std::memory_order_relaxed),
-               fs.crtCurvature.load(std::memory_order_relaxed));
+               fs.crtCurvature.load(std::memory_order_relaxed),
+               ps1::gpu::videoSignalName(fs.currentSignal()));
   }
   // [fast_forward] settings; PS1_FF_SPEED still overrides for test runs.
   if (!std::getenv("PS1_FF_SPEED"))
@@ -2429,6 +2449,12 @@ int main(int argc, char *argv[]) {
           fs.crtCurvature.store(c, std::memory_order_relaxed);
           fmt::print("[display] CRT curvature {:.1f}{}\n", c,
                      fs.current() == ps1::gpu::ScreenFilter::Crt ? "" : " (shows with the CRT filter)");
+        } else if (event.key.keysym.sym == SDLK_F6 && !event.key.repeat) {
+          // Video signal: F6 towards rf, Shift+F6 back towards rgb.
+          auto &fs = ps1::gpu::filterSettings();
+          fs.setSignal(ps1::gpu::cycleVideoSignal(fs.currentSignal(),
+                                                  (event.key.keysym.mod & KMOD_SHIFT) ? -1 : 1));
+          fmt::print("[display] signal: {}\n", ps1::gpu::videoSignalName(fs.currentSignal()));
         } else if (g_bindings.fastForwardKey != SDLK_UNKNOWN &&
                    event.key.keysym.sym == g_bindings.fastForwardKey) {
           if (!event.key.repeat) {
@@ -2618,7 +2644,11 @@ int main(int argc, char *argv[]) {
         // default 1280x960) into filt_<vblank>_<filter>.ppm. Which filters:
         // PS1_SHOT_FILTERS ("all", a list like "crt,lcd", or CRT curvatures
         // like "crt@0,crt@0.5,crt@1", written as filt_<vblank>_crt-c0.5;
-        // "none" is skipped); by default the current one, if not "none".
+        // "none" is skipped); by default the current one, if not plain
+        // "none".
+        // PS1_SHOT_SIGNALS ("all" or a list like "rgb,composite") shoots
+        // each of those filters (by default the current one, "none"
+        // included) through each video signal, as filt_<vblank>_crt+rf.
         static const std::vector<ps1::gpu::FilterShot> shotFilters = [] {
           std::vector<std::string> errors;
           std::vector<ps1::gpu::FilterShot> v;
@@ -2626,6 +2656,15 @@ int main(int argc, char *argv[]) {
             v = ps1::gpu::parseScreenFilterList(e, errors);
           for (const auto &err : errors)
             fmt::print(stderr, "[display] PS1_SHOT_FILTERS: {}\n", err);
+          return v;
+        }();
+        static const std::vector<ps1::gpu::VideoSignal> shotSignals = [] {
+          std::vector<std::string> errors;
+          std::vector<ps1::gpu::VideoSignal> v;
+          if (const char *e = std::getenv("PS1_SHOT_SIGNALS"))
+            v = ps1::gpu::parseVideoSignalList(e, errors);
+          for (const auto &err : errors)
+            fmt::print(stderr, "[display] PS1_SHOT_SIGNALS: {}\n", err);
           return v;
         }();
         static const std::pair<uint32_t, uint32_t> shotFilterSize = [] {
@@ -2638,13 +2677,27 @@ int main(int argc, char *argv[]) {
         }();
         std::vector<ps1::gpu::FilterShot> want = shotFilters;
         const ps1::gpu::FilterParams now = ps1::gpu::filterSettings().params();
-        if (want.empty() && now.filter != ps1::gpu::ScreenFilter::None)
-          want.push_back({now.filter});
+        if (want.empty()) // the current look; dropped below if it is plain "none"
+          want.push_back({now.filter, -1.0f,
+                          now.signal != ps1::gpu::VideoSignal::Rgb ? static_cast<int>(now.signal)
+                                                                   : -1});
+        if (!shotSignals.empty()) {
+          std::vector<ps1::gpu::FilterShot> crossed;
+          for (const auto &f : want)
+            for (ps1::gpu::VideoSignal sg : shotSignals) {
+              ps1::gpu::FilterShot c = f;
+              c.signal = static_cast<int>(sg);
+              crossed.push_back(c);
+            }
+          want = std::move(crossed);
+        }
         std::vector<ps1::gpu::FilterParams> params;
-        // "none" is the disp_* shot already (and would resize the Vulkan
-        // prescale image twice per shot).
-        std::erase_if(want, [](const ps1::gpu::FilterShot &s) {
-          return s.filter == ps1::gpu::ScreenFilter::None;
+        // Plain "none" is the disp_* shot already (and would resize the
+        // Vulkan prescale image twice per shot); "none" through a signal
+        // other than rgb is drawn by the shader, so it stays.
+        std::erase_if(want, [&](const ps1::gpu::FilterShot &s) {
+          const auto sg = s.signal >= 0 ? static_cast<ps1::gpu::VideoSignal>(s.signal) : now.signal;
+          return s.filter == ps1::gpu::ScreenFilter::None && sg == ps1::gpu::VideoSignal::Rgb;
         });
         for (const auto &s : want)
           params.push_back(s.params(now));

@@ -41,6 +41,10 @@ private:
   GLuint vramTexture_;
   // 24-bit display mode (MDEC movies): the composed RGB888 image.
   GLuint rgbTexture_ = 0;
+  // Video-signal pass output (screen_filter.h VideoSignal) and its FBO.
+  GLuint sigTex_ = 0;
+  GLuint sigFbo_ = 0;
+  uint32_t frames_ = 0; // presented frames (the subcarrier phase per frame)
   std::vector<uint8_t> rgbBuf_;
   std::vector<Color16> snapVram_; // VRAM of the snapshot being presented
 

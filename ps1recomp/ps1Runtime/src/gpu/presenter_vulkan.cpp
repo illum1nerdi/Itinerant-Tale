@@ -161,6 +161,15 @@ struct VulkanState {
   VkRenderPass renderPass = VK_NULL_HANDLE; // for passFormat
   VkPipeline pipeline = VK_NULL_HANDLE;
   VkFormat passFormat = VK_FORMAT_UNDEFINED;
+  // Video-signal pass: its own RGBA8 target at PS1 resolution, and the
+  // descriptor set the filter pass reads it through.
+  VkImage sigImg = VK_NULL_HANDLE;
+  VkDeviceMemory sigMem = VK_NULL_HANDLE;
+  VkImageView sigView = VK_NULL_HANDLE;
+  VkRenderPass sigPass = VK_NULL_HANDLE;
+  VkPipeline sigPipeline = VK_NULL_HANDLE;
+  VkFramebuffer sigFb = VK_NULL_HANDLE;
+  VkDescriptorSet descSetSig = VK_NULL_HANDLE;
   std::vector<VkImageView> swapViews;      // one per swapchain image
   std::vector<VkFramebuffer> framebuffers; // one per swapchain image
 
@@ -178,7 +187,7 @@ struct VulkanState {
 };
 
 // Push constants of present.frag (std430 layout: vec2s at 0/8/16/24, then
-// the int and two floats).
+// int mode, floats, int signal, float frame, int stage).
 struct FilterPush {
   float srcW, srcH;
   float outW, outH;
@@ -187,8 +196,11 @@ struct FilterPush {
   int32_t mode;
   float scanline;
   float curvature;
+  int32_t signal;
+  float frame;
+  int32_t stage; // 0: screen filter, 1: video-signal pass
 };
-static_assert(sizeof(FilterPush) == 44);
+static_assert(sizeof(FilterPush) == 56);
 
 namespace {
 
@@ -264,9 +276,10 @@ VkImageView createView(VulkanState &v, VkImage img, VkFormat format) {
   return view;
 }
 
-VkFramebuffer createFramebuffer(VulkanState &v, VkImageView view, uint32_t w, uint32_t h) {
+VkFramebuffer createFramebuffer(VulkanState &v, VkRenderPass pass, VkImageView view, uint32_t w,
+                                uint32_t h) {
   VkFramebufferCreateInfo ci{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
-  ci.renderPass = v.renderPass;
+  ci.renderPass = pass;
   ci.attachmentCount = 1;
   ci.pAttachments = &view;
   ci.width = w;
@@ -313,9 +326,10 @@ bool initFilterResources(VulkanState &v) {
   if (v.vkCreateDescriptorSetLayout(v.device, &lci, nullptr, &v.setLayout) != VK_SUCCESS)
     return false;
 
-  VkDescriptorPoolSize ps{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1};
+  // Two sets: the source image, and the video-signal pass's output.
+  VkDescriptorPoolSize ps{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2};
   VkDescriptorPoolCreateInfo pci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-  pci.maxSets = 1;
+  pci.maxSets = 2;
   pci.poolSizeCount = 1;
   pci.pPoolSizes = &ps;
   if (v.vkCreateDescriptorPool(v.device, &pci, nullptr, &v.descPool) != VK_SUCCESS)
@@ -357,12 +371,7 @@ void destroyRenderPass(VulkanState &v) {
 // The render pass (one colour attachment of `format`, cleared to black, left
 // in COLOR_ATTACHMENT_OPTIMAL for the caller to transition) and the
 // pipeline for it.
-bool initRenderPass(VulkanState &v, VkFormat format) {
-  if (v.passFormat == format && v.pipeline)
-    return true;
-  destroyRenderPass(v);
-  if (!v.pipeLayout)
-    return false;
+bool buildPass(VulkanState &v, VkFormat format, VkRenderPass &pass, VkPipeline &pipe) {
 
   VkAttachmentDescription att{};
   att.format = format;
@@ -394,7 +403,7 @@ bool initRenderPass(VulkanState &v, VkFormat format) {
   rci.pSubpasses = &sub;
   rci.dependencyCount = 1;
   rci.pDependencies = &dep;
-  if (v.vkCreateRenderPass(v.device, &rci, nullptr, &v.renderPass) != VK_SUCCESS)
+  if (v.vkCreateRenderPass(v.device, &rci, nullptr, &pass) != VK_SUCCESS)
     return false;
 
   VkShaderModule vs = createModule(v, kPresentVertSpv, sizeof(kPresentVertSpv));
@@ -449,9 +458,9 @@ bool initRenderPass(VulkanState &v, VkFormat format) {
     gci.pColorBlendState = &cb;
     gci.pDynamicState = &ds;
     gci.layout = v.pipeLayout;
-    gci.renderPass = v.renderPass;
+    gci.renderPass = pass;
     gci.subpass = 0;
-    ok = v.vkCreateGraphicsPipelines(v.device, VK_NULL_HANDLE, 1, &gci, nullptr, &v.pipeline) ==
+    ok = v.vkCreateGraphicsPipelines(v.device, VK_NULL_HANDLE, 1, &gci, nullptr, &pipe) ==
          VK_SUCCESS;
   }
   if (vs)
@@ -459,12 +468,82 @@ bool initRenderPass(VulkanState &v, VkFormat format) {
   if (fs)
     v.vkDestroyShaderModule(v.device, fs, nullptr);
   if (!ok) {
-    v.pipeline = VK_NULL_HANDLE;
-    destroyRenderPass(v);
+    if (pipe)
+      v.vkDestroyPipeline(v.device, pipe, nullptr);
+    v.vkDestroyRenderPass(v.device, pass, nullptr);
+    pipe = VK_NULL_HANDLE;
+    pass = VK_NULL_HANDLE;
     return false;
   }
+  return true;
+}
+
+// The presenting pass and pipeline, for the swapchain's format.
+bool initRenderPass(VulkanState &v, VkFormat format) {
+  if (v.passFormat == format && v.pipeline)
+    return true;
+  destroyRenderPass(v);
+  if (!v.pipeLayout || !buildPass(v, format, v.renderPass, v.pipeline))
+    return false;
   v.passFormat = format;
   return true;
+}
+
+// The video-signal pass (screen_filter.h VideoSignal): renders the source
+// through signalPixel() into sigImg at PS1 resolution, which the filter pass
+// then samples instead of the source. Optional: without it, signals other
+// than rgb are ignored (one log line).
+bool initSignalResources(VulkanState &v) {
+  if (!v.pipeLayout || !v.descPool)
+    return false;
+  if (!createImage(v, kSrcW, kSrcH, v.sigImg, v.sigMem,
+                   VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT))
+    return false;
+  if (!(v.sigView = createView(v, v.sigImg, kImageFormat)))
+    return false;
+  VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+  ai.descriptorPool = v.descPool;
+  ai.descriptorSetCount = 1;
+  ai.pSetLayouts = &v.setLayout;
+  if (v.vkAllocateDescriptorSets(v.device, &ai, &v.descSetSig) != VK_SUCCESS) {
+    v.descSetSig = VK_NULL_HANDLE;
+    return false;
+  }
+  VkDescriptorImageInfo ii{v.sampler, v.sigView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+  VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+  w.dstSet = v.descSetSig;
+  w.dstBinding = 0;
+  w.descriptorCount = 1;
+  w.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+  w.pImageInfo = &ii;
+  v.vkUpdateDescriptorSets(v.device, 1, &w, 0, nullptr);
+  if (!buildPass(v, kImageFormat, v.sigPass, v.sigPipeline))
+    return false;
+  return (v.sigFb = createFramebuffer(v, v.sigPass, v.sigView, kSrcW, kSrcH)) != VK_NULL_HANDLE;
+}
+
+bool signalReady(const VulkanState &v) { return v.sigPipeline && v.sigFb && v.descSetSig; }
+
+void destroySignalResources(VulkanState &v) {
+  if (v.sigFb)
+    v.vkDestroyFramebuffer(v.device, v.sigFb, nullptr);
+  if (v.sigPipeline)
+    v.vkDestroyPipeline(v.device, v.sigPipeline, nullptr);
+  if (v.sigPass)
+    v.vkDestroyRenderPass(v.device, v.sigPass, nullptr);
+  if (v.sigView)
+    v.vkDestroyImageView(v.device, v.sigView, nullptr);
+  if (v.sigImg)
+    v.vkDestroyImage(v.device, v.sigImg, nullptr);
+  if (v.sigMem)
+    v.vkFreeMemory(v.device, v.sigMem, nullptr);
+  v.sigFb = VK_NULL_HANDLE;
+  v.sigPipeline = VK_NULL_HANDLE;
+  v.sigPass = VK_NULL_HANDLE;
+  v.sigView = VK_NULL_HANDLE;
+  v.sigImg = VK_NULL_HANDLE;
+  v.sigMem = VK_NULL_HANDLE;
+  v.descSetSig = VK_NULL_HANDLE; // freed with the pool
 }
 
 void destroyCapture(VulkanState &v) {
@@ -507,7 +586,7 @@ bool ensureCapture(VulkanState &v, uint32_t w, uint32_t h, VkFormat format) {
     return false;
   if (v.renderPass) {
     if (!(v.capView = createView(v, v.capImg, format)) ||
-        !(v.capFb = createFramebuffer(v, v.capView, w, h)))
+        !(v.capFb = createFramebuffer(v, v.renderPass, v.capView, w, h)))
       return false;
   }
   VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
@@ -722,6 +801,8 @@ bool PresenterVulkan::init(const std::string &windowTitle) {
   // Not fatal: without it the filters fall back to the default blit path.
   if (!initFilterResources(v))
     fmt::print(stderr, "[Vulkan] screen-filter resources failed; filters unavailable\n");
+  else if (!initSignalResources(v))
+    fmt::print(stderr, "[Vulkan] video-signal pass unavailable; signals show as rgb\n");
   if (!createSwapchain())
     return false; // createSwapchain set failure_
   failure_.clear();
@@ -834,7 +915,7 @@ bool PresenterVulkan::createSwapchain() {
   if (filtersOk) {
     for (VkImage img : v.swapImages) {
       VkImageView view = createView(v, img, chosen.format);
-      VkFramebuffer fb = view ? createFramebuffer(v, view, extent.width, extent.height)
+      VkFramebuffer fb = view ? createFramebuffer(v, v.renderPass, view, extent.width, extent.height)
                               : VK_NULL_HANDLE;
       v.swapViews.push_back(view);
       v.framebuffers.push_back(fb);
@@ -990,27 +1071,8 @@ static void recordBlit(VulkanState &v, VkImage dst, const Viewport &vp, uint32_t
   v.vkCmdBlitImage(v.cmd, v.pre, SRC, dst, DST, 1, &down, VK_FILTER_LINEAR);
 }
 
-// A screen filter: clear `fb` (`ext`) to black and draw the picture through
-// the shader into the viewport (left in COLOR_ATTACHMENT_OPTIMAL).
-static void recordFilter(VulkanState &v, VkFramebuffer fb, VkExtent2D ext, const Viewport &vp,
-                         const FilterParams &filter, uint32_t w, uint32_t h) {
-  VkClearValue clear{};
-  clear.color = {{0.0f, 0.0f, 0.0f, 1.0f}};
-  VkRenderPassBeginInfo rbi{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
-  rbi.renderPass = v.renderPass;
-  rbi.framebuffer = fb;
-  rbi.renderArea = {{0, 0}, ext};
-  rbi.clearValueCount = 1;
-  rbi.pClearValues = &clear;
-  v.vkCmdBeginRenderPass(v.cmd, &rbi, VK_SUBPASS_CONTENTS_INLINE);
-  v.vkCmdBindPipeline(v.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, v.pipeline);
-  v.vkCmdBindDescriptorSets(v.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, v.pipeLayout, 0, 1,
-                            &v.descSet, 0, nullptr);
-  const VkViewport viewport{static_cast<float>(vp.x), static_cast<float>(vp.y),
-                            static_cast<float>(vp.w), static_cast<float>(vp.h), 0.0f, 1.0f};
-  v.vkCmdSetViewport(v.cmd, 0, 1, &viewport);
-  const VkRect2D scissor{{vp.x, vp.y}, {static_cast<uint32_t>(vp.w), static_cast<uint32_t>(vp.h)}};
-  v.vkCmdSetScissor(v.cmd, 0, 1, &scissor);
+static FilterPush makePush(const FilterParams &filter, uint32_t w, uint32_t h, const Viewport &vp,
+                           int32_t stage) {
   FilterPush push{};
   push.srcW = static_cast<float>(w);
   push.srcH = static_cast<float>(h);
@@ -1023,6 +1085,72 @@ static void recordFilter(VulkanState &v, VkFramebuffer fb, VkExtent2D ext, const
   push.mode = screenFilterMode(filter.filter);
   push.scanline = clampUnit(filter.scanlineStrength);
   push.curvature = clampUnit(filter.crtCurvature);
+  push.signal = static_cast<int32_t>(filter.signal);
+  push.frame = static_cast<float>(filter.frame & 0xFFFF);
+  push.stage = stage;
+  return push;
+}
+
+static bool wantsSignal(const VulkanState &v, const FilterParams &filter) {
+  return filter.signal != VideoSignal::Rgb && signalReady(v);
+}
+
+// The video-signal pass: the source image (w x h at (0,0)) through
+// signalPixel() into sigImg, left SHADER_READ_ONLY for the filter pass.
+static void recordSignal(VulkanState &v, const FilterParams &filter, uint32_t w, uint32_t h) {
+  VkClearValue clear{};
+  clear.color = {{0.0f, 0.0f, 0.0f, 1.0f}};
+  VkRenderPassBeginInfo rbi{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+  rbi.renderPass = v.sigPass;
+  rbi.framebuffer = v.sigFb;
+  rbi.renderArea = {{0, 0}, {w, h}};
+  rbi.clearValueCount = 1;
+  rbi.pClearValues = &clear;
+  v.vkCmdBeginRenderPass(v.cmd, &rbi, VK_SUBPASS_CONTENTS_INLINE);
+  v.vkCmdBindPipeline(v.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, v.sigPipeline);
+  v.vkCmdBindDescriptorSets(v.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, v.pipeLayout, 0, 1,
+                            &v.descSet, 0, nullptr);
+  const Viewport vp{0, 0, static_cast<int>(w), static_cast<int>(h)};
+  const VkViewport viewport{0.0f, 0.0f, static_cast<float>(w), static_cast<float>(h), 0.0f, 1.0f};
+  v.vkCmdSetViewport(v.cmd, 0, 1, &viewport);
+  const VkRect2D scissor{{0, 0}, {w, h}};
+  v.vkCmdSetScissor(v.cmd, 0, 1, &scissor);
+  const FilterPush push = makePush(filter, w, h, vp, 1);
+  v.vkCmdPushConstants(v.cmd, v.pipeLayout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof push, &push);
+  v.vkCmdDraw(v.cmd, 3, 1, 0, 0);
+  v.vkCmdEndRenderPass(v.cmd);
+  barrier(v, v.sigImg, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+          VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+          VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+          VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+}
+
+// A screen filter: clear `fb` (`ext`) to black and draw the picture through
+// the shader into the viewport (left in COLOR_ATTACHMENT_OPTIMAL). With a
+// video signal, the signal pass runs first and the filter reads its output.
+static void recordFilter(VulkanState &v, VkFramebuffer fb, VkExtent2D ext, const Viewport &vp,
+                         const FilterParams &filter, uint32_t w, uint32_t h) {
+  const bool sig = wantsSignal(v, filter);
+  if (sig)
+    recordSignal(v, filter, w, h);
+  VkClearValue clear{};
+  clear.color = {{0.0f, 0.0f, 0.0f, 1.0f}};
+  VkRenderPassBeginInfo rbi{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+  rbi.renderPass = v.renderPass;
+  rbi.framebuffer = fb;
+  rbi.renderArea = {{0, 0}, ext};
+  rbi.clearValueCount = 1;
+  rbi.pClearValues = &clear;
+  v.vkCmdBeginRenderPass(v.cmd, &rbi, VK_SUBPASS_CONTENTS_INLINE);
+  v.vkCmdBindPipeline(v.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, v.pipeline);
+  v.vkCmdBindDescriptorSets(v.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, v.pipeLayout, 0, 1,
+                            sig ? &v.descSetSig : &v.descSet, 0, nullptr);
+  const VkViewport viewport{static_cast<float>(vp.x), static_cast<float>(vp.y),
+                            static_cast<float>(vp.w), static_cast<float>(vp.h), 0.0f, 1.0f};
+  v.vkCmdSetViewport(v.cmd, 0, 1, &viewport);
+  const VkRect2D scissor{{vp.x, vp.y}, {static_cast<uint32_t>(vp.w), static_cast<uint32_t>(vp.h)}};
+  v.vkCmdSetScissor(v.cmd, 0, 1, &scissor);
+  const FilterPush push = makePush(filter, w, h, vp, 0);
   v.vkCmdPushConstants(v.cmd, v.pipeLayout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof push, &push);
   v.vkCmdDraw(v.cmd, 3, 1, 0, 0);
   v.vkCmdEndRenderPass(v.cmd);
@@ -1057,7 +1185,8 @@ bool PresenterVulkan::capture(const std::vector<FilterParams> &filters, uint32_t
 bool PresenterVulkan::captureOne(const FilterParams &filter, uint32_t outW, uint32_t outH, uint32_t w,
                                  uint32_t h, std::vector<uint8_t> &out) {
   VulkanState &v = *vk_;
-  const bool shaded = filter.filter != ScreenFilter::None;
+  // "none" with a video signal takes the shader path too (its sharp mode).
+  const bool shaded = filter.filter != ScreenFilter::None || wantsSignal(v, filter);
   if (shaded && !v.pipeline)
     return false;
   if (v.submitted) {
@@ -1162,10 +1291,13 @@ void PresenterVulkan::renderFrame() {
                                   static_cast<int>(v.extent.height));
   if (vp.w <= 0 || vp.h <= 0)
     return;
-  // "none" keeps the transfer-only blit path; the other filters draw with
-  // the fragment shader (when its pipeline exists).
-  const FilterParams filter = filterSettings().params();
-  const bool shaded = filter.filter != ScreenFilter::None && filtersReady();
+  // "none" keeps the transfer-only blit path; the other filters, and any
+  // video signal but rgb, draw with the fragment shader (when its pipeline
+  // exists).
+  FilterParams filter = filterSettings().params();
+  filter.frame = frames_++;
+  const bool shaded =
+      (filter.filter != ScreenFilter::None || wantsSignal(v, filter)) && filtersReady();
   if (!shaded && !preparePrescale(vp, w, h))
     return;
   fillStaging(rgb_, w, h);
@@ -1242,6 +1374,7 @@ void PresenterVulkan::destroy() {
       v.vkDeviceWaitIdle(v.device);
       destroySwapchain();
       destroyCapture(v);
+      destroySignalResources(v);
       destroyRenderPass(v);
       if (v.pipeLayout)
         v.vkDestroyPipelineLayout(v.device, v.pipeLayout, nullptr);

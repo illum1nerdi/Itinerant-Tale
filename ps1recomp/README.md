@@ -180,6 +180,14 @@ curve). The start-up filter comes from `--filter <name>`, `PS1_FILTER`, or
 `[display] crt_curvature` or `PS1_CRT_CURVATURE` (see
 `configs/controls.example.toml`).
 
+<kbd>F6</kbd> (<kbd>Shift</kbd>+<kbd>F6</kbd> backwards) cycles the emulated
+video connection, which stacks with any filter: rgb (unchanged, the default),
+component, S-Video, composite ("RCA") and RF. It encodes the picture to NTSC
+YIQ, band-limits each part along the scanline by the cable's bandwidth at the
+PS1 dot clock, and for composite and RF puts the colour on a subcarrier, so
+colour bleeds, fine detail rainbows and the dot pattern crawls. The start-up
+signal comes from `--signal <name>`, `PS1_SIGNAL` or `[display] signal`.
+
 ### Gamepads (XInput)
 
 Any controller SDL2 recognises works: Xbox 360/One/Series pads, XInput-mode

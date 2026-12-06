@@ -9,12 +9,17 @@
 //                     3 CRT, 4 LCD (runtime/gpu/screen_filter.h)
 //   uScanline  float  scanline strength, 0..1 (scanlines mode)
 //   uCurvature float  CRT glass curvature, 0 (flat) .. 1 (full curve)
+//   uSignal    int    video connection: 0 rgb, 1 component, 2 svideo,
+//                     3 composite, 4 rf (signalPixel only)
+//   uFrame     float  presented-frame counter (signalPixel only)
 //   vec3 srcFetch(ivec2 p)   one PS1 pixel, clamped to the picture
 //   vec3 srcLinear(vec2 p)   bilinear sample; p in PS1 pixels (centres at
 //                            i + 0.5), clamped to the picture
 //
 // and calls screenFilter(uv, fragCoord), with uv = (0,0) at the picture's top
-// left and (1,1) at its bottom right. Written for this project; the CRT mode
+// left and (1,1) at its bottom right. The video-signal emulation is a
+// separate pass before it, at PS1 resolution: signalPixel(p) for each PS1
+// pixel p, into an image the filter pass then reads as its source. Written for this project; the CRT mode
 // follows the published outline of Timothy Lottes' CRT technique (Gaussian
 // beam per scanline, Gaussian horizontal reconstruction, bloom, shadow mask,
 // barrel warp), not any existing shader's code.
@@ -193,6 +198,154 @@ vec3 lcd(vec2 uv) {
   sub = mix(vec3(1.0), sub, clamp((scale.x - 2.0) / 2.0, 0.0, 1.0));
 
   return c * sub * grid * 1.2;
+}
+
+// ---- video signal ----------------------------------------------------------
+//
+// The cable between console and TV, NTSC (the US release). Each scanline is
+// treated as a signal in time: a PS1 pixel holds its colour for one dot-clock
+// period (53.693175 MHz / divider: 8 for 320 wide, 10 for 256, 5 for 512,
+// 4 for 640, 7 for 368). The colour is split into YIQ and each part is
+// band-limited by a Gaussian low-pass with its channel's bandwidth: the
+// filter's sigma, in PS1 pixels, is 0.1325 * dotClock / bandwidth (a
+// Gaussian's -3 dB point is at 0.1325 / sigma cycles per sample).
+//
+// Composite (and RF) put chroma on a 3.579545 MHz subcarrier added to luma:
+//   s(t) = Y + I cos(phi) + Q sin(phi),  phi = 2 pi (t * fsc/dot + line/2 + frame/2)
+// (fsc/dot = divider/15: the PS1's GPU clock is 15 * fsc, so the phase steps
+// a fixed fraction per pixel; NTSC has 227.5 subcarrier cycles per line and
+// an odd number of half-lines per frame, so it also flips each line and each
+// frame). The TV then separates them again:
+//   chroma: I and Q low-passed to their bandwidths (the bleed), plus cross-
+//           colour: fine luma detail near the subcarrier frequency that the
+//           chroma filter lets through demodulates (by 2 cos / 2 sin, minus
+//           the local luma) as false colour, the rainbowing. How much gets
+//           through depends on the TV's separation (a comb filter keeps most
+//           of it out), so it is scaled per signal.
+//   luma:   low-pass s; the chroma that passes (a share the decoder does not
+//           cancel) stays in luma as the subcarrier's checkerboard, crawling
+//           as the phase moves (dot crawl).
+// The time axis is sampled 4 times per PS1 pixel so the subcarrier (above
+// the pixel Nyquist rate in 320 mode) is represented properly. RF adds a
+// faint delayed echo (ghost) and a little noise.
+
+const mat3 kRgbToYiq = mat3(0.299, 0.5959, 0.2115,   // columns: R, G, B
+                            0.587, -0.2746, -0.5227,
+                            0.114, -0.3213, 0.3112);
+const mat3 kYiqToRgb = mat3(1.0, 1.0, 1.0,           // columns: Y, I, Q
+                            0.956, -0.272, -1.106,
+                            0.619, -0.647, 1.703);
+
+// Bandwidths in MHz: x luma, y I, z Q.
+vec3 signalBands(int s) {
+  if (s == 4)
+    return vec3(3.0, 1.0, 0.4); // RF: the modulator's trap filter softens luma
+  if (s == 3)
+    return vec3(4.2, 1.3, 0.5); // composite
+  if (s == 2)
+    return vec3(5.0, 1.3, 0.5); // S-Video: chroma still band-limited
+  return vec3(4.5, 2.5, 2.5);   // component
+}
+
+// Subcarrier crosstalk (composite and RF only): x the share of chroma left
+// in luma (dot crawl), y the share of luma detail decoded as colour
+// (rainbowing). Zero: luma and chroma on their own wires.
+vec2 signalCrosstalk(int s) {
+  if (s == 4)
+    return vec2(0.5, 0.6);   // RF: a cheap notch-filter decoder
+  if (s == 3)
+    return vec2(0.15, 0.25); // composite: a decent (comb-filter) TV
+  return vec2(0.0);
+}
+
+float gaussW(float d, float sigma) { return exp(-0.5 * d * d / (sigma * sigma)); }
+
+float hash13(vec3 p) {
+  p = fract(p * 0.1031);
+  p += dot(p, p.zyx + 31.32);
+  return fract((p.x + p.y) * p.z);
+}
+
+vec3 signalPixel(ivec2 p) {
+  if (uSignal <= 0)
+    return srcFetch(p);
+  float div = clamp(floor(2560.0 / uSrcSize.x + 0.5), 4.0, 10.0);
+  float dotMHz = 53.693175 / div;
+  float cyc = div / 15.0; // subcarrier cycles per PS1 pixel
+  vec3 b = signalBands(uSignal);
+  vec2 xt = signalCrosstalk(uSignal);
+  bool modulated = xt.y > 0.0;
+  bool rf = uSignal == 4;
+  float sY = 0.1325 * dotMHz / b.x;
+  float sI = 0.1325 * dotMHz / b.y;
+  float sQ = 0.1325 * dotMHz / b.z;
+  float sBar = 0.1325 * dotMHz / 2.0; // "local luma" for the chroma band-pass
+  float sGhost = 0.6;
+  float dGhost = 0.45 * dotMHz;       // echo ~0.45 us late
+  float reach = 3.0 * max(max(sY, sI), max(sQ, modulated ? sBar : 0.0));
+  if (rf)
+    reach = max(reach, dGhost + 3.0 * sGhost);
+  int R = int(clamp(ceil(reach), 1.0, 8.0));
+
+  float phase0 = 0.5 * float(p.y) + 0.5 * mod(uFrame, 2.0);
+  float xc = float(p.x) + 0.5;
+  float yS = 0.0, yW = 0.0, iS = 0.0, iW = 0.0, qS = 0.0, qW = 0.0;
+  float xI = 0.0, xQ = 0.0, iC = 0.0, qC = 0.0; // cross-colour sums
+  float bS = 0.0, bW = 0.0, gS = 0.0, gW = 0.0;
+  for (int k = -R; k <= R; ++k) {
+    vec3 yiq = kRgbToYiq * srcFetch(ivec2(p.x + k, p.y));
+    for (int j = 0; j < 4; ++j) {
+      float t = float(p.x + k) + (float(j) + 0.5) * 0.25;
+      float d = t - xc;
+      float wy = gaussW(d, sY), wi = gaussW(d, sI), wq = gaussW(d, sQ);
+      iS += wi * yiq.y;
+      qS += wq * yiq.z;
+      if (modulated) {
+        float ph = 6.2831853 * (t * cyc + phase0);
+        float c = cos(ph), sn = sin(ph);
+        float s = yiq.x + yiq.y * c + yiq.z * sn;
+        yS += wy * s;
+        xI += wi * 2.0 * yiq.x * c;
+        iC += wi * c;
+        xQ += wq * 2.0 * yiq.x * sn;
+        qC += wq * sn;
+        float wb = gaussW(d, sBar);
+        bS += wb * yiq.x;
+        bW += wb;
+        if (rf) {
+          float wg = gaussW(d + dGhost, sGhost);
+          gS += wg * s;
+          gW += wg;
+        }
+      } else {
+        yS += wy * yiq.x;
+      }
+      yW += wy;
+      iW += wi;
+      qW += wq;
+    }
+  }
+
+  vec3 o = vec3(yS / yW, iS / iW, qS / qW);
+  if (modulated) {
+    // Luma: the chroma the low-pass let through, less what the decoder
+    // cancels (a Gaussian passes exp(-2 pi^2 sigma^2 f^2) at frequency f).
+    float ph = 6.2831853 * (xc * cyc + phase0);
+    float hY = exp(-19.7392 * sY * sY * cyc * cyc);
+    o.x -= (1.0 - xt.x) * hY * (o.y * cos(ph) + o.z * sin(ph));
+    // Chroma: plus the luma detail demodulated as colour.
+    float yBar = bS / bW;
+    o.y += xt.y * (xI - 2.0 * yBar * iC) / iW;
+    o.z += xt.y * (xQ - 2.0 * yBar * qC) / qW;
+    if (rf) {
+      o.x = (o.x + 0.12 * gS / gW) / 1.12;
+      o.yz *= 0.9;
+      vec3 seed = vec3(vec2(p), mod(uFrame, 64.0));
+      o.x += (hash13(seed) - 0.5) * 0.035;
+      o.yz += (vec2(hash13(seed + 17.0), hash13(seed + 43.0)) - 0.5) * 0.02;
+    }
+  }
+  return clamp(kYiqToRgb * o, 0.0, 1.0);
 }
 
 // ---- entry -----------------------------------------------------------------

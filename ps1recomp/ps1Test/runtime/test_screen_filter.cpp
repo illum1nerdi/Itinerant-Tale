@@ -150,8 +150,88 @@ TEST(ScreenFilter, TheExampleFileLoadsCleanly) {
   std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
   FilterSettings s;
   std::vector<std::string> errors;
-  EXPECT_EQ(applyDisplayToml(text, s, errors), 3);
+  EXPECT_EQ(applyDisplayToml(text, s, errors), 4);
   EXPECT_TRUE(errors.empty()) << errors.front();
   EXPECT_EQ(s.current(), ScreenFilter::None);
   EXPECT_FLOAT_EQ(s.crtCurvature.load(), 0.0f);
+  EXPECT_EQ(s.currentSignal(), VideoSignal::Rgb);
+}
+
+TEST(VideoSignal, NamesRoundTrip) {
+  for (int i = 0; i < static_cast<int>(VideoSignal::Count); ++i) {
+    const auto v = static_cast<VideoSignal>(i);
+    VideoSignal back = VideoSignal::Count;
+    ASSERT_TRUE(parseVideoSignal(videoSignalName(v), back)) << videoSignalName(v);
+    EXPECT_EQ(back, v);
+  }
+  VideoSignal v = VideoSignal::Rgb;
+  EXPECT_TRUE(parseVideoSignal("RCA", v));
+  EXPECT_EQ(v, VideoSignal::Composite);
+  EXPECT_TRUE(parseVideoSignal("S-Video", v));
+  EXPECT_EQ(v, VideoSignal::SVideo);
+  EXPECT_TRUE(parseVideoSignal("ypbpr", v));
+  EXPECT_EQ(v, VideoSignal::Component);
+  EXPECT_TRUE(parseVideoSignal("RF", v));
+  EXPECT_EQ(v, VideoSignal::Rf);
+  v = VideoSignal::SVideo;
+  EXPECT_FALSE(parseVideoSignal("vga", v));
+  EXPECT_FALSE(parseVideoSignal("", v));
+  EXPECT_EQ(v, VideoSignal::SVideo); // untouched
+}
+
+TEST(VideoSignal, DefaultIsRgbAndCycles) {
+  FilterSettings s;
+  EXPECT_EQ(s.currentSignal(), VideoSignal::Rgb);
+  EXPECT_EQ(s.params().signal, VideoSignal::Rgb);
+  EXPECT_EQ(s.params().frame, 0u);
+  // Best to worst, wrapping both ways.
+  EXPECT_EQ(cycleVideoSignal(VideoSignal::Rgb, 1), VideoSignal::Component);
+  EXPECT_EQ(cycleVideoSignal(VideoSignal::Composite, 1), VideoSignal::Rf);
+  EXPECT_EQ(cycleVideoSignal(VideoSignal::Rf, 1), VideoSignal::Rgb);
+  EXPECT_EQ(cycleVideoSignal(VideoSignal::Rgb, -1), VideoSignal::Rf);
+}
+
+TEST(VideoSignal, DisplayTomlApplies) {
+  FilterSettings s;
+  std::vector<std::string> errors;
+  EXPECT_EQ(applyDisplayToml("[display]\nsignal = \"composite\"\nfilter = \"crt\"\n", s, errors),
+            2);
+  EXPECT_TRUE(errors.empty());
+  EXPECT_EQ(s.currentSignal(), VideoSignal::Composite);
+  EXPECT_EQ(s.params().signal, VideoSignal::Composite);
+  EXPECT_EQ(s.current(), ScreenFilter::Crt);
+}
+
+TEST(VideoSignal, DisplayTomlBadValuesKeepTheSetting) {
+  FilterSettings s;
+  s.setSignal(VideoSignal::SVideo);
+  std::vector<std::string> errors;
+  EXPECT_EQ(applyDisplayToml("[display]\nsignal = \"hdmi\"\n", s, errors), 0);
+  EXPECT_EQ(applyDisplayToml("[display]\nsignal = 3\n", s, errors), 0);
+  EXPECT_EQ(errors.size(), 2u);
+  EXPECT_NE(errors[0].find("[display] signal"), std::string::npos) << errors[0];
+  EXPECT_EQ(s.currentSignal(), VideoSignal::SVideo);
+}
+
+TEST(VideoSignal, ShotLists) {
+  std::vector<std::string> errors;
+  auto sigs = parseVideoSignalList("rf, composite,rf,,bogus", errors);
+  ASSERT_EQ(sigs.size(), 2u);
+  EXPECT_EQ(sigs[0], VideoSignal::Rf);
+  EXPECT_EQ(sigs[1], VideoSignal::Composite);
+  EXPECT_EQ(errors.size(), 1u);
+  errors.clear();
+  sigs = parseVideoSignalList("all", errors);
+  EXPECT_EQ(sigs.size(), static_cast<size_t>(VideoSignal::Count));
+  EXPECT_TRUE(errors.empty());
+
+  FilterShot shot{ScreenFilter::Crt, 0.5f, static_cast<int>(VideoSignal::Rf)};
+  EXPECT_EQ(shot.name(), "crt-c0.5+rf");
+  FilterShot plain{ScreenFilter::None, -1.0f, static_cast<int>(VideoSignal::Composite)};
+  EXPECT_EQ(plain.name(), "none+composite");
+  FilterParams base;
+  base.signal = VideoSignal::SVideo;
+  EXPECT_EQ(plain.params(base).signal, VideoSignal::Composite);
+  EXPECT_EQ(FilterShot{ScreenFilter::Lcd}.params(base).signal, VideoSignal::SVideo);
+  EXPECT_EQ(FilterShot{ScreenFilter::Lcd}.name(), "lcd");
 }

@@ -103,6 +103,17 @@ scanline_strength = 0.5
 # shadow mask and glow stay either way. F5 / Shift+F5 step it in tenths;
 # PS1_CRT_CURVATURE overrides it.
 crt_curvature = 0
+# The cable between console and TV (NTSC), emulated before the filter, so it
+# stacks with any of them. Best to worst:
+#   "rgb"        the default: the picture unchanged
+#   "component"  nearly clean: a very slight horizontal softness
+#   "svideo"     sharp detail, but colour smears sideways a little
+#   "composite"  the yellow "RCA" plug: colour bleeds and fringes at sharp
+#                edges, dot crawl, slightly soft detail ("rca" also works)
+#   "rf"         composite through the aerial socket: the most colour
+#                crosstalk and rainbowing, softer still, a faint ghost, noise
+# F6 / Shift+F6 cycle it in game; --signal <name> or PS1_SIGNAL override it.
+signal = "rgb"
 
 [fast_forward]
 # How fast the game runs while the fast-forward key/button is held (2 to 64).
