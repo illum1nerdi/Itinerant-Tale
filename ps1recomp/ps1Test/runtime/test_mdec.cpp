@@ -78,9 +78,7 @@ TEST_F(MdecTest, ZigzagTableValid) {
   }
 }
 
-// Command protocol (psx-spx "MDEC Commands"). Output assertions below are
-// format-agnostic on purpose: mdec.cpp decodes the depth field (bits 28-27)
-// with 15/24bpp swapped, so pixel packing does not yet follow the spec.
+// Command protocol (psx-spx "MDEC Commands").
 
 namespace {
 
@@ -280,4 +278,250 @@ TEST_F(MdecTest, AcRunPastTheLastCoefficientEndsTheBlock) {
 
   ASSERT_FALSE(expected.empty());
   EXPECT_EQ(actual, expected);
+}
+
+// Hand-derived decode vectors (psx-spx rl_decode_block, real_idct_core with
+// the standard scale table, yuv_to_rgb). Scale entries are used by their
+// upper 13 bits (value >> 3):
+//   row 0: 5A82h -> 2896
+//   row 1: 7D8Ah 6A6Dh 471Ch 18F8h E707h B8E3h 9592h 8275h
+//       -> 4017  3405  2275  799   -800  -2276 -3406 -4018
+//   row 2: 7641h 30FBh CF04h 89BEh ... -> 3784 1567 -1568 -3785 ...
+// A coefficient F at raster (row v, column u) adds to pixel (x, y)
+//   F * S[v][y] * S[u][x] / 2^26, rounded once at the end (+2^25, >> 26).
+// Unsigned output adds 128; chroma terms are R = 1.402 Cr,
+// G = -0.3437 Cb - 0.7143 Cr, B = 1.772 Cb, rounded to nearest.
+
+namespace {
+
+// Luma and color quant tables: qt[0] = 2, every AC entry `ac`.
+void uploadQuant(MDEC &mdec, uint8_t ac = 16) {
+  const uint32_t all = ac * 0x01010101u;
+  mdec.writeCommand((2u << 29) | 1);
+  for (int i = 0; i < 32; i++)
+    mdec.writeCommand(i == 0 || i == 16 ? (all & ~0xFFu) | 2 : all);
+}
+
+// Six blocks Cr, Cb, Y1..Y4: DC only (q_scale 1), extra AC entries on Y1.
+std::vector<uint16_t> macroblock(int cr, int cb, int y, std::initializer_list<uint16_t> y1ac = {}) {
+  std::vector<uint16_t> hw;
+  appendBlock(hw, static_cast<int16_t>(cr), {});
+  appendBlock(hw, static_cast<int16_t>(cb), {});
+  appendBlock(hw, static_cast<int16_t>(y), y1ac);
+  for (int b = 0; b < 3; b++)
+    appendBlock(hw, static_cast<int16_t>(y), {});
+  return hw;
+}
+
+std::vector<uint8_t> decodeRgb24(MDEC &mdec, const std::vector<uint16_t> &hw,
+                                 uint32_t flags = 0) {
+  const auto words = toWords(hw);
+  mdec.writeCommand(decodeCmd(2, static_cast<uint32_t>(words.size())) | flags);
+  mdec.dmaIn(words.data(), static_cast<uint32_t>(words.size()));
+  std::vector<uint8_t> bytes;
+  while (!mdec.dataOutEmpty()) {
+    const uint32_t w = mdec.readData();
+    for (int i = 0; i < 4; i++)
+      bytes.push_back(static_cast<uint8_t>(w >> (8 * i)));
+  }
+  return bytes;
+}
+
+// Green byte of pixel (x, y) in a 16x16 RGB24 macroblock (equals Y + 128
+// when the chroma is zero).
+uint8_t green(const std::vector<uint8_t> &px, int x, int y) { return px[(y * 16 + x) * 3 + 1]; }
+
+} // namespace
+
+// Y DC 64 -> F = 64 * qt[0] = 128; every pixel = 128 * 2896^2 / 2^26 = 15.996
+// -> 16, unsigned 144.
+TEST_F(MdecTest, LumaDcGivesFlatGray) {
+  uploadQuant(mdec);
+  const auto px = decodeRgb24(mdec, macroblock(0, 0, 64));
+  ASSERT_EQ(px.size(), 256u * 3);
+  for (size_t i = 0; i < px.size(); i++)
+    ASSERT_EQ(px[i], 144) << "byte " << i;
+}
+
+// Signed output (command bit 26) leaves out the +128: Y DC -64 -> -16.
+TEST_F(MdecTest, SignedOutputSkipsTheBias) {
+  uploadQuant(mdec);
+  const auto px = decodeRgb24(mdec, macroblock(0, 0, -64), 1u << 26);
+  ASSERT_EQ(px.size(), 256u * 3);
+  EXPECT_EQ(px[0], static_cast<uint8_t>(-16));
+  EXPECT_EQ(px[767], static_cast<uint8_t>(-16));
+}
+
+// Cr DC 32 -> F = 64 -> Cr = 7.998 -> 8 everywhere, Y = 0:
+//   R = 1.402 * 8 = 11.2 -> 11, G = -0.7143 * 8 = -5.7 -> -6, B = 0
+// -> (139, 122, 128), bytes in R, G, B order.
+TEST_F(MdecTest, CrDcTintsRed) {
+  uploadQuant(mdec);
+  const auto px = decodeRgb24(mdec, macroblock(32, 0, 0));
+  ASSERT_EQ(px.size(), 256u * 3);
+  for (int p = 0; p < 256; p++) {
+    ASSERT_EQ(px[p * 3 + 0], 139) << "pixel " << p;
+    ASSERT_EQ(px[p * 3 + 1], 122) << "pixel " << p;
+    ASSERT_EQ(px[p * 3 + 2], 128) << "pixel " << p;
+  }
+}
+
+// Cb DC 32 -> Cb = 8: B = 1.772 * 8 = 14.2 -> 14, G = -0.3437 * 8 = -2.7 -> -3.
+TEST_F(MdecTest, CbDcTintsBlue) {
+  uploadQuant(mdec);
+  const auto px = decodeRgb24(mdec, macroblock(0, 32, 0));
+  ASSERT_EQ(px.size(), 256u * 3);
+  EXPECT_EQ(px[0], 128);
+  EXPECT_EQ(px[1], 125);
+  EXPECT_EQ(px[2], 142);
+}
+
+// The first AC entry (run 0) is zigzag index 1 = raster (0, 1): a horizontal
+// cosine; with run 1 it is zigzag 2 = raster (1, 0), the same cosine
+// vertically. Level 32, qt 16, q_scale 1 -> F = (32 * 16) >> 3 = 64.
+// Pixel 0 = 64 * 2896 * 4017 / 2^26 = 11.09 -> 11 (139); pixel 7 =
+// 64 * 2896 * -4018 / 2^26 = -11.09 -> -11 (117).
+TEST_F(MdecTest, FirstAcCoefficientsFollowTheZigzag) {
+  for (int vertical = 0; vertical < 2; vertical++) {
+    mdec.reset();
+    uploadQuant(mdec);
+    const auto px =
+        decodeRgb24(mdec, macroblock(0, 0, 0, {static_cast<uint16_t>((vertical << 10) | 32)}));
+    ASSERT_EQ(px.size(), 256u * 3);
+    auto at = [&](int along, int across) {
+      return vertical ? green(px, across, along) : green(px, along, across);
+    };
+    for (int i = 0; i < 8; i++)
+      for (int j = 0; j < 8; j++)
+        ASSERT_EQ(at(i, j), at(i, 0)) << vertical << ": " << i << "," << j;
+    EXPECT_EQ(at(0, 0), 139) << vertical;
+    EXPECT_EQ(at(7, 0), 117) << vertical;
+    // Y2 and Y3 (the quadrants right of and below Y1) stay flat.
+    EXPECT_EQ(green(px, 8, 0), 128);
+    EXPECT_EQ(green(px, 0, 8), 128);
+  }
+}
+
+// AC dequantisation shifts right without the +4 psx-spx shows (it matches
+// DuckStation better): level -1 * qt 17 * q_scale 4 = -68 -> -68 >> 3 = -9
+// (with +4: -64 >> 3 = -8; C division: -8). F = -9 at raster (0, 1) gives
+// pixel 0 = -9 * 2896 * 4017 / 2^26 = -1.56 -> -2 (126); F = -8 would be
+// -1.39 -> -1 (127). Level +1 -> 68 >> 3 = 8 -> 1.39 -> 1 (129).
+TEST_F(MdecTest, AcDequantisationRoundsDown) {
+  uploadQuant(mdec, 17);
+  for (int sign : {-1, 1}) {
+    std::vector<uint16_t> hw;
+    appendBlock(hw, 0, {});
+    appendBlock(hw, 0, {});
+    hw.push_back(4u << 10); // Y1: q_scale 4, DC 0
+    hw.push_back(static_cast<uint16_t>(sign & 0x3FF));
+    hw.push_back(0xFE00);
+    for (int b = 0; b < 3; b++)
+      appendBlock(hw, 0, {});
+    const auto px = decodeRgb24(mdec, hw);
+    ASSERT_EQ(px.size(), 768u);
+    EXPECT_EQ(green(px, 0, 0), sign < 0 ? 126 : 129);
+  }
+}
+
+// q_scale 0: entries are taken unquantised (level * 2) in raster order
+// (psx-spx "special mode without qt[k]"). DC 64 -> 128 -> 16, as with
+// qt[0] = 2. An entry with run 1 lands at k = 2 = raster (0, 2) (the zigzag
+// would put it at raster (1, 0)): F = 64 with row 2 of the scale table:
+// pixel 0 = (128 * 2896^2 + 64 * 2896 * 3784) / 2^26 = 26.4 -> 26 (154),
+// pixel 3 = (128 * 2896^2 - 64 * 2896 * 3785) / 2^26 = 5.5 -> 6 (134).
+TEST_F(MdecTest, QScaleZeroIsUnquantisedRasterOrder) {
+  // The quant tables do not matter in this mode: make them absurd.
+  mdec.writeCommand((2u << 29) | 1);
+  for (int i = 0; i < 32; i++)
+    mdec.writeCommand(0xFFFFFFFF);
+  std::vector<uint16_t> hw;
+  for (int b = 0; b < 6; b++) {
+    hw.push_back(b < 2 ? 0 : 64); // q_scale 0, DC
+    if (b == 2)
+      hw.push_back((1u << 10) | 32); // run 1, level 32
+    hw.push_back(0xFE00);
+  }
+  const auto px = decodeRgb24(mdec, hw);
+  ASSERT_EQ(px.size(), 768u);
+  EXPECT_EQ(green(px, 0, 0), 154);
+  EXPECT_EQ(green(px, 0, 5), 154); // constant down the column
+  EXPECT_EQ(green(px, 3, 0), 134);
+  EXPECT_EQ(green(px, 8, 0), 144); // Y2: DC only
+}
+
+// 15bpp packs the top five bits of each 8-bit channel, R low, plus bit 15
+// from command bit 25: (139, 122, 128) -> 17 | 15 << 5 | 16 << 10.
+TEST_F(MdecTest, Depth15PacksTopFiveBits) {
+  uploadQuant(mdec);
+  const auto words = toWords(macroblock(32, 0, 0));
+  for (uint32_t stp : {0u, 1u}) {
+    mdec.writeCommand(decodeCmd(3, static_cast<uint32_t>(words.size())) | stp << 25);
+    mdec.dmaIn(words.data(), static_cast<uint32_t>(words.size()));
+    std::vector<uint32_t> out;
+    while (!mdec.dataOutEmpty())
+      out.push_back(mdec.readData());
+    ASSERT_EQ(out.size(), 128u);
+    const uint32_t pix = 17u | 15u << 5 | 16u << 10 | stp << 15;
+    for (uint32_t w : out)
+      ASSERT_EQ(w, pix | pix << 16);
+  }
+}
+
+// Monochrome (depth 0/1): one 8x8 Y block per macroblock with the luma
+// table. 8bpp: 4 pixels a word; 4bpp: the top nibble, 8 pixels a word.
+// Y DC 64 -> 16 -> unsigned 90h; DC -64 -> -16 -> 70h.
+TEST_F(MdecTest, MonochromeDepths) {
+  uploadQuant(mdec);
+  std::vector<uint16_t> hw;
+  appendBlock(hw, 64, {});
+  appendBlock(hw, -64, {});
+  const auto words = toWords(hw);
+  auto run = [&](uint32_t depth) {
+    mdec.writeCommand(decodeCmd(depth, static_cast<uint32_t>(words.size())));
+    mdec.dmaIn(words.data(), static_cast<uint32_t>(words.size()));
+    std::vector<uint32_t> out;
+    while (!mdec.dataOutEmpty())
+      out.push_back(mdec.readData());
+    return out;
+  };
+  auto out8 = run(1);
+  ASSERT_EQ(out8.size(), 32u); // 2 blocks * 64 bytes
+  EXPECT_EQ(out8[0], 0x90909090u);
+  EXPECT_EQ(out8[16], 0x70707070u);
+  auto out4 = run(0);
+  ASSERT_EQ(out4.size(), 16u); // 2 blocks * 32 bytes
+  EXPECT_EQ(out4[0], 0x99999999u);
+  EXPECT_EQ(out4[8], 0x77777777u);
+}
+
+// An uploaded scale table replaces the standard one. Row 0 = 2D41h (half
+// of 5A82h, >> 3 = 1448), the rest 0: a DC block of F = 128 gives
+// 128 * 1448^2 / 2^26 = 4.0 -> 4 (132) instead of 16.
+TEST_F(MdecTest, ScaleTableUploadIsUsed) {
+  uploadQuant(mdec);
+  mdec.writeCommand(3u << 29);
+  for (int i = 0; i < 32; i++)
+    mdec.writeCommand(i < 4 ? 0x2D412D41u : 0u);
+  const auto px = decodeRgb24(mdec, macroblock(0, 0, 64));
+  ASSERT_EQ(px.size(), 768u);
+  EXPECT_EQ(px[0], 132);
+  EXPECT_EQ(px[767], 132);
+}
+
+// psx-spx: reset sets status = 80040000h; a command shows its remaining
+// parameter words minus 1, FFFFh once done; the DMA request bits follow
+// the control register's enables (bits 30/29).
+TEST_F(MdecTest, StatusAfterResetAndDuringCommand) {
+  mdec.writeControl(0x80000000);
+  EXPECT_EQ(mdec.readStatus(), 0x80040000u);
+  mdec.writeControl(0x60000000);
+  EXPECT_EQ(mdec.readStatus(), 0x90040000u); // data-in request
+  mdec.writeCommand(decodeCmd(2, 3) | (1u << 25));
+  EXPECT_EQ(mdec.readStatus(), 0xB4840002u); // busy, depth 2, bit 15, 3-1 left
+  mdec.writeCommand(0xFE00FE00);
+  EXPECT_EQ(mdec.readStatus() & 0xFFFF, 1u);
+  mdec.writeCommand(0xFE00FE00);
+  mdec.writeCommand(0xFE00FE00);
+  EXPECT_EQ(mdec.readStatus(), 0x9484FFFFu);
 }

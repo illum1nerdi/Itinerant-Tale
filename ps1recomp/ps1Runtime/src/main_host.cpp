@@ -1979,12 +1979,19 @@ int main(int argc, char *argv[]) {
           static uint64_t lastStall = 0, lastCap = 0;
           static uint32_t lastTicks = 0;
           const uint64_t st = cdromCtrl.stalledCycles();
+          // Host time for these 60 VBlanks: ~1000 ms when the guest runs at
+          // full speed, so decodes per line are also frames per real second.
+          static auto lastWall = std::chrono::steady_clock::now();
+          const auto wallNow = std::chrono::steady_clock::now();
+          const long long wallMs =
+              std::chrono::duration_cast<std::chrono::milliseconds>(wallNow - lastWall).count();
+          lastWall = wallNow;
           fmt::print(stderr,
                      "[movie-stats] vsync={} sectors={} delivered={} decodes={} mode=0x{:02X} "
-                     "stalled={:.0f}ms capped={:.0f}ms ticks={} overruns={}\n", newCount, r - lastRead,
-                     dl - lastDel, dc - lastDec, cdromCtrl.modeByte(),
+                     "stalled={:.0f}ms capped={:.0f}ms ticks={} overruns={} wall={}ms\n", newCount,
+                     r - lastRead, dl - lastDel, dc - lastDec, cdromCtrl.modeByte(),
                      (st - lastStall) / 33868.8, (cdromCtrl.cappedCycles() - lastCap) / 33868.8,
-                     cdromCtrl.tickCalls() - lastTicks, cdromCtrl.overrunDrops());
+                     cdromCtrl.tickCalls() - lastTicks, cdromCtrl.overrunDrops(), wallMs);
           lastStall = st;
           lastCap = cdromCtrl.cappedCycles();
           lastTicks = cdromCtrl.tickCalls();

@@ -37,6 +37,8 @@ public:
 
   // Zigzag scan order (public for testing)
   static const uint8_t ZIGZAG[64];
+  // psx-spx standard MDEC(3) scale table (the default until one is uploaded)
+  static const uint16_t STANDARD_SCALE_TABLE[64];
 
 private:
   // Command state
@@ -47,20 +49,20 @@ private:
   // Current command
   uint32_t currentCommand_ = 0;
   uint32_t decodeCount_ = 0;
-  bool outputDepth24_ = false; // depth field == 2
-  bool outputSigned_ = false;
-  uint8_t outputDepth_ = 3;    // command bits 28-27: 0=4bit 1=8bit 2=24bit 3=15bit
-  bool outputBit15_ = false;   // command bit 25: set bit 15 of 15-bit pixels
+  uint8_t outputDepth_ = 0;  // command bits 28-27: 0=4bit 1=8bit 2=24bit 3=15bit
+  bool outputSigned_ = false; // command bit 26
+  bool outputBit15_ = false;  // command bit 25: set bit 15 of 15-bit pixels
   uint32_t remainingWords_ = 0;
+  uint16_t idleWords_ = 0;     // status bits 15-0 while no command takes words
+  bool dmaInEnable_ = false;   // control bit 30
+  bool dmaOutEnable_ = false;  // control bit 29
 
-  // Quantization tables
+  // Quantization tables, in zigzag order as uploaded (MDEC(2))
   std::array<uint8_t, 64> lumaQuantTable_;
   std::array<uint8_t, 64> chromaQuantTable_;
-  bool hasCustomQuantTable_ = false;
 
-  // Cosine table for iDCT (precomputed)
-  std::array<int32_t, 64 * 64> cosineTable_;
-  bool cosineTableReady_ = false;
+  // IDCT matrix from MDEC(3), already reduced to its upper 13 bits
+  std::array<int32_t, 64> scale_;
 
   // Data buffers
   std::vector<uint16_t> inputBuffer_;
@@ -70,33 +72,27 @@ private:
   std::vector<uint32_t> outputBuffer_;
   size_t outputPos_ = 0;
 
-  // 8x8 block scratch
-  int16_t block_[64]; // current 8x8 block
-
   // Internal methods
   void processCommand(uint32_t cmd);
   void decodeSlice();
+  void setScaleTable(const uint16_t *table);
 
-  // RLE decode: variable-length codes -> 8x8 quantized coefficients
-  bool rleDecode(const uint16_t *&src, const uint16_t *end, int16_t *block,
+  // RLE decode: run/level halfwords -> dequantized 8x8 coefficients (raster)
+  bool rleDecode(const uint16_t *&src, const uint16_t *end, int32_t *block,
                  const uint8_t *quantTable);
 
-  // Inverse Discrete Cosine Transform
-  void idct(int16_t *block);
-  void initCosineTable();
+  // Inverse Discrete Cosine Transform (in place, raster order)
+  void idct(int32_t *block) const;
 
-  // YCbCr -> RGB conversion (6 blocks -> macroblock)
-  void yuvToRgb15(const int16_t *cr, const int16_t *cb, const int16_t *y1,
-                  const int16_t *y2, const int16_t *y3, const int16_t *y4);
-  void yuvToRgb24(const int16_t *cr, const int16_t *cb, const int16_t *y1,
-                  const int16_t *y2, const int16_t *y3, const int16_t *y4);
+  // Cr, Cb + Y1..Y4 -> 16x16 RGB (8 bits per channel), then packed to the
+  // output FIFO at the command's depth
+  void yuvToRgb(const int32_t *cr, const int32_t *cb, const int32_t *const y[4],
+                uint8_t (*rgb)[3]) const;
+  void emitColor(const uint8_t (*rgb)[3]);
+  void emitMono(const int32_t *y);
 
   // Default quantization table
   static const uint8_t DEFAULT_QUANT_TABLE[64];
-
-  // Clamp helpers
-  static int32_t clampS(int32_t val, int32_t lo, int32_t hi);
-  static uint8_t clampU8(int32_t val);
 };
 
 } // namespace ps1::mdec
