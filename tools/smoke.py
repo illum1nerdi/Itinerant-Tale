@@ -110,13 +110,17 @@ def main():
                          "in the run directory, so saves never change a run. Give e.g. "
                          "'memcards' to keep cards between runs (save, then load)")
     ap.add_argument("--tag", default="smoke")
+    ap.add_argument("--build-only", action="store_true",
+                    help="build the runtime and exit (non-zero if the build fails)")
     ap.add_argument("--no-permissive", action="store_true",
                     help="do not set PS1_HLE_PERMISSIVE / PS1_DISPATCH_PERMISSIVE")
     ap.add_argument("--tail", type=int, default=25, help="distinct trailing log lines to show")
     a = ap.parse_args()
 
-    if a.build and not build():
+    if (a.build or a.build_only) and not build():
         return 2
+    if a.build_only:
+        return 0
     if not os.path.exists(EXE):
         print(f"missing {EXE}; run with --build")
         return 2

@@ -140,10 +140,19 @@ def main():
             print("unknown checkpoint(s): " + ", ".join(sorted(unknown)))
             return 2
         cps = [c for c in cps if c["name"] in a.names]
+    if a.build:
+        # Build once, up front. A failed build must stop the run: otherwise
+        # every checkpoint quietly tests the previous executable (on Windows
+        # the link also fails while another game instance holds the exe).
+        r = subprocess.run([sys.executable, "-I", os.path.join(REPO, "tools", "smoke.py"),
+                            "--build-only"], cwd=REPO)
+        if r.returncode != 0:
+            print("build failed; no checkpoints run")
+            return 1
     results = []
     for i, cp in enumerate(cps):
         print(f"[{i + 1}/{len(cps)}] {cp['name']} ({cp['seconds']} s) ...", flush=True)
-        run_dir, problems = run(cp, a.build and i == 0)
+        run_dir, problems = run(cp, False)
         results.append((cp["name"], run_dir, problems))
         print(("  PASS" if not problems else "  FAIL") +
               (f"  {os.path.relpath(run_dir, REPO)}" if run_dir else ""), flush=True)
