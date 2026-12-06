@@ -259,6 +259,23 @@ Order matters here. Reach gameplay first, then do controller support **before an
   - *Done when:* the known cases match a reference frame, and a pass through the opening, the first fight and the menus shows no effect that differs from the reference.
 
 ## Phase 3: Enhancements
+- [ ] **Performance and multi-core (user request, 2026-12-06).**
+  - **Constraint:** the PS1 has one CPU core and the recompiled game code must run in order on one thread. Spreading the game's own code over cores isn't possible.
+    - What can be spread out: everything that runs *beside* the CPU on real hardware (GPU, SPU, MDEC, CD), plus our own post-processing.
+    - **Today:** the game thread runs the recompiled code and the software rasterizer, SPU mixing and MDEC decode inline. The SDL main thread does input and presenting (Vulkan). The SDL audio callback and the disc verifier run on their own threads.
+  - **Measure first:**
+    - A per-frame profile (game-code time vs rasterizer vs SPU vs MDEC vs present), with `PS1_PROFILE=1` logging a breakdown.
+    - Headroom at 1x on a handheld-class CPU (Steam Deck, ROG Ally) as well as the desktop.
+    - Record the numbers in PROGRESS.md before optimising.
+  - **Then, in order of expected payoff:**
+    1. **Threaded GPU:** the game thread queues GP0/GP1 commands and a worker rasterizes them, synchronising only on VRAM reads (VRAM→CPU, GPUSTAT busy bits) and at VBlank (as DuckStation's threaded GPU does; idea only, not code).
+       - Later the hardware renderer moves rasterizing onto the graphics card entirely.
+       - Within the software rasterizer, split large primitives by scanline bands across worker threads.
+    2. **SPU mixing** on a worker, ahead of the audio callback, fed by register writes timestamped in cycles.
+    3. **MDEC decode** on a worker, with the DMA completing when the frame is ready.
+    4. **CD reads and image decoding** (CHD/ECM) prefetched on a worker.
+  - **Keep determinism:** lockstep, regress and save states must give identical results with threading on and off. Every worker change needs a `reviewer` pass (threading).
+  - *Done when:* the profile is logged; there is a measured speed-up from the threaded GPU on the desktop and on a handheld-class CPU; and regress gives identical results threaded and unthreaded.
 - [ ] **Hardware renderer.** Replace the VRAM-upload presenter with a GPU renderer that consumes GP0 primitives directly. This is required for widescreen and internal resolution scaling. Vulkan first, OpenGL as the fallback (see the Vulkan presenter item in Phase 1).
   - Phase 3a: internal resolution scaling (2x/4x/native), with VRAM kept in sync for readbacks.
   - Phase 3b: optional texture filtering, and a dithering toggle (the F2 hook exists).
