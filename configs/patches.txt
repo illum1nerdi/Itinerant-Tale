@@ -11,3 +11,12 @@
 # Start the counter at 331 so only the fade-out plays.
 # addu s2,zero,zero -> addiu s2,zero,331
 flag:skipintro  TITLE  0x8006F634  0x00009021  0x2412014B  # --skipintro: only the fade-out of each logo
+
+# Test aid, off unless PS1_FLAGS=saveanywhere: BATTLE func_8008A4FC answers
+# "is the player on a save point" with the room's save-location id, 0 if not;
+# MENU7's DATA > SAVE is greyed out on 0. Its three "return 0" paths return
+# location 1 instead, so a scripted run can save anywhere (memory-card tests).
+# addu v0,zero,zero -> addiu v0,zero,1
+flag:saveanywhere  BATTLE  0x8008A578  0x00001021  0x24020001  # flag bits 0x504000 set
+flag:saveanywhere  BATTLE  0x8008A5A8  0x00001021  0x24020001  # room isn't a save room
+flag:saveanywhere  BATTLE  0x8008A5B8  0x00001021  0x24020001  # tile isn't a save tile

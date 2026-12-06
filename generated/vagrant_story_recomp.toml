@@ -8167,6 +8167,33 @@ replacement = "0x2412014B"
 note = "--skipintro: only the fade-out of each logo"
 flag = "skipintro"
 
+[[patches]]
+set = "flag:saveanywhere"
+module = "BATTLE"
+address = "0x8008A578"
+expected = "0x00001021"
+replacement = "0x24020001"
+note = "flag bits 0x504000 set"
+flag = "saveanywhere"
+
+[[patches]]
+set = "flag:saveanywhere"
+module = "BATTLE"
+address = "0x8008A5A8"
+expected = "0x00001021"
+replacement = "0x24020001"
+note = "room isn't a save room"
+flag = "saveanywhere"
+
+[[patches]]
+set = "flag:saveanywhere"
+module = "BATTLE"
+address = "0x8008A5B8"
+expected = "0x00001021"
+replacement = "0x24020001"
+note = "tile isn't a save tile"
+flag = "saveanywhere"
+
 
 # From configs/local_jumps.txt (tools/regen.py)
 [[local_jumps]]
