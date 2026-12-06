@@ -366,6 +366,20 @@ TEST(InputHeldButtons, MaskIsTheUnionOfAllSources) {
   EXPECT_EQ(held.mask(), BTN_UP);
 }
 
+// An unplugged pad lets go of what it held; the keyboard's keys stay down.
+TEST(InputHeldButtons, ReleaseSourceLetsGoOfThatSourceOnly) {
+  InputController ic;
+  HeldButtons held;
+  held.set(HeldButtons::PadButtons, BTN_CROSS | BTN_L1, true, ic);
+  held.set(HeldButtons::Keyboard, BTN_L1, true, ic);
+  ic.latchFrame(); // a press shows for at least one frame (tap latch)
+  held.releaseSource(HeldButtons::PadButtons, ic);
+  EXPECT_EQ(held.mask(), BTN_L1);
+  ic.latchFrame();
+  EXPECT_EQ(ic.buttonState() & BTN_CROSS, BTN_CROSS) << "cross released (active low)";
+  EXPECT_EQ(ic.buttonState() & BTN_L1, 0) << "L1 still held by the keyboard";
+}
+
 // Controller SIO exchange
 //
 // Contract: psx-spx controllersandmemorycards.md "Controller Communication

@@ -58,6 +58,8 @@ public:
   /// `value` is an SDL axis value: -32768..32767 for sticks, 0..32767 for
   /// triggers.
   bool onPadAxis(PadFamily family, int16_t value, uint64_t nowMs);
+  /// The last gamepad was unplugged: prompts go back to the keyboard.
+  bool onAllPadsRemoved(uint64_t nowMs);
 
   /// The device the prompts show, after the mode setting.
   PromptDevice device() const;

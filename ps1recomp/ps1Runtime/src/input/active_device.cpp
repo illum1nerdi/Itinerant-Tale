@@ -85,6 +85,10 @@ bool ActiveDeviceTracker::onKeyPress(uint64_t nowMs) {
   return use(PromptDevice::Keyboard, family_, false, nowMs);
 }
 
+bool ActiveDeviceTracker::onAllPadsRemoved(uint64_t nowMs) {
+  return use(PromptDevice::Keyboard, family_, false, nowMs);
+}
+
 bool ActiveDeviceTracker::onMouseButton(uint64_t nowMs) {
   return use(PromptDevice::Keyboard, family_, false, nowMs);
 }

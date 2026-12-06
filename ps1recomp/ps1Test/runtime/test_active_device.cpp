@@ -132,3 +132,10 @@ TEST(ActiveDevice, SdlControllerTypesMapToFamilies) {
   EXPECT_EQ(padFamilyFromSdlType(SDL_CONTROLLER_TYPE_UNKNOWN), PadFamily::Generic);
   EXPECT_EQ(padFamilyFromSdlType(SDL_CONTROLLER_TYPE_VIRTUAL), PadFamily::Generic);
 }
+
+TEST(ActiveDevice, UnpluggingTheLastPadGoesBackToTheKeyboard) {
+  ActiveDeviceTracker t;
+  t.onPadButton(PadFamily::Xbox, 1000);
+  EXPECT_TRUE(t.onAllPadsRemoved(1100)) << "even inside the hold-off";
+  EXPECT_EQ(t.device(), PromptDevice::Keyboard);
+}

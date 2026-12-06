@@ -930,13 +930,14 @@ int main(int argc, char *argv[]) {
   }
 
   // SDL2 GameController
-  SDL_GameController *gamepad = nullptr;
+  // Every pad is opened, at start-up and when plugged in later: any of them
+  // drives port 1, and the prompts follow whichever was used last.
+  std::vector<SDL_GameController *> gamepads;
   for (int i = 0; i < SDL_NumJoysticks(); i++) {
     if (SDL_IsGameController(i)) {
-      gamepad = SDL_GameControllerOpen(i);
-      if (gamepad) {
-        announceController(gamepad);
-        break;
+      if (SDL_GameController *pad = SDL_GameControllerOpen(i)) {
+        gamepads.push_back(pad);
+        announceController(pad);
       }
     }
   }
@@ -2114,7 +2115,7 @@ int main(int argc, char *argv[]) {
   // Which device the button prompts follow (sticky; runtime/input/active_device.h).
   // No on-screen prompts yet: changes are logged for now.
   ps1::input::ActiveDeviceTracker promptDevice(
-      {}, gamepad ? ps1::input::PromptDevice::Gamepad : ps1::input::PromptDevice::Keyboard);
+      {}, !gamepads.empty() ? ps1::input::PromptDevice::Gamepad : ps1::input::PromptDevice::Keyboard);
   auto padFamilyOf = [](SDL_JoystickID which) {
     SDL_GameController *c = SDL_GameControllerFromInstanceID(which);
     return ps1::input::padFamilyFromSdlType(c ? SDL_GameControllerGetType(c)
@@ -2139,8 +2140,9 @@ int main(int argc, char *argv[]) {
           v = 1 + static_cast<int>(f);
     g_promptIcons.store(v, std::memory_order_relaxed);
   };
-  if (gamepad) // glyphs for the pad that is already plugged in
-    promptDevice.onPadButton(ps1::input::padFamilyFromSdlType(SDL_GameControllerGetType(gamepad)), 0);
+  if (!gamepads.empty()) // glyphs for the pad that is already plugged in
+    promptDevice.onPadButton(
+        ps1::input::padFamilyFromSdlType(SDL_GameControllerGetType(gamepads.front())), 0);
   publishPrompts();
   auto notePromptChange = [&](bool changed) {
     if (!changed)
@@ -2236,22 +2238,40 @@ int main(int argc, char *argv[]) {
             event.caxis.axis, event.caxis.value, padSink, held,
             firstPersonFlag && memory.ramPtr()[firstPersonFlag & 0x1FFFFF] != 0);
         break;
-      case SDL_CONTROLLERDEVICEADDED: // plugged in after start-up
-        if (!gamepad && (gamepad = SDL_GameControllerOpen(event.cdevice.which)))
-        {
-          announceController(gamepad);
+      case SDL_CONTROLLERDEVICEADDED: { // `which` is a device index here
+        // SDL also reports the pads already open at start-up: skip those.
+        const SDL_JoystickID id = SDL_JoystickGetDeviceInstanceID(event.cdevice.which);
+        if (SDL_GameControllerFromInstanceID(id))
+          break;
+        if (SDL_GameController *pad = SDL_GameControllerOpen(event.cdevice.which)) {
+          gamepads.push_back(pad);
+          announceController(pad);
         }
         break;
-      case SDL_CONTROLLERDEVICEREMOVED:
-        if (gamepad && SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(
-                           gamepad)) == event.cdevice.which) {
-          SDL_GameControllerClose(gamepad);
-          gamepad = nullptr;
-          r3.cancel(); // an R3 held when the pad drops is released
-          fmt::print("[Input] GameController disconnected\n");
+      }
+      case SDL_CONTROLLERDEVICEREMOVED: { // `which` is an instance ID here
+        auto it = std::find_if(gamepads.begin(), gamepads.end(), [&](SDL_GameController *c) {
+          return SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(c)) == event.cdevice.which;
+        });
+        if (it == gamepads.end())
+          break;
+        SDL_GameControllerClose(*it);
+        gamepads.erase(it);
+        // Whatever the pads held is let go: a button, stick or R3 held as the
+        // pad dropped would otherwise stay down.
+        r3.cancel();
+        held.releaseSource(ps1::input::HeldButtons::PadButtons, padSink);
+        held.releaseSource(ps1::input::HeldButtons::Stick, padSink);
+        held.releaseSource(ps1::input::HeldButtons::RightStick, padSink);
+        fmt::print("[Input] GameController disconnected ({} left)\n", gamepads.size());
+        if (gamepads.empty()) {
           SDL_SetWindowTitle(g_hostWindow, "ps1Recomp");
+          notePromptChange(promptDevice.onAllPadsRemoved(eventMs));
+        } else {
+          announceController(gamepads.back());
         }
         break;
+      }
       }
     }
     // Apply the shared R3 button: fast forward while held, a pulse to the
@@ -2457,9 +2477,8 @@ int main(int argc, char *argv[]) {
   if (audioDevice > 0) {
     SDL_CloseAudioDevice(audioDevice);
   }
-  if (gamepad) {
-    SDL_GameControllerClose(gamepad);
-  }
+  for (SDL_GameController *pad : gamepads)
+    SDL_GameControllerClose(pad);
   renderer.destroy();
   SDL_Quit();
 
