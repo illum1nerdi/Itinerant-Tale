@@ -132,11 +132,16 @@ uint64_t vramHash(const GPU &gpu) {
 
 } // namespace
 
-// VRAM after fuzzDraw(seed 1, 20000 commands), as the rasteriser drew it
-// before the colour options existed (commit 2682ed3): the default, and with
-// the old F2 "dedither" switch on.
-constexpr uint64_t kDefaultHash = 0x5ba402aa6964c23dull;
-constexpr uint64_t kUnditheredHash = 0x91189602df4f5253ull;
+// VRAM after fuzzDraw(seed 1, 20000 commands): the default, and with dither
+// off. Pinned when the colour options were added (equal then to the old
+// rasteriser of 2682ed3, and to its F2 "dedither" switch), then once on
+// purpose: flat-textured polygons now modulate with the full 8-bit colour
+// instead of cutting it to 5 bits first (before: 0x5ba402aa6964c23d and
+// 0x91189602df4f5253). With those polygons' colours rounded down to
+// multiples of 8, the stream still gives the old 0x5ba402aa6964c23d: that
+// fix is the only change.
+constexpr uint64_t kDefaultHash = 0x220580a3eae26d04ull;
+constexpr uint64_t kUnditheredHash = 0xba22f35aaf63882eull;
 
 TEST(GpuTrueColour, DefaultOutputIsUnchanged) {
   GPU gpu;

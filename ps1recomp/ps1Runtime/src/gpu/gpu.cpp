@@ -1173,9 +1173,6 @@ void GPU::executeMonochromePoly4() {
 
 void GPU::executeTexturedPoly3() {
   uint32_t c = commandQueue_[0] & 0xFFFFFF;
-  Color16 c16;
-  c16.raw = ((c & 0xFF) >> 3) | ((((c >> 8) & 0xFF) >> 3) << 5) |
-            ((((c >> 16) & 0xFF) >> 3) << 10);
 
   Vertex v[3];
   TexCoord t[3];
@@ -1202,15 +1199,12 @@ void GPU::executeTexturedPoly3() {
   bool isRaw = (opcode & 1) != 0;
   bool isBlend = (opcode & 2) != 0;
 
-  rasterizeTexturedTriangle(v[0], v[1], v[2], t[0], t[1], t[2], c16, extractColor24(c),
+  rasterizeTexturedTriangle(v[0], v[1], v[2], t[0], t[1], t[2], extractColor24(c),
                             clut, tpage, isRaw, isBlend);
 }
 
 void GPU::executeTexturedPoly4() {
   uint32_t c = commandQueue_[0] & 0xFFFFFF;
-  Color16 c16;
-  c16.raw = ((c & 0xFF) >> 3) | ((((c >> 8) & 0xFF) >> 3) << 5) |
-            ((((c >> 16) & 0xFF) >> 3) << 10);
 
   Vertex v[4];
   TexCoord t[4];
@@ -1242,9 +1236,9 @@ void GPU::executeTexturedPoly4() {
   bool isRaw = (opcode & 1) != 0;
   bool isBlend = (opcode & 2) != 0;
 
-  rasterizeTexturedTriangle(v[0], v[1], v[2], t[0], t[1], t[2], c16, extractColor24(c),
+  rasterizeTexturedTriangle(v[0], v[1], v[2], t[0], t[1], t[2], extractColor24(c),
                             clut, tpage, isRaw, isBlend);
-  rasterizeTexturedTriangle(v[1], v[2], v[3], t[1], t[2], t[3], c16, extractColor24(c),
+  rasterizeTexturedTriangle(v[1], v[2], v[3], t[1], t[2], t[3], extractColor24(c),
                             clut, tpage, isRaw, isBlend);
 }
 
@@ -1474,7 +1468,7 @@ void GPU::rasterizeTriangle(Vertex v0, Vertex v1, Vertex v2, Color16 color,
 
 void GPU::rasterizeTexturedTriangle(Vertex v0, Vertex v1, Vertex v2,
                                     TexCoord t0, TexCoord t1, TexCoord t2,
-                                    Color16 color, Color24 color24, uint16_t clut,
+                                    Color24 color, uint16_t clut,
                                     uint16_t tpage, bool isRaw, bool blend) {
   int area = edgeFunction(v0, v1, v2);
   censusTriangle(v0, v1, v2, area == 0);
@@ -1503,9 +1497,9 @@ void GPU::rasterizeTexturedTriangle(Vertex v0, Vertex v1, Vertex v2,
   uint32_t clutX = (clut & 0x3F) * 16;
   uint32_t clutY = (clut >> 6) & 0x1FF;
 
-  const int cR = (color.raw & 0x1F) << 3;
-  const int cG = ((color.raw >> 5) & 0x1F) << 3;
-  const int cB = ((color.raw >> 10) & 0x1F) << 3;
+  // The full 8-bit colour modulates (psx-spx: texel * colour / 0x80), as for
+  // rectangles and Gouraud-textured polygons.
+  const int cR = color.r, cG = color.g, cB = color.b;
 
   for (int y = minY; y <= maxY; ++y) {
     for (int x = minX; x <= maxX; ++x) {
@@ -1555,14 +1549,12 @@ void GPU::rasterizeTexturedTriangle(Vertex v0, Vertex v1, Vertex v2,
         uint32_t idx = (y % VRAM_HEIGHT) * VRAM_WIDTH + (x % VRAM_WIDTH);
 
         if (trueColor_) {
-          // The full 8-bit colour modulates (15-bit colour cuts it to 5 bits
-          // first, as this rasteriser always has).
           int r = (texColor.raw & 0x1F) << 3, g = ((texColor.raw >> 5) & 0x1F) << 3,
               b = ((texColor.raw >> 10) & 0x1F) << 3;
           if (!isRaw) {
-            r = r * color24.r / 128;
-            g = g * color24.g / 128;
-            b = b * color24.b / 128;
+            r = r * cR / 128;
+            g = g * cG / 128;
+            b = b * cB / 128;
           }
           plotTrue(idx, x, y, r, g, b, !isRaw, blend && (texColor.raw & 0x8000),
                    texColor.raw & 0x8000);

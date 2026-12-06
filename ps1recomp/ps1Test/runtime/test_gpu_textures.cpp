@@ -112,6 +112,15 @@ TEST_F(GpuTexturesTest, FlatTexturedTriangleModulatesByCommandColour) {
   EXPECT_EQ(pixel(gpu, 4, 4), 0x000F);
 }
 
+// psx-spx: (texel * colour) / 0x80 with the full 8-bit colour. Cut to 5 bits
+// first, 0x87 became 0x80 and left the texel unchanged.
+TEST_F(GpuTexturesTest, FlatTexturedTriangleModulatesWithTheFull8BitColour) {
+  gpu.writeGP0(0xE1000000);             // no dither
+  putTexel(gpu, 0x0018);                // red 24 (192)
+  drawTri(gpu, 0x24878787, tpage15(0)); // 192 * 0x87 / 0x80 = 202: red 25
+  EXPECT_EQ(pixel(gpu, 4, 4), 0x0019);
+}
+
 TEST_F(GpuTexturesTest, SemiTransparentTexelBlendsWithTexpageMode) {
   gpu.writeGP0(0xE1000000); // E1 says mode 0 (average) ...
   putBackground(gpu, 0x0010);

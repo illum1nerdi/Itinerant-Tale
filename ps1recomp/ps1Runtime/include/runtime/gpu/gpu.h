@@ -462,8 +462,8 @@ private:
 
   // Rasterize a textured triangle
   void rasterizeTexturedTriangle(Vertex v0, Vertex v1, Vertex v2, TexCoord t0,
-                                 TexCoord t1, TexCoord t2, Color16 color,
-                                 Color24 color24, uint16_t clut, uint16_t tpage,
+                                 TexCoord t1, TexCoord t2, Color24 color,
+                                 uint16_t clut, uint16_t tpage,
                                  bool isRaw, bool blend);
 
   // Rasterize a gouraud-shaded triangle (per-vertex color interpolation)
