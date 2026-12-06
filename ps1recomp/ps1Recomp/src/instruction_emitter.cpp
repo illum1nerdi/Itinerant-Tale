@@ -850,12 +850,17 @@ std::string InstructionEmitter::emitFunction(const RecompFunction &func) const {
       //
       // So re-emit it at its natural position, labelled, for control arriving
       // from elsewhere. The fall-through path already ran it inline, so it
-      // jumps over the copy.
+      // jumps over the copy. That holds for calls too: JAL/JALR return here
+      // and must not run the delay slot a second time. (Vagrant Story BATTLE
+      // 0x80097344: `jal emitter` with `addiu s2, s2, -1` in its delay slot,
+      // which is also the loop's skip target; running it twice halved the
+      // room objects drawn and left the opening cutscene's rooms black.)
       const bool dsIsBranchTarget =
           (i + 1) < labelTargets.size() && labelTargets[i + 1];
       if (dsIsBranchTarget) {
         const uint32_t dsAddr = addr + 4;
-        const bool guardFallThrough = inst.isBranch();
+        const bool guardFallThrough =
+            inst.isBranch() || inst.id == InstrId::JAL || inst.id == InstrId::JALR;
         const std::string done = fmt::format("L_dsdone_{:08X}", dsAddr);
         if (guardFallThrough)
           result += fmt::format("    goto {};\n", done);
@@ -874,7 +879,12 @@ std::string InstructionEmitter::emitFunction(const RecompFunction &func) const {
     // Track unconditional jumps for reachability.
     // Only JR makes subsequent code unreachable -- JALR is a function call
     // that returns, so code after JALR is still reachable.
-    if (inst.category == InstrCategory::Jump && inst.id == InstrId::JR) {
+    // Unless the JR's delay slot is itself a branch target: control arriving
+    // at its label runs the slot and continues with the next instruction, so
+    // that code is live (BATTLE 0x800D990C, 0x800DB4C0, 0x800DC380 were
+    // emitted as data). `i` is the delay slot's index here (skipped above).
+    if (inst.category == InstrCategory::Jump && inst.id == InstrId::JR &&
+        !(i < labelTargets.size() && labelTargets[i])) {
       skipAfterJump = 1; // delay slot was already consumed above, skip 1 more
     }
   }

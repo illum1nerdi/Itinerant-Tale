@@ -1383,6 +1383,27 @@ int main(int argc, char *argv[]) {
 
     // Snapshot first: the presenter wakes on the counter bump below.
     gpu.snapshotDisplayBuffer();
+    // PS1_RAM_EVERY=<n> (with PS1_SHOT_DIR): main RAM and scratchpad every n
+    // VBlanks, on the game thread, as ram_<vblank>.bin / scratch_<vblank>.bin
+    // (state comparisons with a reference emulator; game data, never commit).
+    {
+      static const uint32_t ramEvery = [] {
+        const char *e = std::getenv("PS1_RAM_EVERY");
+        return e ? static_cast<uint32_t>(std::strtoul(e, nullptr, 10)) : 0u;
+      }();
+      static const char *ramDir = std::getenv("PS1_SHOT_DIR");
+      const uint32_t v = ps1::psyq::psyq_state().vsyncCounter.load(std::memory_order_relaxed) + 1;
+      if (ramEvery && ramDir && v % ramEvery == 0) {
+        auto dump = [&](const char *kind, const uint8_t *p, size_t n) {
+          if (std::FILE *f = std::fopen(fmt::format("{}/{}_{:05}.bin", ramDir, kind, v).c_str(), "wb")) {
+            std::fwrite(p, 1, n, f);
+            std::fclose(f);
+          }
+        };
+        dump("ram", memory.ramPtr(), 2 * 1024 * 1024);
+        dump("scratch", memory.scratchpadPtr(), 1024);
+      }
+    }
     {
       uint32_t newCount = ps1::psyq::psyq_state().vsyncCounter.fetch_add(
           1, std::memory_order_release) + 1;

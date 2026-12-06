@@ -321,14 +321,23 @@ int main(int argc, char *argv[]) {
     // The function is still translated; its body first calls
     // psyq_entry_hook("<hook>", ctx), so the runtime can observe arguments
     // (e.g. libpad PadInitDirect's buffers) without replacing the code.
+    // `module = "<OVERLAY>"` hooks a function of that overlay instead (overlay
+    // address ranges overlap, so the address alone doesn't name one).
     std::map<uint32_t, std::string> entryHooks;
+    std::map<std::pair<std::string, uint32_t>, std::string> overlayEntryHooks;
+    std::set<std::pair<std::string, uint32_t>> overlayHooked;
     if (config.contains("entry_hooks")) {
       const auto &arr = toml::find<std::vector<toml::value>>(config, "entry_hooks");
       for (const auto &h : arr) {
         uint32_t addr = std::stoul(toml::find<std::string>(h, "address"), nullptr, 16);
-        entryHooks[addr] = toml::find<std::string>(h, "name");
+        if (h.contains("module"))
+          overlayEntryHooks[{toml::find<std::string>(h, "module"), addr}] =
+              toml::find<std::string>(h, "name");
+        else
+          entryHooks[addr] = toml::find<std::string>(h, "name");
       }
-      fmt::print("Entry hooks ([[entry_hooks]]): {}\n", entryHooks.size());
+      fmt::print("Entry hooks ([[entry_hooks]]): {} boot, {} overlay\n", entryHooks.size(),
+                 overlayEntryHooks.size());
     }
     std::set<uint32_t> hookedAddrs; // entry hooks actually emitted
 
@@ -1120,6 +1129,11 @@ int main(int argc, char *argv[]) {
                 rfunc.smcImmediates.push_back(a);
                 smcPlaced.insert(a);
               }
+            if (auto hk = overlayEntryHooks.find({ovl_name, fAddr});
+                hk != overlayEntryHooks.end()) {
+              rfunc.entryHook = hk->second;
+              overlayHooked.insert(hk->first);
+            }
             result_cpp += emitter.emitFunction(rfunc);
             result_cpp += "\n";
 
@@ -1191,6 +1205,13 @@ int main(int argc, char *argv[]) {
                    ovl_name, ovl_ramBase, ovl_codeSize, ovl_funcs.size());
       }
     }
+
+    for (const auto &[key, hook] : overlayEntryHooks)
+      if (!overlayHooked.count(key))
+        fmt::print(stderr,
+                   "WARNING: entry hook '{}' at {} 0x{:08X} not emitted (not a translated "
+                   "function of that overlay)\n",
+                   hook, key.first, key.second);
 
     // Overlay candidates: for each address, the overlay functions that can
     // live there. recomp_overlay_lookup picks the one whose bytes are in RAM,

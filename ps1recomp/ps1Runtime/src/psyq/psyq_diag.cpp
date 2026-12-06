@@ -96,6 +96,19 @@ void hook_room_object(recomp_context *ctx) {
   ++g_room.objects;
   roomReport();
   g_room.curObj = ctx->r[17]; // s1: the object (0x8009723C's loop)
+  // PS1_ROOM_OBJTRACE=<n>: the first n emitter calls: object, a1 (primitive
+  // pointer), scratchpad[0] (its start, for the 64 KB budget), s2 (left), gp.
+  static long objLeft = [] {
+    const char *e = std::getenv("PS1_ROOM_OBJTRACE");
+    return e ? std::strtol(e, nullptr, 10) : 0L;
+  }();
+  if (objLeft > 0) {
+    --objLeft;
+    uint32_t sp0 = 0;
+    std::memcpy(&sp0, ctx->mem->scratchpadPtr(), 4);
+    fmt::print(stderr, "[room-obj] s1={:08X} a1={:08X} sp0={:08X} s2={} gp={:08X}{}", ctx->r[17],
+               ctx->r[5], sp0, ctx->r[18], ctx->r[28], '\n');
+  }
 }
 
 // 0x80098014: screen-rectangle reject, entered once the backface test passed.
@@ -104,6 +117,23 @@ void hook_room_rect(recomp_context *ctx) {
   if (!kRoomDiag)
     return;
   ++g_room.rectChecks;
+  // PS1_ROOM_TRACE=<n>: the first n checks under a non-billboard matrix, in
+  // tools/ds_ref.py --trace-at's layout (gpr t0..t3, GTE data then control).
+  static const long traceLeft0 = [] {
+    const char *e = std::getenv("PS1_ROOM_TRACE");
+    return e ? std::strtol(e, nullptr, 10) : 0L;
+  }();
+  static long traceLeft = traceLeft0;
+  if (traceLeft > 0 && ctx->cop2c[0] != 0x2400) {
+    --traceLeft;
+    std::string t;
+    for (int i = 0; i < 32; ++i)
+      t += fmt::format(" {:08X}", ctx->cop2d[i]);
+    for (int i = 0; i < 32; ++i)
+      t += fmt::format(" {:08X}", ctx->cop2c[i]);
+    fmt::print(stderr, "[room-trace] t={:08X} {:08X} {:08X} {:08X} gte={}\n", ctx->r[8], ctx->r[9],
+               ctx->r[10], ctx->r[11], t);
+  }
   int16_t x[4], y[4];
   for (int i = 0; i < 4; ++i) {
     x[i] = static_cast<int16_t>(ctx->r[8 + i] & 0xFFFF);

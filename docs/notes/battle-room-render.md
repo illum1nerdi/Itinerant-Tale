@@ -43,26 +43,20 @@ deltas x8, bits 13-14 subdivision, 0x8000 hidden in first person, low byte
 view-facing mask), `+2 s16 depth offset`, `+4 pos[3] int`, `+0x10 rot[3] int`,
 `+0x1C mesh offset`, `+0x20 MATRIX` (t at +0x34).
 
-## Black rooms in the opening cutscene (open)
+## Black rooms in the opening cutscene (fixed)
 
-User report: the briefing scenes show characters and balloons on black; the
-real game shows the full room. Measured with `PS1_ROOM_DIAG=1` (hooks in
-`src/psyq/psyq_diag.cpp`; enable the `BATTLE:` lines in
-`configs/entry_hooks.txt` and regenerate):
+User report: the briefing scenes showed characters and balloons on black. The
+transform was faithful (same matrices, camera and screen positions as
+DuckStation for the same polygons), but only 20 of the 40 room objects were
+emitted: the object loop's `jal 0x80097388` at `0x80097344` has
+`addiu s2, s2, -1` in its delay slot, and that slot is also the target of the
+loop's skip branches (`0x800972B0`, `0x800972C0`, `0x800972FC`). The
+recompiler re-emitted the slot under its label but only guarded the
+fall-through for conditional branches, so after the call returned it ran
+again. Fixed in `ps1recomp/ps1Recomp/src/instruction_emitter.cpp`.
 
-- All room gates pass (`0x0101`, geometry pointer set, 40 objects, none hidden
-  or culled, all view-facing bits set; minOt 1..64, maxOt 2047).
-- ~11,000 polygons/s pass NCLIP, but ~95% are rejected by the screen
-  rectangle: their vertices project far left/below (SX often saturated at
-  -1024). OTZ rejects are rare; accepted polygons go into two OTs
-  (`0x8010C058`, `0x8010E0F8`) and match the few room quads in the GP0 capture.
-- Our GTE is right for these inputs: a captured RTPT recomputed by hand
-  (RT x V + TR, then H/SZ with OFX/OFY) gives exactly our SXY.
-- Room object rotations are all zero, so their matrices are the view matrix;
-  the billboard objects sit in symmetric pairs ~2700 ahead of the camera.
-
-So the transform is computed faithfully from its inputs, and the open
-question is whether the inputs (camera for this shot, or the room that was
-loaded) are the ones the real game uses here. Next: compare the view matrix
-(scratchpad `0x1F800014`), camera (`0x1F800058..`) and loaded room id with a
-reference emulator at the same scene.
+Found with `tools/ds_ref.py` (DuckStation over GDB): RAM dumps at the same
+shots, then per-stage breakpoint counts (`0x8009723C` loop, `0x80097388`
+object, `0x80098014` rectangle, `0x800980F8` OTZ, `0x8009811C` accept); ours
+from `PS1_ROOM_TRACE` / `PS1_ROOM_OBJTRACE`. Reference numbers for one frame
+of shot 2: 40 objects, ~690 rectangle checks, ~225 accepted.
