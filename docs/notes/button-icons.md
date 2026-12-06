@@ -30,3 +30,23 @@ or use a CLUT of our own if one fits somewhere unused.
 every dump from VBlank 1500 (boot) to 34500 (in the first area,
 `runs/20261206-011937-vram-icons`). The font page is uploaded once at boot.
 The swap should still re-check its hashes, in case a later module reloads it.
+
+## Where the game draws them
+
+Found with `PS1_TEX_WATCH=768,128,16,29;850,98,12,9`, which logs textured
+sprites sampling those VRAM rects. In the title, the opening, the first fight
+and the COMMAND menu, nothing samples them.
+
+- **Holding L2 during play** shows the shortcut panel: a d-pad with "ITEMS"
+  on the left, and the four face icons in a diamond on the right (16x16
+  sprites, CLUT (944,223)).
+  - BATTLE `vs_battle_exec` sets the byte flag 0x800EBC78 (`func_800C9F88`)
+    while bit 0 (L2) of the held-buttons word 0x8005E1C0 is set.
+  - `func_800C9FE8` slides the panel in (counter 0x800EBCE8; 10 = hidden) and
+    draws the four icons from u = 48, 32, 16, 0 at v = 128, at positions from
+    the table at 0x800EBC88.
+  - Verified with our Xbox set: `runs/20261206-031207-l2panel`,
+    `disp_22600.png`. Y quantises to red, since the palette has no yellow.
+- Other code that loads the font CLUT id 0x37FB, not yet checked: MAINMENU
+  0x800FFC68, MENU8 0x80103FD8, MENUF 0x801064D4.
+

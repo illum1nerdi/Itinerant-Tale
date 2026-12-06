@@ -3,6 +3,7 @@
 #include <cstdlib>
 #include "runtime/metrics.h"
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <cstring>
 #include <cstdint>
@@ -1514,6 +1515,37 @@ void GPU::executeRect() {
     uBase = commandQueue_[2] & 0xFF;
     vBase = (commandQueue_[2] >> 8) & 0xFF;
     clut = (commandQueue_[2] >> 16) & 0xFFFF;
+    // `PS1_TEX_WATCH=x,y,w,h[;x,y,w,h...]` (VRAM words): log textured sprites
+    // that sample inside one of those rects -- which screens draw a given
+    // texture (button icons).
+    static const std::vector<std::array<int, 4>> watches = [] {
+      std::vector<std::array<int, 4>> out;
+      if (const char *e = std::getenv("PS1_TEX_WATCH"))
+        for (const char *p = e; p && *p; p = std::strchr(p, ';') ? std::strchr(p, ';') + 1 : nullptr) {
+          std::array<int, 4> r{};
+          if (std::sscanf(p, "%d,%d,%d,%d", &r[0], &r[1], &r[2], &r[3]) == 4 && r[2] > 0)
+            out.push_back(r);
+        }
+      return out;
+    }();
+    for (const auto &watch : watches) {
+      const int depth = (currentTexpage_ >> 7) & 3; // 0: 4bpp, 1: 8bpp, 2: 15bpp
+      const int perWord = depth == 0 ? 4 : depth == 1 ? 2 : 1;
+      const int wx0 = (currentTexpage_ & 0xF) * 64 + uBase / perWord;
+      const int wx1 = (currentTexpage_ & 0xF) * 64 + (uBase + w - 1) / perWord;
+      const int wy0 = ((currentTexpage_ >> 4) & 1) * 256 + vBase;
+      const int wy1 = wy0 + h - 1;
+      if (wx1 >= watch[0] && wx0 < watch[0] + watch[2] && wy1 >= watch[1] &&
+          wy0 < watch[1] + watch[3]) {
+        static long hits = 0;
+        if (++hits <= 60 || hits % 1000 == 0)
+          fmt::print(stderr,
+                     "[texwatch] #{} sprite at ({},{}) {}x{} samples words ({},{}) uv=({},{}) "
+                     "clut=({},{}) depth={}\n",
+                     hits, v.x, v.y, w, h, wx0, wy0, uBase, vBase, (clut & 0x3F) * 16,
+                     (clut >> 6) & 0x1FF, depth);
+      }
+    }
   }
 
   for (int dy = 0; dy < h; ++dy) {

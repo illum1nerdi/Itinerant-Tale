@@ -1230,6 +1230,7 @@ int main(int argc, char *argv[]) {
   struct ScriptedPress {
     uint32_t atVsync;
     uint16_t button;
+    uint32_t holdFor; // VBlanks; `<vblank>:<button>/<vblanks>`, default 8
   };
   std::vector<ScriptedPress> inputScript;
   if (const char *scriptEnv = std::getenv("PS1_INPUT_SCRIPT")) {
@@ -1256,10 +1257,15 @@ int main(int argc, char *argv[]) {
       if (colon == std::string::npos)
         continue;
       const uint32_t at = std::strtoul(item.c_str(), nullptr, 10);
-      const std::string name = item.substr(colon + 1);
+      std::string name = item.substr(colon + 1);
+      uint32_t holdFor = 8;
+      if (const std::size_t slash = name.find('/'); slash != std::string::npos) {
+        holdFor = std::max(1ul, std::strtoul(name.c_str() + slash + 1, nullptr, 10));
+        name.resize(slash);
+      }
       for (const auto &n : names) {
         if (name == n.first) {
-          inputScript.push_back({at, n.second});
+          inputScript.push_back({at, n.second, holdFor});
           fmt::print(stderr, "[script] vsync={} press {}\n", at, name);
           break;
         }
@@ -1723,7 +1729,7 @@ int main(int argc, char *argv[]) {
           input.press(p.button, 0);
           fmt::print(stderr, "[script] vsync={} down 0x{:04X}\n", newCount,
                      p.button);
-        } else if (newCount == p.atVsync + 8) {
+        } else if (newCount == p.atVsync + p.holdFor) {
           input.release(p.button, 0);
         }
       }

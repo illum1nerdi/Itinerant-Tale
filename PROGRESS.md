@@ -40,7 +40,11 @@ Newest entry first. One entry per work session or loop iteration. State what cha
     - The first fight now plays out: with no input, Ashley reaches Game Over by VBlank ~27800 (`runs/20261206-023841-menu-open`). Before, the battle froze because the callback list stopped after its first entry.
     - The COMMAND menu shows no button icons, so the on-screen icon check needs a screen that does.
     - New `PS1_AUTO_CROSS=<period>,<until>` stops the Cross taps at a VBlank so a script can drive menus. The d-pad moves the menu cursor (`runs/20261206-024258-qmanual`, `disp_21810.png`). Cross on QUICK MANUAL during the first fight closes the menu and play resumes (`disp_21991`, `disp_22051`).
-    - Next: find a screen with the icons. Try the Quick Manual after the fight, or the tutorial text in the first rooms, or locate the text that uses the inline glyphs (the `mips-analyst` agent, one narrow question).
+    - **Icons seen on screen (Loop 19).** The new `PS1_TEX_WATCH=x,y,w,h[;...]` logs textured sprites that sample given VRAM rects. In the title, opening, first fight and COMMAND menu, nothing draws the icon cells.
+      - Searching all modules for the font CLUT id 0x37FB next to uv (0,128) found BATTLE `func_800C9FE8`. It draws the four face icons while L2 is held (flag 0x800EBC78; details in docs/notes/button-icons.md).
+      - The new input-script hold form `<vblank>:<button>/<vblanks>` (`22400:l2/400`) shows the panel with our Xbox icons: Y/X/B/A in a diamond, clean at 6x zoom (`runs/20261206-031207-l2panel`, `disp_22600.png`).
+      - Y renders red: the font palette has no yellow.
+      - The panel's d-pad is still the game's art (unmapped).
   - Known test failure, pre-existing and not from this change: `HijackedReturnAddress.OrdinaryIndirectJumpStillReturns` still expects the plain return from before external-`$ra` resumes.
 
 ## 2026-12-05: Loop 16, movie data rate and dropped frames; display blanking
