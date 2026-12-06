@@ -70,6 +70,35 @@ HostAction controllerHostAction(uint8_t sdlButton) {
                                                        : HostAction::None;
 }
 
+void TapOrHold::down(uint64_t nowMs) {
+  if (down_)
+    return;
+  down_ = true;
+  downAt_ = nowMs;
+}
+
+void TapOrHold::up(uint64_t nowMs) {
+  if (!down_)
+    return;
+  down_ = false;
+  if (holding_)
+    holding_ = false;
+  else
+    pulseEnd_ = nowMs + pulseMs_ + 1; // never 0
+}
+
+void TapOrHold::update(uint64_t nowMs) {
+  if (down_ && !holding_ && nowMs - downAt_ >= holdMs_)
+    holding_ = true;
+  if (pulseEnd_ && nowMs >= pulseEnd_)
+    pulseEnd_ = 0;
+}
+
+void TapOrHold::cancel() {
+  down_ = holding_ = false;
+  pulseEnd_ = 0;
+}
+
 void applyControllerAxis(uint8_t sdlAxis, int16_t value, InputController &input,
                          HeldButtons &held, bool rightStickIsDpad) {
   constexpr int16_t kStick = 12000, kTrigger = 8000;

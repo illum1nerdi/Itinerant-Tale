@@ -460,7 +460,7 @@ static void printControllerBindings() {
              "[pad]   LB / RB         -> L1 / R1\n"
              "[pad]   LT / RT         -> L2 / R2\n"
              "[pad]   LS click        -> L3\n"
-             "[pad]   RS click (hold) -> fast forward\n"
+             "[pad]   RS click        -> R3 (tap); hold = fast forward\n"
              "[pad]   Back / Start    -> Select / Start\n"
              "[pad]   D-pad, left stick -> D-pad\n"
              "[pad]   right stick     -> L1 / R1 (camera); d-pad in first person\n");
@@ -1138,6 +1138,8 @@ int main(int argc, char *argv[]) {
         {"square", BTN_SQUARE},  {"triangle", BTN_TRIANGLE},
         {"start", BTN_START},    {"select", BTN_SELECT},
         {"l1", BTN_L1},          {"r1", BTN_R1},
+        {"l2", BTN_L2},          {"r2", BTN_R2},
+        {"l3", BTN_L3},          {"r3", BTN_R3},
     };
     std::string spec(scriptEnv);
     std::size_t pos = 0;
@@ -1948,7 +1950,10 @@ int main(int argc, char *argv[]) {
       fmt::print("[input] prompts: keyboard\n");
   };
   // Fast forward is held by Tab or the controller's R3; either one keeps it on.
-  bool ffByKey = false, ffByPad = false;
+  // R3 is shared: a tap goes to the game (first-person view), a hold is
+  // fast forward (host_bindings.h TapOrHold).
+  bool ffByKey = false, ffByPad = false, r3ToGame = false;
+  ps1::input::TapOrHold r3;
   while (running) {
     // 1. Poll SDL2 Events.  Wait at most 1 ms for one, so a key press reaches
     // the pad within a millisecond instead of after the next presented frame.
@@ -1999,8 +2004,10 @@ int main(int argc, char *argv[]) {
               promptDevice.onPadButton(padFamilyOf(event.cbutton.which), eventMs));
         if (ps1::input::controllerHostAction(event.cbutton.button) ==
             ps1::input::HostAction::FastForward) {
-          ffByPad = event.type == SDL_CONTROLLERBUTTONDOWN;
-          g_fastForwardHeld.store(ffByKey || ffByPad, std::memory_order_relaxed);
+          if (event.type == SDL_CONTROLLERBUTTONDOWN)
+            r3.down(eventMs);
+          else
+            r3.up(eventMs);
         } else if (uint16_t btn = ps1::input::controllerButton(event.cbutton.button))
           held.set(ps1::input::HeldButtons::PadButtons, btn,
                    event.type == SDL_CONTROLLERBUTTONDOWN, padSink);
@@ -2025,13 +2032,23 @@ int main(int argc, char *argv[]) {
                            gamepad)) == event.cdevice.which) {
           SDL_GameControllerClose(gamepad);
           gamepad = nullptr;
-          ffByPad = false; // an R3 held when the pad drops is released
-          g_fastForwardHeld.store(ffByKey, std::memory_order_relaxed);
+          r3.cancel(); // an R3 held when the pad drops is released
           fmt::print("[Input] GameController disconnected\n");
           SDL_SetWindowTitle(g_hostWindow, "ps1Recomp");
         }
         break;
       }
+    }
+    // Apply the shared R3 button: fast forward while held, a pulse to the
+    // game after a tap.
+    r3.update(SDL_GetTicks64());
+    if (r3.holding() != ffByPad) {
+      ffByPad = r3.holding();
+      g_fastForwardHeld.store(ffByKey || ffByPad, std::memory_order_relaxed);
+    }
+    if (r3.gameButton() != r3ToGame) {
+      r3ToGame = r3.gameButton();
+      held.set(ps1::input::HeldButtons::PadButtons, ps1::input::BTN_R3, r3ToGame, padSink);
     }
 
     // The hardware tick used to run here, once per presented frame, which tied

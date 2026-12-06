@@ -34,10 +34,35 @@ const KeyBinding *applyKey(SDL_Keycode key, bool pressed,
 /// 0 for buttons the PS1 pad lacks.
 uint16_t controllerButton(uint8_t sdlButton);
 
-/// Controller buttons the host keeps for itself instead of passing to the
-/// game. Default: R3 (right stick click) held = fast forward, like Tab.
+/// Controller buttons the host shares with the game. Default: R3 (right stick
+/// click) -- a tap goes to the game (Vagrant Story's first-person view), a
+/// hold is fast forward, like Tab.
 enum class HostAction : uint8_t { None, FastForward };
 HostAction controllerHostAction(uint8_t sdlButton);
+
+/// Tap-or-hold on one physical button, with caller-supplied times (ms).
+/// Released before `holdMs`: a tap, passed to the game as the button held for
+/// `pulseMs` (so a game sampling every other frame still sees it). Held
+/// `holdMs` or longer: the host action, until release; the game never sees it.
+/// The cost is that a tap reaches the game on release, not on press.
+class TapOrHold {
+public:
+  explicit TapOrHold(uint32_t holdMs = 250, uint32_t pulseMs = 100)
+      : holdMs_(holdMs), pulseMs_(pulseMs) {}
+  void down(uint64_t nowMs);
+  void up(uint64_t nowMs);
+  /// Advances time; call once per host loop iteration.
+  void update(uint64_t nowMs);
+  /// Abandons a press (the device went away): no tap, no hold.
+  void cancel();
+  bool holding() const { return holding_; }
+  bool gameButton() const { return pulseEnd_ != 0; }
+
+private:
+  uint32_t holdMs_, pulseMs_;
+  bool down_ = false, holding_ = false;
+  uint64_t downAt_ = 0, pulseEnd_ = 0;
+};
 
 /// The left stick drives the d-pad and the triggers act as L2/R2 (the games
 /// read a digital pad). The right stick's X axis holds L1/R1, which rotate the

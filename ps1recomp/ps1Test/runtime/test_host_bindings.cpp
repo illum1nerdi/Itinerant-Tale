@@ -291,6 +291,46 @@ TEST(HostControllerAxes, BothSticksHoldTheSameDirectionIndependently) {
 
 // Host actions on the controller
 
+TEST(HostTapOrHold, AQuickTapPulsesTheGameButton) {
+  TapOrHold r3;
+  r3.down(1000);
+  r3.update(1050);
+  EXPECT_FALSE(r3.gameButton()) << "nothing until release";
+  r3.up(1100);
+  r3.update(1100);
+  EXPECT_TRUE(r3.gameButton());
+  EXPECT_FALSE(r3.holding());
+  r3.update(1150);
+  EXPECT_TRUE(r3.gameButton()) << "held long enough for the game to see";
+  r3.update(1250);
+  EXPECT_FALSE(r3.gameButton());
+}
+
+TEST(HostTapOrHold, AHoldIsTheHostActionAndNeverReachesTheGame) {
+  TapOrHold r3;
+  r3.down(1000);
+  r3.update(1200);
+  EXPECT_FALSE(r3.holding());
+  r3.update(1260);
+  EXPECT_TRUE(r3.holding());
+  r3.update(3000);
+  EXPECT_TRUE(r3.holding());
+  r3.up(3000);
+  r3.update(3000);
+  EXPECT_FALSE(r3.holding());
+  EXPECT_FALSE(r3.gameButton());
+}
+
+TEST(HostTapOrHold, CancelDropsAPendingPress) {
+  TapOrHold r3;
+  r3.down(1000);
+  r3.cancel();
+  r3.up(1050);
+  r3.update(1050);
+  EXPECT_FALSE(r3.gameButton());
+  EXPECT_FALSE(r3.holding());
+}
+
 TEST(HostControllerActions, R3IsFastForwardByDefault) {
   EXPECT_EQ(controllerHostAction(SDL_CONTROLLER_BUTTON_RIGHTSTICK), HostAction::FastForward);
 }
