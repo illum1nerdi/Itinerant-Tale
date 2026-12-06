@@ -230,7 +230,8 @@ Order matters here. Reach gameplay first, then do controller support **before an
   - **Merged 2026-12-06:**
     - **Done:** BIN/CUE, raw 2352/2336/2048, CCD/IMG/SUB, MDS/MDF, ECM, CHD (libchdr), unencrypted PBP; redump verification cached in game_assets/disc_verify.txt; parsers hardened against crafted headers.
     - **Booted:** BIN, CHD, ECM, CCD.
-    - **Still open:** PBP/MDS in-game boot check; the "corrupted image names the right files" check run end to end; NRG/CDI/CSO/ZIP/7z/m3u; LibCrypt subchannel to the CD controller; ECM index built at start-up (blocks); errors shown in-game (First Boot menu), not just the log.
+    - **MDS/MDF dropped (user, 2026-12-06):** no in-game check needed; the parser stays as it is, untested in game.
+    - **Still open:** PBP in-game boot check; the "corrupted image names the right files" check run end to end; other formats (NRG/CDI/CSO/ZIP/7z/m3u) not planned unless asked; LibCrypt subchannel to the CD controller; ECM index built at start-up (blocks); errors shown in-game (First Boot menu), not just the log.
 - [ ] **Texture and model replacement, with dumpers (user request, 2026-12-05).** Let users supply HD textures and higher-quality 3D models.
   - **Dumpers:** command-line tools that read the user's disc image (any format above) and export the game's textures (TIM, and the textures inside MPD/ZND/WEP/SHP files, with their CLUTs) to PNG, and models (WEP weapons, SHP characters, MPD rooms) to glTF, each named by a stable content hash. Output stays on the user's machine, never in this repo.
   - **Texture replacement at runtime:** the renderer identifies a texture by hashing its VRAM page region and CLUT when it's uploaded (as DuckStation and Beetle do), and draws the user's PNG (any resolution) instead. Needs the hardware renderer.
