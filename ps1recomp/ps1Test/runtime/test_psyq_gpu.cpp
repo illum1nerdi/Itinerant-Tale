@@ -330,10 +330,11 @@ TEST_F(PsyqGpuTest, StoreImageEmitsVramToCpuHeader) {
   ctx.r[A0] = rectP;
   ctx.r[A1] = 0x80100200u;
   hle_libgpu_StoreImage(&ctx);
-  ASSERT_EQ(gp0.size(), 3u);
-  EXPECT_EQ(gp0[0], 0xC0000000u);
-  EXPECT_EQ(gp0[1], (240u << 16) | 64u);
-  EXPECT_EQ(gp0[2], (8u   << 16) | 16u);
+  ASSERT_EQ(gp0.size(), 4u);
+  EXPECT_EQ(gp0[0], 0x01000000u); // Clear Cache, as LoadImage
+  EXPECT_EQ(gp0[1], 0xC0000000u);
+  EXPECT_EQ(gp0[2], (240u << 16) | 64u);
+  EXPECT_EQ(gp0[3], (8u   << 16) | 16u);
 }
 
 // MoveImage

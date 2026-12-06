@@ -60,6 +60,7 @@ protected:
 
   void TearDown() override {
     psyq::psyq_state().reset();
+    fs.unloadDisc();
     if (!discPath.empty())
       std::filesystem::remove(discPath);
   }

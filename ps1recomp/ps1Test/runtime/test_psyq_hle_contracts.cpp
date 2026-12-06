@@ -149,18 +149,19 @@ TEST_F(PsyqHleContractTest, ClrWithAnEmptyRectEmitsNothing) {
   EXPECT_EQ(ctx.r[V0], 0u);
 }
 
-// _drs(rect*, dst*): the executor behind StoreImage -- same GP0(C0h) header,
-// and returns 0.
+// _drs(rect*, dst*): the executor behind StoreImage -- GP0(01h) Clear Cache,
+// then the GP0(C0h) header, and returns 0.
 TEST_F(PsyqHleContractTest, DrsIssuesTheStoreImageHeader) {
   writeRect(0x80100000, 64, 240, 16, 8);
   ctx.r[A0] = 0x80100000;
   ctx.r[A1] = 0x80100200;
   ctx.r[V0] = 0xDEAD;
   psyq_dispatch("libgpu__drs", &ctx);
-  ASSERT_GE(gp0.size(), 3u);
-  EXPECT_EQ(gp0[0], 0xC0000000u);
-  EXPECT_EQ(gp0[1], (240u << 16) | 64u);
-  EXPECT_EQ(gp0[2], (8u << 16) | 16u);
+  ASSERT_GE(gp0.size(), 4u);
+  EXPECT_EQ(gp0[0], 0x01000000u);
+  EXPECT_EQ(gp0[1], 0xC0000000u);
+  EXPECT_EQ(gp0[2], (240u << 16) | 64u);
+  EXPECT_EQ(gp0[3], (8u << 16) | 16u);
   EXPECT_EQ(ctx.r[V0], 0u);
 }
 

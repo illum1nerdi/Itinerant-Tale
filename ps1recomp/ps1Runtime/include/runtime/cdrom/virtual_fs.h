@@ -21,6 +21,9 @@ public:
   // Load a disc image (currently supports .cue or .bin directly)
   virtual bool loadDisc(const std::filesystem::path &imagePath);
 
+  // Release the mounted disc and close its file.
+  void unloadDisc();
+
   // Read a specific sector (raw or data)
   virtual std::optional<Sector> readSector(uint32_t lba);
 

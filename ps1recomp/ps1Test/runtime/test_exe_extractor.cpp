@@ -67,7 +67,12 @@ protected:
   std::unique_ptr<ps1::cdrom::Iso9660Parser> parser;
   std::unique_ptr<ps1::cdrom::ExeExtractor> extractor;
 
-  void TearDown() override { fs::remove(path); }
+  void TearDown() override {
+    extractor.reset();
+    parser.reset();
+    reader.close();
+    fs::remove(path);
+  }
   void mount(const DiscBuilder &disc) {
     disc.write(path);
     ASSERT_TRUE(reader.open(path));

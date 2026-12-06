@@ -14,6 +14,13 @@ bool BinReader::open(const std::filesystem::path &binPath) {
   return true;
 }
 
+void BinReader::close() {
+  if (file_.is_open())
+    file_.close();
+  file_.clear();
+  totalSectors_ = 0;
+}
+
 std::optional<Sector> BinReader::readSector(uint32_t sectorAddress) {
   if (!file_.is_open() || sectorAddress >= totalSectors_) {
     return std::nullopt;

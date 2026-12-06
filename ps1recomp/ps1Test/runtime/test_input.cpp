@@ -569,8 +569,10 @@ TEST(MemoryCardFile, AttachingAMissingFileCreatesAFormattedImage) {
   const bool ok = card.attachFile(path);
 
   EXPECT_TRUE(ok);
-  std::ifstream f(path, std::ios::binary | std::ios::ate);
-  EXPECT_EQ(static_cast<uint32_t>(f.tellg()), MemoryCard::CARD_SIZE);
+  {
+    std::ifstream f(path, std::ios::binary | std::ios::ate);
+    EXPECT_EQ(static_cast<uint32_t>(f.tellg()), MemoryCard::CARD_SIZE);
+  }
   std::filesystem::remove(path);
 }
 

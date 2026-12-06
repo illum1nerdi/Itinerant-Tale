@@ -104,6 +104,13 @@ std::optional<std::string> VirtualFs::getBootPath() {
   return bootOpt;
 }
 
+void VirtualFs::unloadDisc() {
+  exeExtractor_.reset();
+  isoParser_.reset();
+  binReader_.reset();
+  tracks_.clear();
+}
+
 bool VirtualFs::swapDisc(const std::filesystem::path &newImagePath) {
   fmt::print("[CDROM] Swapping disc to: {}\n",
              newImagePath.filename().string());

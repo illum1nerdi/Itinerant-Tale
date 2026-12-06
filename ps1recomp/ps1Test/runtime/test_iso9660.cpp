@@ -64,7 +64,10 @@ class Iso9660ImageTest : public ::testing::Test {
 protected:
   fs::path path = uniqueImagePath("img");
   ps1::cdrom::BinReader reader;
-  void TearDown() override { fs::remove(path); }
+  void TearDown() override {
+    reader.close();
+    fs::remove(path);
+  }
   void load(const RawImage &img) {
     img.write(path);
     ASSERT_TRUE(reader.open(path));

@@ -64,6 +64,10 @@ Newest entry first. One entry per work session or loop iteration. State what cha
       - Documented in configs/controls.example.toml. A test checks the example file loads with no errors.
       - `PS1_PROMPTS` still forces one set for test runs.
       - Verified: `follow="controller"` + `style="playstation"` with only a keyboard paints the PlayStation set (`runs/20261206-040617-prompt-cfg`).
+- **Runtime tests green on Windows (Loop 21): 1285/1285.**
+  - 21 failures came from tests deleting a temp disc image or memory card while still holding it open. Windows refuses that; Linux allows it. Each test now closes the file first, using new `BinReader::close()` and `VirtualFs::unloadDisc()`.
+  - 2 failures were stale expectations: StoreImage/_drs send GP0(01h) Clear Cache before the C0h header, the same as LoadImage, since 2d7916c.
+  - No assertions removed.
   - Known test failure, pre-existing and not from this change: `HijackedReturnAddress.OrdinaryIndirectJumpStillReturns` still expects the plain return from before external-`$ra` resumes.
 
 ## 2026-12-05: Loop 16, movie data rate and dropped frames; display blanking

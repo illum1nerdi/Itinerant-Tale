@@ -32,6 +32,9 @@ public:
   // Opens a .bin file for reading. Returns true on success.
   bool open(const std::filesystem::path &binPath);
 
+  // Closes the file so it can be deleted/replaced (Windows refuses otherwise).
+  void close();
+
   // Reads a specific sector (0-indexed). Returns false if out of bounds.
   std::optional<Sector> readSector(uint32_t sectorAddress);
 
