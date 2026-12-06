@@ -107,11 +107,11 @@ TEST_F(GpuBlendTest, AdditiveBlendClampsEveryChannelAtFull) {
   EXPECT_EQ(actual.raw, makeColor(255, 255, 255).raw);
 }
 
-TEST_F(GpuBlendTest, ResultKeepsTheBackgroundMaskBit) {
+TEST_F(GpuBlendTest, ResultTakesTheForegroundBit15) {
+  // psx-spx: a drawn pixel's bit 15 is the texel's (0 for untextured), or
+  // forced on by GP0(E6h) -- never the background's.
   gpu.writeGP0(0xE1000000); // Blend Mode 0
-
-  Color16 actual =
-      gpu.applyBlend(makeColor(0, 0, 0), makeColor(0, 0, 0, /*stp=*/true));
-
-  EXPECT_EQ(actual.raw & 0x8000, 0x8000);
+  EXPECT_EQ(gpu.applyBlend(makeColor(0, 0, 0), makeColor(0, 0, 0, /*stp=*/true)).raw & 0x8000, 0);
+  EXPECT_EQ(gpu.applyBlend(makeColor(0, 0, 0, /*stp=*/true), makeColor(0, 0, 0)).raw & 0x8000,
+            0x8000);
 }

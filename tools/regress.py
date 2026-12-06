@@ -47,9 +47,11 @@ def load(path):
     return out
 
 
-def display_lit(run_dir):
-    """Whether the last display screenshot has anything on it (smoke.py's
-    summary line `display non-black: n/m  first lit ... last lit: X`)."""
+def display_lit(run_dir, tail=3):
+    """Whether one of the last `tail` display screenshots has anything on it
+    (smoke.py's summary line `display non-black: n/m  first lit ... last lit:
+    X`). Not just the very last: the opening cutscene fades to black between
+    scenes, and its timing varies, so the final shot can land on a fade."""
     try:
         text = open(os.path.join(run_dir, "summary.txt"), encoding="utf-8").read()
     except OSError:
@@ -58,7 +60,7 @@ def display_lit(run_dir):
     if not m or m.group(1) == "0":
         return False
     shots = sorted(glob.glob(os.path.join(run_dir, "shots", "disp_*.png")))
-    return bool(shots) and os.path.basename(shots[-1]) == m.group(3)
+    return bool(shots) and m.group(3) in [os.path.basename(s) for s in shots[-tail:]]
 
 
 def run(cp, build):
@@ -98,7 +100,7 @@ def run(cp, build):
         if hit:
             problems.append(f"found: {hit[:120]}")
     if cp.get("lit") and not display_lit(run_dir):
-        problems.append("last display frame is black")
+        problems.append("last display frames are black")
     return run_dir, problems
 
 

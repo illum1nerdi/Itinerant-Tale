@@ -124,6 +124,8 @@ def main():
 
     env = dict(os.environ)
     env["PATH"] = MINGW_BIN + os.pathsep + env.get("PATH", "")
+    # Tests keep the presenters' original 800x600 window (players get 3x).
+    env.setdefault("PS1_WINDOW_SCALE", "1")
     if not a.no_permissive:
         env["PS1_HLE_PERMISSIVE"] = "1"
         env["PS1_DISPATCH_PERMISSIVE"] = "1"

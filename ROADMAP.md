@@ -189,7 +189,7 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - VS has `invincible`, `full-mp` and `risk-zero`, via `vs_battle_actors[0]`→`stats` (0x800F1928, +0x3C; stats seen at 0x8011FA40).
     - Verified: the dragon fight with `invincible` keeps HP 250/250 past the point where Ashley died without it, and GAMEOVER is never read (`runs/20261206-092353-invincible`). 4 unit tests.
     - Next: the host-drawn debug menu (toggle the cheats), then warp (map/room IDs).
-- [ ] MDEC/STR FMV playback. Upstream VLC decoding is incomplete. Target `MOV/TITLE.STR` and the ENDING movies.
+- [ ] MDEC/STR FMV playback. User play test 2026-12-06: the intro movie seemed to have no sound (STR audio is interleaved XA, so this needs the XA item below). Upstream VLC decoding is incomplete. Target `MOV/TITLE.STR` and the ENDING movies.
   *Done when:* the intro FMV plays with correct colours and at its correct speed (the user reports it runs at a fraction of full speed, 2026-12-05).
 - [ ] XA ADPCM streaming audio (CD-XA, Form 2 sectors) through the SPU CD input. Used for music and voice.
   *Done when:* title music is audible and the log shows XA sectors decoded.
@@ -227,9 +227,13 @@ Order matters here. Reach gameplay first, then do controller support **before an
   - [x] Gaussian interpolation (Loop 24).
   - [x] Reverb (Loop 24), and the noise generator rewritten to spec.
   - [x] Register writes replayed in order at their sample position (Loop 24): voice settings no longer reach the old sound before its key-on, and short notes keep their length.
-  - [ ] User listening test.
+  - [ ] User listening test. First play test (2026-12-06, build of 10:55): "Pretty good so far", but **sound effects sound like they play too slow and/or reverb for much longer than they should**. Next: capture the same effect from DuckStation and compare duration, pitch and reverb tail. Add a reverb on/off switch for A/B listening. Ruled out: the audio device opens at 44.1 kHz exactly (SDL converts if needed).
 - [ ] **Framebuffer effects as the original showed them (user request, 2026-12-06: next after sound).** Make the game's own screen effects look as they did on a PS1.
-  - **Already known:** both earlier reports are fixed, the logo overlap and the mangled balloons. What's left is finding effects that don't show up in the scenes we've looked at.
+  - **Already known:** both earlier reports are fixed, the logo overlap and the mangled balloons.
+  - **User play test, 2026-12-06:**
+    - **Map menu:** the screen isn't cleared between frames, so moving around the map leaves tracers.
+    - **On-screen minimap:** only its border is drawn.
+    - Both may come from GP0(E6) mask bits, which were ignored until the audit fix (VS draws with the mask bit set in some frames), from fills, or from VRAM copies. Check these first.
   - **Survey:** the semi-transparency modes (B/2+F/2, B+F, B−F, B+F/4) on every primitive type; the mask bit; fills; VRAM-to-VRAM copies, and effects that texture from the framebuffer (screen blurs, transitions, menu backdrops); the 4×4 dither on shaded and blended primitives; the display area and offsets.
   - **Method, step 1 (audit):** capture GP0 packets (`smoke.py --gp0`) in the opening cutscene, the first fight (attacks, Chain abilities), the menus and a room transition. List which features VS actually uses: blend mode per primitive type, mask bit, VRAM-to-VRAM copies, texture windows, dither. Check each against psx-spx with unit tests and fix the software GPU.
   - **Method, step 2 (reference frames):** `tools/ds_ref.py` only captures RAM. A frame comparison needs DuckStation screenshots at matching moments. Add that if step 1 leaves differences the user can see.
@@ -293,6 +297,20 @@ Order matters here. Reach gameplay first, then do controller support **before an
   - **Storage:** settings live in a config file next to the save data. Changes apply live where possible, otherwise on restart, with a note saying so.
   - *Done when:* the title menu shows a Settings entry, every category opens and closes with only a controller, and a changed setting survives a restart.
 - [ ] Quality of life: rebindable controls, analog stick, borderless fullscreen, quick save/load states (`save_state.cpp` exists). The settings UI is the Settings menu item above.
+- [ ] **Display modes for every device; borderless full screen and integer scaling by default (user request, 2026-12-06).** On handhelds, players can't easily resize a window and use only a controller, so the view must fit the screen by itself.
+  - **Default:** borderless full screen on the current display, with the picture integer-scaled to the largest multiple that fits, centred on black.
+    - On a 1080p screen the 320×224 gameplay image is 4× (1280×896); on 1440p it is 6× (1920×1344).
+    - Re-fit when the game changes display mode (320×224, 512×448 interlaced, 320×240 at boot) and when the display changes.
+  - **Windowed:** stays an option, sized `PS1_WINDOW_SCALE` × 800×600 (default 2, today's desktop default).
+  - **Controller-only:**
+    - switch mode and scaling from the Settings menu;
+    - no step may need a mouse or keyboard (no OS dialogs);
+    - a safe default that always fits, whatever the panel's orientation or DPI.
+  - **Scaling (user decision, 2026-12-06):**
+    - **Default: pure integer scaling** with square pixels, the largest multiple that fits. VS's 320×224 shows at 10:7, slightly wider than a TV's 4:3.
+    - **Video menu option: non-integer scaling.** Fill the screen, or the aspect-correct 4:3 view with the sharp-bilinear filter.
+  - Belongs with the presenters (Vulkan first, OpenGL fallback). Do it after the screen-filters work merges, since both change the final blit.
+  - *Done when:* on a 1080p and a 1440p display the game starts borderless at the expected multiple, with no resizing needed, and switching modes from a controller works.
 
 ## Known issues / parking lot
 - **Conditional branches into other functions** (review, 2026-12-05): `tools/gen_overlays.py` makes cross-function `j`/`b` targets into entry points. Its back-crossing check rejects any entry point that would split a loop. BATTLE still has 45 *conditional* branches into the middle of another function (e.g. 0x800B63D0 → 0x800B6424, 0x80082C08 → 0x80082C38). Each is a dispatch miss if taken, and some may point to bad symbol starts. Handle them the same way, with the same check, when the census shows one.

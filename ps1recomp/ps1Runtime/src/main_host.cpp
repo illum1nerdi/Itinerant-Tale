@@ -502,6 +502,22 @@ static void audioCallback(void * /*userdata*/, uint8_t *stream, int len) {
   uint32_t numSamples = len / (2 * sizeof(int16_t)); // stereo S16
   g_spu->generateSamples(reinterpret_cast<int16_t *>(stream), numSamples);
   recordAudio(stream, len);
+  // Output volume, after the hardware-accurate mix (and after the WAV
+  // capture, which keeps the SPU's own level). `PS1_VOLUME`, 0..1, default
+  // 0.5: the faithful level was too loud for the user (2026-12-06).
+  static const int32_t volume = [] {
+    const char *s = std::getenv("PS1_VOLUME");
+    char *end = nullptr;
+    double v = s ? std::strtod(s, &end) : 0.5;
+    if (s && end == s)
+      v = 0.5; // unparseable: the default, not silence
+    return static_cast<int32_t>(std::clamp(v, 0.0, 1.0) * 256);
+  }();
+  if (volume != 256) {
+    auto *pcm = reinterpret_cast<int16_t *>(stream);
+    for (uint32_t i = 0; i < numSamples * 2; ++i)
+      pcm[i] = static_cast<int16_t>((pcm[i] * volume) >> 8);
+  }
   // Muted fast forward still runs the mixer, so voices and envelopes stay
   // in step for when it is let go.
   if (g_fastForwardMute.load(std::memory_order_relaxed) &&
@@ -1021,6 +1037,30 @@ int main(int argc, char *argv[]) {
   }
   ps1::gpu::Presenter &renderer = *presenter;
   g_hostWindow = renderer.window();
+
+  // Window size: `PS1_WINDOW_SCALE` times the presenters' 800x600 (default
+  // 2 = 1600x1200, user request: 800x600 was too small to play in),
+  // kept 4:3 and inside 90% of the desktop's usable area. The test tools set
+  // 1; their captures are the PS1-resolution image either way.
+  if (SDL_Window *w = renderer.window()) {
+    double scale = 2.0;
+    if (const char *s = std::getenv("PS1_WINDOW_SCALE")) {
+      char *end = nullptr;
+      const double v = std::strtod(s, &end);
+      if (end != s) // unparseable: keep the default
+        scale = std::max(0.25, v);
+    }
+    int ww = static_cast<int>(800 * scale), wh = static_cast<int>(600 * scale);
+    SDL_Rect usable{};
+    if (SDL_GetDisplayUsableBounds(std::max(0, SDL_GetWindowDisplayIndex(w)), &usable) == 0 &&
+        usable.w > 0 && usable.h > 0) {
+      const double fit = std::min({1.0, 0.9 * usable.w / ww, 0.9 * usable.h / wh});
+      ww = static_cast<int>(ww * fit);
+      wh = static_cast<int>(wh * fit);
+    }
+    SDL_SetWindowSize(w, ww, wh);
+    SDL_SetWindowPosition(w, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+  }
 
   // SDL2 Audio
   g_spu = &spu;

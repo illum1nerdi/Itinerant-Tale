@@ -44,6 +44,32 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - Reviewer pass: two should-fix findings (bunched ticks silencing notes; ENDX re-set before a queued KON lands), both fixed with tests. Nits fixed as well: O(1) readback of 0Ch/0Eh, the dead latches removed, `reset()` now locks.
   - **Evidence:** queue depth at most ~550 writes per mix. Notes keyed off within 64 samples happen only under fast forward and at boot (all voices keyed off for initialisation), never at 1× (`runs/20261206-104105-sfx-queue`). Tests 1318 pass; `regress.py` 5/5 including past-the-wyvern.
 - **Framebuffer effects started (user's next priority):** both known cases are already fixed. The logos are separate screens with fades (`runs/20261206-110404-logos`), and the balloons were fixed in Loop 15. The ROADMAP item now starts with a GP0 feature audit.
+- **GPU feature audit, first pass:** GP0 packets from 85 frames of the opening and the first fight (`runs/20261206-110741-fx-audit`).
+  - VS uses:
+    - 4356 subtractive (B−F) Gouraud triangles;
+    - B+F/4 and average lines;
+    - semi-transparent textured quads in all four modes;
+    - the dither bit on almost every frame;
+    - 249 VRAM-to-VRAM copies;
+    - E6 set-mask in 3 frames;
+    - texture windows in 12 frames.
+  - Fixed, per psx-spx:
+    - **Dither** is added to the 8-bit colour before truncation. Before, it ran on the truncated 15-bit value and could only darken half the pixels. It is now limited to Gouraud and texture-modulated primitives; flat polygons, rectangles and raw textures used to be dithered too.
+    - **Blending** keeps the foreground's bit 15, not the background's.
+    - **Raw-texture Gouraud polygons** blend when STP is set; they used to be written opaque.
+    - **GP0(E6) mask bits** are implemented: force bit 15, and don't draw over masked pixels, for primitives and both copy commands, mirrored in GPUSTAT 11–12. They were ignored before.
+  - Reviewer: ship. Two nits fixed (single-point Gouraud lines are now dithered; env values that don't parse fall back to the default). Not done: save states don't restore E1/E6 state, an older gap.
+  - Tests: 1321 pass.
+- **User play test (2026-12-06), first notes:** "pretty good so far".
+  - Map screen leaves tracers, and the minimap shows only its border (both logged in the framebuffer item; the E6 mask fix may be related).
+  - SFX sound too slow or reverb too long (logged in the sound item).
+  - The intro movie may have had no sound (STR/XA item).
+  - The window is too small, and the volume is too loud.
+- **Display scaling decided (user):** the default is pure integer scaling, with non-integer scaling as a Video-menu option (ROADMAP "Display modes for every device").
+- **Regression check made robust:** `boot-to-new-game` failed once because its very last shot landed on a cutscene fade to black (`runs/20261206-113240-...`). The passing run fades at VBlanks 1206, 6601 and 9900 too. `regress.py` now accepts a lit frame among the last three.
+- **Window and volume:**
+  - `PS1_WINDOW_SCALE` defaults to 2× the 800×600 window (1600×1200; user asked for 2× after first trying 3×), clamped to 90% of the desktop at 4:3. `smoke.py` (and so `regress.py`) keeps 1×.
+  - `PS1_VOLUME` (0..1, default 0.5) scales the output after the mixer. The faithful SPU level is kept in `PS1_WAV` captures.
 - Analysis venv (numpy and Pillow) on the native Windows Python 3.13 (`py -3.13 -m venv`). MSYS's Python is PEP 668-managed and has no Pillow wheels.
 
 ## 2026-12-06: Loop 23, past the wyvern (two recompiler return bugs)

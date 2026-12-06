@@ -321,7 +321,20 @@ private:
   mutable uint64_t censusClipPrints_ = 0;
 
   // Helper methods for rasterization
-  Color16 applyDither(Color16 baseColor, int x, int y);
+  // An 8-bit-per-channel colour to 15 bits, with the 4x4 dither added first
+  // when `dither` is set and E1 enables it (psx-spx: Gouraud-shaded and
+  // texture-modulated primitives only). `stp` is bit 15 of the result.
+  Color16 shade(int r, int g, int b, int x, int y, bool dither, uint16_t stp = 0) const;
+  // Writes a drawn pixel, honouring the E6 mask settings: never over a pixel
+  // whose bit 15 is set when checking, and bit 15 forced on when setting.
+  void plot(uint32_t idx, Color16 c) {
+    if (maskCheck_ && (vram_[idx].raw & 0x8000))
+      return;
+    c.raw |= maskSet_;
+    vram_[idx] = c;
+  }
+  bool maskCheck_ = false;
+  uint16_t maskSet_ = 0; // 0x8000 when E6 bit 0 is set
 
   // Rasterize a solid monochrome triangle
   void rasterizeTriangle(Vertex v0, Vertex v1, Vertex v2, Color16 c,

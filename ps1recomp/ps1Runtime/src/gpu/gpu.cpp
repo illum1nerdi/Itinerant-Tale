@@ -41,6 +41,8 @@ void GPU::reset() {
   drawAreaX2_ = 1023;
   drawAreaY2_ = 511;
   ditherEnable_ = false;
+  maskSet_ = 0;
+  maskCheck_ = false;
   currentTexpage_ = 0;
   texWindowMaskX_ = texWindowMaskY_ = 0;
   texWindowOffsetX_ = texWindowOffsetY_ = 0;
@@ -195,7 +197,7 @@ void GPU::writeGP0(uint32_t val) {
     auto putPixel = [&](uint16_t p) {
       uint32_t x = vramTransfer_.currX % VRAM_WIDTH;
       uint32_t y = vramTransfer_.currY % VRAM_HEIGHT;
-      vram_[y * VRAM_WIDTH + x] = Color16{p};
+      plot(y * VRAM_WIDTH + x, Color16{p}); // CPU-to-VRAM obeys the mask bits
       vramTransfer_.currX++;
       if (vramTransfer_.currX >= vramTransfer_.destX + vramTransfer_.width) {
         vramTransfer_.currX = vramTransfer_.destX;
@@ -921,8 +923,13 @@ void GPU::executeGP0Command() {
     if (drawOffsetY_ & 0x400)
       drawOffsetY_ |= 0xFFFFF800; // Sign extend 11-bit
     break;
-  case 0xE6: // Mask Bit
-    // Bit 0 = Mask while drawing, Bit 1 = Set Mask bit on draw
+  case 0xE6: // Mask Bit (psx-spx "GP0(E6h) Mask Bit Setting")
+    // Bit 0: set mask while drawing (force bit 15 = 1); bit 1: check mask
+    // before drawing (never draw over a pixel with bit 15 set). Polygons,
+    // lines, rectangles and both copy commands obey it; fills don't.
+    maskSet_ = (cmd & 1) ? 0x8000 : 0;
+    maskCheck_ = (cmd & 2) != 0;
+    gpuStat_ = (gpuStat_ & ~(3u << 11)) | ((cmd & 3u) << 11); // GPUSTAT 11-12
     break;
 
   default:
@@ -1074,39 +1081,22 @@ static inline bool insideEdge(int w, const Vertex &a, const Vertex &b) {
   return w > 0 || (w == 0 && (dy > 0 || (dy == 0 && dx < 0)));
 }
 
-Color16 GPU::applyDither(Color16 baseColor, int x, int y) {
-  if (!ditherEnable_ || dedither_) {
-    return baseColor;
+Color16 GPU::shade(int r, int g, int b, int x, int y, bool dither, uint16_t stp) const {
+  if (dither && ditherEnable_ && !dedither_) {
+    // psx-spx "Dithering": the 4x4 offsets go onto the 8-bit colour, which
+    // is then clamped and cut to 5 bits per channel.
+    static const int8_t kDither[4][4] = {
+        {-4, 0, -3, 1}, {2, -2, 3, -1}, {-3, 1, -4, 0}, {3, -1, 2, -2}};
+    const int o = kDither[y & 3][x & 3];
+    r += o;
+    g += o;
+    b += o;
   }
-
-  // PS1 Dither Matrix 4x4
-  static const int8_t ditherMatrix[4][4] = {
-      {-4, 0, -3, 1}, {2, -2, 3, -1}, {-3, 1, -4, 0}, {3, -1, 2, -2}};
-
-  int offset = ditherMatrix[y & 3][x & 3];
-
-  // Apply to 24-bit components extracted from 15-bit color
-  int r = ((baseColor.raw & 0x1F) << 3) + offset;
-  int g = (((baseColor.raw >> 5) & 0x1F) << 3) + offset;
-  int b = (((baseColor.raw >> 10) & 0x1F) << 3) + offset;
-
-  // Clamp 0..255
-  if (r < 0)
-    r = 0;
-  else if (r > 255)
-    r = 255;
-  if (g < 0)
-    g = 0;
-  else if (g > 255)
-    g = 255;
-  if (b < 0)
-    b = 0;
-  else if (b > 255)
-    b = 255;
-
+  r = std::clamp(r, 0, 255);
+  g = std::clamp(g, 0, 255);
+  b = std::clamp(b, 0, 255);
   Color16 c;
-  c.raw = ((r >> 3) & 0x1F) | (((g >> 3) & 0x1F) << 5) |
-          (((b >> 3) & 0x1F) << 10) | (baseColor.raw & 0x8000);
+  c.raw = static_cast<uint16_t>((r >> 3) | ((g >> 3) << 5) | ((b >> 3) << 10) | stp);
   return c;
 }
 
@@ -1159,7 +1149,7 @@ Color16 GPU::applyBlend(Color16 fg, Color16 bg) {
 
   Color16 c;
   c.raw = ((rOut >> 3) & 0x1F) | (((gOut >> 3) & 0x1F) << 5) |
-          (((bOut >> 3) & 0x1F) << 10) | (bg.raw & 0x8000);
+          (((bOut >> 3) & 0x1F) << 10) | (fg.raw & 0x8000);
   return c;
 }
 
@@ -1283,8 +1273,8 @@ void GPU::rasterizeTriangle(Vertex v0, Vertex v1, Vertex v2, Color16 color,
       int w2 = edgeFunction(v0, v1, p);
 
       if (insideEdge(w0, v1, v2) && insideEdge(w1, v2, v0) && insideEdge(w2, v0, v1)) {
-        // Draw pixel
-        Color16 finalColor = applyDither(color, p.x, p.y);
+        // Draw pixel (flat untextured: never dithered)
+        Color16 finalColor = color;
 
         uint32_t idx = (p.y % VRAM_HEIGHT) * VRAM_WIDTH + (p.x % VRAM_WIDTH);
         if (blend) {
@@ -1292,7 +1282,7 @@ void GPU::rasterizeTriangle(Vertex v0, Vertex v1, Vertex v2, Color16 color,
           finalColor = applyBlend(finalColor, bg);
         }
 
-        vram_[idx] = finalColor;
+        plot(idx, finalColor);
       }
     }
   }
@@ -1383,18 +1373,15 @@ void GPU::rasterizeTexturedTriangle(Vertex v0, Vertex v1, Vertex v2,
         Color16 finalColor = texColor;
         if (!isRaw) {
           // Modulate: texel * colour / 128 per channel (0x80 = identity).
-          const int mR = std::clamp((((texColor.raw & 0x1F) << 3) * cR) / 128, 0, 255);
-          const int mG = std::clamp(((((texColor.raw >> 5) & 0x1F) << 3) * cG) / 128, 0, 255);
-          const int mB = std::clamp(((((texColor.raw >> 10) & 0x1F) << 3) * cB) / 128, 0, 255);
-          finalColor.raw = static_cast<uint16_t>(
-              ((mR >> 3) & 0x1F) | (((mG >> 3) & 0x1F) << 5) |
-              (((mB >> 3) & 0x1F) << 10) | (texColor.raw & 0x8000));
-          finalColor = applyDither(finalColor, p.x, p.y);
+          const int mR = (((texColor.raw & 0x1F) << 3) * cR) / 128;
+          const int mG = ((((texColor.raw >> 5) & 0x1F) << 3) * cG) / 128;
+          const int mB = ((((texColor.raw >> 10) & 0x1F) << 3) * cB) / 128;
+          finalColor = shade(mR, mG, mB, p.x, p.y, true, texColor.raw & 0x8000);
         }
         // Only texels with the semi-transparency flag blend.
         if (blend && (texColor.raw & 0x8000))
           finalColor = applyBlend(finalColor, vram_[idx]);
-        vram_[idx] = finalColor;
+        plot(idx, finalColor);
       }
     }
   }
@@ -1441,16 +1428,15 @@ void GPU::drawLineSegment(int x0, int y0, uint32_t c0, int x1, int y1,
     if (x >= drawAreaX1_ && x <= drawAreaX2_ && y >= drawAreaY1_ && y <= drawAreaY2_) {
       const uint32_t idx = (y % VRAM_HEIGHT) * VRAM_WIDTH + (x % VRAM_WIDTH);
       Color16 px;
-      if (gouraud && steps > 0)
-        px = to16(r0 + (r1 - r0) * n / steps, g0 + (g1 - g0) * n / steps,
-                  b0 + (b1 - b0) * n / steps);
+      if (gouraud) // shaded lines are dithered, flat ones aren't
+        px = steps > 0 ? shade(r0 + (r1 - r0) * n / steps, g0 + (g1 - g0) * n / steps,
+                               b0 + (b1 - b0) * n / steps, x, y, true)
+                       : shade(r0, g0, b0, x, y, true);
       else
         px = to16(r0, g0, b0);
-      if (gouraud)
-        px = applyDither(px, x, y);
       if (blend)
         px = applyBlend(px, vram_[idx]);
-      vram_[idx] = px;
+      plot(idx, px);
     }
     if (x == x1 && y == y1)
       break;
@@ -1580,7 +1566,7 @@ void GPU::executeRect() {
         if (isBlend)
           finalColor = applyBlend(finalColor, vram_[idx]);
       }
-      vram_[idx] = finalColor;
+      plot(idx, finalColor); // rectangles are never dithered
     }
   }
 }
@@ -1733,7 +1719,7 @@ void GPU::executeCopyVRAM() {
           ((sy + py) % VRAM_HEIGHT) * VRAM_WIDTH + ((sx + px) % VRAM_WIDTH);
       uint32_t d_idx =
           ((dy + py) % VRAM_HEIGHT) * VRAM_WIDTH + ((dx + px) % VRAM_WIDTH);
-      vram_[d_idx] = vram_[s_idx];
+      plot(d_idx, vram_[s_idx]); // VRAM-to-VRAM obeys the mask bits
     }
   }
 }
@@ -1932,17 +1918,13 @@ void GPU::rasterizeGouraudTriangle(Vertex v0, Vertex v1, Vertex v2, Color24 c0,
         g = std::clamp(g, 0, 255);
         b = std::clamp(b, 0, 255);
 
-        Color16 c16;
-        c16.raw = ((r >> 3) & 0x1F) | (((g >> 3) & 0x1F) << 5) |
-                  (((b >> 3) & 0x1F) << 10);
-
-        Color16 finalColor = applyDither(c16, x, y);
+        Color16 finalColor = shade(r, g, b, x, y, true);
 
         uint32_t idx = (y % VRAM_HEIGHT) * VRAM_WIDTH + (x % VRAM_WIDTH);
         if (blend) {
           finalColor = applyBlend(finalColor, vram_[idx]);
         }
-        vram_[idx] = finalColor;
+        plot(idx, finalColor);
       }
     }
   }
@@ -2029,7 +2011,11 @@ void GPU::rasterizeGouraudTexturedTriangle(Vertex v0, Vertex v1, Vertex v2,
         uint32_t idx = (y % VRAM_HEIGHT) * VRAM_WIDTH + (x % VRAM_WIDTH);
 
         if (isRaw) {
-          vram_[idx] = texColor;
+          // Raw textures aren't modulated or dithered, but still blend.
+          Color16 finalColor = texColor;
+          if (blend && (texColor.raw & 0x8000))
+            finalColor = applyBlend(finalColor, vram_[idx]);
+          plot(idx, finalColor);
         } else {
           // Modulate texture color with interpolated vertex color
           int r = (w0 * c0.r + w1 * c1.r + w2 * c2.r) / area;
@@ -2041,20 +2027,14 @@ void GPU::rasterizeGouraudTexturedTriangle(Vertex v0, Vertex v1, Vertex v2,
           int tG = ((texColor.raw >> 5) & 0x1F) << 3;
           int tB = ((texColor.raw >> 10) & 0x1F) << 3;
 
-          // Modulate: (tex * vertex) / 128, clamped to 255
-          int mR = std::clamp((tR * r) / 128, 0, 255);
-          int mG = std::clamp((tG * g) / 128, 0, 255);
-          int mB = std::clamp((tB * b) / 128, 0, 255);
-
-          Color16 modColor;
-          modColor.raw = ((mR >> 3) & 0x1F) | (((mG >> 3) & 0x1F) << 5) |
-                         (((mB >> 3) & 0x1F) << 10) | (texColor.raw & 0x8000);
-
-          Color16 finalColor = applyDither(modColor, x, y);
+          // Modulate: (tex * vertex) / 128; dithered, then cut to 15 bits.
+          Color16 finalColor =
+              shade((tR * r) / 128, (tG * g) / 128, (tB * b) / 128, x, y, true,
+                    texColor.raw & 0x8000);
           if (blend && (texColor.raw & 0x8000)) {
             finalColor = applyBlend(finalColor, vram_[idx]);
           }
-          vram_[idx] = finalColor;
+          plot(idx, finalColor);
         }
       }
     }

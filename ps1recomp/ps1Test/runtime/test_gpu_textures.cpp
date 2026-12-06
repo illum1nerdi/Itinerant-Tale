@@ -117,7 +117,7 @@ TEST_F(GpuTexturesTest, SemiTransparentTexelBlendsWithTexpageMode) {
   putBackground(gpu, 0x0010);
   putTexel(gpu, 0x8010);    // red 16, semi-transparency flag set
   drawTri(gpu, 0x27000000, tpage15(1)); // ... the polygon says B+F, raw
-  EXPECT_EQ(pixel(gpu, 4, 4), 0x001F) << "16 + 16 clamped to 31";
+  EXPECT_EQ(pixel(gpu, 4, 4), 0x801F) << "16 + 16 clamped to 31; the texel's bit 15 is kept";
 }
 
 TEST_F(GpuTexturesTest, TexelWithoutFlagIsOpaqueInSemiTransparentCommand) {
@@ -128,17 +128,19 @@ TEST_F(GpuTexturesTest, TexelWithoutFlagIsOpaqueInSemiTransparentCommand) {
   EXPECT_EQ(pixel(gpu, 4, 4), 0x0010) << "written as-is";
 }
 
-// F2 (dedither) overrides the game's dither bit: a flat triangle drawn with
-// dithering on comes out as one exact colour.
+// F2 (dedither) overrides the game's dither bit: a Gouraud triangle drawn
+// with dithering on comes out as one exact colour.
 TEST_F(GpuTexturesTest, DeditherIgnoresTheGameDitherBit) {
   auto draw = [&] {
     gpu.reset();
     gpu.writeGP0(0xE1000200);                  // dither on
     gpu.writeGP0(0xE3000000);                  // draw area 0,0 ..
     gpu.writeGP0(0xE4000000 | (63 << 10) | 63); // .. 63,63
-    gpu.writeGP0(0x20404040);                  // flat triangle, grey
+    gpu.writeGP0(0x30404040);                  // Gouraud triangle, grey
     gpu.writeGP0(0x00000000);
+    gpu.writeGP0(0x00404040);
     gpu.writeGP0(0x00000020);
+    gpu.writeGP0(0x00404040);
     gpu.writeGP0(0x00200000);
   };
   draw();
@@ -147,4 +149,63 @@ TEST_F(GpuTexturesTest, DeditherIgnoresTheGameDitherBit) {
   draw();
   EXPECT_EQ(pixel(gpu, 1, 1), pixel(gpu, 2, 1));
   EXPECT_EQ(pixel(gpu, 1, 1), pixel(gpu, 3, 2));
+}
+
+// Dithering only applies to shaded or modulated primitives (psx-spx).
+TEST_F(GpuTexturesTest, FlatUntexturedPrimitivesAreNeverDithered) {
+  gpu.writeGP0(0xE1000200); // dither on
+  gpu.writeGP0(0xE3000000);
+  gpu.writeGP0(0xE4000000 | (63 << 10) | 63);
+  gpu.writeGP0(0x20404040); // flat triangle, grey
+  gpu.writeGP0(0x00000000);
+  gpu.writeGP0(0x00000020);
+  gpu.writeGP0(0x00200000);
+  EXPECT_EQ(pixel(gpu, 1, 1), pixel(gpu, 2, 1));
+  EXPECT_EQ(pixel(gpu, 1, 1), pixel(gpu, 3, 2));
+}
+
+TEST_F(GpuTexturesTest, DitherWorksOnTheEightBitColour) {
+  // Grey 0x46 = 70 is 15-bit level 8 (64..71). Dither offsets of +2 or more
+  // reach 72 = level 9 and -4..-1 stay at 8, so both levels must appear.
+  gpu.writeGP0(0xE1000200);
+  gpu.writeGP0(0xE3000000);
+  gpu.writeGP0(0xE4000000 | (63 << 10) | 63);
+  gpu.writeGP0(0x30464646);
+  gpu.writeGP0(0x00000000);
+  gpu.writeGP0(0x00464646);
+  gpu.writeGP0(0x00000020);
+  gpu.writeGP0(0x00464646);
+  gpu.writeGP0(0x00200000);
+  int brighter = 0, darker = 0;
+  for (int y = 0; y < 4; ++y)
+    for (int x = 0; x < 4; ++x) {
+      const int r = pixel(gpu, 4 + x, 4 + y) & 0x1F;
+      brighter += r == 9;
+      darker += r == 8;
+    }
+  EXPECT_GT(brighter, 0) << "the old code could only darken";
+  EXPECT_GT(darker, 0);
+}
+
+// GP0(E6h) mask bits.
+TEST_F(GpuTexturesTest, MaskBitsForceAndProtect) {
+  gpu.writeGP0(0xE1000000);
+  gpu.writeGP0(0xE3000000);
+  gpu.writeGP0(0xE4000000 | (63 << 10) | 63);
+  auto tri = [&](uint32_t colour) {
+    gpu.writeGP0(0x20000000 | colour);
+    gpu.writeGP0(0x00000000);
+    gpu.writeGP0(0x00000020);
+    gpu.writeGP0(0x00200000);
+  };
+  gpu.writeGP0(0xE6000001); // set mask while drawing
+  tri(0x0000F8);            // red
+  EXPECT_EQ(pixel(gpu, 2, 2), 0x801F);
+  gpu.writeGP0(0xE6000002); // check mask: protected pixels stay
+  tri(0xF80000);            // blue
+  EXPECT_EQ(pixel(gpu, 2, 2), 0x801F);
+  EXPECT_EQ(gpu.readGPUSTAT() & (3u << 11), 2u << 11);
+  gpu.writeGP0(0xE6000000);
+  tri(0xF80000);
+  EXPECT_EQ(pixel(gpu, 2, 2), 0x7C00);
 }
