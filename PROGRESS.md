@@ -81,6 +81,27 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - The window is too small, and the volume is too loud.
 - **Display scaling decided (user):** the default is pure integer scaling, with non-integer scaling as a Video-menu option (ROADMAP "Display modes for every device").
 - **Regression check made robust:** `boot-to-new-game` failed once because its very last shot landed on a cutscene fade to black (`runs/20261206-113240-...`). The passing run fades at VBlanks 1206, 6601 and 9900 too. `regress.py` now accepts a lit frame among the last three.
+- **Merges, afternoon of 2026-12-06** (all verified by build + unit tests + regress before pushing):
+  - **MDEC review fixes** (15bpp rounds `min((c+4)>>3,31)`, 9-bit wrap+saturate on both paths, atomic decode counter, truncated block → no pixels, `dataInFull` always false).
+    - Frame pacing vs DuckStation, 560 decodes: DS has 71% 4-VBlank gaps and none of 2; ours has 48–62% 4-gaps, a few 2-gaps, and varies run to run. Likely CD sector delivery tied to host ticks; follow-up in the MDEC item.
+  - **Controller icons review fixes:** CLUT recoloured only while the icon page is present; inline glyphs use a fixed `palettes.text` ramp; STP bit kept; parse checks.
+  - **True colour review fixes + accuracy fix:**
+    - flat-textured polys modulate with the full 8-bit colour (accuracy fix on the default path, as on hardware; brightens some textures by 1–2 steps);
+    - GPU recordings carry a `PS1GPUREC1` header that the guard blocks.
+  - **Disc images:** BIN/CUE, CHD, ECM, CCD, MDS, PBP; redump verification; hardened against crafted headers; VirtualFs locked.
+    - The user's BIN verifies as USA (eb695a2e).
+  - **Code-pointer function discovery** (recompiler):
+    - 15 BATTLE functions/blocks reached only through pointer tables (0x800F1760, 0x800F1790) are now real entries; 0 elsewhere.
+    - Removes the `0x800E3FF4` dispatch miss on the past-the-dragon route.
+    - 218 recompiler tests; regress 6/6, no `[DISPATCH] Unknown target` in any run.
+  - **Tools:**
+    - regress builds once and stops if the build fails (a locked exe made it test a stale build);
+    - smoke moves a locked exe aside and relinks;
+    - test windows open in the left third of the screen (`PS1_WINDOW_PLACE=left-third`, user request).
+  - **Map checks:**
+    - **Minimap rooms confirmed** in the Wine Cellar (`runs/20261206-161712-map-trails6/shots/disp_147030.png`).
+    - **Map-screen trails still unverified:** 6 scripted runs never reached the map (timing varies; △ in battle mode opens the quick-item ring).
+    - Needs the save-fixture work (in progress) plus a `wait:` on the menu id at 0x800F51C0 (0x46 = map). Then add a map regress checkpoint that rotates and scrolls.
 - **Post-dragon hang fixed: recompiler jump tables** (parallel agent, `worktree-agent-a021e0cd986e35dcc`, merged).
   - **Cause:** BATTLE `func_800AC168` (a per-colour fade) forms its switch-table pointer before a loop, 13 instructions before the `jr`. The detector looked back only 12, so the case labels 0x800AC1D0/0x800AC344 went to runtime dispatch, the fade never ran, and the scene never advanced.
     - `detectJumpTable` now accepts a pointer register written exactly once, with a bound check and the first entry inside the function. 6 unit tests.
