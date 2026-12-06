@@ -83,6 +83,19 @@ Order matters here. Reach gameplay first, then do controller support **before an
 
 - [ ] New Game → first area (BATTLE.PRG overlay, MAP/ZND loading, EVENT scripts). Skip or stub movies if needed.
   *Done when:* a scripted input reaches player control in the first room.
+  - 2026-12-05 (Loop 13): the opening cutscene now plays (field, characters, first dialogue line), 0 dispatch misses until the dialogue advances. Open defects in the opening, reported by the user:
+    - **Dialogue bubbles are mangled:** torn balloon shapes, stray "STR INT AGL" labels and vertical streaks over the scene (`runs/20261205-180631-field-first`).
+    - **Background polygons missing:** scenes that should show 3D background geometry show only a red gradient.
+    - **Intro FMV runs at a fraction of its correct speed** (see the MDEC/STR item).
+    - **No audio at all** (user report, 2026-12-05): the SDL device opens at 44.1 kHz and the SPU is mixed on the audio thread, but nothing is audible. Find where it breaks: SPU RAM uploads (DMA4 / manual FIFO), key-ons, SPUCNT enable/unmute, main/voice volumes, or the mixer.
+    - **Logo sequence overlaps:** after the first Now Loading screen, the Squaresoft logo is drawn over the "Published by Square Electronic Arts" screen instead of after it (they should be separate screens, probably with a fade between them). Suspect: missing fade (semi-transparent or subtractive black quad, or a fill) in the software GPU, which may also explain the dialogue bubbles.
+- [ ] **Fast forward (user request, 2026-12-05; moved up because it speeds up every test run).** Run the game faster than real time while a button is held, or as a toggle, for example 2×, 4× or unlimited.
+  - **How:** stop pacing the host loop to 60 Hz and run several guest frames per presented frame. The guest's timers stay tied to guest frames, so the game logic doesn't notice.
+  - **Audio:** mute it, or play it sped up, while fast forward is active (a setting).
+  - **Bindings and settings:** a hotkey and a controller binding (rebindable), with the speed set in the Settings menu (Gameplay).
+  - *Done when:* holding the binding visibly speeds up a field scene and an FMV, releasing it returns to normal speed with audio back in sync, and turning it off in settings removes it.
+  - 2026-12-05 (Loop 13), first part: `--speed`/`PS1_SPEED` (base speed, e.g. 4 or `max`), Tab held = `PS1_FF_SPEED` (default 4×), `smoke.py --speed`. The VBlank schedule, scanline clock and CD time slices scale with the speed. Sound isn't sped up or muted yet; bindings, the settings entry and the FMV check are still open.
+  - **Open: high speeds break the sound driver.** At 4× everything works (field loads, sound plays: `runs/20261205-185704-ff4-noturbo`). At a constant 8× the driver ticks (0x8002F54C advances) but never writes KON, and the load turbo (8× during reads, `PS1_LOAD_SPEED`) hangs on NOW LOADING, at the title and after New Game (`runs/20261205-185959-turbo-hang`). The turbo stays off by default until this is understood; use `--speed 4` for test runs.
 - [ ] ⭐ **TOP PRIORITY once in-game: controller support with device-matched button icons.**
   - **Input layer.** Build on SDL2 GameController, which ps1-recomp already uses (`main_host.cpp`):
     - Detect the device type with `SDL_GameControllerGetType`: Xbox 360/One/Series, PS3, PS4, PS5, Switch Pro, Joy-Cons, generic.
@@ -136,7 +149,7 @@ Order matters here. Reach gameplay first, then do controller support **before an
   - The RAM addresses for stats, inventory and map IDs come from our own analysis plus rood-reverse names (CC0, names and addresses only). Record them in `docs/notes/`.
   - *Done when:* each tool works from the debug menu in a smoke run (warp to a later area, full inventory shown in the menu, maxed stats on the status screen), and a save state survives a save, change and load round-trip.
 - [ ] MDEC/STR FMV playback. Upstream VLC decoding is incomplete. Target `MOV/TITLE.STR` and the ENDING movies.
-  *Done when:* the intro FMV plays with correct colours.
+  *Done when:* the intro FMV plays with correct colours and at its correct speed (the user reports it runs at a fraction of full speed, 2026-12-05).
 - [ ] XA ADPCM streaming audio (CD-XA, Form 2 sectors) through the SPU CD input. Used for music and voice.
   *Done when:* title music is audible and the log shows XA sectors decoded.
 - [ ] Menus (MAINMENU + MENUx sub-overlays) open and close without crashes.
@@ -200,11 +213,6 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - Its look can use the real menu frames and font built from the user's disc into `game_assets/` (see CLAUDE.md), with an original fallback.
   - **Storage:** settings live in a config file next to the save data. Changes apply live where possible, otherwise on restart, with a note saying so.
   - *Done when:* the title menu shows a Settings entry, every category opens and closes with only a controller, and a changed setting survives a restart.
-- [ ] **Fast forward (user request, 2026-12-05).** Run the game faster than real time while a button is held, or as a toggle, for example 2×, 4× or unlimited.
-  - **How:** stop pacing the host loop to 60 Hz and run several guest frames per presented frame. The guest's timers stay tied to guest frames, so the game logic doesn't notice.
-  - **Audio:** mute it, or play it sped up, while fast forward is active (a setting).
-  - **Bindings and settings:** a hotkey and a controller binding (rebindable), with the speed set in the Settings menu (Gameplay).
-  - *Done when:* holding the binding visibly speeds up a field scene and an FMV, releasing it returns to normal speed with audio back in sync, and turning it off in settings removes it.
 - [ ] Quality of life: rebindable controls, analog stick, borderless fullscreen, quick save/load states (`save_state.cpp` exists). The settings UI is the Settings menu item above.
 
 ## Known issues / parking lot

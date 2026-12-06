@@ -79,6 +79,10 @@ public:
 
   // Tick: advance state machine by N system clock cycles
   void tick(uint32_t cycles);
+  // Emulation speed (fast forward): drive time runs `speed` times faster than
+  // the wall clock, but the game thread's response time doesn't, so the
+  // overrun hold below is measured in unscaled time.
+  void setSpeed(double speed) { speed_ = speed > 0 ? speed : 1.0; }
 
   // Interrupt check
   bool hasInterrupt() const {
@@ -209,6 +213,8 @@ private:
   std::array<uint8_t, 2352> sectorBuffer_;
   uint32_t sectorSize_ = 2048;
   bool sectorReady_ = false;
+  bool streaming_ = false; // last read was ReadS (movie/audio stream)
+  double speed_ = 1.0;     // see setSpeed
   // The data FIFO: read sequentially, position kept across DMAs (libds takes
   // the 12-byte header first, the game the 2048 data bytes after it).
   std::array<uint8_t, 2352> fifoBuffer_;
@@ -283,6 +289,13 @@ private:
 
   // MSF <-> LBA conversions (public for testing)
 public:
+  // True while a plain data read (ReadN, XA-ADPCM off) is in progress: a file
+  // load, as opposed to a movie or audio stream. Drives the load turbo.
+  bool loadingData() const {
+    return (state_ == CdromState::ReadingData || state_ == CdromState::Seeking) &&
+           !streaming_ && !(mode_ & 0x40);
+  }
+
   static uint32_t msfToLba(uint8_t m, uint8_t s, uint8_t f);
   static void lbaToMsf(uint32_t lba, uint8_t &m, uint8_t &s, uint8_t &f);
   static uint8_t toBcd(uint8_t val);

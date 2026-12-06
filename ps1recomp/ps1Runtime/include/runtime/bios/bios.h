@@ -308,6 +308,10 @@ public:
   }
   const EventSystem &eventSystem() const { return eventSystem_; }
 
+  /// Root counter n reached its target (BIOS DeliverEvent(0xF2000000+n, 2)):
+  /// queues the handler of an EvMdINTR event for the game thread.
+  void triggerRootCounterEvent(int n) { eventSystem_.triggerEvent(0xF2000000u + n, 2); }
+
   /// Re-entrancy guard for `drainPendingCallbacks`.
   ///
   /// A drained callback is recompiled game code, and the recompiler injects a

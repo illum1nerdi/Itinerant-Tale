@@ -93,6 +93,11 @@ def main():
     ap.add_argument("--shots", type=int, default=60, help="VRAM dump every N vblanks (0=off)")
     ap.add_argument("--input", default="", help='PS1_INPUT_SCRIPT, e.g. "600:start,700:cross"')
     ap.add_argument("--env", action="append", default=[], help="extra KEY=VALUE")
+    ap.add_argument("--speed", default="",
+                    help="emulation speed (PS1_SPEED): e.g. 4, 8 or max; -s stays wall-clock seconds")
+    ap.add_argument("--load-speed", default="",
+                    help="load turbo while the CD reads file data (PS1_LOAD_SPEED; experimental, "
+                         "hangs NOW LOADING at 8x as of 2026-12-05)")
     ap.add_argument("--tag", default="smoke")
     ap.add_argument("--no-permissive", action="store_true",
                     help="do not set PS1_HLE_PERMISSIVE / PS1_DISPATCH_PERMISSIVE")
@@ -120,6 +125,10 @@ def main():
         env["PS1_SHOT_DIR"] = shots
     if a.input:
         env["PS1_INPUT_SCRIPT"] = a.input
+    if a.speed:
+        env["PS1_SPEED"] = a.speed
+    if a.load_speed:
+        env["PS1_LOAD_SPEED"] = a.load_speed
     for kv in a.env:
         k, _, v = kv.partition("=")
         env[k] = v

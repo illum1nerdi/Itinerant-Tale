@@ -399,6 +399,44 @@ extern void recomp_init_dispatch_table();
 // depends on VBlanks, not on wall time the client spends thinking.
 static std::atomic<bool> g_spuOnGameThread{false};
 
+// ---------------------------------------------------------------------------
+// Emulation speed (fast forward)
+//
+// Guest time follows the wall clock in three places: the VBlank schedule, the
+// scanline clock VSync(1) reads, and the CD drive's time slices. All three are
+// scaled by the current speed, so the game runs N times faster with its
+// timing intact. Input scripts are keyed to VBlank counts and stay in step.
+//
+//   --speed <x> / PS1_SPEED=<x>   base speed (default 1; e.g. 4, 0.5, max)
+//   PS1_FF_SPEED=<x>              speed while Tab is held (default 4)
+//
+// `max` means 64x: in practice as fast as the host can run the game. Sound
+// is pulled by the audio device in real time and doesn't speed up.
+// ---------------------------------------------------------------------------
+static double parseSpeed(const char *s, double fallback) {
+  if (!s || !*s)
+    return fallback;
+  if (std::string(s) == "max")
+    return 64.0;
+  const double v = std::strtod(s, nullptr);
+  return (v >= 0.1 && v <= 64.0) ? v : fallback;
+}
+static double g_baseSpeed = 1.0;
+static double g_ffSpeed = 4.0;
+static std::atomic<bool> g_fastForwardHeld{false};
+// Load turbo (`PS1_LOAD_SPEED=<x>`, default 1 = off): while the CD drive
+// reads file data (ReadN, not a movie or XA stream), and for a short tail
+// after it, so the gaps between a load's files don't drop out of it.
+static double g_loadSpeed = 1.0;
+static std::atomic<int> g_loadTurboFrames{0};
+static constexpr int kLoadTurboTail = 30;
+static double currentSpeed() {
+  double s = g_fastForwardHeld.load(std::memory_order_relaxed) ? g_ffSpeed : g_baseSpeed;
+  if (g_loadTurboFrames.load(std::memory_order_relaxed) > 0)
+    s = std::max(s, g_loadSpeed);
+  return s;
+}
+
 static void audioCallback(void * /*userdata*/, uint8_t *stream, int len) {
   if (!g_spu || g_spuOnGameThread.load(std::memory_order_relaxed)) {
     std::memset(stream, 0, len);
@@ -530,11 +568,16 @@ int main(int argc, char *argv[]) {
   std::string explicit_disc_path;
   std::string config_path;
   std::string renderer_name; // --renderer vulkan|opengl (default: Vulkan)
+  g_baseSpeed = parseSpeed(std::getenv("PS1_SPEED"), 1.0);
+  g_ffSpeed = parseSpeed(std::getenv("PS1_FF_SPEED"), 4.0);
+  g_loadSpeed = parseSpeed(std::getenv("PS1_LOAD_SPEED"), 1.0);
   for (int i = 1; i < argc; i++) {
     if (std::string(argv[i]) == "--config" && i + 1 < argc) {
       config_path = argv[++i];
     } else if (std::string(argv[i]) == "--renderer" && i + 1 < argc) {
       renderer_name = argv[++i];
+    } else if (std::string(argv[i]) == "--speed" && i + 1 < argc) {
+      g_baseSpeed = parseSpeed(argv[++i], 1.0);
     } else if (input_path.empty()) {
       input_path = argv[i];
     } else if (explicit_disc_path.empty()) {
@@ -1129,18 +1172,57 @@ int main(int argc, char *argv[]) {
   // access advances the root counters to the scanline this maps to, so they
   // move through the frame (VSync(1) waits on timer 1's hblank count).
   auto frameStart = std::chrono::steady_clock::now();
+  // Wall-clock length of the current frame: 16667 us at 1x, shorter when
+  // fast-forwarding (fixed per frame, so a speed change mid-frame can't make
+  // the line clock run backwards).
+  static std::atomic<int64_t> framePeriodUs{16667};
+  framePeriodUs.store(static_cast<int64_t>(16667 / currentSpeed()));
   if (!step) {
     timers.setLineClock(
         [&frameStart] {
           using namespace std::chrono;
           const auto us = duration_cast<microseconds>(steady_clock::now() - frameStart).count();
-          // 16667 us per frame; stop one line short so endFrame always ticks
-          // the last line (the VBlank edge).
+          const int64_t period = framePeriodUs.load(std::memory_order_relaxed);
+          // Stop one line short so endFrame always ticks the last line (the
+          // VBlank edge).
           return static_cast<uint32_t>(
-              std::clamp<int64_t>(us * SCANLINES_PER_FRAME / 16667, 0, SCANLINES_PER_FRAME - 1));
+              std::clamp<int64_t>(us * SCANLINES_PER_FRAME / period, 0, SCANLINES_PER_FRAME - 1));
         },
         CYCLES_PER_SCANLINE);
   }
+
+  // Root counters armed through SetRCnt/StartRCnt in interrupt mode deliver
+  // their BIOS event (class 0xF2000000+n, spec 2) at the programmed rate,
+  // spaced through the frame by guest time. On hardware the kernel's IRQ
+  // handler does this; the game's own libetc dispatcher (native_irq) never
+  // does. Vagrant Story's sound driver is the handler on counter 2: target
+  // 0x44E8 at sysclk/8 = 240 Hz, four ticks a frame. `frameFrac` is how far
+  // through the frame guest time is; returns the number delivered.
+  auto rootCounterEvents = [&bios](double frameFrac, bool frameEnd) {
+    static uint64_t delivered[3] = {};
+    static double owedAtStart[3] = {};
+    int count = 0;
+    for (int n = 0; n < 3; ++n) {
+      const auto &c = ps1::psyq::psyq_state().rootCounters[n];
+      if (!bios.nativeIrq() || !c.running || !(c.mode & 0x1000) || c.target == 0) {
+        owedAtStart[n] = static_cast<double>(delivered[n]); // no catch-up later
+        continue;
+      }
+      // Counter 2 counts sysclk/8, 0 and 1 the system clock (dot-clock and
+      // hblank sources aren't modelled). Capped so a tiny target can't flood.
+      const double clock = n == 2 ? 33868800.0 / 8 : 33868800.0;
+      const double perFrame = std::min(clock / c.target / 60.0, 64.0);
+      const double due = owedAtStart[n] + perFrame * std::clamp(frameFrac, 0.0, 1.0);
+      while (static_cast<double>(delivered[n]) + 1.0 <= due) {
+        bios.triggerRootCounterEvent(n);
+        ++delivered[n];
+        ++count;
+      }
+      if (frameEnd)
+        owedAtStart[n] += perFrame;
+    }
+    return count;
+  };
 
   auto vblankTick = [&](bool waiting) {
     using namespace std::chrono;
@@ -1154,8 +1236,14 @@ int main(int argc, char *argv[]) {
       if (us < 500)
         return;
       cdLast = t;
-      // 33.8688 cycles per microsecond; a long stall isn't replayed.
-      cdromCtrl.tick(static_cast<uint32_t>(std::min<int64_t>(us, 16667) * 338688 / 10000));
+      // 33.8688 cycles per guest microsecond (wall time x speed); a long
+      // stall isn't replayed.
+      // Cap the wall-time stall first, then scale: capping after scaling lost
+      // drive time on every gap over 16667/speed us while VBlanks caught up.
+      const double speed = currentSpeed();
+      const int64_t guestUs = static_cast<int64_t>(std::min<int64_t>(us, 16667) * speed);
+      cdromCtrl.setSpeed(speed);
+      cdromCtrl.tick(static_cast<uint32_t>(guestUs * 338688 / 10000));
     };
     if (step) {
       // Lockstep: the client decides when the next VBlank happens.
@@ -1171,6 +1259,12 @@ int main(int argc, char *argv[]) {
       auto now = steady_clock::now();
       if (now < next) {
         cdSlice();
+        auto frameFrac = [&] {
+          return static_cast<double>((steady_clock::now() - frameStart).count()) /
+                 static_cast<double>((next - frameStart).count());
+        };
+        if (rootCounterEvents(frameFrac(), false))
+          return; // let the game thread run the handlers
         // A guest idle loop (Bios::idleWait) has nothing to do until the
         // next tick, so sleep until it rather than spin -- in short steps,
         // returning early when the drive raises an interrupt so the game can
@@ -1185,22 +1279,35 @@ int main(int argc, char *argv[]) {
             return;
           std::this_thread::sleep_until(std::min(next, now + microseconds(1000)));
           cdSlice();
+          if (rootCounterEvents(frameFrac(), false))
+            return;
         }
       }
       // ~60 Hz on a fixed schedule: stepping from `now` let every late poll
       // push the next tick back, measured as 58.1 VBlanks/s.  A long stall
       // resyncs rather than replaying a burst of ticks.
-      next += microseconds(16667);
-      if (now - next > milliseconds(100))
-        next = now + microseconds(16667);
+      // Load turbo: on while the drive reads file data, plus a short tail.
+      if (cdromCtrl.loadingData())
+        g_loadTurboFrames.store(kLoadTurboTail, std::memory_order_relaxed);
+      else if (g_loadTurboFrames.load(std::memory_order_relaxed) > 0)
+        g_loadTurboFrames.fetch_sub(1, std::memory_order_relaxed);
+      // The frame that starts now, at the current speed.
+      const auto period = microseconds(static_cast<int64_t>(16667 / currentSpeed()));
+      framePeriodUs.store(period.count(), std::memory_order_relaxed);
+      next += period;
+      // Resync after six frames of backlog, at any speed (100 ms at 1x).
+      if (now - next > 6 * period)
+        next = now + period;
       // The frame that starts now began at its scheduled time, not when this
       // pump happened to run: phasing the line clock to a late pump would
       // shorten the frame and VSync(1) might never reach line 248.
-      frameStart = next - microseconds(16667);
+      frameStart = next - period;
     }
 
     // Hardware tick, paced by the wall clock rather than by presentation.
     g_hwTicks.fetch_add(1, std::memory_order_relaxed);
+    // The rest of the frame's root-counter ticks (all of them in lockstep).
+    rootCounterEvents(1.0, true);
     // Lockstep keeps one deterministic CD tick per VBlank; otherwise the
     // drive gets the wall time since its last slice (see cdSlice above).
     if (step)
@@ -1654,12 +1761,18 @@ int main(int argc, char *argv[]) {
           gpu.setDedither(!gpu.dedither());
           fmt::print("[display] dithering {}\n",
                      gpu.dedither() ? "off" : "on (game default)");
+        } else if (event.key.keysym.sym == SDLK_TAB) {
+          if (!event.key.repeat)
+            g_fastForwardHeld.store(true, std::memory_order_relaxed);
         } else {
           ps1::input::applyKey(event.key.keysym.sym, true, padSink, held);
         }
         break;
       case SDL_KEYUP:
-        ps1::input::applyKey(event.key.keysym.sym, false, padSink, held);
+        if (event.key.keysym.sym == SDLK_TAB)
+          g_fastForwardHeld.store(false, std::memory_order_relaxed);
+        else
+          ps1::input::applyKey(event.key.keysym.sym, false, padSink, held);
         break;
       case SDL_CONTROLLERBUTTONDOWN:
       case SDL_CONTROLLERBUTTONUP:

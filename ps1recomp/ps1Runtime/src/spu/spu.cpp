@@ -1,6 +1,7 @@
 #include "runtime/spu/spu.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include "runtime/metrics.h"
 #include <fmt/format.h>
@@ -735,6 +736,8 @@ void SPU::processVoice(uint32_t voiceIdx, int32_t &outL, int32_t &outR,
 
 // Main Sample Generation
 
+static uint32_t s_keyOnsForStats = 0; // PS1_SPU_STATS
+
 void SPU::generateSamples(int16_t *outputBuffer, uint32_t numSamples) {
   std::lock_guard<std::mutex> lock(mutex_);
 
@@ -753,6 +756,7 @@ void SPU::generateSamples(int16_t *outputBuffer, uint32_t numSamples) {
   for (uint32_t i = 0; i < NUM_VOICES; i++) {
     if (keyOnLatch_ & (1u << i)) {
       keyOnVoice(i);
+      ++s_keyOnsForStats;
       if (ps1::metrics::enabled())
         ps1::metrics::count(voiceKeyOnMetric(i));
     }
@@ -826,6 +830,33 @@ void SPU::generateSamples(int16_t *outputBuffer, uint32_t numSamples) {
 
   // Update SPU status
   spuStat_ = spuCtrl_ & 0x3F; // Mirror control bits to status
+
+  // `PS1_SPU_STATS=1`: once a second, what the mixer saw. Finds where a
+  // silent game breaks: no sound RAM data, no key-ons, SPUCNT off or muted,
+  // zero volumes, or voices that run but output nothing.
+  static const bool stats = std::getenv("PS1_SPU_STATS") != nullptr;
+  if (stats) {
+    static uint32_t samples = 0;
+    static int32_t peak = 0;
+    for (uint32_t s = 0; s < numSamples * 2; s++)
+      peak = std::max<int32_t>(peak, std::abs(static_cast<int32_t>(outputBuffer[s])));
+    samples += numSamples;
+    if (samples >= 44100) {
+      uint32_t active = 0;
+      for (const auto &v : voices_)
+        active += v.adsrPhase != AdsrPhase::Off;
+      uint32_t nonzero = 0;
+      for (uint32_t i = 0x1000; i < SOUND_RAM_SIZE; i += 16)
+        nonzero += soundRam_[i] != 0 || soundRam_[i + 2] != 0;
+      fmt::print(stderr,
+                 "[spu-stats] peak={} active={} keyOnsSeen={} SPUCNT=0x{:04X} mainVol={}/{} "
+                 "xaQueued={} ramBlocksUsed={}\n",
+                 peak, active, s_keyOnsForStats, spuCtrl_, mainVolL_, mainVolR_, xaBuffer_.size(), nonzero);
+      samples = 0;
+      s_keyOnsForStats = 0;
+      peak = 0;
+    }
+  }
 }
 
 } // namespace ps1::spu

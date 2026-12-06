@@ -16,6 +16,10 @@ Clones live in `external/<name>/`. That folder is gitignored and read-only: we n
 | [Tzeentchnet/Macross-VFX2-Recomp](https://github.com/Tzeentchnet/Macross-VFX2-Recomp) | GPL-3.0 | Port with Vulkan, PGXP and fast loading | Code reuse OK (same license) |
 | [RecompTeam/DisruptorRecomp](https://github.com/RecompTeam/DisruptorRecomp) | MIT | Port with widescreen and HD movies | Code reuse OK, with attribution |
 | [TekRantGaming/simpsons-wrestling-recompiled](https://github.com/TekRantGaming/simpsons-wrestling-recompiled) | GPL-3.0 | psxrecomp-based port with launcher and options | Code reuse OK (same license) |
+| [grumpycoders/pcsx-redux](https://github.com/grumpycoders/pcsx-redux) | GPL-2.0 | PSX emulator with Lua scripting, a GDB server and GPU logging | Reference for hardware behaviour and a ground truth to compare against (run the user's disc locally). Check each file's header for "or later" before copying any code. |
+| [libretro/beetle-psx-libretro](https://github.com/libretro/beetle-psx-libretro) | GPL-2.0 (Mednafen) | Accurate PSX emulator | Hardware reference; same "or later" check before copying. |
+| [libretro/swanstation](https://github.com/libretro/swanstation) | GPL-3.0 | Fork of DuckStation from before its licence change | Code reuse OK (same licence) |
+| [stenzek/duckstation](https://github.com/stenzek/duckstation) | **CC BY-NC-ND 4.0** | Very accurate PSX emulator | **Visual comparison and ideas only.** Never copy code. |
 
 Before copying anything from an MIT or GPL repo, add an entry to `THIRD_PARTY.md` with the source, license and commit.
 
@@ -150,3 +154,18 @@ Why not switch:
 - rash-pro/lionheart (FF8, MIT) and alexbeavs-ps1-ports/parasite-eve-recomp: Square titles from the same era, with similar engines (MDEC, XA, overlays)
 - SomeoneIsWorking/psx-spyro and psx-spider-man (MIT): built on the "psxport" framework
 - Comfubar/PS1-Recomp-Ports: catalog of RecompOne ports
+
+## Findings (VS ports, second pass, 2026-12-05)
+
+Ideas and facts only; VSP and VSR have no licence.
+
+- **Speech balloons** use a 64×64 texture window (GP0 `E2000318`). VSP's tests check that the window wraps u/v and that polygons follow the top-left fill rule (no right or bottom edge). VSP also computes barycentric UVs in double precision: float error (247.99997 for 248) picked a neighbouring transparent texel and drew streaks.
+- **Logos** (VSR): TITLE's publisher/developer screens show two logos for 364 frames each, with a fade-out at the end of each.
+- **Opening credit cards** (VSR): full-screen images uploaded straight into the frame buffer after the frame's OT; cards black out the screen with a grid of 64×15 black tiles and wipe in and out a scanline at a time.
+- **Menu crossfade** (VSR): the game redraws the previous frame darkened every frame.
+- **Cutscene trail effect** (VSP): a 15bpp sprite whose texture lies in its own draw area has to be drawn in order, row by row, so it reads its own fresh pixels.
+- **Fill (GP0 0x02)** (VSP): x masked to 0x3F0, width rounded up to 16, ignores the draw area. **VRAM copy (GP0 0x80)** goes through a temporary buffer (overlap-safe), and a size of 0 means 0x400/0x200.
+- **Loads** (VSP): data-read sector period cut to 12,000 cycles at 2x (hardware 225,792), kept real for XA and while the previous sector hasn't been taken. GetlocP reports the last delivered sector, because VS's loader checks position after every sector. psxrecomp's notes say a guest-visible "instant" disc speed broke another game; it uses a load turbo instead (4-frame entry, 6-frame release).
+- **Overlays:** VSP compiles every `.PRG` (MAINMENU, MENU*, INITBTL, SCREFF2); neither port compiles EFFPURGE or the PLG files ahead of time.
+- **Computed jumps and shared epilogues:** VSP sends such functions to an interpreter rather than compiling them; VSR's framework resolves jump tables by a backward slice (`external/psxrecomp/docs/FUNCTION_DISCOVERY.md`).
+

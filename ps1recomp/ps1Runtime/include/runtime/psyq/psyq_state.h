@@ -70,6 +70,18 @@ public:
   /// per-game `vsync_counter` BSS address.
   std::atomic<uint32_t> vsyncCounter{0};
 
+  /// Root counters 0-2 as programmed through the HLE SetRCnt / StartRCnt /
+  /// StopRCnt (game thread only). The VBlank pump in `main_host.cpp` turns a
+  /// running counter in interrupt mode into BIOS event deliveries
+  /// (class 0xF2000000+n, spec 2) at the programmed rate. Vagrant Story's
+  /// sound driver is such a handler: counter 2, target 0x44E8, 240 Hz.
+  struct RootCounter {
+    uint16_t target = 0;
+    uint16_t mode = 0;   ///< SetRCnt mode (0x1000 = RCntMdINTR)
+    bool running = false;
+  };
+  RootCounter rootCounters[3];
+
   /// Cross-thread flag: VBlank thread sets `true` once per tick (release);
   /// game thread exchanges `false` at the end of each `hle_VSync`
   /// (acq_rel) and, when it observed `true`, runs the actual VBlank

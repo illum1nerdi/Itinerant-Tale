@@ -9,6 +9,7 @@
 #include "runtime/psyq/psyq_libgpu.h"
 #include "runtime/psyq/psyq_libgte.h"
 #include "runtime/psyq/psyq_pad.h"
+#include "runtime/psyq/psyq_state.h"
 #include "runtime/metrics.h"
 
 #include <cstdlib>
@@ -136,6 +137,35 @@ static void hle_rcnt_stub(recomp_context *ctx) {
   ctx->r[ps1::V0] = (ctx->bios && ctx->bios->nativeIrq()) ? 1 : 0;
 }
 
+// Counter index for a spec 0xF2000000+n (n = 0..2), or -1.
+static int rcntIndex(uint32_t spec) {
+  return (spec >= 0xF2000000u && spec <= 0xF2000002u) ? static_cast<int>(spec & 3) : -1;
+}
+
+// SetRCnt(spec, target, mode): record the target and mode. main_host's VBlank
+// pump delivers the counter's BIOS event from them (see PsyqState::RootCounter).
+static void hle_SetRCnt(recomp_context *ctx) {
+  const int n = rcntIndex(ctx->r[ps1::A0]);
+  if (n >= 0) {
+    auto &c = ps1::psyq::psyq_state().rootCounters[n];
+    c.target = static_cast<uint16_t>(ctx->r[ps1::A1]);
+    c.mode = static_cast<uint16_t>(ctx->r[ps1::A2]);
+  }
+  hle_rcnt_stub(ctx);
+}
+static void hle_StartRCnt(recomp_context *ctx) {
+  const int n = rcntIndex(ctx->r[ps1::A0]);
+  if (n >= 0)
+    ps1::psyq::psyq_state().rootCounters[n].running = true;
+  hle_rcnt_stub(ctx);
+}
+static void hle_StopRCnt(recomp_context *ctx) {
+  const int n = rcntIndex(ctx->r[ps1::A0]);
+  if (n >= 0)
+    ps1::psyq::psyq_state().rootCounters[n].running = false;
+  hle_rcnt_stub(ctx);
+}
+
 void psyq_registry_init_defaults() {
   if (g_defaults_initialized)
     return;
@@ -157,17 +187,15 @@ void psyq_registry_init_defaults() {
   // These have no side-effect during init.  Promote to real impl if a game
   // is observed waiting on their state (e.g. RCnt IRQs, OT linkage via
   // TermPrim).
-  psyq_register("libapi_StopRCnt",       &hle_rcnt_stub);
-  psyq_register("libapi_StartRCnt",      &hle_rcnt_stub);
-  // SetRCnt(spec, target, mode) programs a root counter's compare value. The
-  // runtime models interrupts cooperatively, so no counter ever reaches a
-  // target and no handler ever fires -- accepting and discarding the target is
-  // consistent with Start/StopRCnt above. What the target *implies* is not
-  // discarded, though: for a game whose frame delta is driven by a root-counter
+  psyq_register("libapi_StopRCnt",       &hle_StopRCnt);
+  psyq_register("libapi_StartRCnt",      &hle_StartRCnt);
+  // SetRCnt(spec, target, mode) programs a root counter's compare value.
+  // Under native_irq, main_host delivers the counter's BIOS event at that rate
+  // (PsyqState::rootCounters); otherwise no handler fires. For a game whose frame delta is driven by a root-counter
   // handler, `[timing] rcnt_ticks_per_vblank` in the game TOML carries the
   // resulting rate, and `applyRootCounterTicks` advances the word every VBlank.
   // (Crash: target 0x1000 on counter 2 at sysclk/8 => ~17 ticks per VBlank.)
-  psyq_register("libapi_SetRCnt",        &hle_rcnt_stub);
+  psyq_register("libapi_SetRCnt",        &hle_SetRCnt);
   psyq_register("libcd_StCdInterrupt2",  &hle_noop_stub);
   psyq_register("libgpu__reset",         &hle_noop_stub);
   psyq_register("libgpu_TermPrim",       &hle_noop_stub);

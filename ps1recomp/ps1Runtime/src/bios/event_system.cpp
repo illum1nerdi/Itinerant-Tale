@@ -1,3 +1,4 @@
+#include <algorithm>
 #include "runtime/bios/event_system.h"
 #include "runtime/cpu_context.h"
 #include "runtime/memory.h"
@@ -203,7 +204,13 @@ void EventSystem::triggerEvent(uint32_t classId, uint32_t specId) {
         // Queue for game-thread dispatch instead of calling recomp_dispatch
         // directly (which would be thread-unsafe when called from main thread).
         std::lock_guard<std::mutex> lk2(cbMtx_);
-        pendingCallbacks_.push_back({ev.handler, 0, 0, false, false});
+        const bool rootCounter = (classId & 0xFFFFFFFCu) == 0xF2000000u;
+        if (rootCounter &&
+            std::any_of(pendingCallbacks_.begin(), pendingCallbacks_.end(),
+                        [i](const PendingCallback &p) { return p.rcntEvent == (int)i; }))
+          continue; // already latched: unserviced ticks collapse into one
+        pendingCallbacks_.push_back(
+            {ev.handler, 0, 0, false, false, rootCounter ? static_cast<int>(i) : -1});
         // Keep the lock-free mirror in step: `Bios::drainPendingCallbacks`
         // skips the whole slow path when `hasPendingCallbacks()` reads false,
         // so a queue push that forgets this counter is a callback that never
@@ -277,6 +284,12 @@ void EventSystem::drainPendingCallbacks() {
   for (const auto &cb : local) {
     if (cb.handlerPc == 0)
       continue; // Guard: skip null callbacks
+    if (cb.rcntEvent >= 0) {
+      std::lock_guard<std::mutex> lk(eventsMtx_);
+      if (static_cast<size_t>(cb.rcntEvent) >= events_.size() ||
+          !events_[cb.rcntEvent].enabled)
+        continue; // disabled since it was latched
+    }
 
     // Save and restore registers around EACH callback individually.
     auto saved = static_cast<ps1::CPUContext>(ctx_);

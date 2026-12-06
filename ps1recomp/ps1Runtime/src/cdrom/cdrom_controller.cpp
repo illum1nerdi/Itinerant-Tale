@@ -361,7 +361,7 @@ void CdromController::tick(uint32_t cycles) {
     // The timeout counts drive ticks, which follow wall-clock VBlanks, so a
     // very slow game thread can still overrun.
     if (sectorReady_) {
-      holdCycles_ += cycles;
+      holdCycles_ += static_cast<uint32_t>(cycles / speed_);
       if (holdCycles_ < cyclesPerSector_ * 4)
         return;
       CDROM_LOG("[CDROM] overrun: lba {} never read, dropped\n", currentLba_ - 1);
@@ -431,8 +431,16 @@ void CdromController::executeCommand(uint8_t cmd) {
       std::string ps;
       for (uint8_t v : paramFifo_)
         ps += fmt::format(" {:02X}", v);
-      fmt::print(stderr, "[CD-TRACE] #{} cmd 0x{:02X} params[{}] lba={}\n", traced, cmd, ps,
-                 currentLba_);
+      // `head` is where the drive is before this command; SetLoc also prints
+      // its BCD target as an LBA.
+      std::string target;
+      if (cmd == 0x02 && paramFifo_.size() >= 3) {
+        auto bcd = [](uint8_t v) { return (v >> 4) * 10 + (v & 15); };
+        target = fmt::format(" target={}", (bcd(paramFifo_[0]) * 60 + bcd(paramFifo_[1])) * 75 +
+                                               bcd(paramFifo_[2]) - 150);
+      }
+      fmt::print(stderr, "[CD-TRACE] #{} cmd 0x{:02X} params[{}] head={}{}\n", traced, cmd, ps,
+                 currentLba_, target);
     }
   }
 
@@ -559,6 +567,7 @@ void CdromController::cmdReadN() {
 
   // Transition to reading data state, tick() will handle INT1
   state_ = CdromState::ReadingData;
+  streaming_ = false;
   currentLba_ = seekTarget_;
   // A new read discards the drive's buffered sector. The data FIFO is only
   // reset by the request register, so a handler can still DMA the rest of
@@ -580,6 +589,7 @@ void CdromController::cmdReadN() {
 
 void CdromController::cmdReadS() {
   cmdReadN(); // Same as ReadN for our purposes
+  streaming_ = true;
 }
 
 void CdromController::cmdStop() {
