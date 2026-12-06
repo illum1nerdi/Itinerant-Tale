@@ -269,6 +269,14 @@ Order matters here. Reach gameplay first, then do controller support **before an
   - **LCD** (subpixel grid, as on a handheld screen).
   - Settings UI with a live preview. Filters are post-process passes, so they work with the current presenter and later with the hardware renderer.
   - *Done when:* each filter can be switched at runtime, and a screenshot of the same frame in each mode shows the expected look.
+  - **2026-12-06 (parallel agent, merged):** all four filters, plus "none", work in Vulkan and OpenGL from one shared GLSL file.
+    - **Switching:** F3 cycles the filter and F4 sets scanline strength. They can also be set with `--filter`, `PS1_FILTER` or `[display]` in controls.toml.
+    - **CRT curvature** (user request) is a separate setting, 0..1, with **flat by default**. F5 adjusts it, or `PS1_CRT_CURVATURE`.
+    - **Video signal emulation** (user request) is a separate setting that stacks with any filter: rgb (the default, bit-identical to before), component, svideo, composite and rf. It uses an NTSC YIQ encode, band-limiting at the PS1 dot clock, and subcarrier crosstalk with dot crawl driven by the emulated VBlank. F6 cycles it, or `PS1_SIGNAL`.
+    - **Captures:** `PS1_SHOT_FILTERS` / `PS1_SHOT_SIGNALS` render one frame through every combination (e.g. `runs/20261206-115654-sig-field`).
+    - **Review:** three reviewer passes, with the fixes applied (shader compile errors fail the build; Vulkan 1.0 SPIR-V). The CRT warp credits Lottes (public domain), and the noise hash credits Wellons (public domain).
+    - **On main:** 1350 tests, regress 5/5.
+    - **Still open:** the settings-menu UI with live preview, and the user's questions in PROGRESS.
 - [ ] **Frame generation: DLSS / FSR (user goal).** Generate in-between frames on the host, for example to show Vagrant Story's 30 fps 3D at 60 fps or more.
   - Needs the hardware renderer, plus motion vectors and depth from it. Both SDKs need Vulkan or D3D12, which the Vulkan-first renderer provides; frame generation is not offered on the OpenGL fallback.
   - **FSR 3 frame generation** (AMD FidelityFX SDK, MIT) works on any modern GPU.

@@ -5,6 +5,11 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 ---
 
 ## Questions for the user
+- **Screen filters (2026-12-06):**
+  - Should CRT be the default filter? It is "none" for now.
+  - Is the LCD look right? It has about 15% grid gaps and is slightly dimmer than the original.
+  - Should F3–F6 be rebindable in controls.toml?
+  - The CRT mask, glow and brightness boost (1.25, which slightly clips highlights) are fixed for now: should they be settings like curvature?
 - **Loading time (2026-12-06):** New Game now loads in about 2.2 s at normal speed (it was 3.0 s). Disc reading takes only 0.7 s of that. The other ~1.4 s is the game itself: it starts one file per frame and works 1–3 frames between files. To get well under a second, choose one:
   - (a) Run the game faster only while a load is reading; music tempo stays right if the sound driver keeps real time, which is more work.
   - (b) Patch the loader to start several files per frame.
@@ -71,6 +76,7 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - The window is too small, and the volume is too loud.
 - **Display scaling decided (user):** the default is pure integer scaling, with non-integer scaling as a Video-menu option (ROADMAP "Display modes for every device").
 - **Regression check made robust:** `boot-to-new-game` failed once because its very last shot landed on a cutscene fade to black (`runs/20261206-113240-...`). The passing run fades at VBlanks 1206, 6601 and 9900 too. `regress.py` now accepts a lit frame among the last three.
+- **Screen filters, CRT curvature and video-signal emulation merged** (parallel agent, `worktree-agent-a0e83025b99a29e2e`): see the ROADMAP "Screen filters" item. On main: 1350 tests and regress 5/5 (`runs/20261206-1240..-124445`).
 - **Memory card save and load work in game** (parallel agent, `worktree-agent-a74182a3d780b80f9`, merged):
   - **Why saves failed:** VS's own firstfile looks up the "bu" device in the kernel device table (RAM 0x150/0x154), which our HLE BIOS never built, so the game saw no saves.
     - Its async open (8001h/8002h) waits for a card "done" event that was never fired.
