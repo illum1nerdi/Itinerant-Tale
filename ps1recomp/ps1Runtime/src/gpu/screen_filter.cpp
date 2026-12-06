@@ -117,6 +117,21 @@ int applyDisplayToml(std::string_view text, FilterSettings &s, std::vector<std::
         continue;
       }
       s.setSignal(sig);
+    } else if (name == "mode") {
+      WindowMode m;
+      if (!v.is_string() || !parseWindowMode(v.as_string(), m)) {
+        errors.push_back(fmt::format("{}: expected \"fullscreen\" or \"windowed\"", where));
+        continue;
+      }
+      s.setWindowMode(m);
+    } else if (name == "scaling") {
+      Scaling sc;
+      if (!v.is_string() || !parseScaling(v.as_string(), sc)) {
+        errors.push_back(
+            fmt::format("{}: expected \"integer\", \"fit\" or \"stretch\"", where));
+        continue;
+      }
+      s.setScaling(sc);
     } else if (name == "scanline_strength" || name == "crt_curvature") {
       const double d = v.is_floating() ? v.as_floating()
                        : v.is_integer() ? static_cast<double>(v.as_integer())

@@ -111,7 +111,8 @@ bool RendererOpenGL::init(const std::string &windowTitle) {
   window_ = SDL_CreateWindow(
       windowTitle.c_str(), SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 800,
       600, // Initial window size (scaled up from native)
-      SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
+      // Hidden: the host sizes it (or makes it full screen), then shows it.
+      SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI | SDL_WINDOW_HIDDEN);
 
   if (!window_) {
     fmt::print(stderr, "[RendererGL] Window Error: {}\n", SDL_GetError());
@@ -314,7 +315,8 @@ RendererOpenGL::Source RendererOpenGL::uploadSnapshot() {
 }
 
 // Clears the bound framebuffer (`fbW` x `fbH`) to black and draws the
-// picture through `filter` into its 4:3 box.
+// picture through `filter` into its rectangle (layoutPicture, by the
+// filter's scaling).
 void RendererOpenGL::drawPicture(const Source &srcIn, int fbW, int fbH,
                                  const FilterParams &filter) {
   Source src = srcIn;
@@ -359,7 +361,7 @@ void RendererOpenGL::drawPicture(const Source &srcIn, int fbW, int fbH,
   glViewport(0, 0, fbW, fbH);
   glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
   glClear(GL_COLOR_BUFFER_BIT);
-  const Viewport vp = fitViewport(fbW, fbH);
+  const Viewport vp = layoutPicture(fbW, fbH, src.w, src.h, filter.scaling);
   if (vp.w <= 0 || vp.h <= 0 || src.w <= 0 || src.h <= 0)
     return;
   glViewport(vp.x, vp.y, vp.w, vp.h);

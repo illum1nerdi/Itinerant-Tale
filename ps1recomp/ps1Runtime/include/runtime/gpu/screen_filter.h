@@ -6,6 +6,8 @@
 // steps the scanline strength, F5 the CRT curvature. The presenters read the
 // current choice every frame.
 
+#include "runtime/gpu/display_layout.h"
+
 #include <atomic>
 #include <cstdint>
 #include <string>
@@ -67,6 +69,8 @@ struct FilterParams {
   /// Presented-frame counter: the composite subcarrier's phase alternates
   /// every frame (dot crawl). Captures use 0.
   uint32_t frame = 0;
+  /// Where the picture goes in the output (display_layout.h).
+  Scaling scaling = Scaling::Integer;
 };
 
 struct FilterSettings {
@@ -77,6 +81,11 @@ struct FilterSettings {
   /// rectangle) to 1 (a strong barrel curve with rounded corners).
   std::atomic<float> crtCurvature{0.0f};
   std::atomic<int> signal{static_cast<int>(VideoSignal::Rgb)};
+  /// How the picture is scaled to the window (a Scaling).
+  std::atomic<int> scaling{static_cast<int>(Scaling::Integer)};
+  /// Full screen or windowed (a WindowMode). The host applies it to the
+  /// window at start-up and on F11 / Alt+Enter; the presenters don't read it.
+  std::atomic<int> windowMode{static_cast<int>(WindowMode::Fullscreen)};
 
   ScreenFilter current() const {
     return static_cast<ScreenFilter>(filter.load(std::memory_order_relaxed));
@@ -86,9 +95,20 @@ struct FilterSettings {
     return static_cast<VideoSignal>(signal.load(std::memory_order_relaxed));
   }
   void setSignal(VideoSignal s) { signal.store(static_cast<int>(s), std::memory_order_relaxed); }
+  Scaling currentScaling() const {
+    return static_cast<Scaling>(scaling.load(std::memory_order_relaxed));
+  }
+  void setScaling(Scaling s) { scaling.store(static_cast<int>(s), std::memory_order_relaxed); }
+  WindowMode currentWindowMode() const {
+    return static_cast<WindowMode>(windowMode.load(std::memory_order_relaxed));
+  }
+  void setWindowMode(WindowMode m) {
+    windowMode.store(static_cast<int>(m), std::memory_order_relaxed);
+  }
   FilterParams params() const {
-    return {current(), scanlineStrength.load(std::memory_order_relaxed),
-            crtCurvature.load(std::memory_order_relaxed), currentSignal(), 0};
+    return {current(),       scanlineStrength.load(std::memory_order_relaxed),
+            crtCurvature.load(std::memory_order_relaxed), currentSignal(), 0,
+            currentScaling()};
   }
 };
 
@@ -96,7 +116,7 @@ struct FilterSettings {
 FilterSettings &filterSettings();
 
 /// Applies controls.toml's [display] table (`filter`, `scanline_strength`,
-/// `crt_curvature`, `signal`) to `s`. Bad entries are described in `errors` and
+/// `crt_curvature`, `signal`, `mode`, `scaling`) to `s`. Bad entries are described in `errors` and
 /// skipped. Returns the number of entries applied.
 int applyDisplayToml(std::string_view text, FilterSettings &s, std::vector<std::string> &errors);
 

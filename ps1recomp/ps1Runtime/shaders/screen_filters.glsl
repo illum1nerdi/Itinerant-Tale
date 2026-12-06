@@ -4,7 +4,7 @@
 // GLSL 3.30 string in renderer_opengl.cpp) defines, before including this:
 //
 //   uSrcSize   vec2   picture size in PS1 pixels (e.g. 320x240)
-//   uOutSize   vec2   size of the 4:3 viewport in window pixels
+//   uOutSize   vec2   size of the picture's viewport in window pixels
 //   uMode      int    filter: 0 sharp bilinear, 1 bilinear, 2 scanlines,
 //                     3 CRT, 4 LCD (runtime/gpu/screen_filter.h)
 //   uScanline  float  scanline strength, 0..1 (scanlines mode)

@@ -29,6 +29,7 @@ add_library(ps1Runtime_lib STATIC
     src/gpu/icon_swap.cpp
     src/gpu/osd.cpp
     src/gpu/screen_filter.cpp
+    src/gpu/display_layout.cpp
     src/debug/cheats.cpp
     src/spu/spu.cpp
     src/dma/dma.cpp

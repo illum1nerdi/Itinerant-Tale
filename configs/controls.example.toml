@@ -85,7 +85,25 @@ stick_deadzone = 0.25
 hold_off_ms = 1000
 
 [display]
-# Screen filter, applied to the picture after it is scaled to the window:
+# How the game is shown:
+#   "fullscreen"  the default: borderless, the size of the desktop, on the
+#                 current display. Nothing to resize, made for handhelds.
+#   "windowed"    a window, PS1_WINDOW_SCALE x 800x600 (default 2), kept
+#                 inside the desktop.
+# F11 or Alt+Enter switches in game; --fullscreen / --windowed or
+# PS1_DISPLAY_MODE override this setting.
+mode = "fullscreen"
+# How the picture is scaled to the screen:
+#   "integer"  the default: the largest whole multiple that fits, square
+#              pixels, centred on black (gameplay's 320x224 is 4x on a 1080p
+#              screen, 6x on 1440p). Every display mode of the game gets the
+#              same size, so the picture never jumps when it changes.
+#   "fit"      the largest 4:3 picture (the TV's shape) at any scale, pixels
+#              kept even by sharp-bilinear filtering
+#   "stretch"  the whole screen, shape ignored
+# F7 / Shift+F7 cycle it in game; --scaling <name> or PS1_SCALING override it.
+scaling = "integer"
+# Screen filter, applied to the picture after it is scaled (above):
 #   "none"      the default: sharp pixels, evenly sized
 #   "bilinear"  smooth scaling
 #   "scanlines" dark lines between the picture's lines (scanline_strength)

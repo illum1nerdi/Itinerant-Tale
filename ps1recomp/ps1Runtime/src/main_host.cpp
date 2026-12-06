@@ -593,6 +593,25 @@ static void printControllerBindings() {
 // The presenter's window (Vulkan or OpenGL; there may be no GL context).
 static SDL_Window *g_hostWindow = nullptr;
 
+// Full screen (borderless, desktop-sized, on the window's display) or
+// windowed (the PS1_WINDOW_SCALE size set at start-up, which SDL restores on
+// leaving full screen). The presenters re-fit the picture from the drawable
+// size every frame. The cursor hides in full screen (handhelds have no
+// mouse). Returns false (and logs) when SDL refuses.
+static bool applyWindowMode(SDL_Window *w, ps1::gpu::WindowMode mode) {
+  if (!w)
+    return false;
+  const bool full = mode == ps1::gpu::WindowMode::Fullscreen;
+  if (SDL_SetWindowFullscreen(w, full ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0) != 0) {
+    fmt::print(stderr, "[display] {} failed: {}\n", ps1::gpu::windowModeName(mode),
+               SDL_GetError());
+    return false;
+  }
+  SDL_ShowCursor(full ? SDL_DISABLE : SDL_ENABLE);
+  ps1::gpu::filterSettings().setWindowMode(mode);
+  return true;
+}
+
 // The window title doubles as the "controller connected" notice: the
 // runtime has no on-screen overlay.
 static void announceController(SDL_GameController *pad) {
@@ -617,6 +636,8 @@ static void printPadBindings() {
                "fast forward (hold)");
   fmt::print("[pad]   {:<12} -> {}\n", "Esc", "quit");
   fmt::print("[pad]   {:<12} -> {}\n", "F2", "dithering on/off");
+  fmt::print("[pad]   {:<12} -> {}\n", "F7", "scaling: integer, fit, stretch");
+  fmt::print("[pad]   {:<12} -> {}\n", "F11", "full screen on/off (also Alt+Enter)");
 }
 
 // An address or count from a game TOML: an integer, or a string such as
@@ -712,6 +733,11 @@ int main(int argc, char *argv[]) {
   // --signal rgb|component|svideo|composite|rf (the video connection; default:
   // controls.toml [display] signal, else rgb); PS1_SIGNAL likewise.
   std::string signal_name;
+  // --fullscreen / --windowed (default: controls.toml [display] mode, else
+  // fullscreen; PS1_DISPLAY_MODE likewise) and --scaling integer|fit|stretch
+  // (default: [display] scaling, else integer; PS1_SCALING likewise).
+  std::string display_mode_name;
+  std::string scaling_name;
   g_baseSpeed = parseSpeed(std::getenv("PS1_SPEED"), 1.0);
   g_ffSpeed = parseSpeed(std::getenv("PS1_FF_SPEED"), 4.0);
   if (const char *e = std::getenv("PS1_SKIP_INTRO"))
@@ -725,6 +751,12 @@ int main(int argc, char *argv[]) {
       filter_name = argv[++i];
     } else if (std::string(argv[i]) == "--signal" && i + 1 < argc) {
       signal_name = argv[++i];
+    } else if (std::string(argv[i]) == "--fullscreen") {
+      display_mode_name = "fullscreen";
+    } else if (std::string(argv[i]) == "--windowed") {
+      display_mode_name = "windowed";
+    } else if (std::string(argv[i]) == "--scaling" && i + 1 < argc) {
+      scaling_name = argv[++i];
     } else if (std::string(argv[i]) == "--speed" && i + 1 < argc) {
       g_baseSpeed = parseSpeed(argv[++i], 1.0);
     } else if (std::string(argv[i]) == "--skipintro") {
@@ -834,6 +866,30 @@ int main(int argc, char *argv[]) {
                fs.scanlineStrength.load(std::memory_order_relaxed),
                fs.crtCurvature.load(std::memory_order_relaxed),
                ps1::gpu::videoSignalName(fs.currentSignal()));
+    // Window mode and scaling: the command line, then PS1_DISPLAY_MODE /
+    // PS1_SCALING (the test tools set windowed), override controls.toml.
+    if (display_mode_name.empty())
+      if (const char *e = std::getenv("PS1_DISPLAY_MODE"))
+        display_mode_name = e;
+    ps1::gpu::WindowMode wm;
+    if (!display_mode_name.empty()) {
+      if (ps1::gpu::parseWindowMode(display_mode_name, wm))
+        fs.setWindowMode(wm);
+      else
+        fmt::print(stderr, "[display] unknown display mode '{}' (fullscreen, windowed)\n",
+                   display_mode_name);
+    }
+    if (scaling_name.empty())
+      if (const char *e = std::getenv("PS1_SCALING"))
+        scaling_name = e;
+    ps1::gpu::Scaling sc;
+    if (!scaling_name.empty()) {
+      if (ps1::gpu::parseScaling(scaling_name, sc))
+        fs.setScaling(sc);
+      else
+        fmt::print(stderr, "[display] unknown scaling '{}' (integer, fit, stretch)\n",
+                   scaling_name);
+    }
   }
   // [fast_forward] settings; PS1_FF_SPEED still overrides for test runs.
   if (!std::getenv("PS1_FF_SPEED"))
@@ -1079,6 +1135,10 @@ int main(int argc, char *argv[]) {
   // pad's buttons by their labels (A = the right button). Bindings assume
   // positions; `nintendo_swap` in controls.toml restores the label layout.
   SDL_SetHint(SDL_HINT_GAMECONTROLLER_USE_BUTTON_LABELS, "0");
+  // Real pixels on scaled Windows desktops (handhelds often run at 150%):
+  // without this, Windows reports a smaller desktop and stretches the
+  // window's image, so integer scaling would be neither integer nor sharp.
+  SDL_SetHint(SDL_HINT_WINDOWS_DPI_AWARENESS, "permonitorv2");
   if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMECONTROLLER) < 0) {
     fmt::print(stderr, "SDL_Init failed: {}\n", SDL_GetError());
     return 1;
@@ -1118,6 +1178,19 @@ int main(int argc, char *argv[]) {
     }
     SDL_SetWindowSize(w, ww, wh);
     SDL_SetWindowPosition(w, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+    // The presenters create the window hidden, so full screen starts full
+    // screen with no windowed flash. The windowed size above is what
+    // F11 / Alt+Enter returns to.
+    if (ps1::gpu::filterSettings().currentWindowMode() == ps1::gpu::WindowMode::Fullscreen &&
+        !applyWindowMode(w, ps1::gpu::WindowMode::Fullscreen))
+      ps1::gpu::filterSettings().setWindowMode(ps1::gpu::WindowMode::Windowed);
+    SDL_ShowWindow(w);
+    int pw = 0, ph = 0;
+    SDL_GetWindowSizeInPixels(w, &pw, &ph);
+    fmt::print("[display] {}, {} scaling ({}x{} pixels; F11 / Alt+Enter: full screen, F7: "
+               "scaling)\n",
+               ps1::gpu::windowModeName(ps1::gpu::filterSettings().currentWindowMode()),
+               ps1::gpu::scalingName(ps1::gpu::filterSettings().currentScaling()), pw, ph);
   }
 
   // SDL2 Audio
@@ -2420,6 +2493,26 @@ int main(int argc, char *argv[]) {
           notePromptChange(promptDevice.onKeyPress(eventMs));
         if (event.key.keysym.sym == SDLK_ESCAPE) {
           running = false;
+        } else if (event.key.keysym.sym == SDLK_F11 ||
+                   ((event.key.keysym.sym == SDLK_RETURN ||
+                     event.key.keysym.sym == SDLK_KP_ENTER) &&
+                    (event.key.keysym.mod & KMOD_ALT))) {
+          // Full screen on/off. Alt+Enter never reaches the game as Start.
+          // (Controller-only players get this from the Settings > Video menu.)
+          if (!event.key.repeat) {
+            auto &fs = ps1::gpu::filterSettings();
+            const auto next = fs.currentWindowMode() == ps1::gpu::WindowMode::Fullscreen
+                                  ? ps1::gpu::WindowMode::Windowed
+                                  : ps1::gpu::WindowMode::Fullscreen;
+            if (applyWindowMode(g_hostWindow, next))
+              fmt::print("[display] {}\n", ps1::gpu::windowModeName(next));
+          }
+        } else if (event.key.keysym.sym == SDLK_F7 && !event.key.repeat) {
+          // Scaling: integer -> fit -> stretch (Shift+F7 backwards).
+          auto &fs = ps1::gpu::filterSettings();
+          fs.setScaling(ps1::gpu::cycleScaling(fs.currentScaling(),
+                                               (event.key.keysym.mod & KMOD_SHIFT) ? -1 : 1));
+          fmt::print("[display] scaling: {}\n", ps1::gpu::scalingName(fs.currentScaling()));
         } else if (event.key.keysym.sym == SDLK_F2 && !event.key.repeat) {
           gpu.setDedither(!gpu.dedither());
           fmt::print("[display] dithering {}\n",
@@ -2716,6 +2809,33 @@ int main(int argc, char *argv[]) {
             std::fprintf(out, "P6\n%u %u\n255\n", fw, fh);
             std::fwrite(pix[i].data(), 1, pix[i].size(), out);
             std::fclose(out);
+          }
+        }
+        // PS1_SHOT_WINDOW=1: what the window shows, at its drawable size
+        // (current filter, signal and scaling, black around the picture),
+        // rendered offscreen into win_<vblank>.ppm. Shows the layout: the
+        // integer rectangle in full screen, the bars, the re-fit on a mode
+        // change.
+        static const bool shotWindow = [] {
+          const char *e = std::getenv("PS1_SHOT_WINDOW");
+          return e && *e && std::strcmp(e, "0") != 0;
+        }();
+        int winW = 0, winH = 0;
+        if (shotWindow && g_hostWindow)
+          SDL_GetWindowSizeInPixels(g_hostWindow, &winW, &winH);
+        if (winW > 0 && winH > 0 && winW <= 8192 && winH <= 8192) {
+          std::vector<std::vector<uint8_t>> win;
+          if (renderer.capture({now}, static_cast<uint32_t>(winW), static_cast<uint32_t>(winH),
+                               win) &&
+              !win.empty() && !win[0].empty()) {
+            const std::string path = fmt::format("{}/win_{:05}.ppm", shotDir, vblanks);
+            if (std::FILE *out = std::fopen(path.c_str(), "wb")) {
+              std::fprintf(out, "P6\n%d %d\n255\n", winW, winH);
+              std::fwrite(win[0].data(), 1, win[0].size(), out);
+              std::fclose(out);
+            }
+          } else {
+            fmt::print(stderr, "[display] window shot failed\n");
           }
         }
       }

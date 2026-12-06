@@ -5,7 +5,7 @@
 // with the display dump) and shows it. The default look (screen filter
 // "none") uses transfer-only commands:
 //   staging buffer -> source image -> nearest integer prescale -> linear blit
-//   into the swapchain image's 4:3 viewport.
+//   into the swapchain image's viewport (layoutPicture; 1:1 when integer-scaled).
 // The integer prescale followed by a linear blit approximates the OpenGL
 // presenter's sharp-bilinear shader. Every other screen filter is a
 // fragment-shader pass over the source image (shaders/present.frag, SPIR-V

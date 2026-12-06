@@ -13,21 +13,8 @@
 
 namespace ps1::gpu {
 
-/// Where the PS1 picture goes inside a window of `w` x `h` pixels: the
-/// largest centred 4:3 box (the TV shape, whatever the pixel width).  Any
-/// scale is fine -- the sharp-bilinear shader keeps pixels even.
-struct Viewport {
-  int x, y, w, h;
-};
-inline Viewport fitViewport(int w, int h) {
-  int vh = h;
-  int vw = vh * 4 / 3;
-  if (vw > w) {
-    vw = w;
-    vh = w * 3 / 4;
-  }
-  return {(w - vw) / 2, (h - vh) / 2, vw, vh};
-}
+// Where the picture goes in the window: layoutPicture() and the Scaling
+// modes (runtime/gpu/display_layout.h, via screen_filter.h).
 
 class Presenter {
 public:
@@ -52,8 +39,8 @@ public:
   virtual SDL_Window *window() const = 0;
 
   // Takes the last VBlank snapshot once and renders it through each of
-  // `filters` (a filter with its settings) into an offscreen `w` x `h` image (the picture in its 4:3 box,
-  // black bars around it), read back as RGB888, top row first: exactly what
+  // `filters` (a filter with its settings) into an offscreen `w` x `h` image (the picture laid
+  // out by its params' scaling, black around it), read back as RGB888, top row first: exactly what
   // the window would show at that size, the same frame in every image. For
   // screenshots of the filters (PS1_SHOT_FILTERS). `images[i]` is left empty
   // when filters[i] failed. Call between frames, on the presenting thread;

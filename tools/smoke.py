@@ -129,6 +129,9 @@ def main():
     env["PATH"] = MINGW_BIN + os.pathsep + env.get("PATH", "")
     # Tests keep the presenters' original 800x600 window (players get 3x).
     env.setdefault("PS1_WINDOW_SCALE", "1")
+    # ...and never go full screen (the player default) on the desktop of
+    # whoever runs them; --env PS1_DISPLAY_MODE=fullscreen still can.
+    env.setdefault("PS1_DISPLAY_MODE", "windowed")
     if not a.no_permissive:
         env["PS1_HLE_PERMISSIVE"] = "1"
         env["PS1_DISPATCH_PERMISSIVE"] = "1"

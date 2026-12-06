@@ -644,7 +644,10 @@ bool PresenterVulkan::init(const std::string &windowTitle) {
 
   window_ = SDL_CreateWindow(windowTitle.c_str(), SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
                              800, 600,
-                             SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
+                             // Hidden: the host sizes it (or makes it full
+                             // screen), then shows it.
+                             SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI |
+                                 SDL_WINDOW_HIDDEN);
   if (!window_)
     return fail(fmt::format("window: {}", SDL_GetError()));
 
@@ -1038,7 +1041,9 @@ void PresenterVulkan::recordUpload(uint32_t w, uint32_t h, bool forShader) {
 }
 
 // The default look: nearest integer prescale, black bars, then the linear
-// blit into the 4:3 viewport of `dst` (left in TRANSFER_DST).
+// blit into the picture's viewport of `dst` (left in TRANSFER_DST). With
+// integer scaling the prescale is exactly the viewport's size, so the blit
+// copies it 1:1: every PS1 pixel a sharp k x k block.
 static void recordBlit(VulkanState &v, VkImage dst, const Viewport &vp, uint32_t w,
                        uint32_t h) {
   constexpr VkPipelineStageFlags T = VK_PIPELINE_STAGE_TRANSFER_BIT;
@@ -1057,7 +1062,7 @@ static void recordBlit(VulkanState &v, VkImage dst, const Viewport &vp, uint32_t
   v.vkCmdBlitImage(v.cmd, v.src, SRC, v.pre, DST, 1, &up, VK_FILTER_NEAREST);
   barrier(v, v.pre, DST, SRC, W, R, T, T);
 
-  // black bars, then the linear blit into the 4:3 viewport
+  // black bars, then the linear blit into the viewport
   barrier(v, dst, VK_IMAGE_LAYOUT_UNDEFINED, DST, 0, W, T, T);
   const VkClearColorValue black{{0.0f, 0.0f, 0.0f, 1.0f}};
   const VkImageSubresourceRange whole{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
@@ -1203,7 +1208,8 @@ bool PresenterVulkan::captureOne(const FilterParams &filter, uint32_t outW, uint
   const VkFormat format = v.pipeline ? v.passFormat : kImageFormat;
   if (!ensureCapture(v, outW, outH, format) || (shaded && !v.capFb))
     return false;
-  const Viewport vp = fitViewport(static_cast<int>(outW), static_cast<int>(outH));
+  const Viewport vp = layoutPicture(static_cast<int>(outW), static_cast<int>(outH),
+                                    static_cast<int>(w), static_cast<int>(h), filter.scaling);
   if (vp.w <= 0 || vp.h <= 0)
     return false;
   if (!shaded && !preparePrescale(vp, w, h))
@@ -1292,10 +1298,6 @@ void PresenterVulkan::renderFrame() {
       return; // minimised, or not complete yet
   }
 
-  const Viewport vp = fitViewport(static_cast<int>(v.extent.width),
-                                  static_cast<int>(v.extent.height));
-  if (vp.w <= 0 || vp.h <= 0)
-    return;
   // "none" keeps the transfer-only blit path; the other filters, and any
   // video signal but rgb, draw with the fragment shader (when its pipeline
   // exists).
@@ -1303,6 +1305,12 @@ void PresenterVulkan::renderFrame() {
   // The subcarrier phase flips every emulated VBlank (field), so dot crawl
   // follows the game's frame rate, not the host's.
   filter.frame = ps1::psyq::psyq_state().vsyncCounter.load(std::memory_order_relaxed);
+  // Laid out every frame: follows the game's display mode and the window.
+  const Viewport vp =
+      layoutPicture(static_cast<int>(v.extent.width), static_cast<int>(v.extent.height),
+                    static_cast<int>(w), static_cast<int>(h), filter.scaling);
+  if (vp.w <= 0 || vp.h <= 0)
+    return;
   const bool shaded =
       (filter.filter != ScreenFilter::None || wantsSignal(v, filter)) && filtersReady();
   if (!shaded && !preparePrescale(vp, w, h))

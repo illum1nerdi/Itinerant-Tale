@@ -150,11 +150,13 @@ TEST(ScreenFilter, TheExampleFileLoadsCleanly) {
   std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
   FilterSettings s;
   std::vector<std::string> errors;
-  EXPECT_EQ(applyDisplayToml(text, s, errors), 4);
+  EXPECT_EQ(applyDisplayToml(text, s, errors), 6);
   EXPECT_TRUE(errors.empty()) << errors.front();
   EXPECT_EQ(s.current(), ScreenFilter::None);
   EXPECT_FLOAT_EQ(s.crtCurvature.load(), 0.0f);
   EXPECT_EQ(s.currentSignal(), VideoSignal::Rgb);
+  EXPECT_EQ(s.currentWindowMode(), WindowMode::Fullscreen);
+  EXPECT_EQ(s.currentScaling(), Scaling::Integer);
 }
 
 TEST(VideoSignal, NamesRoundTrip) {

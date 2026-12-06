@@ -170,6 +170,18 @@ button that reached the pad from one that never got there.
 
 <kbd>F2</kbd> turns the PS1 dithering pattern off and on.
 
+The game starts in borderless full screen on the current display, with the
+picture scaled to the largest whole multiple that fits (square pixels, centred
+on black: 320x224 is 4x on a 1080p screen, 6x on 1440p). Every PS1 display
+mode spans the same area of a TV, so the 512x448 interlaced title gets the
+same rectangle as 320x224 gameplay. <kbd>F11</kbd> or
+<kbd>Alt</kbd>+<kbd>Enter</kbd> switches between full screen and a window
+(`PS1_WINDOW_SCALE` x 800x600, default 2). <kbd>F7</kbd>
+(<kbd>Shift</kbd>+<kbd>F7</kbd> backwards) cycles the scaling: integer, fit
+(the largest 4:3 picture, any scale) and stretch. Start-up settings:
+`--fullscreen` / `--windowed` / `PS1_DISPLAY_MODE` / `[display] mode`, and
+`--scaling <name>` / `PS1_SCALING` / `[display] scaling`.
+
 <kbd>F3</kbd> (<kbd>Shift</kbd>+<kbd>F3</kbd> backwards) cycles the screen
 filter: none (sharp pixels), bilinear, scanlines, CRT and LCD.
 <kbd>F4</kbd> (<kbd>Shift</kbd>+<kbd>F4</kbd> down) steps the scanline strength
