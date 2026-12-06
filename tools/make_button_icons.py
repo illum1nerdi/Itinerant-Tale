@@ -204,8 +204,11 @@ XB = {"A": (0x7C, 0xC1, 0x4E, 255), "B": (0xE0, 0x55, 0x4E, 255),
 
 
 class Icon:
-    def __init__(self, w, h, layers):
+    def __init__(self, w, h, layers, short=None):
         self.w, self.h, self.layers = w, h, layers  # layers: [(sdf, rgba)], bottom first
+        # Optional 16x12 variant, for slots of that size (the game's L1/R1/L2/R2
+        # caps) when this icon stands in for one -- keyboard keys bound to them.
+        self.short = short
 
 
 def face(symbol_layers):
@@ -292,8 +295,12 @@ def dpad(arm):
 def keycap(label, h=7.0, t=1.4):
     base = sd_box(8, 8, 7.2, 7.2, 2.2)
     top = sd_box(8, 7.2, 6.0, 5.8, 1.6)
+    sbase = sd_box(8, 6, 7.2, 5.4, 2.0)
+    stop = sd_box(8, 5.4, 6.0, 4.2, 1.4)
+    short = Icon(16, 12, [(sbase, CAP_LIP), (stop, CAP), (ring(sbase, 0.9), EDGE),
+                          (text(label, 8, 5.6, h * 0.95, t * 0.8), INK)])
     return Icon(16, 16, [(base, CAP_LIP), (top, CAP), (ring(base, 0.9), EDGE),
-                         (text(label, 8, 7.2, h, t), INK)])
+                         (text(label, 8, 7.2, h, t), INK)], short)
 
 
 def pad_common(family_icons):
@@ -400,7 +407,8 @@ def blit(dst, src, x, y):
 
 
 def layout(icons, cols=8):
-    """Native cells (16x16 grid) first, then inline cells (12x9 grid)."""
+    """Native cells (16x16 grid) first, then inline cells (12x9 grid), then
+    the 16x12 short variants of the icons that have one."""
     names = list(icons)
     rows = (len(names) + cols - 1) // cols
     rects = {}
@@ -408,7 +416,11 @@ def layout(icons, cols=8):
         ic = icons[n]
         rects[n] = {"native": (k % cols * 16, k // cols * 16, ic.w, ic.h),
                     "inline": (k % cols * INLINE[0], rows * 16 + k // cols * INLINE[1], *INLINE)}
-    size = (cols * 16, rows * 16 + rows * INLINE[1])
+    top = rows * 16 + rows * INLINE[1]
+    shorts = [n for n in names if icons[n].short is not None]
+    for k, n in enumerate(shorts):
+        rects[n]["short"] = (k % cols * 16, top + k // cols * 12, 16, 12)
+    size = (cols * 16, top + (len(shorts) + cols - 1) // cols * 12)
     return rects, size
 
 
@@ -420,6 +432,9 @@ def build(fam_name, icons, scale):
         blit(sheet, render(ic, iw * scale, ih * scale), x * scale, y * scale)
         x, y, iw, ih = rects[n]["inline"]
         blit(sheet, render(ic, iw * scale, ih * scale), x * scale, y * scale)
+        if "short" in rects[n]:
+            x, y, iw, ih = rects[n]["short"]
+            blit(sheet, render(ic.short, iw * scale, ih * scale), x * scale, y * scale)
     return sheet, rects
 
 
@@ -485,7 +500,8 @@ def main(argv=None):
                   (f"icons/{fam}@{HIRES}x.png", f"Button-prompt icons, {fam} family, {HIRES}x")]
         index.append(f"[{fam}]")
         for n, r in rects.items():
-            index.append(f"{n} = {{ native = {list(r['native'])}, inline = {list(r['inline'])} }}")
+            short = f", short = {list(r['short'])}" if "short" in r else ""
+            index.append(f"{n} = {{ native = {list(r['native'])}, inline = {list(r['inline'])}{short} }}")
         index.append("")
         print(f"{fam}: {len(icons)} icons")
     if not args.only:

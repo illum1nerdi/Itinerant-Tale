@@ -77,49 +77,49 @@ dpad_left = { native = [96, 16, 16, 16], inline = [72, 41, 12, 9] }
 dpad_right = { native = [112, 16, 16, 16], inline = [84, 41, 12, 9] }
 
 [keyboard]
-key_a = { native = [0, 0, 16, 16], inline = [0, 96, 12, 9] }
-key_b = { native = [16, 0, 16, 16], inline = [12, 96, 12, 9] }
-key_c = { native = [32, 0, 16, 16], inline = [24, 96, 12, 9] }
-key_d = { native = [48, 0, 16, 16], inline = [36, 96, 12, 9] }
-key_e = { native = [64, 0, 16, 16], inline = [48, 96, 12, 9] }
-key_f = { native = [80, 0, 16, 16], inline = [60, 96, 12, 9] }
-key_g = { native = [96, 0, 16, 16], inline = [72, 96, 12, 9] }
-key_h = { native = [112, 0, 16, 16], inline = [84, 96, 12, 9] }
-key_i = { native = [0, 16, 16, 16], inline = [0, 105, 12, 9] }
-key_j = { native = [16, 16, 16, 16], inline = [12, 105, 12, 9] }
-key_k = { native = [32, 16, 16, 16], inline = [24, 105, 12, 9] }
-key_l = { native = [48, 16, 16, 16], inline = [36, 105, 12, 9] }
-key_m = { native = [64, 16, 16, 16], inline = [48, 105, 12, 9] }
-key_n = { native = [80, 16, 16, 16], inline = [60, 105, 12, 9] }
-key_o = { native = [96, 16, 16, 16], inline = [72, 105, 12, 9] }
-key_p = { native = [112, 16, 16, 16], inline = [84, 105, 12, 9] }
-key_q = { native = [0, 32, 16, 16], inline = [0, 114, 12, 9] }
-key_r = { native = [16, 32, 16, 16], inline = [12, 114, 12, 9] }
-key_s = { native = [32, 32, 16, 16], inline = [24, 114, 12, 9] }
-key_t = { native = [48, 32, 16, 16], inline = [36, 114, 12, 9] }
-key_u = { native = [64, 32, 16, 16], inline = [48, 114, 12, 9] }
-key_v = { native = [80, 32, 16, 16], inline = [60, 114, 12, 9] }
-key_w = { native = [96, 32, 16, 16], inline = [72, 114, 12, 9] }
-key_x = { native = [112, 32, 16, 16], inline = [84, 114, 12, 9] }
-key_y = { native = [0, 48, 16, 16], inline = [0, 123, 12, 9] }
-key_z = { native = [16, 48, 16, 16], inline = [12, 123, 12, 9] }
-key_0 = { native = [32, 48, 16, 16], inline = [24, 123, 12, 9] }
-key_1 = { native = [48, 48, 16, 16], inline = [36, 123, 12, 9] }
-key_2 = { native = [64, 48, 16, 16], inline = [48, 123, 12, 9] }
-key_3 = { native = [80, 48, 16, 16], inline = [60, 123, 12, 9] }
-key_4 = { native = [96, 48, 16, 16], inline = [72, 123, 12, 9] }
-key_5 = { native = [112, 48, 16, 16], inline = [84, 123, 12, 9] }
-key_6 = { native = [0, 64, 16, 16], inline = [0, 132, 12, 9] }
-key_7 = { native = [16, 64, 16, 16], inline = [12, 132, 12, 9] }
-key_8 = { native = [32, 64, 16, 16], inline = [24, 132, 12, 9] }
-key_9 = { native = [48, 64, 16, 16], inline = [36, 132, 12, 9] }
-key_up = { native = [64, 64, 16, 16], inline = [48, 132, 12, 9] }
-key_down = { native = [80, 64, 16, 16], inline = [60, 132, 12, 9] }
-key_left = { native = [96, 64, 16, 16], inline = [72, 132, 12, 9] }
-key_right = { native = [112, 64, 16, 16], inline = [84, 132, 12, 9] }
-key_enter = { native = [0, 80, 16, 16], inline = [0, 141, 12, 9] }
-key_shift = { native = [16, 80, 16, 16], inline = [12, 141, 12, 9] }
-key_backspace = { native = [32, 80, 16, 16], inline = [24, 141, 12, 9] }
-key_tab = { native = [48, 80, 16, 16], inline = [36, 141, 12, 9] }
-key_space = { native = [64, 80, 16, 16], inline = [48, 141, 12, 9] }
-key_esc = { native = [80, 80, 16, 16], inline = [60, 141, 12, 9] }
+key_a = { native = [0, 0, 16, 16], inline = [0, 96, 12, 9], short = [0, 150, 16, 12] }
+key_b = { native = [16, 0, 16, 16], inline = [12, 96, 12, 9], short = [16, 150, 16, 12] }
+key_c = { native = [32, 0, 16, 16], inline = [24, 96, 12, 9], short = [32, 150, 16, 12] }
+key_d = { native = [48, 0, 16, 16], inline = [36, 96, 12, 9], short = [48, 150, 16, 12] }
+key_e = { native = [64, 0, 16, 16], inline = [48, 96, 12, 9], short = [64, 150, 16, 12] }
+key_f = { native = [80, 0, 16, 16], inline = [60, 96, 12, 9], short = [80, 150, 16, 12] }
+key_g = { native = [96, 0, 16, 16], inline = [72, 96, 12, 9], short = [96, 150, 16, 12] }
+key_h = { native = [112, 0, 16, 16], inline = [84, 96, 12, 9], short = [112, 150, 16, 12] }
+key_i = { native = [0, 16, 16, 16], inline = [0, 105, 12, 9], short = [0, 162, 16, 12] }
+key_j = { native = [16, 16, 16, 16], inline = [12, 105, 12, 9], short = [16, 162, 16, 12] }
+key_k = { native = [32, 16, 16, 16], inline = [24, 105, 12, 9], short = [32, 162, 16, 12] }
+key_l = { native = [48, 16, 16, 16], inline = [36, 105, 12, 9], short = [48, 162, 16, 12] }
+key_m = { native = [64, 16, 16, 16], inline = [48, 105, 12, 9], short = [64, 162, 16, 12] }
+key_n = { native = [80, 16, 16, 16], inline = [60, 105, 12, 9], short = [80, 162, 16, 12] }
+key_o = { native = [96, 16, 16, 16], inline = [72, 105, 12, 9], short = [96, 162, 16, 12] }
+key_p = { native = [112, 16, 16, 16], inline = [84, 105, 12, 9], short = [112, 162, 16, 12] }
+key_q = { native = [0, 32, 16, 16], inline = [0, 114, 12, 9], short = [0, 174, 16, 12] }
+key_r = { native = [16, 32, 16, 16], inline = [12, 114, 12, 9], short = [16, 174, 16, 12] }
+key_s = { native = [32, 32, 16, 16], inline = [24, 114, 12, 9], short = [32, 174, 16, 12] }
+key_t = { native = [48, 32, 16, 16], inline = [36, 114, 12, 9], short = [48, 174, 16, 12] }
+key_u = { native = [64, 32, 16, 16], inline = [48, 114, 12, 9], short = [64, 174, 16, 12] }
+key_v = { native = [80, 32, 16, 16], inline = [60, 114, 12, 9], short = [80, 174, 16, 12] }
+key_w = { native = [96, 32, 16, 16], inline = [72, 114, 12, 9], short = [96, 174, 16, 12] }
+key_x = { native = [112, 32, 16, 16], inline = [84, 114, 12, 9], short = [112, 174, 16, 12] }
+key_y = { native = [0, 48, 16, 16], inline = [0, 123, 12, 9], short = [0, 186, 16, 12] }
+key_z = { native = [16, 48, 16, 16], inline = [12, 123, 12, 9], short = [16, 186, 16, 12] }
+key_0 = { native = [32, 48, 16, 16], inline = [24, 123, 12, 9], short = [32, 186, 16, 12] }
+key_1 = { native = [48, 48, 16, 16], inline = [36, 123, 12, 9], short = [48, 186, 16, 12] }
+key_2 = { native = [64, 48, 16, 16], inline = [48, 123, 12, 9], short = [64, 186, 16, 12] }
+key_3 = { native = [80, 48, 16, 16], inline = [60, 123, 12, 9], short = [80, 186, 16, 12] }
+key_4 = { native = [96, 48, 16, 16], inline = [72, 123, 12, 9], short = [96, 186, 16, 12] }
+key_5 = { native = [112, 48, 16, 16], inline = [84, 123, 12, 9], short = [112, 186, 16, 12] }
+key_6 = { native = [0, 64, 16, 16], inline = [0, 132, 12, 9], short = [0, 198, 16, 12] }
+key_7 = { native = [16, 64, 16, 16], inline = [12, 132, 12, 9], short = [16, 198, 16, 12] }
+key_8 = { native = [32, 64, 16, 16], inline = [24, 132, 12, 9], short = [32, 198, 16, 12] }
+key_9 = { native = [48, 64, 16, 16], inline = [36, 132, 12, 9], short = [48, 198, 16, 12] }
+key_up = { native = [64, 64, 16, 16], inline = [48, 132, 12, 9], short = [64, 198, 16, 12] }
+key_down = { native = [80, 64, 16, 16], inline = [60, 132, 12, 9], short = [80, 198, 16, 12] }
+key_left = { native = [96, 64, 16, 16], inline = [72, 132, 12, 9], short = [96, 198, 16, 12] }
+key_right = { native = [112, 64, 16, 16], inline = [84, 132, 12, 9], short = [112, 198, 16, 12] }
+key_enter = { native = [0, 80, 16, 16], inline = [0, 141, 12, 9], short = [0, 210, 16, 12] }
+key_shift = { native = [16, 80, 16, 16], inline = [12, 141, 12, 9], short = [16, 210, 16, 12] }
+key_backspace = { native = [32, 80, 16, 16], inline = [24, 141, 12, 9], short = [32, 210, 16, 12] }
+key_tab = { native = [48, 80, 16, 16], inline = [36, 141, 12, 9], short = [48, 210, 16, 12] }
+key_space = { native = [64, 80, 16, 16], inline = [48, 141, 12, 9], short = [64, 210, 16, 12] }
+key_esc = { native = [80, 80, 16, 16], inline = [60, 141, 12, 9], short = [80, 210, 16, 12] }

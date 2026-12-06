@@ -45,6 +45,12 @@ Newest entry first. One entry per work session or loop iteration. State what cha
       - The new input-script hold form `<vblank>:<button>/<vblanks>` (`22400:l2/400`) shows the panel with our Xbox icons: Y/X/B/A in a diamond, clean at 6x zoom (`runs/20261206-031207-l2panel`, `disp_22600.png`).
       - Y renders red: the font palette has no yellow.
       - The panel's d-pad is still the game's art (unmapped).
+    - **All four families checked on screen (Loop 20)**, L2 panel at VBlank ~22600:
+      - PlayStation: △□○✕ in the game's colours.
+      - Nintendo: X/Y/A/B by position.
+      - Keyboard: S/A/X/Z, the default keys.
+      - Runs `runs/20261206-033518-l2-{playstation,nintendo,keyboard}`.
+    - Keyboard filled only 8 of 12 slots: the L1–R2 caps are 16x12, and keycaps were only 16x16. The generator now also writes 16x12 "short" keycaps (`short` rect in icons.toml), and `IconSwap` uses whichever rect fits the slot (test `AShortVariantFillsASlotOfItsSize`). Now 12/12; the VRAM decode shows Q/W/E/R caps (`runs/20261206-033807-l2-keyboard2`, `vram_22600.bin`). At 12 px, W reads close to V.
   - Known test failure, pre-existing and not from this change: `HijackedReturnAddress.OrdinaryIndirectJumpStillReturns` still expects the plain return from before external-`$ra` resumes.
 
 ## 2026-12-05: Loop 16, movie data rate and dropped frames; display blanking

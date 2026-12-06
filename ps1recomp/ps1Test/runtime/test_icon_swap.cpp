@@ -179,3 +179,18 @@ TEST(IconSwapQuantize, GreysStayGreyInASparsePalette) {
   const auto words = quantize4(solid(4, 1, 160, 160, 155), 0, 0, 4, 1, clut);
   EXPECT_EQ(words[0] & 0xF, 2) << "light grey -> the grey entry, not pale blue";
 }
+
+TEST(IconSwap, AShortVariantFillsASlotOfItsSize) {
+  // A keycap is 16x16 natively; the game's L1 cap slot is 16x12 (here 16x4).
+  Fixture f;
+  f.uploadStock();
+  Image atlas = solid(16, 20, 255, 255, 255);
+  for (int y = 16; y < 20; ++y)
+    for (int x = 0; x < 16; ++x) {
+      uint8_t *p = &atlas.rgba[(y * 16 + x) * 4];
+      p[0] = 255, p[1] = 0, p[2] = 0;
+    }
+  f.swap.addFamily("keyboard", atlas, {{"key_q", {0, 0, 16, 16}}}, {}, {{"key_q", {0, 16, 16, 4}}});
+  EXPECT_EQ(f.swap.apply(*f.gpu, [](uint16_t) { return std::pair<std::string, std::string>{"keyboard", "key_q"}; }), 1);
+  EXPECT_EQ(f.word(), 0x3333) << "the red short variant, not the white 16x16 one";
+}

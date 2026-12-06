@@ -55,10 +55,12 @@ class IconSwap {
 public:
   /// Loads <family>.png for each family in `dir`/icons.toml.
   bool load(const std::string &dir, std::string &err);
-  /// Loads one family from memory (tests).
+  /// Loads one family from memory (tests). `shortRects`: optional 16x12
+  /// variants, used for a non-inline slot whose size the native rect misses.
   void addFamily(const std::string &family, Image atlas,
                  std::map<std::string, std::array<int, 4>> native,
-                 std::map<std::string, std::array<int, 4>> inl);
+                 std::map<std::string, std::array<int, 4>> inl,
+                 std::map<std::string, std::array<int, 4>> shortRects = {});
 
   void setPage(int wordX, int wordY, int clutX, int clutY);
   void addSlot(const IconSlot &slot);
@@ -73,7 +75,7 @@ public:
 private:
   struct Family {
     Image atlas;
-    std::map<std::string, std::array<int, 4>> native, inl;
+    std::map<std::string, std::array<int, 4>> native, inl, shortRects;
   };
   struct SlotState {
     IconSlot slot;

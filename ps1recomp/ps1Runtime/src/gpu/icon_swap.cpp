@@ -178,20 +178,24 @@ bool IconSwap::load(const std::string &dir, std::string &err) {
       err = family + ".png: " + err;
       return false;
     }
-    std::map<std::string, std::array<int, 4>> native, inl;
+    std::map<std::string, std::array<int, 4>> native, inl, shortRects;
     for (const auto &[name, v] : icons.as_table()) {
       native[name] = rect(v.at("native"));
       inl[name] = rect(v.at("inline"));
+      if (v.contains("short"))
+        shortRects[name] = rect(v.at("short"));
     }
-    addFamily(family, std::move(img), std::move(native), std::move(inl));
+    addFamily(family, std::move(img), std::move(native), std::move(inl), std::move(shortRects));
   }
   return true;
 }
 
 void IconSwap::addFamily(const std::string &family, Image atlas,
                          std::map<std::string, std::array<int, 4>> native,
-                         std::map<std::string, std::array<int, 4>> inl) {
-  families_[family] = Family{std::move(atlas), std::move(native), std::move(inl)};
+                         std::map<std::string, std::array<int, 4>> inl,
+                         std::map<std::string, std::array<int, 4>> shortRects) {
+  families_[family] =
+      Family{std::move(atlas), std::move(native), std::move(inl), std::move(shortRects)};
 }
 
 void IconSwap::setPage(int wordX, int wordY, int clutX, int clutY) {
@@ -232,11 +236,20 @@ int IconSwap::apply(GPU &gpu, const Chooser &choose) {
     if (!family.empty()) {
       auto f = families_.find(family);
       if (f != families_.end()) {
-        auto &rects = sl.inlineStyle ? f->second.inl : f->second.native;
-        auto it = rects.find(name);
-        if (it != rects.end() && it->second[2] == sl.w && it->second[3] == sl.h) {
-          fam = &f->second;
-          r = &it->second;
+        // The rect of the slot's size: inline for text glyphs; otherwise
+        // native, or the short variant (a 16x16 keycap in a 16x12 L1 slot).
+        const std::map<std::string, std::array<int, 4>> *sets[2] = {
+            sl.inlineStyle ? &f->second.inl : &f->second.native,
+            sl.inlineStyle ? nullptr : &f->second.shortRects};
+        for (const auto *rects : sets) {
+          if (!rects)
+            continue;
+          auto it = rects->find(name);
+          if (it != rects->end() && it->second[2] == sl.w && it->second[3] == sl.h) {
+            fam = &f->second;
+            r = &it->second;
+            break;
+          }
         }
       }
     }
