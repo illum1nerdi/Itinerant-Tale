@@ -427,6 +427,11 @@ Order matters here. Reach gameplay first, then do controller support **before an
       - testing on a real 1080p panel and a handheld.
 
 ## Known issues / parking lot
+- **Freeze after loading a save (found 2026-12-06; parked by the user for play-testing).**
+  - **Repro:** load the first-fight save fixture (regress `from_save = "opening"`), then play the past-the-dragon route.
+  - **What happens:** a cinematic locks while Ashley climbs the stairs out of the darkness. The last CD command is a read at LBA 135431, and nothing is read after it. Host frames keep advancing, with no dispatch misses (`runs/20261206-171227-regress-past-the-dragon` in the save-fixture agent's worktree).
+  - **Playing from NEW GAME:** the same route plays fine, so suspect CD/XA streaming or sound state after a load.
+  - **Regress:** past-the-dragon stays a from-boot checkpoint until this is fixed.
 - **Conditional branches into other functions** (review, 2026-12-05): `tools/gen_overlays.py` makes cross-function `j`/`b` targets into entry points. Its back-crossing check rejects any entry point that would split a loop. BATTLE still has 45 *conditional* branches into the middle of another function (e.g. 0x800B63D0 → 0x800B6424, 0x80082C08 → 0x80082C38). Each is a dispatch miss if taken, and some may point to bad symbol starts. Handle them the same way, with the same check, when the census shows one.
 - **`[[local_jumps]]` is overlay-only.** BOOT has the same rotation unpacker: `RotMatrixYXZ_gte` (0x80040F8C) and `func_80041200` share blocks at 0x80041104. The analyzer also split it at its resume points (`func_80040FC8`, `func_80040FE8`). Support the boot path when a census shows a miss there. Also, the overlay content hash doesn't cover blocks below a local_jumps entry.
 - CD controller gaps found in review (2026-12-05), not hit by Vagrant Story's boot so far:
