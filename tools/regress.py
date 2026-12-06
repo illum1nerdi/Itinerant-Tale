@@ -63,6 +63,24 @@ def display_lit(run_dir, tail=5):
     return bool(shots) and m.group(3) in [os.path.basename(s) for s in shots[-tail:]]
 
 
+def script(cp):
+    """The checkpoint's input script: `input`, then `repeat` expanded.
+
+    repeat = { from = 61000, every = 1200, to = 100000, steps = "0:down/30,60:circle" }
+    plays `steps` (VBlank offsets into the cycle) once per cycle from `from`
+    up to `to`: a pattern too long to write out (moving about in a fight).
+    """
+    parts = [cp["input"]] if cp.get("input") else []
+    rep = cp.get("repeat")
+    if rep:
+        steps = [s.strip() for s in rep["steps"].split(",") if s.strip()]
+        for start in range(rep["from"], rep["to"], rep["every"]):
+            for st in steps:
+                off, rest = st.split(":", 1)
+                parts.append(f"{start + int(off)}:{rest}")
+    return ",".join(parts)
+
+
 def run(cp, build):
     tag = "regress-" + cp["name"]
     cmd = [sys.executable, "-I", os.path.join(REPO, "tools", "smoke.py"),
@@ -70,8 +88,8 @@ def run(cp, build):
            "--shots", str(cp.get("shots", 0)), "--tag", tag]
     if build:
         cmd.append("--build")
-    if cp.get("input"):
-        cmd += ["--input", cp["input"]]
+    if script(cp):
+        cmd += ["--input", script(cp)]
     for kv in cp["env"]:
         cmd += ["--env", kv]
     started = time.time()

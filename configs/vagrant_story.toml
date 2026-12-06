@@ -79,6 +79,24 @@ offset = 0x1C
 size = 2
 copy = 0x1E
 
+# strength +0x22 and totalStrength +0x24 (both entries switch on as "strong"):
+# lets scripted runs win the prologue's fights in a few hits.
+[[debug.cheats]]
+name = "strong"
+about = "Ashley's strength stays at 999"
+pointer = [0x800F1928, 0x3C]
+offset = 0x22
+size = 2
+value = 999
+
+[[debug.cheats]]
+name = "strong"
+about = "Ashley's total strength stays at 999"
+pointer = [0x800F1928, 0x3C]
+offset = 0x24
+size = 2
+value = 999
+
 [[debug.cheats]]
 name = "risk-zero"
 about = "Ashley's RISK stays at 0"
