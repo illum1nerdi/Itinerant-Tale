@@ -139,8 +139,23 @@ detectJumpTable(const std::vector<uint32_t> &instrs, size_t jr_idx,
   // that write: calls preserve it. BATTLE's text-box drawer 0x800CB83C sets
   // `addiu s6, v0, lo` in its prologue and indexes the table 137 instructions
   // later.
+  //
+  // In a function that makes no calls, the same holds for any register: no
+  // callee can clobber a temporary. The sound driver's opcode reader
+  // 0x80019FC4 sets `addiu t0, v0, lo` in its prologue and indexes its second
+  // table 58 instructions later, past the trace window; missing it sent
+  // opcode 31 (the menu's sound) to the dispatcher and stopped the game.
+  bool makesCalls = false;
+  for (uint32_t w : instrs) {
+    Instruction inst = MipsDecoder::decode(w);
+    if (inst.id == InstrId::JAL || inst.id == InstrId::JALR ||
+        inst.id == InstrId::SYSCALL || inst.id == InstrId::BREAK)
+      makesCalls = true;
+  }
   auto constantSavedReg = [&](uint8_t reg) {
-    if (!((reg >= 16 && reg <= 23) || reg == 30))
+    const bool saved = (reg >= 16 && reg <= 23) || reg == 30;
+    const bool leafTemp = !makesCalls && reg >= 1 && reg <= 25;
+    if (!saved && !leafTemp)
       return false;
     // The prologue's save slot: `sw reg, off(sp)` before any other write.
     int saveOff = -1;
@@ -161,7 +176,7 @@ detectJumpTable(const std::vector<uint32_t> &instrs, size_t jr_idx,
         return false; // written twice
       def = static_cast<int>(j);
     }
-    if (def < 0 || def >= addu_idx || saveOff < 0)
+    if (def < 0 || def >= addu_idx || (saved && saveOff < 0))
       return false;
     Instruction d = MipsDecoder::decode(instrs[def]);
     novel = true;
