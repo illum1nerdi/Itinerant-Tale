@@ -138,8 +138,10 @@ void CdromController::writeRegister(uint32_t addr, uint8_t val) {
       // bit7 BFRD: load the announced sector into the data FIFO (no effect
       // while the FIFO still holds data); clear: reset the FIFO.
       if (val & 0x80) {
-        if (!fifoLoaded_)
+        if (!fifoLoaded_) {
           loadDataFifo();
+          deliverHint_.store(true, std::memory_order_relaxed);
+        }
         else if (sectorReady_)
           CDROM_LOG("[CDROM] BFRD ignored: FIFO still holds {} bytes of lba {}\n",
                     fifoSize_ - fifoPos_, fifoLba_);
@@ -161,6 +163,7 @@ void CdromController::writeRegister(uint32_t addr, uint8_t val) {
       if (val & 0x1F) {
         waitingForAck_ = false;
         fireSecondaryNow();
+        deliverHint_.store(true, std::memory_order_relaxed);
       }
       if (val & 0x40)
         paramFifo_.clear();
@@ -179,6 +182,7 @@ void CdromController::writeRegister(uint32_t addr, uint8_t val) {
       if (val & 0x1F) {
         waitingForAck_ = false;
         fireSecondaryNow();
+        deliverHint_.store(true, std::memory_order_relaxed);
       }
       if (val & 0x40)
         paramFifo_.clear();
@@ -196,6 +200,7 @@ void CdromController::writeRegister(uint32_t addr, uint8_t val) {
       if (val & 0x1F) {
         waitingForAck_ = false;
         fireSecondaryNow();
+        deliverHint_.store(true, std::memory_order_relaxed);
       }
       if (val & 0x40)
         paramFifo_.clear();
@@ -309,8 +314,22 @@ void CdromController::loadDataFifo() {
   sectorReady_ = false;
 }
 
+void CdromController::deliverIfDue() {
+  std::lock_guard<std::recursive_mutex> lk(mtx_);
+  deliverHint_.store(false, std::memory_order_relaxed);
+  // Only with no interrupt pending: an ack that fired a queued secondary
+  // response (INT2) must not have it overwritten by INT1.
+  if (state_ == CdromState::ReadingData && !waitingForAck_ && !sectorReady_ &&
+      interruptFlag_ == 0 && readCycleCounter_ >= static_cast<int32_t>(cyclesPerSector_)) {
+    inDeliver_ = true;
+    tick(0);
+    inDeliver_ = false;
+  }
+}
+
 void CdromController::tick(uint32_t cycles) {
   std::lock_guard<std::recursive_mutex> lk(mtx_);
+  ++tickCalls_;
   // Process pending command after delay
   if (commandPending_ && cyclesUntilResponse_ > 0) {
     if (cycles >= cyclesUntilResponse_) {
@@ -338,14 +357,27 @@ void CdromController::tick(uint32_t cycles) {
   }
 
   // The disc keeps spinning while the game services a sector: the read clock
-  // runs during the ACK wait and the hold too, banking at most one sector,
-  // so the next one is ready as soon as the game is. Counting only the time
-  // after the ACK added the game's response time to every sector and held
-  // 2x reads to ~80 sectors/s, starving STR movies.
+  // runs during the ACK wait and the hold too, so the next sector is ready as
+  // soon as the game is. Counting only the time after the ACK added the
+  // game's response time to every sector and held 2x reads to ~80 sectors/s,
+  // starving STR movies.
   bool banked = false;
   if (state_ == CdromState::ReadingData && (waitingForAck_ || sectorReady_)) {
-    readCycleCounter_ = std::min<int32_t>(readCycleCounter_ + static_cast<int32_t>(cycles),
-                                          static_cast<int32_t>(cyclesPerSector_));
+    // Time spent waiting on the game is banked too, up to kBankSectors: the
+    // game only takes interrupts at yield points, so its response time is a
+    // host artefact, not a real overrun. Banking one sector here lost ~380 ms
+    // of drive time a second during the intro movie. A sector the game never
+    // takes is still dropped by the hold below.
+    const int64_t bankCap = int64_t(cyclesPerSector_) * kBankSectors;
+    // Still seeking (the command's own INT3 may be awaiting its ack): finish
+    // the seek, but not into a deliverable state in the same tick.
+    const int64_t want = readCycleCounter_ < 0
+                             ? std::min<int64_t>(int64_t(readCycleCounter_) + cycles, 0)
+                             : int64_t(readCycleCounter_) + cycles;
+    if (want > bankCap)
+      stalledCycles_ += uint64_t(want - bankCap);
+    readCycleCounter_ =
+        static_cast<int32_t>(std::max<int64_t>(readCycleCounter_, std::min(want, bankCap)));
     banked = true;
   }
 
@@ -361,25 +393,56 @@ void CdromController::tick(uint32_t cycles) {
     // The timeout counts drive ticks, which follow wall-clock VBlanks, so a
     // very slow game thread can still overrun.
     if (sectorReady_) {
-      holdCycles_ += static_cast<uint32_t>(cycles / speed_);
+      // At most one sector time per tick: a single long slice (up to six
+      // frames) must not expire the hold before the game had a chance to run.
+      holdCycles_ += std::min(static_cast<uint32_t>(cycles / speed_), cyclesPerSector_);
       if (holdCycles_ < cyclesPerSector_ * 4)
         return;
       CDROM_LOG("[CDROM] overrun: lba {} never read, dropped\n", currentLba_ - 1);
       sectorReady_ = false;
     }
     holdCycles_ = 0;
-    if (!banked)
+    if (!banked) {
+      if (readCycleCounter_ < 0) {
+        // Seek after ReadN/ReadS (readCycleCounter_ starts at -3 sectors).
+        // The first sector never comes in the tick that finishes the seek:
+        // with slices of up to six frames it could otherwise arrive before
+        // libds installs its sector handler (the restart hang described at
+        // the ReadN command).
+        readCycleCounter_ = static_cast<int32_t>(
+            std::min<int64_t>(int64_t(readCycleCounter_) + cycles, 0));
+        return;
+      }
       readCycleCounter_ += static_cast<int32_t>(cycles);
-    if (readCycleCounter_ >= static_cast<int32_t>(cyclesPerSector_)) {
+    }
+    // Gated delivery (native-IRQ games): the VBlank pump runs before pending
+    // interrupts are serviced, so a sector announced here could still beat
+    // the previous one's DMA completion IRQ. Bank it and let the yield-point
+    // hook announce it (deliverIfDue).
+    if (gatedDelivery_ && !inDeliver_ &&
+        readCycleCounter_ >= static_cast<int32_t>(cyclesPerSector_)) {
+      const int32_t bankCap = static_cast<int32_t>(cyclesPerSector_) * kBankSectors;
+      if (readCycleCounter_ > bankCap) {
+        cappedCycles_ += uint64_t(readCycleCounter_ - bankCap);
+        readCycleCounter_ = bankCap;
+      }
+      deliverHint_.store(true, std::memory_order_relaxed);
+      return;
+    }
+    while (readCycleCounter_ >= static_cast<int32_t>(cyclesPerSector_)) {
       readCycleCounter_ -= static_cast<int32_t>(cyclesPerSector_);
-      // One sector per tick at most: don't bank the rest, or a long read
-      // overflows the int32 (~105 s at 2x) and the drive goes silent.
-      readCycleCounter_ = std::min(readCycleCounter_,
-                                   static_cast<int32_t>(cyclesPerSector_));
+      // One sector per tick; the rest is banked up to kBankSectors (see
+      // deliverIfDue) and dropped beyond that, which also keeps a long read
+      // from overflowing the int32.
+      const int32_t bankCap = static_cast<int32_t>(cyclesPerSector_) * kBankSectors;
+      if (readCycleCounter_ > bankCap)
+        cappedCycles_ += uint64_t(readCycleCounter_ - bankCap);
+      readCycleCounter_ = std::min(readCycleCounter_, bankCap);
 
       // Read next sector
       if (vfs_) {
         auto sector = vfs_->readSector(currentLba_);
+        ++sectorsRead_;
         // XA-ADPCM mode (bit 6): a Mode 2 real-time audio sector (submode
         // RT 0x40 + audio 0x04) goes to the SPU's XA decoder, never to the
         // data FIFO, and raises no INT1. XA playback itself isn't modeled.
@@ -387,10 +450,13 @@ void CdromController::tick(uint32_t cycles) {
                              (sector->raw[18] & 0x44) == 0x44;
         if (xaAudio) {
           CDROM_LOG("[CDROM] XA audio lba={} (to SPU, not delivered)\n", currentLba_);
+          currentLba_++;
+          continue; // raises no interrupt: go on to the next banked sector
         } else if (sector) {
           std::memcpy(sectorBuffer_.data(), sector->raw,
                       std::min<size_t>(SECTOR_SIZE_RAW, 2352));
           sectorReady_ = true;
+          ++sectorsDelivered_;
 
           // Determine data size based on mode
           sectorSize_ = (mode_ & (1 << 5)) ? 2340 : 2048;
@@ -402,6 +468,7 @@ void CdromController::tick(uint32_t cycles) {
         }
       }
       currentLba_++;
+      break; // one announced sector per tick
     }
   }
 }

@@ -72,6 +72,8 @@ void composeDisplay(const GPU &gpu, const Color16 *vram, std::vector<uint8_t> &r
   gpu.getDisplayArea(x0, y0);
   const bool rgb24 = gpu.isDisplayModeSet() && (gpu.readGPUSTAT() & (1u << 21));
   rgb.assign(static_cast<size_t>(w) * h * 3, 0);
+  if (gpu.isDisplayBlanked())
+    return; // display off: black
   for (uint32_t y = 0; y < h; ++y) {
     const Color16 *line = vram + ((y0 + y) % VH) * VW;
     uint8_t *out = rgb.data() + static_cast<size_t>(y) * w * 3;

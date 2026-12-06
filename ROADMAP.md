@@ -89,6 +89,8 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - **Intro FMV runs at a fraction of its correct speed** (see the MDEC/STR item).
     - ~~**No audio at all**~~ **fixed (Loop 14):** the sound driver's root-counter event was never delivered (`docs/notes/sound-driver.md`). Music sounds right; **SFX are glitchy and sometimes the wrong sound plays** (user, 2026-12-05). Sound pass after the render bugs, see Phase 2 "Sound accuracy".
     - **Logo sequence overlaps:** after the first Now Loading screen, the Squaresoft logo is drawn over the "Published by Square Electronic Arts" screen instead of after it (they should be separate screens, probably with a fade between them). Suspect: missing fade (semi-transparent or subtractive black quad, or a fill) in the software GPU, which may also explain the dialogue bubbles.
+    - ~~**Glitch at the bottom of the screen before the intro FMV**~~ **fixed (Loop 16):** the presenter showed VRAM while the game had the display off (GP1(03h)); it now shows black.
+    - **Intermittent hang loading the opening after the title times out** (seen 3 times in ~8 runs at 4×, also before Loop 16's CD changes, e.g. `runs/20261205-191226-gp0dump`, `runs/20261205-195853-regress-cd`): black screen, the field's textures half loaded, last CD command SeekL to LBA 85000 (INT3 and INT2 both delivered in a good run), then no more CD commands. Needs a stall sample and the event/loader state at the hang.
 - [x] **`--skipintro` (user request, 2026-12-05): boot straight to the title menu.** Done (Loop 15): title menu at VBlank ~1020 instead of ~4500; the rest is load time (next item). Every test run spends ~30 s on the publisher/developer logos and the intro FMV.
   - **Logos:** TITLE's logo loop (`_displayPublisherAndDeveloper`) counts frames in s2 and ends at 364 (`slti v0,s2,364` at 0x8006F6EC); the fade-out starts at 331, and the first logo never reads the pad. vagrantstory_recomp jumps s2 to 331 there when a skip button is held (`docs/port-maps/vagrantstory_recomp.md` §6). We need an equivalent hook at that address (or patch the compare).
   - **Intro FMV:** the game itself skips it on START (VagrantStory-Port README); the runtime presses START once the movie is running.
@@ -176,6 +178,16 @@ Order matters here. Reach gameplay first, then do controller support **before an
   - **Model replacement:** match the game's model data by hash at load time and draw the replacement mesh (glTF, with its own textures and higher poly count) with the original skeleton/animation where it has one. Needs mapping the game's model formats (rood-reverse has the file formats).
   - **Packs:** a folder per pack with a manifest; enable and order packs in the Settings menu.
   - *Done when:* a test pack replaces one character's textures and one weapon's model in-game, and the dumpers round-trip a sample of each format.
+
+- [ ] **Text dumper/rebuilder and translations (user request, 2026-12-05).** Let fans translate the game into new languages.
+  - **Dumper:** a command-line tool that reads the user's disc image and exports every game string (dialogue in the MPD/EVT event scripts, item/skill/menu names, help text, battle messages) to editable text files: UTF-8, one entry per string, with an id, the original, and control codes (line breaks, pauses, colours, names) written as readable tags. Output stays local.
+  - **Rebuilder / runtime loader:** the game loads a translation pack (a folder of those files plus a font) and substitutes strings when the game reads them, so the disc image is never modified. Needs the game's text encoding and font table (rood-reverse documents the formats); new glyphs (accents, other scripts) go into a pack font that's built into VRAM at runtime like the other real-art UI.
+  - **Layout:** the speech balloons size themselves from the text, so longer translations must fit; check line widths and offer automatic wrapping.
+  - *Done when:* a dumped and re-imported English pack round-trips byte-identically, and a test pack with changed lines and accented characters shows in-game.
+- [ ] **Smooth gradients and a dithering toggle (user request, 2026-12-05).** The PS1 draws Gouraud shading and blending in 15-bit colour, with a 4×4 dither to hide the banding.
+  - **High-precision colour:** an option to shade, blend and store colour at 8 bits per channel (or more) in the hardware renderer, so gradients (sky, fog, lighting, the red gradient backgrounds) are smooth.
+  - **Original dithering:** a toggle for the PS1 dither pattern, default on until we've compared how both look (user's call). Off in high-precision mode unless chosen.
+  - *Done when:* both options work in the Settings menu and a gradient scene shows the difference.
 
 - [ ] **Sound accuracy pass (after the render bugs).** User, 2026-12-05: music sounds right, but SFX glitch and sometimes the wrong effect plays. Suspects: voice allocation and key-on/key-off ordering within a tick, ADSR, sample start/loop addresses, pitch, noise, reverb, SPU IRQ. Compare against an emulator (PCSX-Redux/DuckStation) on the same scene.
 

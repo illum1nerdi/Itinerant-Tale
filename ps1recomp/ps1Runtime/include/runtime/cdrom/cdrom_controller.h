@@ -27,6 +27,7 @@
 #include <array>
 #include <cstdint>
 #include <deque>
+#include <atomic>
 #include <functional>
 #include <initializer_list>
 #include <mutex>
@@ -83,6 +84,34 @@ public:
   // the wall clock, but the game thread's response time doesn't, so the
   // overrun hold below is measured in unscaled time.
   void setSpeed(double speed) { speed_ = speed > 0 ? speed : 1.0; }
+  // Statistics: sectors read off the disc / delivered to the data FIFO.
+  uint32_t sectorsRead() const { return sectorsRead_; }
+  uint32_t sectorsDelivered() const { return sectorsDelivered_; }
+  uint8_t modeByte() const { return mode_; }
+  // Drive time banked while the host ticks coarsely, in sectors: tick() runs
+  // from the VBlank pump, as rarely as ~60 times a second during a movie,
+  // and delivers one sector a call; discarding the rest held 2x STR reads to
+  // ~55 sectors/s (37% speed). Banked sectors go out soon after the game has
+  // acknowledged and taken the previous one, so the average rate stays the
+  // disc's.
+  static constexpr int32_t kBankSectors = 16; // > six frames at 2x (15)
+  // Called from the game thread's yield points (Bios::setCdDeliver) once the
+  // game has acked/taken a sector (deliveryHint) and no interrupt is pending.
+  // Never at the ack itself: libcd's stream handler ignores an INT1 while the
+  // previous frame's last-sector DMA3 completion hasn't been serviced, and on
+  // hardware INT1s are >= 6.7 ms apart, so that IRQ always runs first.
+  // Delivering at the ack dropped a third of the intro movie's frames.
+  bool deliveryHint() const { return deliverHint_.load(std::memory_order_relaxed); }
+  const std::atomic<bool> *deliveryHintFlag() const { return &deliverHint_; }
+  // On: tick() only banks, and every INT1 goes out through deliverIfDue from
+  // the yield-point hook (set when that hook is wired, native-IRQ games).
+  void setGatedDelivery(bool on) { gatedDelivery_ = on; }
+  void deliverIfDue();
+  // Drive time thrown away because a sector was already banked while the
+  // game hadn't acknowledged/taken the previous one (cycles).
+  uint64_t stalledCycles() const { return stalledCycles_; }
+  uint64_t cappedCycles() const { return cappedCycles_; } // lost to the kBankSectors cap
+  uint32_t tickCalls() const { return tickCalls_; }
 
   // Interrupt check
   bool hasInterrupt() const {
@@ -215,6 +244,12 @@ private:
   bool sectorReady_ = false;
   bool streaming_ = false; // last read was ReadS (movie/audio stream)
   double speed_ = 1.0;     // see setSpeed
+  uint32_t sectorsRead_ = 0, sectorsDelivered_ = 0;
+  uint64_t stalledCycles_ = 0, cappedCycles_ = 0;
+  std::atomic<bool> deliverHint_{false};
+  bool gatedDelivery_ = false;
+  bool inDeliver_ = false;
+  uint32_t tickCalls_ = 0;
   // The data FIFO: read sequentially, position kept across DMAs (libds takes
   // the 12-byte header first, the game the 2048 data bytes after it).
   std::array<uint8_t, 2352> fifoBuffer_;

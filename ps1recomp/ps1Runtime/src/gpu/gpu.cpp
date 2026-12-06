@@ -71,7 +71,13 @@ void GPU::snapshotDisplayBuffer() {
   std::lock_guard<std::mutex> lock(displayMutex_);
   // Copy the full VRAM to the display buffer.
   // The renderer will select the display region from this buffer.
-  std::copy(vram_.begin(), vram_.end(), displayVram_.begin());
+  // While the game has turned the display off (GP1(03h)), the screen is
+  // black: Vagrant Story blanks it around movies, and showing VRAM then put
+  // leftover title textures at the bottom of the screen.
+  if (explicitDisplayOff_)
+    std::fill(displayVram_.begin(), displayVram_.end(), Color16{0});
+  else
+    std::copy(vram_.begin(), vram_.end(), displayVram_.begin());
 }
 
 uint32_t GPU::readGPUSTAT() const { return gpuStat_; }
@@ -491,6 +497,7 @@ void GPU::writeGP1(uint32_t val) {
   case 0x03: // Display Enable
     // Bit 0: 0=On, 1=Off. Updates GPUSTAT bit 23.
     gpuStat_ = (gpuStat_ & ~(1 << 23)) | ((val & 1) << 23);
+    explicitDisplayOff_ = (val & 1) != 0;
     break;
   case 0x04: // DMA Direction
     // Update GPUSTAT bits 29-30

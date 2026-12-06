@@ -114,6 +114,10 @@ public:
 
   // Check if display is enabled (GP1(0x03), GPUSTAT bit 23)
   bool isDisplayEnabled() const { return !(gpuStat_ & (1u << 23)); }
+  // Display turned off by an explicit GP1(03h) write. A reset also sets
+  // GPUSTAT bit 23, but our HLE BIOS doesn't always re-enable the display
+  // afterwards, so only the game's own "off" blanks the screen.
+  bool isDisplayBlanked() const { return explicitDisplayOff_; }
 
   // True once the game has sent GP1(0x08) to explicitly set display mode.
   // When false, the renderer uses safe 320x240 defaults instead of GPUSTAT.
@@ -181,6 +185,7 @@ private:
   // Poly-line (GP0 48-4F, 58-5F) being collected: vertices (and, shaded,
   // colours) keep coming until a word matching 0x5000_5000 ends it.
   bool polyline_ = false;
+  bool explicitDisplayOff_ = false; // see isDisplayBlanked
   uint32_t polyIndex_ = 0;            // index of the next word (header = 0)
   uint32_t polyPrevV_ = 0, polyPrevC_ = 0, polyCurC_ = 0;
   std::string polyLog_;               // packet log line being built

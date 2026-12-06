@@ -432,6 +432,7 @@ static std::atomic<bool> g_fastForwardHeld{false};
 // after it, so the gaps between a load's files don't drop out of it.
 static double g_loadSpeed = 1.0;
 static bool g_skipIntro = false;
+static uint64_t g_cdClippedUs = 0; // wall time cdSlice dropped (gaps > 6 frames)
 static std::atomic<int> g_loadTurboFrames{0};
 static constexpr int kLoadTurboTail = 30;
 static double currentSpeed() {
@@ -709,6 +710,8 @@ int main(int argc, char *argv[]) {
   bios.setCdromController(&cdromCtrl);
   bios.setDma(&dma);
   bios.setInterruptController(&irqCtrl);
+  if (!std::getenv("PS1_CD_NO_YIELD_DELIVER")) // A/B switch while this is new
+    bios.setCdDeliver(cdromCtrl.deliveryHintFlag(), [&cdromCtrl] { cdromCtrl.deliverIfDue(); });
 
   // Game-specific runtime options: `[runtime]` in the --config TOML.
   if (!config_path.empty()) {
@@ -718,6 +721,8 @@ int main(int argc, char *argv[]) {
         const auto &rt = toml::find(cfg, "runtime");
         if (rt.contains("native_irq") && toml::find<bool>(rt, "native_irq")) {
           bios.setNativeIrq(true);
+          if (!std::getenv("PS1_CD_NO_YIELD_DELIVER"))
+            cdromCtrl.setGatedDelivery(true); // INT1 only via the yield-point hook
           fmt::print("[Config] native_irq: interrupts go to the game's own libetc handler\n");
         }
       }
@@ -1247,12 +1252,20 @@ int main(int argc, char *argv[]) {
       if (us < 500)
         return;
       cdLast = t;
+      // A gap of up to six frames is caught up, as the VBlank schedule
+      // replays up to six frames of backlog: with a one-frame cap the drive
+      // lost ~300 ms a second during the intro movie (the game thread often
+      // runs over a frame between pumps) while VBlanks caught up, and the
+      // movie played at ~60% speed. Longer stalls aren't replayed.
+      constexpr int64_t kMaxSliceUs = 6 * 16667;
+      if (us > kMaxSliceUs)
+        g_cdClippedUs += static_cast<uint64_t>(us - kMaxSliceUs);
       // 33.8688 cycles per guest microsecond (wall time x speed); a long
       // stall isn't replayed.
       // Cap the wall-time stall first, then scale: capping after scaling lost
       // drive time on every gap over 16667/speed us while VBlanks caught up.
       const double speed = currentSpeed();
-      const int64_t guestUs = static_cast<int64_t>(std::min<int64_t>(us, 16667) * speed);
+      const int64_t guestUs = static_cast<int64_t>(std::min<int64_t>(us, kMaxSliceUs) * speed);
       cdromCtrl.setSpeed(speed);
       cdromCtrl.tick(static_cast<uint32_t>(guestUs * 338688 / 10000));
     };
@@ -1395,6 +1408,49 @@ int main(int argc, char *argv[]) {
       }
       if (vblankCounterMirror != 0) {
         memory.write32(vblankCounterMirror, newCount);
+      }
+      // PS1_MOVIE_STATS=1: once a second (60 VBlanks), CD sectors read and
+      // delivered, MDEC decode commands and the CD mode -- to check a movie's
+      // frame rate against the disc's (2x = 150 sectors/s).
+      {
+        static const bool movieStats = std::getenv("PS1_MOVIE_STATS") != nullptr;
+        static uint32_t lastRead = 0, lastDel = 0, lastDec = 0;
+        // Spacing of decodes (VBlanks between successive decode commands),
+        // printed with each line: a smooth movie shows an even pattern.
+        static uint32_t prevDecodes = 0, prevDecodeAt = 0;
+        static std::string gaps;
+        if (movieStats && mdec.decodeCount() != prevDecodes) {
+          if (prevDecodeAt)
+            gaps += fmt::format(" {}", newCount - prevDecodeAt);
+          prevDecodes = mdec.decodeCount();
+          prevDecodeAt = newCount;
+        }
+        if (movieStats && newCount % 60 == 0 && !gaps.empty()) {
+          fmt::print(stderr, "[movie-stats]   decode gaps:{}\n", gaps);
+          gaps.clear();
+        }
+        if (movieStats && newCount % 60 == 0) {
+          const uint32_t r = cdromCtrl.sectorsRead(), dl = cdromCtrl.sectorsDelivered(),
+                         dc = mdec.decodeCount();
+          static uint64_t lastStall = 0, lastCap = 0;
+          static uint32_t lastTicks = 0;
+          const uint64_t st = cdromCtrl.stalledCycles();
+          fmt::print(stderr,
+                     "[movie-stats] vsync={} sectors={} delivered={} decodes={} mode=0x{:02X} "
+                     "stalled={:.0f}ms capped={:.0f}ms ticks={}\n", newCount, r - lastRead,
+                     dl - lastDel, dc - lastDec, cdromCtrl.modeByte(),
+                     (st - lastStall) / 33868.8, (cdromCtrl.cappedCycles() - lastCap) / 33868.8,
+                     cdromCtrl.tickCalls() - lastTicks);
+          lastStall = st;
+          lastCap = cdromCtrl.cappedCycles();
+          lastTicks = cdromCtrl.tickCalls();
+          static uint64_t lastClip = 0;
+          fmt::print(stderr, "[movie-stats]   clipped={}ms\n", (g_cdClippedUs - lastClip) / 1000);
+          lastClip = g_cdClippedUs;
+          lastRead = r;
+          lastDel = dl;
+          lastDec = dc;
+        }
       }
       // --skipintro, movie part: the game skips the intro FMV on START. Once
       // the MDEC has decoded a few frames' worth, tap START (once a second

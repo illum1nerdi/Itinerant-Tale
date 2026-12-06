@@ -70,6 +70,12 @@ public:
   void setCdromController(cdrom::CdromController *cdrom) { cdrom_ = cdrom; }
   void setDma(::ps1::DMA *dma) { dma_ = dma; }
   void setInterruptController(::ps1::InterruptController *irq) { irqCtrl_ = irq; }
+  // CD sector delivery from yield points (CdromController::deliverIfDue):
+  // `hint` says a delivery may be due, `deliver` performs it.
+  void setCdDeliver(const std::atomic<bool> *hint, std::function<void()> deliver) {
+    cdDeliverHint_ = hint;
+    cdDeliver_ = std::move(deliver);
+  }
 
   // Native interrupt delivery (game config `[runtime] native_irq = true`).
   //
@@ -186,6 +192,12 @@ public:
       if (nativeIrqReady())
         deliverNativeIrq();
     }
+    // The next banked CD sector, once the game has taken the last one and
+    // every pending interrupt (its DMA completion in particular) has run.
+    if (nativeIrq_ && cdDeliverHint_ && cdDeliverHint_->load(std::memory_order_relaxed) &&
+        !draining_ &&
+        !(irqCtrl_ && irqCtrl_->hasPendingInterrupt()))
+      cdDeliver_();
     // A yield point is only safe where the guest has a usable stack.
     //
     // Hand-written PS1 assembly is free to save the whole register file to a
@@ -493,6 +505,8 @@ private:
 
   // Native interrupt delivery state (see setNativeIrq).
   ::ps1::InterruptController *irqCtrl_ = nullptr;
+  const std::atomic<bool> *cdDeliverHint_ = nullptr;
+  std::function<void()> cdDeliver_;
   bool nativeIrq_ = false;
   bool inNativeIrq_ = false;
   uint32_t hookEntryBuf_ = 0; // HookEntryInt jmp_buf (guest address), 0 = none
