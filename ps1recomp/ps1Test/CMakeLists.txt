@@ -87,6 +87,7 @@ add_executable(ps1Runtime_tests
     runtime/test_gpu_vram.cpp
     runtime/test_spu.cpp
     runtime/test_cdrom_controller.cpp
+    runtime/test_xa_adpcm.cpp
     runtime/test_dma.cpp
     runtime/test_input.cpp
     runtime/test_host_bindings.cpp

@@ -128,8 +128,25 @@ public:
   void setTransferAddr(uint16_t val);
   void writeTransferData(uint16_t val);
 
-  // XA-ADPCM input from CD-ROM
+  // XA-ADPCM input from the CD-ROM decoder: 44.1 kHz stereo, interleaved
+  // L/R (`count` int16 values), already through the drive's volume matrix.
+  // The drive delivers whole sectors in bursts (~53 ms of sound each at
+  // 1/8 interleave), so the mixer starts on kXaPrimeFrames of backlog, or
+  // on what it has once the stream goes quiet, and plays continuously from
+  // there. More than kXaMaxFrames queued (e.g. fast forward) drops the
+  // oldest.
   void pushXaSamples(const int16_t *samples, uint32_t count);
+  static constexpr uint32_t kXaPrimeFrames = 4096;     // ~93 ms
+  static constexpr uint32_t kXaQuietFrames = 2048;     // no push for ~46 ms
+  static constexpr uint32_t kXaMaxFrames = 44100 / 2;  // 0.5 s
+  // CD audio statistics: frames mixed from the XA queue, times it ran dry
+  // (each stream's end counts once; more means underruns), frames dropped by
+  // the cap.
+  struct CdAudioStats {
+    uint64_t framesPlayed, underruns, framesDropped;
+    uint32_t queuedFrames;
+  };
+  CdAudioStats cdAudioStats() const;
 
   // CD-DA audio input
   void pushCdDaSamples(const int16_t *samples, uint32_t count);
@@ -204,6 +221,13 @@ private:
   int32_t noiseLevel_ = 0;
   int32_t noiseTimer_ = 0;
   uint32_t noiseStep_ = 0;
+
+  // CD audio input volume (0x1F801DB0/2, -8000h..+7FFFh) and SPUCNT bits
+  // 0 (CD audio enable) and 2 (CD audio reverb).
+  int16_t cdVolL_ = 0, cdVolR_ = 0;
+  bool xaPlaying_ = false;           // primed: mixing from the queue
+  uint32_t xaFramesSincePush_ = 0;   // mixed frames since the last push
+  uint64_t xaFramesPlayed_ = 0, xaUnderruns_ = 0, xaFramesDropped_ = 0;
 
   // XA/CD-DA buffers
   std::vector<int16_t> xaBuffer_;

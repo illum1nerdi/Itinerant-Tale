@@ -375,6 +375,10 @@ protected:
 TEST_F(XaAdpcmTest, XaSamplesAreMixed) {
   spu.writeRegister(0x1F801D80, 0x7FFF); // main vol L
   spu.writeRegister(0x1F801D82, 0x7FFF); // main vol R
+  // CD input: SPUCNT bit 0 and the CD volume (0x1DB0/2) let it through.
+  spu.writeRegister(0x1F801DB0, 0x7FFF);
+  spu.writeRegister(0x1F801DB2, 0x7FFF);
+  spu.writeRegister(0x1F801DAA, 0x0001);
 
   // Push some XA samples (stereo interleaved)
   int16_t xaSamples[64];
@@ -383,13 +387,14 @@ TEST_F(XaAdpcmTest, XaSamplesAreMixed) {
   }
   spu.pushXaSamples(xaSamples, 64);
 
-  int16_t buffer[64] = {};
-  spu.generateSamples(buffer, 32);
+  // A short burst plays once the stream has been quiet for kXaQuietFrames.
+  std::vector<int16_t> buffer((SPU::kXaQuietFrames + 64) * 2);
+  spu.generateSamples(buffer.data(), SPU::kXaQuietFrames + 64);
 
   // With max main volume, XA samples should appear in output
-  // (output = xaSample * mainVol / 32768)
+  // (output = xaSample * cdVol * mainVol / 32768^2)
   bool hasNonZero = false;
-  for (int i = 0; i < 64; i++) {
+  for (size_t i = 0; i < buffer.size(); i++) {
     if (buffer[i] != 0)
       hasNonZero = true;
   }
@@ -399,6 +404,9 @@ TEST_F(XaAdpcmTest, XaSamplesAreMixed) {
 TEST_F(XaAdpcmTest, CdDaSamplesAreMixed) {
   spu.writeRegister(0x1F801D80, 0x7FFF);
   spu.writeRegister(0x1F801D82, 0x7FFF);
+  spu.writeRegister(0x1F801DB0, 0x7FFF);
+  spu.writeRegister(0x1F801DB2, 0x7FFF);
+  spu.writeRegister(0x1F801DAA, 0x0001);
 
   int16_t cdSamples[64];
   for (int i = 0; i < 64; i++) {

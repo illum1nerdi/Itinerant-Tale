@@ -1,4 +1,5 @@
 #include "runtime/cdrom/cdrom_controller.h"
+#include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
@@ -65,7 +66,11 @@ void CdromController::reset() {
   readCycleCounter_ = 0;
   xaFilterFile_ = 0;
   xaFilterChannel_ = 0;
-  xaFilterEnabled_ = false;
+  xaDecoder_.reset();
+  xaResampler_.reset();
+  muted_ = adpcmMuted_ = false;
+  for (int i = 0; i < 4; ++i)
+    atvPending_[i] = atv_[i] = (i % 2 == 0) ? 0x80 : 0x00;
   motorOn_ = false;
   shellOpen_ = false;
   pendingCommand_ = 0;
@@ -156,6 +161,9 @@ void CdromController::writeRegister(uint32_t addr, uint8_t val) {
     break;
   case 1:
     switch (port) {
+    case 2: // Interrupt enable (HINTMSK)
+      interruptEnable_ = val & 0x1F;
+      break;
     case 3: // Interrupt flag (ack by writing bits) -- Index 1
       interruptFlag_ &= ~(val & 0x1F);
       // When the game clears interrupt bits, it has finished processing
@@ -173,40 +181,33 @@ void CdromController::writeRegister(uint32_t addr, uint8_t val) {
       break;
     }
     break;
+  // Banks 2 and 3: the audio volume matrix (psx-spx "CDROM Controller
+  // I/O Ports"): ATV0 L->L, ATV1 L->R, ATV2 R->R, ATV3 R->L, applied by
+  // ADPCTL bit 5. libcd's CdMix writes them; CdInit writes ADPCTL = 0x20.
+  // (Bank 2 port 1 is the sound-map coding info, bank 1 port 1 its data:
+  // sound-map playback isn't modeled.)
   case 2:
     switch (port) {
-    case 2: // Interrupt enable
-      interruptEnable_ = val & 0x1F;
+    case 2:
+      atvPending_[0] = val;
       break;
-    case 3: // Interrupt flag (ack by writing bits) -- Index 2
-      // Some docs say index 2/3 port 3 also ACKs IF.
-      // PsyQ CdInit writes port3.idx2 = 0x00 (no-op clear).
-      interruptFlag_ &= ~(val & 0x1F);
-      if (val & 0x1F) {
-        waitingForAck_ = false;
-        fireSecondaryNow();
-        deliverHint_.store(true, std::memory_order_relaxed);
-      }
-      if (val & 0x40)
-        paramFifo_.clear();
+    case 3:
+      atvPending_[1] = val;
       break;
     }
     break;
   case 3:
     switch (port) {
-    case 1: // Volume apply
+    case 1:
+      atvPending_[2] = val;
       break;
-    case 3: // Interrupt flag (ack by writing bits) -- Index 3
-      // PS1 CDROM: port 3 with ODD index (1 or 3) = write to IF ACK.
-      // PsyQ CdInit writes port3.idx3 = 0x20 to clear param FIFO.
-      interruptFlag_ &= ~(val & 0x1F);
-      if (val & 0x1F) {
-        waitingForAck_ = false;
-        fireSecondaryNow();
-        deliverHint_.store(true, std::memory_order_relaxed);
-      }
-      if (val & 0x40)
-        paramFifo_.clear();
+    case 2:
+      atvPending_[3] = val;
+      break;
+    case 3: // ADPCTL: bit 0 mute XA-ADPCM, bit 5 apply the volumes
+      adpcmMuted_ = (val & 0x01) != 0;
+      if (val & 0x20)
+        std::memcpy(atv_, atvPending_, sizeof atv_);
       break;
     }
     break;
@@ -378,11 +379,16 @@ void CdromController::tick(uint32_t cycles) {
     const int64_t want = readCycleCounter_ < 0
                              ? std::min<int64_t>(int64_t(readCycleCounter_) + cycles, 0)
                              : int64_t(readCycleCounter_) + cycles;
-    if (want > bankCap)
-      stalledCycles_ += uint64_t(want - bankCap);
+    if (want > bankCap) {
+      if (mode_ & 0x40)
+        passSectors(want - bankCap);
+      else
+        stalledCycles_ += uint64_t(want - bankCap);
+    }
     readCycleCounter_ =
         static_cast<int32_t>(std::max<int64_t>(readCycleCounter_, std::min(want, bankCap)));
     banked = true;
+    playXaAhead();
   }
 
   // Process ongoing reads -- deliver one sector at a time, wait for ACK
@@ -430,9 +436,13 @@ void CdromController::tick(uint32_t cycles) {
         readCycleCounter_ >= static_cast<int32_t>(cyclesPerSector_)) {
       const int32_t bankCap = static_cast<int32_t>(cyclesPerSector_) * kBankSectors;
       if (readCycleCounter_ > bankCap) {
-        cappedCycles_ += uint64_t(readCycleCounter_ - bankCap);
+        if (mode_ & 0x40)
+          passSectors(readCycleCounter_ - bankCap);
+        else
+          cappedCycles_ += uint64_t(readCycleCounter_ - bankCap);
         readCycleCounter_ = bankCap;
       }
+      playXaAhead();
       deliverHint_.store(true, std::memory_order_relaxed);
       return;
     }
@@ -442,8 +452,12 @@ void CdromController::tick(uint32_t cycles) {
       // deliverIfDue) and dropped beyond that, which also keeps a long read
       // from overflowing the int32.
       const int32_t bankCap = static_cast<int32_t>(cyclesPerSector_) * kBankSectors;
-      if (readCycleCounter_ > bankCap)
-        cappedCycles_ += uint64_t(readCycleCounter_ - bankCap);
+      if (readCycleCounter_ > bankCap) {
+        if (mode_ & 0x40)
+          passSectors(readCycleCounter_ - bankCap);
+        else
+          cappedCycles_ += uint64_t(readCycleCounter_ - bankCap);
+      }
       readCycleCounter_ = std::min(readCycleCounter_, bankCap);
 
       // Read next sector
@@ -451,14 +465,20 @@ void CdromController::tick(uint32_t cycles) {
         auto sector = vfs_->readSector(currentLba_);
         ++sectorsRead_;
         // XA-ADPCM mode (bit 6): a Mode 2 real-time audio sector (submode
-        // RT 0x40 + audio 0x04) goes to the SPU's XA decoder, never to the
-        // data FIFO, and raises no INT1. XA playback itself isn't modeled.
-        const bool xaAudio = sector && (mode_ & 0x40) && sector->raw[15] == 2 &&
-                             (sector->raw[18] & 0x44) == 0x44;
-        if (xaAudio) {
-          CDROM_LOG("[CDROM] XA audio lba={} (to SPU, not delivered)\n", currentLba_);
+        // RT 0x40 + audio 0x04) that passes the filter goes to the XA
+        // decoder, never to the data FIFO, and raises no INT1. With the
+        // filter on (bit 3), real-time audio sectors are never data either
+        // (psx-spx "Data/ADPCM Sector Filtering/Delivery").
+        const bool rtAudio = sector && sector->raw[15] == 2 && (sector->raw[18] & 0x44) == 0x44;
+        if (rtAudio && isAdpcmSector(sector->raw)) {
+          CDROM_LOG("[CDROM] XA audio lba={} (to SPU)\n", currentLba_);
+          if (currentLba_ >= xaAheadLba_) // not already played by playXaAhead
+            playXaSector(sector->raw);
           currentLba_++;
           continue; // raises no interrupt: go on to the next banked sector
+        } else if (rtAudio && (mode_ & 0x08)) {
+          currentLba_++;
+          continue; // filtered out
         } else if (sector) {
           std::memcpy(sectorBuffer_.data(), sector->raw,
                       std::min<size_t>(SECTOR_SIZE_RAW, 2352));
@@ -478,6 +498,91 @@ void CdromController::tick(uint32_t cycles) {
       break; // one announced sector per tick
     }
   }
+}
+
+// XA-ADPCM
+
+// With XA-ADPCM on, drive time beyond the bank isn't dropped: the disc keeps
+// turning, so the head moves on past the sectors the game had no room for.
+// On hardware the decoder takes XA sectors whatever the host is doing, and a
+// data sector that finds an interrupt still pending is lost (psx-spx
+// "Data/ADPCM Sector Filtering/Delivery"). Vagrant Story's title screen
+// needs it: after the intro video's last frame, TITLE.STR's XA channel
+// carries the title music on while the game no longer takes the video
+// sectors, and holding the drive for them played ~2 XA sectors a second.
+// The banked sectors stay in front of the head, still deliverable.
+void CdromController::passSectors(int64_t cycles) {
+  passCycles_ += cycles;
+  while (passCycles_ >= int64_t(cyclesPerSector_)) {
+    passCycles_ -= cyclesPerSector_;
+    if (!vfs_)
+      continue;
+    auto sector = vfs_->readSector(currentLba_);
+    ++sectorsRead_;
+    if (sector && isAdpcmSector(sector->raw)) {
+      if (currentLba_ >= xaAheadLba_)
+        playXaSector(sector->raw);
+    } else {
+      ++passedSectors_;
+    }
+    ++currentLba_;
+  }
+}
+
+// The banked sectors are ones the disc has already turned past: their audio
+// plays now, at the disc's time, rather than when the game gets round to the
+// data sectors in front of them. Waiting for the bank to fill held the title
+// music back ~100 ms once, when the intro video ended and the game stopped
+// taking sectors (an audible gap). The XA sectors are skipped when the
+// delivery reaches them (xaAheadLba_).
+void CdromController::playXaAhead() {
+  if (!(mode_ & 0x40) || !vfs_ || readCycleCounter_ < int32_t(cyclesPerSector_))
+    return;
+  const uint32_t end = currentLba_ + uint32_t(readCycleCounter_) / cyclesPerSector_;
+  for (uint32_t lba = std::max(currentLba_, xaAheadLba_); lba < end; ++lba) {
+    auto sector = vfs_->readSector(lba);
+    if (sector && isAdpcmSector(sector->raw))
+      playXaSector(sector->raw);
+    xaAheadLba_ = lba + 1;
+  }
+}
+
+bool CdromController::isAdpcmSector(const uint8_t *raw) const {
+  if (!(mode_ & 0x40) || raw[15] != 2 || (raw[18] & 0x44) != 0x44)
+    return false;
+  if ((mode_ & 0x08) && (raw[16] != xaFilterFile_ || raw[17] != xaFilterChannel_))
+    return false;
+  return true;
+}
+
+void CdromController::playXaSector(const uint8_t *raw) {
+  ++xaSectorsPlayed_;
+  const uint8_t ci = raw[19];
+  static thread_local int16_t left[xa::kMaxSamplesPerChannel],
+      right[xa::kMaxSamplesPerChannel];
+  const uint32_t n =
+      xa::decodeSector(raw + xa::kSectorDataOffset, ci, xaDecoder_, left, right);
+  const bool stereo = xa::isStereo(ci);
+  const int repeat = xa::isHalfRate(ci) ? 2 : 1; // 18.9 kHz: each sample twice
+  xaOut_.clear();
+  for (uint32_t i = 0; i < n; ++i)
+    for (int k = 0; k < repeat; ++k)
+      xaResampler_.push(left[i], stereo ? right[i] : left[i], xaOut_);
+  // The volume matrix (0x80 = 1.0) and mute; muted audio still plays out as
+  // silence, so the stream keeps its timing.
+  const bool mute = muted_ || adpcmMuted_;
+  for (size_t i = 0; i + 1 < xaOut_.size(); i += 2) {
+    const int32_t l = xaOut_[i], r = xaOut_[i + 1];
+    int32_t ol = 0, or_ = 0;
+    if (!mute) {
+      ol = (l * atv_[0] + r * atv_[3]) >> 7;
+      or_ = (r * atv_[2] + l * atv_[1]) >> 7;
+    }
+    xaOut_[i] = static_cast<int16_t>(std::clamp(ol, -32768, 32767));
+    xaOut_[i + 1] = static_cast<int16_t>(std::clamp(or_, -32768, 32767));
+  }
+  if (xaCallback_ && !xaOut_.empty())
+    xaCallback_(xaOut_.data(), static_cast<uint32_t>(xaOut_.size()));
 }
 
 // Push Response
@@ -661,6 +766,11 @@ void CdromController::startRead(bool streaming) {
   // the current sector after queueing the next read.
   sectorReady_ = false;
   holdCycles_ = 0;
+  // A new stream starts from a clean decoder history.
+  passCycles_ = 0;
+  xaAheadLba_ = 0;
+  xaDecoder_.reset();
+  xaResampler_.reset();
   CDROM_LOG("[CDROM] ReadN from lba={}\n", currentLba_);
   // Speed: bit7 of mode = double speed
   realCyclesPerSector_ = (mode_ & 0x80) ? (33868800 / 150) : (33868800 / 75);
@@ -761,10 +871,12 @@ void CdromController::cmdInit() {
 }
 
 void CdromController::cmdMute() {
+  muted_ = true;
   pushResponse(INT_ACKNOWLEDGE, {buildStatusByte()});
 }
 
 void CdromController::cmdDemute() {
+  muted_ = false;
   pushResponse(INT_ACKNOWLEDGE, {buildStatusByte()});
 }
 
@@ -779,7 +891,6 @@ void CdromController::cmdSetFilter() {
 void CdromController::cmdSetMode() {
   if (!paramFifo_.empty()) {
     mode_ = paramFifo_[0];
-    xaFilterEnabled_ = (mode_ & (1 << 4)) != 0;
   }
   // A mode change during a read applies from the next sector (XA on: back
   // to real time).

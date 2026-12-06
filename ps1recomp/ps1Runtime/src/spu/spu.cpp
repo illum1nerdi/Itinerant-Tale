@@ -64,6 +64,10 @@ void SPU::reset() {
   cdDaBuffer_.clear();
   xaReadPos_ = 0;
   cdDaReadPos_ = 0;
+  cdVolL_ = cdVolR_ = 0;
+  xaPlaying_ = false;
+  xaFramesSincePush_ = 0;
+  xaFramesPlayed_ = xaUnderruns_ = xaFramesDropped_ = 0;
 }
 
 // Register I/O
@@ -347,11 +351,13 @@ void SPU::applyRegister(uint32_t offset, uint16_t val) {
   case 0x1AE:
     break;
 
-  // CD Volume L/R
+  // CD audio input volume L/R (CD-DA and XA-ADPCM)
   case 0x1B0:
-    break; // CD audio volume left
+    cdVolL_ = static_cast<int16_t>(val);
+    break;
   case 0x1B2:
-    break; // CD audio volume right
+    cdVolR_ = static_cast<int16_t>(val);
+    break;
 
   // External Audio Volume
   case 0x1B4:
@@ -426,6 +432,10 @@ uint16_t SPU::readRegister(uint32_t addr) const {
     return spuCtrl_;
   case 0x1AE:
     return spuStat_;
+  case 0x1B0:
+    return static_cast<uint16_t>(cdVolL_);
+  case 0x1B2:
+    return static_cast<uint16_t>(cdVolR_);
   }
   return 0;
 }
@@ -469,7 +479,25 @@ void SPU::writeTransferData(uint16_t val) {
 
 void SPU::pushXaSamples(const int16_t *samples, uint32_t count) {
   std::lock_guard<std::mutex> lock(mutex_);
+  count &= ~1u; // whole frames
   xaBuffer_.insert(xaBuffer_.end(), samples, samples + count);
+  xaFramesSincePush_ = 0;
+  const size_t queued = (xaBuffer_.size() - xaReadPos_) / 2;
+  if (queued > kXaMaxFrames) {
+    const size_t drop = (queued - kXaMaxFrames) * 2;
+    xaReadPos_ += static_cast<uint32_t>(drop);
+    xaFramesDropped_ += drop / 2;
+  }
+  if (xaReadPos_ >= xaBuffer_.size() / 2) { // keep the vector from growing
+    xaBuffer_.erase(xaBuffer_.begin(), xaBuffer_.begin() + xaReadPos_);
+    xaReadPos_ = 0;
+  }
+}
+
+SPU::CdAudioStats SPU::cdAudioStats() const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return {xaFramesPlayed_, xaUnderruns_, xaFramesDropped_,
+          static_cast<uint32_t>((xaBuffer_.size() - xaReadPos_) / 2)};
 }
 
 void SPU::pushCdDaSamples(const int16_t *samples, uint32_t count) {
@@ -1099,18 +1127,44 @@ void SPU::generateSamples(int16_t *outputBuffer, uint32_t numSamples) {
       }
     }
 
-    // Mix XA-ADPCM audio (stereo interleaved)
-    if (xaReadPos_ + 1 < xaBuffer_.size()) {
-      mixL += xaBuffer_[xaReadPos_];
-      mixR += xaBuffer_[xaReadPos_ + 1];
-      xaReadPos_ += 2;
-    }
-
-    // Mix CD-DA audio (stereo interleaved)
-    if (cdDaReadPos_ + 1 < cdDaBuffer_.size()) {
-      mixL += cdDaBuffer_[cdDaReadPos_];
-      mixR += cdDaBuffer_[cdDaReadPos_ + 1];
-      cdDaReadPos_ += 2;
+    // CD audio input (XA-ADPCM, CD-DA): consumed whether or not SPUCNT
+    // bit 0 lets it through, as the drive keeps streaming; it joins the
+    // mix times the CD input volume (0x1DB0/2), and the reverb input with
+    // SPUCNT bit 2 (psx-spx "SPU Control and Status Register").
+    {
+      int32_t cdL = 0, cdR = 0;
+      const size_t xaQueued = (xaBuffer_.size() - xaReadPos_) / 2;
+      if (!xaPlaying_ && xaQueued > 0 &&
+          (xaQueued >= kXaPrimeFrames || xaFramesSincePush_ >= kXaQuietFrames))
+        xaPlaying_ = true;
+      if (xaPlaying_) {
+        if (xaQueued > 0) {
+          cdL += xaBuffer_[xaReadPos_];
+          cdR += xaBuffer_[xaReadPos_ + 1];
+          xaReadPos_ += 2;
+          ++xaFramesPlayed_;
+        } else {
+          xaPlaying_ = false; // ran dry (an underrun, or the stream's end): re-prime
+          ++xaUnderruns_;
+        }
+      }
+      if (xaFramesSincePush_ < 0xFFFFFFFFu)
+        ++xaFramesSincePush_;
+      if (cdDaReadPos_ + 1 < cdDaBuffer_.size()) {
+        cdL += cdDaBuffer_[cdDaReadPos_];
+        cdR += cdDaBuffer_[cdDaReadPos_ + 1];
+        cdDaReadPos_ += 2;
+      }
+      if (spuCtrl_ & 0x01) {
+        cdL = std::clamp(cdL, -32768, 32767) * cdVolL_ >> 15;
+        cdR = std::clamp(cdR, -32768, 32767) * cdVolR_ >> 15;
+        mixL += cdL;
+        mixR += cdR;
+        if (spuCtrl_ & 0x04) {
+          revInL += cdL;
+          revInR += cdR;
+        }
+      }
     }
 
     // Reverb: its output (times EVOL) joins the mix before the main volume.
@@ -1170,10 +1224,13 @@ void SPU::generateSamples(int16_t *outputBuffer, uint32_t numSamples) {
       fmt::print(stderr,
                  "[spu-stats] peak={} active={} keyOnsSeen={} maxQueued={} keyOffAtBirth={} "
                  "SPUCNT=0x{:04X} mainVol={}/{} EVOL={}/{} ESA=0x{:04X} EON=0x{:06X} vIIR=0x{:04X} "
-                 "xaQueued={} ramBlocksUsed={}\n",
+                 "xaQueued={} xaPlayed={} xaUnderruns={} xaDropped={} cdVol={}/{} "
+                 "ramBlocksUsed={}\n",
                  peak, active, s_keyOnsForStats, s_maxPending, s_keyOffAtBirth,
                  spuCtrl_, mainVolL_, mainVolR_, reverb_.volumeLeft, reverb_.volumeRight,
-                 reverb_.workAreaStart, reverbOn_, reverb_.regs[2], xaBuffer_.size(), nonzero);
+                 reverb_.workAreaStart, reverbOn_, reverb_.regs[2],
+                 (xaBuffer_.size() - xaReadPos_) / 2, xaFramesPlayed_, xaUnderruns_,
+                 xaFramesDropped_, cdVolL_, cdVolR_, nonzero);
       samples = 0;
       s_keyOnsForStats = 0;
       s_maxPending = s_keyOffAtBirth = 0;

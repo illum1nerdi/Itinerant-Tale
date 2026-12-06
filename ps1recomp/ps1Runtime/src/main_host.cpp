@@ -1982,7 +1982,15 @@ int main(int argc, char *argv[]) {
           lastCap = cdromCtrl.cappedCycles();
           lastTicks = cdromCtrl.tickCalls();
           static uint64_t lastClip = 0;
-          fmt::print(stderr, "[movie-stats]   clipped={}ms\n", (g_cdClippedUs - lastClip) / 1000);
+          static uint32_t lastXa = 0;
+          const auto cdAudio = spu.cdAudioStats();
+          fmt::print(stderr,
+                     "[movie-stats]   clipped={}ms xaSectors={} xaQueued={} xaDry={} "
+                     "xaDropped={} passed={}\n",
+                     (g_cdClippedUs - lastClip) / 1000, cdromCtrl.xaSectorsPlayed() - lastXa,
+                     cdAudio.queuedFrames, cdAudio.underruns, cdAudio.framesDropped,
+                     cdromCtrl.passedSectors());
+          lastXa = cdromCtrl.xaSectorsPlayed();
           lastClip = g_cdClippedUs;
           lastRead = r;
           lastDel = dl;

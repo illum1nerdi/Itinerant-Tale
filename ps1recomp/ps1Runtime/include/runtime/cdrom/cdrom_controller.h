@@ -34,6 +34,7 @@
 #include <vector>
 
 #include "runtime/cdrom/virtual_fs.h"
+#include "runtime/cdrom/xa_adpcm.h"
 
 namespace ps1::cdrom {
 
@@ -117,6 +118,11 @@ public:
   // Sectors the game has taken into the data FIFO (BFRD or a DMA).
   uint32_t sectorsTaken() const { return sectorsTaken_; }
   uint8_t modeByte() const { return mode_; }
+  // XA-ADPCM sectors sent to the decoder.
+  uint32_t xaSectorsPlayed() const { return xaSectorsPlayed_; }
+  // XA streams: data sectors the head moved past while the game wasn't
+  // taking any (passSectors), lost as on hardware.
+  uint64_t passedSectors() const { return passedSectors_; }
   // Drive time banked while the host ticks coarsely, in sectors: tick() runs
   // from the VBlank pump, as rarely as ~60 times a second during a movie,
   // and delivers one sector a call; discarding the rest held 2x STR reads to
@@ -196,7 +202,10 @@ public:
     return realCyclesPerSector_;
   }
 
-  // XA-ADPCM callback for SPU
+  // XA-ADPCM output to the SPU's CD input: 44.1 kHz stereo frames
+  // (interleaved L, R; `count` = int16 values), after the drive's
+  // resampler, its volume matrix and mute. Called on the thread that ticks
+  // the drive, under the controller's lock.
   using XaCallback = std::function<void(const int16_t *, uint32_t)>;
   void setXaCallback(XaCallback cb) { xaCallback_ = std::move(cb); }
 
@@ -266,8 +275,8 @@ private:
   uint32_t seekTarget_ = 0;
 
   // Mode
-  uint8_t mode_ = 0; // bit7=speed, bit5=sectorSize, bit4=xaFilter,
-                     // bit3=xaAdpcm, bit2=wholeSector
+  uint8_t mode_ = 0; // bit7=speed, bit6=XA-ADPCM, bit5=sector size,
+                     // bit4=ignore, bit3=XA filter (psx-spx Setmode)
 
   // Sector data
   // The drive's sector buffer holds the sector announced by the last INT1.
@@ -309,10 +318,30 @@ private:
   int32_t readCycleCounter_ = 0; // signed: negative = startup seek delay
   bool waitingForAck_ = false;   // true after INT1 until game acknowledges
 
-  // XA filter
+  // XA filter (Setfilter; applies with Setmode bit 3)
   uint8_t xaFilterFile_ = 0;
   uint8_t xaFilterChannel_ = 0;
-  bool xaFilterEnabled_ = false;
+
+  // XA-ADPCM decoder (psx-spx "Data/ADPCM Sector Filtering/Delivery").
+  xa::DecoderState xaDecoder_;
+  xa::Resampler xaResampler_;
+  std::vector<int16_t> xaOut_;   // scratch: one sector's 44.1 kHz frames
+  bool muted_ = false;           // Mute/Demute commands
+  bool adpcmMuted_ = false;      // ADPCTL bit 0
+  // Audio volume matrix: ATV0 L->L, ATV1 L->R, ATV2 R->R, ATV3 R->L. Writes
+  // go to the pending set; ADPCTL bit 5 applies them.
+  uint8_t atvPending_[4] = {0x80, 0x00, 0x80, 0x00};
+  uint8_t atv_[4] = {0x80, 0x00, 0x80, 0x00};
+  uint32_t xaSectorsPlayed_ = 0;
+  // The sector would go to the XA decoder: Mode 2, real-time audio, XA on,
+  // and the file/channel filter (Setmode bit 3) passes.
+  bool isAdpcmSector(const uint8_t *raw) const;
+  void playXaSector(const uint8_t *raw);
+  void passSectors(int64_t cycles);
+  void playXaAhead();
+  uint32_t xaAheadLba_ = 0;     // XA sectors below this already played ahead
+  int64_t passCycles_ = 0;      // drive time not yet a whole passed sector
+  uint64_t passedSectors_ = 0;  // data sectors the head passed (passSectors)
 
   // Motor
   bool motorOn_ = false;

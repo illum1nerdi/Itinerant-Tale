@@ -13,6 +13,7 @@ add_library(ps1Runtime_lib STATIC
     src/cdrom/exe_extractor.cpp
     src/cdrom/virtual_fs.cpp
     src/cdrom/cdrom_controller.cpp
+    src/cdrom/xa_adpcm.cpp
     src/bios/bios.cpp
     src/bios/syscall_a.cpp
     src/bios/syscall_b.cpp
