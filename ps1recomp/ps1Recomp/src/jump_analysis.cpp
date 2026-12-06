@@ -300,4 +300,282 @@ detectExternalReturnTargets(const std::vector<uint32_t> &instrs,
   return targets;
 }
 
+// Jump Table Auto-Detection
+//
+// Detects the canonical MIPS switch table pattern:
+//   SLTIU $rchk, $ridx, N     ; bounds check against the entry count
+//   BEQZ  $rchk, default      ; out-of-range -> default case
+//   SLL   $rscale, $ridx, 2   ; scale index to a word offset (delay slot)
+//   LUI   $rbase, hi          ; rbase = upper address
+//   ADDIU $rbase, $rbase, lo  ; rbase = table_base
+//   ADDU  $rtbl, $rbase, $rscale ; rtbl = table_base + index*4
+//   LW    $rtgt, N($rtbl)     ; rtgt = table[index]
+//   JR    $rtgt               ; indirect jump
+//
+// When found, reads the target addresses from the ELF data section
+// and stores them in a JumpTableEntry on the RecompFunction.
+//
+// The entry count comes from the SLTIU/SLTI bounds check when one is present.
+// Without it there is nothing in the code stream that marks where the table
+// ends, so we fall back to a conservative fixed window: a table is only
+// distinguishable from the data that follows it by that bound.
+//
+// Returns a vector of target addresses (empty if pattern not found).
+
+
+std::vector<uint32_t>
+detectJumpTable(const std::vector<uint32_t> &instrs, size_t jr_idx,
+                const WordReader &readWord, uint32_t funcAddr) {
+  if (jr_idx == 0)
+    return {};
+
+  Instruction jr_inst = MipsDecoder::decode(instrs[jr_idx]);
+  uint8_t target_reg = jr_inst.rs; // register that holds the jump target
+
+  // Step 1: Find LW $target_reg, N($base_reg) within 6 instructions back
+  int lw_idx = -1;
+  uint8_t lw_base_reg = 0;
+  int16_t lw_imm = 0;
+  for (int j = (int)jr_idx - 1; j >= 0 && j >= (int)jr_idx - 6; j--) {
+    Instruction inst = MipsDecoder::decode(instrs[j]);
+    if (inst.id == InstrId::LW && inst.rt == target_reg) {
+      lw_idx = j;
+      lw_base_reg = inst.rs;
+      lw_imm = inst.imm16;
+      break;
+    }
+  }
+  if (lw_idx < 0)
+    return {};
+
+  // A callee-saved register written once in the whole function (besides the
+  // epilogue's `lw sN, off(sp)` restore) holds the same value everywhere after
+  // that write: calls preserve it. In a function that makes no calls, the same
+  // holds for any register: no callee can clobber a temporary.
+  bool makesCalls = false;
+  for (uint32_t w : instrs) {
+    Instruction inst = MipsDecoder::decode(w);
+    if (inst.id == InstrId::JAL || inst.id == InstrId::JALR ||
+        inst.id == InstrId::SYSCALL || inst.id == InstrId::BREAK)
+      makesCalls = true;
+  }
+  // Index of that single write, or -1.
+  auto singleDef = [&](uint8_t reg) {
+    const bool saved = (reg >= 16 && reg <= 23) || reg == 30;
+    const bool leafTemp = !makesCalls && reg >= 1 && reg <= 25;
+    if (!saved && !leafTemp)
+      return -1;
+    // The prologue's save slot: `sw reg, off(sp)` before any other write.
+    int saveOff = -1;
+    int def = -1;
+    for (size_t j = 0; j < instrs.size(); j++) {
+      Instruction inst = MipsDecoder::decode(instrs[j]);
+      if (inst.id == InstrId::SW && inst.rt == reg && inst.rs == 29 && def < 0 &&
+          saveOff < 0)
+        saveOff = inst.imm16;
+      if (!writesGpr(inst, reg))
+        continue;
+      // Only a reload from that save slot is a restore; any other load
+      // (a stack argument, a spilled local) is a real write.
+      if (inst.id == InstrId::LW && inst.rs == 29 && saveOff >= 0 &&
+          inst.imm16 == saveOff)
+        continue;
+      if (def >= 0)
+        return -1; // written twice
+      def = static_cast<int>(j);
+    }
+    if (saved && saveOff < 0)
+      return -1;
+    return def;
+  };
+
+  // Step 2: Find ADDU $lw_base_reg, $rconst, $rscale within 8 instructions back.
+  // One of rs/rt is the constant table pointer, the other the scaled index.
+  int addu_idx = -1;
+  uint8_t addu_rs = 0, addu_rt = 0;
+  for (int j = lw_idx - 1; j >= 0 && j >= (int)jr_idx - 12; j--) {
+    Instruction inst = MipsDecoder::decode(instrs[j]);
+    if (inst.id == InstrId::ADDU && inst.rd == lw_base_reg) {
+      addu_idx = j;
+      addu_rs = inst.rs;
+      addu_rt = inst.rt;
+      break;
+    }
+  }
+  // The entry pointer itself can be hoisted out of a loop that runs the
+  // switch once per element. BATTLE's colour-fade helper 0x800AC168 forms
+  // `addu s0, v1, v0` (table + mode*4) before the loop and does
+  // `lw v0, 0(s0); jr v0` 15 instructions later on every pass; missing it
+  // dispatched the case labels as functions, the fade never finished, and the
+  // game hung after the prologue's dragon.
+  bool hoisted = false;
+  if (addu_idx < 0) {
+    const int def = singleDef(lw_base_reg);
+    if (def < 0 || def >= lw_idx)
+      return {};
+    Instruction inst = MipsDecoder::decode(instrs[def]);
+    if (inst.id != InstrId::ADDU)
+      return {};
+    addu_idx = def;
+    addu_rs = inst.rs;
+    addu_rt = inst.rt;
+    hoisted = true;
+  }
+
+  // Step 3: Track a candidate register back to LUI (+ optional ADDIU).
+  // Whichever ADDU operand resolves to a LUI is the table base; the other
+  // one is the scaled index.
+  uint32_t lui_val = 0;
+  int16_t addiu_imm = 0;
+  // Set when the base came from one of the wider searches (far back, through
+  // a second register, or a saved register's single write): such a table must
+  // at least start inside the function, or it is not trusted.
+  bool novel = false;
+  auto traceToLui = [&](uint8_t reg) {
+    novel = false;
+    lui_val = 0;
+    addiu_imm = 0;
+    bool haveAdd = false;
+    // The base can be set well before a loop that reuses it (BATTLE's event
+    // interpreter sets `addiu s3, v0, lo` once, 24 instructions before its
+    // `jr`), so look further back; any other write still ends the trace.
+    const int floor = hoisted ? addu_idx - 16 : (int)jr_idx - 40;
+    for (int j = addu_idx - 1; j >= 0 && j >= floor; j--) {
+      Instruction inst = MipsDecoder::decode(instrs[j]);
+      if (inst.id == InstrId::LUI && inst.rt == reg) {
+        lui_val = static_cast<uint32_t>(static_cast<uint16_t>(inst.imm16)) << 16;
+        if (j < (int)jr_idx - 20)
+          novel = true;
+        return true;
+      }
+      if ((inst.id == InstrId::ADDIU || inst.id == InstrId::ADDI) &&
+          inst.rt == reg && !haveAdd && inst.rs != 0) {
+        // `addiu reg, reg, lo`, or `addiu reg, rx, lo` with the LUI in rx.
+        addiu_imm = inst.imm16;
+        haveAdd = true;
+        if (inst.rs != reg)
+          novel = true;
+        reg = inst.rs;
+        continue;
+      }
+      // Any other write ends the trace: an earlier LUI to the same register
+      // belongs to an unrelated value (e.g. `sll v1,v1,2` after `lui v1,...`).
+      if (writesGpr(inst, reg))
+        return false;
+    }
+    return false;
+  };
+
+  // The table base can come from such a single write too. BATTLE's text-box
+  // drawer 0x800CB83C sets `addiu s6, v0, lo` in its prologue and indexes the
+  // table 137 instructions later. The sound driver's opcode reader 0x80019FC4
+  // (no calls) sets `addiu t0, v0, lo` in its prologue and indexes its second
+  // table 58 instructions later, past the trace window; missing it sent
+  // opcode 31 (the menu's sound) to the dispatcher and stopped the game.
+  auto constantSavedReg = [&](uint8_t reg) {
+    const int def = singleDef(reg);
+    if (def < 0 || def >= addu_idx)
+      return false;
+    Instruction d = MipsDecoder::decode(instrs[def]);
+    novel = true;
+    if (d.id == InstrId::LUI) {
+      lui_val = static_cast<uint32_t>(static_cast<uint16_t>(d.imm16)) << 16;
+      addiu_imm = 0;
+      return true;
+    }
+    if (!((d.id == InstrId::ADDIU || d.id == InstrId::ADDI) && d.rs != 0 &&
+          d.rs != reg))
+      return false;
+    for (int j = def - 1; j >= 0 && j >= def - 4; j--) {
+      Instruction inst = MipsDecoder::decode(instrs[j]);
+      if (inst.id == InstrId::LUI && inst.rt == d.rs) {
+        lui_val = static_cast<uint32_t>(static_cast<uint16_t>(inst.imm16)) << 16;
+        addiu_imm = d.imm16;
+        return true;
+      }
+      if (writesGpr(inst, d.rs))
+        return false;
+    }
+    return false;
+  };
+
+  uint8_t scaled_reg = addu_rt;
+  if (!traceToLui(addu_rs) && !constantSavedReg(addu_rs)) {
+    scaled_reg = addu_rs;
+    if (!traceToLui(addu_rt) && !constantSavedReg(addu_rt))
+      return {};
+  }
+
+  uint32_t table_addr = lui_val + static_cast<uint32_t>(addiu_imm) +
+                        static_cast<uint32_t>(lw_imm);
+
+  // Step 4: Recover the entry count from the bounds check that guards the
+  // table. SLL $scaled_reg, $ridx, 2 gives the raw index register, and the
+  // SLTIU/SLTI against that register carries the number of entries.
+  uint32_t max_entries = kJumpTableFallbackEntries;
+  int sll_idx = -1;
+  uint8_t index_reg = 0;
+  const int sllFloor = hoisted ? addu_idx - 8 : (int)jr_idx - 24;
+  for (int j = addu_idx - 1; j >= 0 && j >= sllFloor; j--) {
+    Instruction inst = MipsDecoder::decode(instrs[j]);
+    if (inst.id == InstrId::SLL && inst.rd == scaled_reg && inst.shamt == 2) {
+      sll_idx = j;
+      index_reg = inst.rt;
+      break;
+    }
+  }
+  if (sll_idx >= 0) {
+    auto boundOf = [&](const Instruction &inst) {
+      uint32_t bound = static_cast<uint32_t>(static_cast<uint16_t>(inst.imm16));
+      if (bound > 0 && bound <= kJumpTableMaxEntries)
+        max_entries = bound;
+    };
+    bool found = false;
+    const int checkFloor = hoisted ? sll_idx - 4 : (int)jr_idx - 28;
+    for (int j = sll_idx - 1; j >= 0 && j >= checkFloor; j--) {
+      Instruction inst = MipsDecoder::decode(instrs[j]);
+      if ((inst.id == InstrId::SLTIU || inst.id == InstrId::SLTI) &&
+          inst.rs == index_reg) {
+        boundOf(inst);
+        found = true;
+        break;
+      }
+    }
+    // With the entry pointer hoisted, the check can sit inside the loop,
+    // after the scaling but before the load (0x800AC168: `sltiu v0, a3, 7`).
+    // It bounds the index the entry pointer was built from only if nothing
+    // after the scaling ever rewrites that register: a later pass would
+    // otherwise check a new value against the old pointer.
+    bool indexKept = hoisted && !found;
+    for (size_t j = sll_idx + 1; indexKept && j < instrs.size(); j++)
+      if (writesGpr(MipsDecoder::decode(instrs[j]), index_reg))
+        indexKept = false;
+    for (int j = sll_idx + 1; indexKept && j < lw_idx; j++) {
+      Instruction inst = MipsDecoder::decode(instrs[j]);
+      if ((inst.id == InstrId::SLTIU || inst.id == InstrId::SLTI) &&
+          inst.rs == index_reg) {
+        boundOf(inst);
+        break;
+      }
+    }
+  }
+
+  // Step 5: Read the table entries
+  std::vector<uint32_t> targets;
+  for (uint32_t i = 0; i < max_entries; i++) {
+    uint32_t entry = 0;
+    if (!readWord(table_addr + i * 4, entry))
+      break;
+    // Valid PS1 KSEG0 address range: stop at anything outside it
+    if (entry < 0x80000000u || entry > 0x80400000u)
+      break;
+    targets.push_back(entry);
+  }
+  const uint32_t funcEnd = funcAddr + static_cast<uint32_t>(instrs.size() * 4);
+  if ((novel || hoisted) &&
+      (targets.empty() || targets[0] < funcAddr || targets[0] >= funcEnd))
+    return {};
+  return targets;
+}
+
 } // namespace ps1recomp

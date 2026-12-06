@@ -11,6 +11,7 @@
 #include <ps1recomp/jump_analysis.h>
 
 #include <algorithm>
+#include <map>
 
 using namespace ps1recomp;
 
@@ -594,4 +595,113 @@ TEST(HijackedReturnAddress, FallThroughComesBackToTheSharedEpilogue) {
   EXPECT_LT(call, resume) << out;
   EXPECT_EQ(out.find("return; // falls through"), std::string::npos) << out;
   EXPECT_NE(out.find("\n    return;\n", resume), std::string::npos) << out;
+}
+
+// Switch tables read from memory (detectJumpTable). Shape of BATTLE.PRG
+// 0x800AC168 in Vagrant Story, a per-colour fade: the entry pointer
+// `table + mode*4` is formed once before a loop and loaded on every pass,
+// 13 instructions later, with the bounds check inside the loop. Missing it
+// dispatched the case labels as functions, the fade never finished, and the
+// game hung after the prologue's dragon.
+namespace {
+constexpr uint32_t kFadeFn = 0x800AC168;
+constexpr uint32_t kFadeTable = 0x800694D4;
+constexpr uint8_t V0 = 2, V1 = 3, AT = 1, A3 = 7, S0 = 16, SP = 29;
+
+constexpr uint32_t sw(uint8_t rt, uint8_t base, uint16_t off) {
+  return (0x2Bu << 26) | (static_cast<uint32_t>(base) << 21) |
+         (static_cast<uint32_t>(rt) << 16) | off;
+}
+constexpr uint32_t lw(uint8_t rt, uint8_t base, uint16_t off) {
+  return (0x23u << 26) | (static_cast<uint32_t>(base) << 21) |
+         (static_cast<uint32_t>(rt) << 16) | off;
+}
+constexpr uint32_t beqz(uint8_t rs, uint16_t off) {
+  return (0x04u << 26) | (static_cast<uint32_t>(rs) << 21) | off;
+}
+
+struct Fade {
+  std::vector<uint32_t> code;
+  std::map<uint32_t, uint32_t> mem; // the table, by address
+  size_t jrIdx = 0;
+};
+
+// `extra` is inserted between the ADDU and the loop (a second write of the
+// entry pointer, a rewrite of the index...).
+Fade fadeFunction(std::vector<uint32_t> extra = {}, bool boundCheck = true) {
+  Fade f;
+  f.code = {
+      sw(S0, SP, 0),                      // sw    s0, 0(sp)
+      lui(V0, 0x8007),                    // lui   v0, 0x8007
+      addiu(V0, V0, 0x94D4),              // addiu v0, v0, -27436
+      sll(V1, A3, 2),                     // sll   v1, a3, 2
+      addu(S0, V1, V0),                   // addu  s0, v1, v0
+  };
+  f.code.insert(f.code.end(), extra.begin(), extra.end());
+  for (int i = 0; i < 9; i++)
+    f.code.push_back(kNop);               // the loop body before the switch
+  f.code.push_back(boundCheck ? sltiu(V0, A3, 7) : kNop);
+  f.code.push_back(beqz(V0, 20));
+  f.code.push_back(kNop);
+  f.code.push_back(lw(V0, S0, 0));        // lw    v0, 0(s0)
+  f.code.push_back(kNop);
+  f.jrIdx = f.code.size();
+  f.code.push_back(jr(V0));
+  f.code.push_back(kNop);
+  for (int i = 0; i < 24; i++)
+    f.code.push_back(kNop);               // the cases
+  const uint32_t c0 = kFadeFn + static_cast<uint32_t>(f.jrIdx + 2) * 4;
+  for (uint32_t i = 0; i < 8; i++)        // 7 cases, then the next table
+    f.mem[kFadeTable + i * 4] = i < 7 ? c0 + i * 8 : 0x800AE39C;
+  return f;
+}
+
+std::vector<uint32_t> detect(const Fade &f) {
+  WordReader read = [&](uint32_t a, uint32_t &w) {
+    auto it = f.mem.find(a);
+    w = it == f.mem.end() ? 0x80000000u : it->second;
+    return true;
+  };
+  return detectJumpTable(f.code, f.jrIdx, read, kFadeFn);
+}
+} // namespace
+
+TEST(JumpTable, EntryPointerHoistedOutOfALoopIsResolved) {
+  const Fade f = fadeFunction();
+  auto t = detect(f);
+  ASSERT_EQ(t.size(), 7u); // bound from the check inside the loop
+  EXPECT_EQ(t[0], kFadeFn + static_cast<uint32_t>(f.jrIdx + 2) * 4);
+}
+
+TEST(JumpTable, HoistedEntryPointerWrittenTwiceIsNotATable) {
+  EXPECT_TRUE(detect(fadeFunction({addiu(S0, S0, 4)})).empty());
+}
+
+TEST(JumpTable, HoistedEntryPointerInAnUnsavedTemporaryOfACallerIsNotATable) {
+  // Same shape through $t0, in a function that makes a call: the callee may
+  // clobber $t0, so its single write proves nothing.
+  Fade f = fadeFunction();
+  f.code[0] = 0x0C000000u;                // jal 0
+  f.code[4] = addu(8, V1, V0);            // addu t0, v1, v0
+  f.code[f.jrIdx - 2] = lw(V0, 8, 0);     // lw   v0, 0(t0)
+  EXPECT_TRUE(detect(f).empty());
+}
+
+TEST(JumpTable, HoistedTableOfOutsideCodeIsNotATable) {
+  Fade f = fadeFunction();
+  f.mem[kFadeTable] = 0x80010000;         // a function pointer, not a case
+  EXPECT_TRUE(detect(f).empty());
+}
+
+TEST(JumpTable, HoistedIndexRewrittenLaterGivesNoBound) {
+  // The check would bound a new value, not the one the pointer was built
+  // from: fall back to the fixed window (which stops at the 0x80000000 fill
+  // only after the eighth entry, so 8 > 7 shows the bound was not taken).
+  Fade f = fadeFunction();
+  f.code.back() = addiu(A3, A3, 1);       // a3 changes in the loop's tail
+  EXPECT_GT(detect(f).size(), 7u);
+}
+
+TEST(JumpTable, HoistedWithoutABoundUsesTheFixedWindow) {
+  EXPECT_GT(detect(fadeFunction({}, /*boundCheck=*/false)).size(), 7u);
 }

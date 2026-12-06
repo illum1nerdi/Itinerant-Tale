@@ -6,6 +6,7 @@
 // gotos instead of a runtime dispatch.
 
 #include <cstdint>
+#include <functional>
 #include <ps1recomp/mips_decoder.h>
 #include <vector>
 
@@ -24,6 +25,17 @@ inline constexpr uint32_t kJumpTableMaxEntries = 4096;
 /// Largest per-entry stride accepted from the scaling chain. Real ones are a
 /// handful of instructions wide; anything past this is a misread pattern.
 inline constexpr uint32_t kJumpTableMaxStride = 256;
+
+/// Reads one 32-bit word of the image a table lives in; false if `addr` is
+/// outside it. The main binary reads its ELF sections, an overlay its own file.
+using WordReader = std::function<bool(uint32_t addr, uint32_t &word)>;
+
+/// Resolve a `jr` through a switch table in memory (LUI/ADDIU base, scaled
+/// index, ADDU, LW, JR); see jump_analysis.cpp for the shapes accepted.
+/// \returns the table's entries, empty when the pattern does not match.
+std::vector<uint32_t> detectJumpTable(const std::vector<uint32_t> &instrs,
+                                      size_t jr_idx, const WordReader &readWord,
+                                      uint32_t funcAddr);
 
 /// Resolve a `jr` whose target is *computed* from a code address inside the
 /// same function, rather than loaded from a table (Duff's device).

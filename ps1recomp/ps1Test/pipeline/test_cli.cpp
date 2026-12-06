@@ -875,6 +875,60 @@ TEST_F(RecompJumpTable, ReadStopsAboveTheRamWindow) {
   EXPECT_TRUE(has(r.out, "func 0x80010040+28: 2 targets (table entries detected)")) << r.out;
 }
 
+// The entry pointer formed once before a loop that runs the switch on every
+// pass, with the bounds check inside the loop (BATTLE 0x800AC168, the colour
+// fade that never finished after the prologue's dragon).
+std::vector<uint32_t> hoistedSwitch(uint32_t table, bool writeS0Twice,
+                                    uint32_t firstEntry = 0) {
+  std::vector<uint32_t> code = twoFunctionCode();
+  code.resize(0x40 / 4, kNop);
+  std::vector<uint32_t> sw = {
+      0xAFB00000,                     // sw    s0, 0(sp)
+      0x3C090000 | (table >> 16),     // lui   t1, hi
+      0x25290000 | (table & 0xFFFF),  // addiu t1, t1, lo
+      0x00044080,                     // sll   t0, a0, 2
+      0x01098021,                     // addu  s0, t0, t1   (13 before the jr)
+      kNop, kNop, kNop, kNop, kNop, kNop,
+      writeS0Twice ? 0x26100004u : kNop, // addiu s0, s0, 4
+      0x2C810003,                     // sltiu at, a0, 3   (after the sll)
+      0x1020000A,                     // beqz  at, default
+      kNop,
+      0x8E0A0000,                     // lw    t2, 0(s0)
+      kNop,
+      kJrT2, kNop,
+      kJrRa, kNop, kJrRa, kNop, kJrRa, kNop,
+  };
+  code.insert(code.end(), sw.begin(), sw.end());
+  code.resize((table - kBase) / 4, kNop);
+  constexpr uint32_t fn = kBase + 0x40;
+  for (uint32_t t : {firstEntry ? firstEntry : fn + 76, fn + 84, fn + 92, fn + 92, fn + 92})
+    code.push_back(t);
+  return code;
+}
+
+TEST_F(RecompCli, JumpTableEntryPointerHoistedOutOfALoopIsResolved) {
+  writeBytes(exe, makePsxExe(kBase, kBase, hoistedSwitch(kBase + 0x100, false)));
+  auto r = recompile(header() + func("sw", "0x80010040", 100));
+  ASSERT_EQ(r.code, 0) << r.out;
+  // Three entries: the bound comes from the check inside the loop.
+  EXPECT_TRUE(has(r.out, "func 0x80010040+68: 3 targets (table entries detected)")) << r.out;
+}
+
+TEST_F(RecompCli, HoistedEntryPointerWrittenTwiceIsNotATable) {
+  writeBytes(exe, makePsxExe(kBase, kBase, hoistedSwitch(kBase + 0x100, true)));
+  auto r = recompile(header() + func("sw", "0x80010040", 100));
+  ASSERT_EQ(r.code, 0) << r.out;
+  EXPECT_FALSE(has(r.out, "table entries detected")) << r.out;
+}
+
+TEST_F(RecompCli, HoistedEntryPointerToCodeOutsideTheFunctionIsNotATable) {
+  // A table of function pointers (a tail call), not case labels.
+  writeBytes(exe, makePsxExe(kBase, kBase, hoistedSwitch(kBase + 0x100, false, kBase + 0x20)));
+  auto r = recompile(header() + func("sw", "0x80010040", 100));
+  ASSERT_EQ(r.code, 0) << r.out;
+  EXPECT_FALSE(has(r.out, "table entries detected")) << r.out;
+}
+
 TEST_F(RecompCli, RawOverlayWithListedFunctionsKeepsItsInternalBranches) {
   // Headerless image >= 2 KB: ram_base comes from the config, and the branch
   // and jump targets inside the function become labels.
