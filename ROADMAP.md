@@ -121,6 +121,7 @@ Order matters here. Reach gameplay first, then do controller support **before an
       - After a switch, require a short hold-off (~1 s) before switching back on any sub-threshold signal, so there's no ping-pong.
       - Make the thresholds config values, with a settings toggle ("Prompts follow: last device / always controller / always keyboard").
       - Unit-test the policy with synthetic event sequences: a small bump changes nothing; a sustained drag switches; a button press always switches.
+      - **Done (Loop 17):** `runtime/input/active_device.h` (`ActiveDeviceTracker`, `padFamilyFromSdlType`), 14 tests in `test_active_device.cpp` (bump, single warp, drag, slow drift, click, stick drift, hold-off ping-pong, family change, mode override, SDL types). Wired into the SDL loop; changes are logged (`[input] prompts: ...`) until on-screen prompts exist. Still to do: the settings toggle and config file for the thresholds.
     - Hot-plug support.
     - Map buttons by **position**: the bottom face button is Cross/A/B(Switch). Offer a "Nintendo confirm/back swap" option.
     - Analog sticks: left stick drives movement. Right stick drives the camera, as L1/R1 rotation through pad rewriting. Find the free-look and first-person rules (see the vagrantstory_recomp facts in docs/references.md).

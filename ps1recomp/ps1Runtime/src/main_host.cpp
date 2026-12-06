@@ -39,6 +39,7 @@
 #include <runtime/gpu/presenter.h>
 #include <algorithm>
 #include <runtime/input/input.h>
+#include <runtime/input/active_device.h>
 #include <runtime/input/host_bindings.h>
 #include <runtime/gpu/vram_dump.h>
 #include <runtime/mdec/mdec.h>
@@ -470,7 +471,9 @@ static SDL_Window *g_hostWindow = nullptr;
 // runtime has no on-screen overlay.
 static void announceController(SDL_GameController *pad) {
   const char *name = SDL_GameControllerName(pad);
-  fmt::print("[Input] GameController: {}\n", name ? name : "?");
+  fmt::print("[Input] GameController: {} ({} layout)\n", name ? name : "?",
+             ps1::input::padFamilyName(
+                 ps1::input::padFamilyFromSdlType(SDL_GameControllerGetType(pad))));
   printControllerBindings();
   SDL_SetWindowTitle(g_hostWindow,
                      fmt::format("ps1Recomp - controller: {}",
@@ -1911,17 +1914,45 @@ int main(int argc, char *argv[]) {
   if (const char *p = std::getenv("PS1_PACING_LOG"))
     if ((pacingLog = std::fopen(p, "w")))
       std::setvbuf(pacingLog, nullptr, _IOLBF, 0); // shutdown may _Exit
+  // Which device the button prompts follow (sticky; runtime/input/active_device.h).
+  // No on-screen prompts yet: changes are logged for now.
+  ps1::input::ActiveDeviceTracker promptDevice(
+      {}, gamepad ? ps1::input::PromptDevice::Gamepad : ps1::input::PromptDevice::Keyboard);
+  auto padFamilyOf = [](SDL_JoystickID which) {
+    SDL_GameController *c = SDL_GameControllerFromInstanceID(which);
+    return ps1::input::padFamilyFromSdlType(c ? SDL_GameControllerGetType(c)
+                                              : SDL_CONTROLLER_TYPE_UNKNOWN);
+  };
+  auto notePromptChange = [&](bool changed) {
+    if (!changed)
+      return;
+    if (promptDevice.device() == ps1::input::PromptDevice::Gamepad)
+      fmt::print("[input] prompts: gamepad ({})\n",
+                 ps1::input::padFamilyName(promptDevice.padFamily()));
+    else
+      fmt::print("[input] prompts: keyboard\n");
+  };
   while (running) {
     // 1. Poll SDL2 Events.  Wait at most 1 ms for one, so a key press reaches
     // the pad within a millisecond instead of after the next presented frame.
     SDL_Event event;
     SDL_WaitEventTimeout(nullptr, 1);
     while (SDL_PollEvent(&event)) {
+      const uint64_t eventMs = SDL_GetTicks64();
       switch (event.type) {
+      case SDL_MOUSEMOTION:
+        notePromptChange(
+            promptDevice.onMouseMotion(event.motion.xrel, event.motion.yrel, eventMs));
+        break;
+      case SDL_MOUSEBUTTONDOWN:
+        notePromptChange(promptDevice.onMouseButton(eventMs));
+        break;
       case SDL_QUIT:
         running = false;
         break;
       case SDL_KEYDOWN:
+        if (!event.key.repeat)
+          notePromptChange(promptDevice.onKeyPress(eventMs));
         if (event.key.keysym.sym == SDLK_ESCAPE) {
           running = false;
         } else if (event.key.keysym.sym == SDLK_F2 && !event.key.repeat) {
@@ -1943,11 +1974,16 @@ int main(int argc, char *argv[]) {
         break;
       case SDL_CONTROLLERBUTTONDOWN:
       case SDL_CONTROLLERBUTTONUP:
+        if (event.type == SDL_CONTROLLERBUTTONDOWN)
+          notePromptChange(
+              promptDevice.onPadButton(padFamilyOf(event.cbutton.which), eventMs));
         if (uint16_t btn = ps1::input::controllerButton(event.cbutton.button))
           held.set(ps1::input::HeldButtons::PadButtons, btn,
                    event.type == SDL_CONTROLLERBUTTONDOWN, padSink);
         break;
       case SDL_CONTROLLERAXISMOTION:
+        notePromptChange(
+            promptDevice.onPadAxis(padFamilyOf(event.caxis.which), event.caxis.value, eventMs));
         ps1::input::applyControllerAxis(event.caxis.axis, event.caxis.value, padSink, held);
         break;
       case SDL_CONTROLLERDEVICEADDED: // plugged in after start-up

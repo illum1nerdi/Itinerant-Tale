@@ -30,6 +30,7 @@ add_library(ps1Runtime_lib STATIC
     src/dma/dma.cpp
     src/input/input.cpp
     src/input/host_bindings.cpp
+    src/input/active_device.cpp
     src/mdec/mdec.cpp
     src/timers/timers.cpp
     src/save_state.cpp
