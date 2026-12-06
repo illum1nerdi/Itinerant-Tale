@@ -88,6 +88,11 @@ public:
                                        "(damaged?)",
                                        name_, i));
       prev = off;
+      // CSO v2: bit 31 marks an LZ4 block (v1: a stored block).
+      if (version_ == 2 && i < blocks && (index_[i] & 0x80000000u))
+        return fail(error, fmt::format("{}: CSO v2 with LZ4 blocks isn't supported; "
+                                       "recompress with deflate",
+                                       name_));
     }
     block_.resize(blockSize_);
     return true;
@@ -122,10 +127,12 @@ private:
       return false;
     const uint64_t off = offsetOf(size_t(b)), end = offsetOf(size_t(b) + 1);
     const uint64_t csize = end - off;
-    const bool plain = index_[size_t(b)] & 0x80000000u;
     const uint64_t want = std::min<uint64_t>(blockSize_, total_ - b * blockSize_);
-    // Check the entry before allocating.
-    if (csize > uint64_t(blockSize_) + kDeflateSlack || off + csize > fileSize_)
+    // v1: bit 31 = stored.  v2: stored when the block is not smaller than
+    // its data (bit 31 means LZ4 there and is refused at open).
+    const bool plain = version_ == 2 ? csize >= want : (index_[size_t(b)] & 0x80000000u) != 0;
+    // Check the entry before allocating (alignment padding can follow a block).
+    if (csize > uint64_t(blockSize_) + (1u << shift_) + kDeflateSlack || off + csize > fileSize_)
       return false;
     cached_ = ~0ull;
     if (plain) {

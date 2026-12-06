@@ -721,7 +721,7 @@ std::string deflateRaw(const std::string &in) {
 // A CSO of `data`.  Blocks that deflate smaller are compressed (raw
 // deflate), the rest are stored (bit 31).  `shift` aligns block offsets.
 std::string makeCso(const std::string &data, uint8_t version, uint8_t shift = 0,
-                    uint32_t blockSize = 2048) {
+                    uint32_t blockSize = 2048, bool lz4Flag = false) {
   const size_t blocks = (data.size() + blockSize - 1) / blockSize;
   std::string f = "CISO";
   put32(f, 0x18);
@@ -742,12 +742,17 @@ std::string makeCso(const std::string &data, uint8_t version, uint8_t shift = 0,
       std::string blk = data.substr(b * blockSize, blockSize);
       blk.resize(blockSize, '\0');
       const std::string c = deflateRaw(blk);
-      if (c.size() < blk.size()) {
+      if (c.size() + (version == 2 ? (1u << shift) - 1 : 0) < blk.size()) {
         f += c;
       } else {
-        entry |= 0x80000000u;
+        // v1 flags a stored block with bit 31; v2 stores it with no flag
+        // (a block that is not smaller than its data).
+        if (version != 2)
+          entry |= 0x80000000u;
         f += blk;
       }
+      if (lz4Flag && b == 0)
+        entry |= 0x80000000u;
     }
     for (int i = 0; i < 4; ++i)
       f[indexAt + b * 4 + i] = char(entry >> (8 * i));
@@ -772,6 +777,32 @@ TEST_F(DiscImageTest, CsoRawSectorsRoundTripInV1AndV2) {
   auto img = open(write("raw.ciso", makeCso(raw, 1, 0, 16384)));
   ASSERT_TRUE(img);
   expectSameSectors(*img);
+}
+
+// v2 stored blocks carry no flag: they are told apart by their size.
+TEST_F(DiscImageTest, CsoV2StoredBlocksAreCopiedAsIs) {
+  std::string data;
+  uint32_t x = 12345;
+  for (size_t i = 0; i < 2048 * 5; ++i) { // noise: deflate can't shrink it
+    x = x * 1664525u + 1013904223u;
+    data.push_back(char(x >> 24));
+  }
+  data.resize(2048 * 5 - 100); // a short last block, stored too
+  auto img = open(write("noise.cso", makeCso(data, 2, 2)));
+  ASSERT_TRUE(img);
+  ASSERT_EQ(img->getTotalSectors(), data.size() / 2352);
+  for (uint32_t k = 0; k < img->getTotalSectors(); ++k) {
+    auto s = img->readSector(k);
+    ASSERT_TRUE(s) << k;
+    EXPECT_EQ(0, std::memcmp(s->raw, data.data() + k * 2352, 2352)) << k;
+  }
+}
+
+TEST_F(DiscImageTest, CsoV2WithLz4FlaggedBlockIsRefusedWithOneMessage) {
+  std::string err;
+  EXPECT_FALSE(DiscImage::open(write("lz4.cso", makeCso(bytesOf(disc), 2, 0, 2048, true)), &err));
+  EXPECT_NE(err.find("LZ4"), std::string::npos) << err;
+  EXPECT_NE(err.find("recompress with deflate"), std::string::npos) << err;
 }
 
 TEST_F(DiscImageTest, CsoOfACookedIsoRebuildsSectorsAndFlagsMissingXa) {
@@ -950,6 +981,14 @@ TEST_F(DiscImageTest, CdiWithCraftedDescriptorIsRejected) {
     { std::string f = good; le32(f, n - 8, 0x12345678u); bad(f, "unknown version"); }
     { std::string f = good; le32(f, n - 4, uint32_t(n - 20)); bad(f, "descriptor in the middle of nothing"); }
     bad(good.substr(0, 12), "too small");
+    { // sessions claims 99 with the descriptor cut short
+      std::string f = good;
+      f[t.data.size()] = char(99);
+      bad(f, "many sessions");
+      std::string g = good;
+      g[t.data.size() + 2] = char(50); // 50 tracks, descriptor ends early
+      bad(g, "truncated descriptor");
+    }
     bad(good.substr(good.size() - 40), "descriptor without data");
     // Every single-byte truncation of the descriptor region, and a damaged
     // byte at each descriptor position, must not crash.

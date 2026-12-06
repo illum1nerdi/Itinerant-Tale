@@ -1063,8 +1063,13 @@ std::unique_ptr<DiscImage> openCdi(const fs::path &path, std::string *error) {
     if (s + 1 < sessions)
       r.skip(v2 ? 12 : 13);
   }
+  if (!r.ok)
+    return bad("CDI descriptor is truncated");
   if (trk.empty())
     return bad("CDI descriptor is damaged or has no tracks");
+  if (sessions > 1)
+    return bad("multi-session CDI images aren't supported (PlayStation discs are "
+               "single-session)");
 
   auto img = std::make_unique<SegmentedImage>();
   img->setFormat(fmt::format("CDI v{}", version == 0x80000004   ? "2"
@@ -1085,7 +1090,7 @@ std::unique_ptr<DiscImage> openCdi(const fs::path &path, std::string *error) {
     const bool audio = t.mode == 0;
     if (audio && t.sizeCode < 2)
       return bad(fmt::format("CDI audio track {} has a data sector size", number + 1));
-    if (file + uint64_t(t.total) * stride > fsize)
+    if (file + uint64_t(t.total) * stride > descPos)
       return bad(fmt::format("CDI track {} runs past the end of the data "
                              "(truncated?)",
                              number + 1));
@@ -1121,9 +1126,6 @@ std::unique_ptr<DiscImage> openCdi(const fs::path &path, std::string *error) {
     first = false;
     img->tracks().push_back(dt);
   }
-  if (sessions > 1)
-    img->warn("multi-session CDI: tracks of every session are laid out one after "
-              "another");
   img->addFile(name);
   if (img->cooked())
     img->warn(kCookedWarning);
