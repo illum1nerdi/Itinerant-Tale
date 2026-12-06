@@ -7,6 +7,7 @@
 // current choice every frame.
 
 #include "runtime/gpu/display_layout.h"
+#include "runtime/gpu/gpu.h"
 
 #include <atomic>
 #include <cstdint>
@@ -54,6 +55,13 @@ bool parseVideoSignal(std::string_view name, VideoSignal &out);
 /// The next signal (`step` = +1, towards rf) or the previous one, wrapping.
 VideoSignal cycleVideoSignal(VideoSignal s, int step);
 
+/// "auto", "on", "off" (DitherMode, gpu.h).
+const char *ditherModeName(DitherMode m);
+/// Parses a dither mode (case-insensitive; also "true"/"false", "1"/"0").
+bool parseDitherMode(std::string_view name, DitherMode &out);
+/// Parses an on/off switch: "on"/"off", "true"/"false", "1"/"0", "yes"/"no".
+bool parseOnOff(std::string_view name, bool &out);
+
 /// Clamps a setting to 0..1 (NaN gives 0).
 float clampUnit(float v);
 /// `v` moved by `steps` tenths, rounded to a tenth and clamped to 0..1 (the
@@ -86,6 +94,10 @@ struct FilterSettings {
   /// Full screen or windowed (a WindowMode). The host applies it to the
   /// window at start-up and on F11 / Alt+Enter; the presenters don't read it.
   std::atomic<int> windowMode{static_cast<int>(WindowMode::Fullscreen)};
+  /// The GPU's colour options (GPU::setDither / setTrueColor): the host
+  /// hands them to the GPU at start-up and keeps them in step on F2 / F9.
+  std::atomic<int> dither{static_cast<int>(DitherMode::Auto)};
+  std::atomic<bool> trueColor{false};
 
   ScreenFilter current() const {
     return static_cast<ScreenFilter>(filter.load(std::memory_order_relaxed));
@@ -105,6 +117,10 @@ struct FilterSettings {
   void setWindowMode(WindowMode m) {
     windowMode.store(static_cast<int>(m), std::memory_order_relaxed);
   }
+  DitherMode currentDither() const {
+    return static_cast<DitherMode>(dither.load(std::memory_order_relaxed));
+  }
+  void setDither(DitherMode m) { dither.store(static_cast<int>(m), std::memory_order_relaxed); }
   FilterParams params() const {
     return {current(),       scanlineStrength.load(std::memory_order_relaxed),
             crtCurvature.load(std::memory_order_relaxed), currentSignal(), 0,
@@ -116,7 +132,7 @@ struct FilterSettings {
 FilterSettings &filterSettings();
 
 /// Applies controls.toml's [display] table (`filter`, `scanline_strength`,
-/// `crt_curvature`, `signal`, `mode`, `scaling`) to `s`. Bad entries are described in `errors` and
+/// `crt_curvature`, `signal`, `mode`, `scaling`, `true_color`, `dither`) to `s`. Bad entries are described in `errors` and
 /// skipped. Returns the number of entries applied.
 int applyDisplayToml(std::string_view text, FilterSettings &s, std::vector<std::string> &errors);
 

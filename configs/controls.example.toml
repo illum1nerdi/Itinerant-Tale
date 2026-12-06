@@ -134,6 +134,25 @@ crt_curvature = 0
 #                crosstalk and rainbowing, softer still, a faint ghost, noise
 # F6 / Shift+F6 cycle it in game; --signal <name> or PS1_SIGNAL override it.
 signal = "rgb"
+# Colour depth of the picture the GPU draws:
+#   false  the default: the PS1's 15-bit colour, exactly as the console
+#          draws it (shading and blending cut to 5 bits per channel; dithered
+#          where the game asks for it)
+#   true   "true colour": shading and blending keep 8 bits per channel, so
+#          gradients (sky, fog, lighting, the red backdrops) and fades are
+#          smooth instead of banded. Only the picture changes: the game still
+#          reads and copies real 15-bit VRAM.
+# F9 switches it in game; --true-color / --no-true-color or PS1_TRUE_COLOR
+# (1 or 0) override it.
+true_color = false
+# The PS1's 4x4 dither pattern on shaded and texture-tinted surfaces:
+#   "auto"  the default: on in 15-bit colour (as the console shows it), off
+#           in true colour (smooth gradients need no dither)
+#   "on"    wherever the game asks for it, in either colour depth (in true
+#           colour the pattern is only a faint texture)
+#   "off"   never: flat bands instead of the dot pattern
+# F2 switches it on/off in game; --dither <mode> or PS1_DITHER override it.
+dither = "auto"
 
 [fast_forward]
 # How fast the game runs while the fast-forward key/button is held (2 to 64).

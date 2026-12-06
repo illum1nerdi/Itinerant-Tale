@@ -111,6 +111,16 @@ void composeDisplay(const DisplayState &ds, const Color16 *vram, std::vector<uin
   }
 }
 
+void composeDisplaySnapshot(const GPU &gpu, std::vector<Color16> &vram, DisplayState &ds,
+                            std::vector<uint8_t> &rgb, uint32_t &w, uint32_t &h) {
+  gpu.copyDisplaySnapshot(vram, ds, rgb);
+  if (!rgb.empty()) {
+    displaySize(ds, w, h); // the true-colour picture is the display area
+    return;
+  }
+  composeDisplay(ds, vram.data(), rgb, w, h);
+}
+
 bool writeDisplayPpm(const GPU &gpu, const char *path) {
   std::vector<uint8_t> rgb;
   uint32_t w = 0, h = 0;
@@ -127,10 +137,9 @@ bool writeDisplayPpm(const GPU &gpu, const char *path) {
 bool writeDisplaySnapshotPpm(const GPU &gpu, const char *path) {
   std::vector<Color16> vram;
   DisplayState ds;
-  gpu.copyDisplaySnapshot(vram, ds);
   std::vector<uint8_t> rgb;
   uint32_t w = 0, h = 0;
-  composeDisplay(ds, vram.data(), rgb, w, h);
+  composeDisplaySnapshot(gpu, vram, ds, rgb, w, h);
   drawOsd(rgb, w, h, osd().fastForward.load(std::memory_order_relaxed));
   std::FILE *f = std::fopen(path, "wb");
   if (!f)

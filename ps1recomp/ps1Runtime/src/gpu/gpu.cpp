@@ -1,4 +1,5 @@
 #include "runtime/gpu/gpu.h"
+#include "runtime/gpu/vram_dump.h"
 #include <runtime/platform_compat.h>
 #include <cstdlib>
 #include "runtime/metrics.h"
@@ -15,13 +16,89 @@
 
 namespace ps1::gpu {
 
+namespace {
+
+// psx-spx "Dithering": the 4x4 offsets added to the 8-bit colour.
+constexpr int8_t kDither[4][4] = {
+    {-4, 0, -3, 1}, {2, -2, 3, -1}, {-3, 1, -4, 0}, {3, -1, 2, -2}};
+
+// One channel of a semi-transparency mode at 8 bits (applyBlend's formulas).
+inline int blendChannel(int mode, int f, int b) {
+  int out;
+  switch (mode) {
+  case 0: out = (b + f) / 2; break;
+  case 1: out = b + f; break;
+  case 2: out = b - f; break;
+  default: out = b + f / 4; break;
+  }
+  return std::clamp(out, 0, 255);
+}
+
+// True colour's display scale: an 8-bit colour on the GPU's internal scale
+// (a 5-bit channel c is c << 3) to the 0-255 the display shows. Exact at
+// those points, where it gives composeDisplay's 5-to-8-bit expansion (so a
+// pixel shows the same in either colour depth), and linear between them.
+const std::array<uint8_t, 256> &trueColorLut() {
+  static const std::array<uint8_t, 256> lut = [] {
+    std::array<uint8_t, 256> t{};
+    auto x5 = [](int c) { return (c << 3) | (c >> 2); };
+    for (int v = 0; v < 256; ++v) {
+      const int c = v >> 3, a = x5(c), b = c < 31 ? x5(c + 1) : 255 + 8;
+      t[v] = static_cast<uint8_t>(std::min(255, a + ((b - a) * (v & 7) + 4) / 8));
+    }
+    return t;
+  }();
+  return lut;
+}
+
+Color24 extractColor24(uint32_t word) {
+  Color24 c;
+  c.r = word & 0xFF;
+  c.g = (word >> 8) & 0xFF;
+  c.b = (word >> 16) & 0xFF;
+  return c;
+}
+
+} // namespace
+
 GPU::GPU() {
   vram_.resize(VRAM_WIDTH * VRAM_HEIGHT);
   displayVram_.resize(VRAM_WIDTH * VRAM_HEIGHT);
   reset();
+  if (const char *path = std::getenv("PS1_GPU_RECORD"); path && *path) {
+    record_ = std::fopen(path, "wb");
+    if (record_) {
+      std::setvbuf(record_, nullptr, _IOFBF, 1 << 22);
+      const char *mb = std::getenv("PS1_GPU_RECORD_MB");
+      recordLeft_ = (mb ? std::strtoull(mb, nullptr, 10) : 2048) << 20;
+      fmt::print(stderr, "[GPU] recording GPU input to {}\n", path);
+    }
+  }
 }
 
-GPU::~GPU() {}
+GPU::~GPU() {
+  if (record_)
+    std::fclose(record_);
+}
+
+void GPU::record(char tag, const void *data, size_t bytes, const void *data2, size_t bytes2) {
+  std::lock_guard<std::mutex> lock(recordMutex_);
+  if (!record_)
+    return;
+  const size_t total = 1 + bytes + bytes2;
+  if (total > recordLeft_) {
+    std::fclose(record_);
+    record_ = nullptr;
+    fmt::print(stderr, "[GPU] recording stopped at its size limit\n");
+    return;
+  }
+  recordLeft_ -= total;
+  std::fputc(tag, record_);
+  if (bytes)
+    std::fwrite(data, 1, bytes, record_);
+  if (bytes2)
+    std::fwrite(data2, 1, bytes2, record_);
+}
 
 void GPU::reset() {
   // 0x14802000: post-reset hardware default, bit 23 = display disabled.
@@ -63,14 +140,82 @@ void GPU::reset() {
 
   std::fill(vram_.begin(), vram_.end(), Color16{0});
   std::fill(displayVram_.begin(), displayVram_.end(), Color16{0});
+  if (trueColor_)
+    applyTrueColor(true); // every pixel back to its (zero) VRAM word's colour
+  std::lock_guard<std::mutex> lock(displayMutex_);
+  displayRgb_.clear();
+}
+
+void GPU::applyTrueColor(bool on) {
+  trueColor_ = on;
+  if (!on) {
+    // The colours drawn so far are dropped on the next switch on.
+    trueColorShown_.store(false, std::memory_order_release);
+    return;
+  }
+  hiRgb_.resize(vram_.size()); // once: never reallocated afterwards
+  hiTag_.resize(vram_.size());
+  // A tag that can't match: every pixel shows its VRAM word until drawn.
+  for (size_t i = 0; i < vram_.size(); ++i)
+    hiTag_[i] = static_cast<uint16_t>(~vram_[i].raw);
+  trueColorShown_.store(true, std::memory_order_release);
+}
+
+void GPU::plotTrue(uint32_t idx, int x, int y, int r, int g, int b, bool dither, bool blend,
+                   uint16_t stp) {
+  if (maskCheck_ && (vram_[idx].raw & 0x8000))
+    return;
+  if (dither && ditherEnable_ && ditherActive()) {
+    const int o = kDither[y & 3][x & 3];
+    r += o;
+    g += o;
+    b += o;
+  }
+  r = std::clamp(r, 0, 255);
+  g = std::clamp(g, 0, 255);
+  b = std::clamp(b, 0, 255);
+  if (blend) {
+    const uint32_t bg = hiColor(idx);
+    r = blendChannel(blendMode_, r, static_cast<int>(bg & 0xFF));
+    g = blendChannel(blendMode_, g, static_cast<int>((bg >> 8) & 0xFF));
+    b = blendChannel(blendMode_, b, static_cast<int>((bg >> 16) & 0xFF));
+  }
+  const uint16_t word =
+      static_cast<uint16_t>((r >> 3) | ((g >> 3) << 5) | ((b >> 3) << 10) | stp | maskSet_);
+  vram_[idx].raw = word;
+  hiRgb_[idx] = static_cast<uint32_t>(r | (g << 8) | (b << 16));
+  hiTag_[idx] = word;
+}
+
+void GPU::composeTrueColor() {
+  uint32_t w = 0, h = 0;
+  displaySize(displaySnap_, w, h);
+  displayRgb_.resize(static_cast<size_t>(w) * h * 3);
+  const auto &lut = trueColorLut();
+  for (uint32_t y = 0; y < h; ++y) {
+    const uint32_t line = ((displaySnap_.y0 + y) % VRAM_HEIGHT) * VRAM_WIDTH;
+    uint8_t *out = displayRgb_.data() + static_cast<size_t>(y) * w * 3;
+    for (uint32_t x = 0; x < w; ++x) {
+      const uint32_t c = hiColor(line + (displaySnap_.x0 + x) % VRAM_WIDTH);
+      out[x * 3 + 0] = lut[c & 0xFF];
+      out[x * 3 + 1] = lut[(c >> 8) & 0xFF];
+      out[x * 3 + 2] = lut[(c >> 16) & 0xFF];
+    }
+  }
 }
 
 void GPU::loadVram(const uint8_t *data) {
+  if (record_)
+    record('L', data, VRAM_WIDTH * VRAM_HEIGHT * sizeof(Color16));
   // Reinterpret the raw bytes as 16-bit pixels (little-endian matches PS1)
   std::memcpy(vram_.data(), data, VRAM_WIDTH * VRAM_HEIGHT * sizeof(Color16));
 }
 
 void GPU::writeVramWords(int x, int y, int w, int h, const uint16_t *words) {
+  if (record_ && w > 0 && h > 0) {
+    const int32_t rect[4] = {x, y, w, h};
+    record('W', rect, sizeof(rect), words, static_cast<size_t>(w) * h * 2);
+  }
   for (int j = 0; j < h; ++j) {
     if (y + j < 0 || y + j >= static_cast<int>(VRAM_HEIGHT))
       continue;
@@ -92,6 +237,14 @@ void GPU::snapshotDisplayBuffer() {
   else
     std::copy(vram_.begin(), vram_.end(), displayVram_.begin());
   displaySnap_ = liveDisplayState();
+  // True colour: the display area with the 8-bit colours. Not for a 24-bit
+  // display (MDEC movies: VRAM holds bytes, not pixels) or a blanked one.
+  const bool rgb24 = displaySnap_.modeSet && (displaySnap_.stat & (1u << 21));
+  // (This runs on the VBlank thread: trueColorShown_, not trueColor_.)
+  if (trueColorShown_.load(std::memory_order_acquire) && !explicitDisplayOff_ && !rgb24)
+    composeTrueColor();
+  else
+    displayRgb_.clear();
 }
 
 DisplayState GPU::liveDisplayState() const {
@@ -108,6 +261,8 @@ uint32_t GPU::readGPUSTAT() const { return gpuStat_; }
 
 void GPU::onVBlank() {
   constexpr uint32_t kInterlace = 1u << 22, kOdd = 1u << 31, kField = 1u << 13;
+  if (record_)
+    record('V', nullptr, 0); // a frame marker for the replay's checkpoints
   if (gpuStat_ & kInterlace) {
     gpuStat_ ^= kOdd;
     gpuStat_ = (gpuStat_ & ~kField) | ((gpuStat_ & kOdd) ? kField : 0);
@@ -119,6 +274,8 @@ void GPU::onVBlank() {
 }
 
 uint32_t GPU::readGPUREAD() {
+  if (record_)
+    record('R', nullptr, 0);
   if (vramTransfer_.isReadingFromVRAM) {
     auto takePixel = [&]() -> uint16_t {
       uint32_t x = vramTransfer_.currX;
@@ -147,6 +304,9 @@ uint32_t GPU::readGPUREAD() {
 }
 
 void GPU::writeGP0(uint32_t val) {
+  if (record_)
+    record('P', &val, 4);
+  syncTrueColor();
   // `PS1_GP0_TRACE=<hex opcode>` prints a host backtrace on the first few
   // GP0 commands with that opcode.  Crash writes GP0 directly rather than
   // through DMA, so the backtrace names the recompiled guest function that
@@ -482,6 +642,8 @@ void GPU::writeGP0(uint32_t val) {
 }
 
 void GPU::writeGP1(uint32_t val) {
+  if (record_)
+    record('Q', &val, 4);
   uint32_t opcode = val >> 24;
   switch (opcode) {
   case 0x00: // Reset GPU
@@ -963,7 +1125,7 @@ void GPU::executeMonochromePoly3() {
   uint32_t opcode = commandQueue_[0] >> 24;
   bool isBlend = (opcode & 2) != 0;
 
-  rasterizeTriangle(v[0], v[1], v[2], c16, isBlend);
+  rasterizeTriangle(v[0], v[1], v[2], c16, extractColor24(c), isBlend);
 }
 
 void GPU::executeMonochromePoly4() {
@@ -985,8 +1147,8 @@ void GPU::executeMonochromePoly4() {
 
   // Draw as two triangles: (0, 1, 2) and (1, 2, 3) because PS1 quadrilaterals
   // are usually ordered like Z
-  rasterizeTriangle(v[0], v[1], v[2], c16, isBlend);
-  rasterizeTriangle(v[1], v[2], v[3], c16, isBlend);
+  rasterizeTriangle(v[0], v[1], v[2], c16, extractColor24(c), isBlend);
+  rasterizeTriangle(v[1], v[2], v[3], c16, extractColor24(c), isBlend);
 }
 
 void GPU::executeTexturedPoly3() {
@@ -1020,8 +1182,8 @@ void GPU::executeTexturedPoly3() {
   bool isRaw = (opcode & 1) != 0;
   bool isBlend = (opcode & 2) != 0;
 
-  rasterizeTexturedTriangle(v[0], v[1], v[2], t[0], t[1], t[2], c16, clut,
-                            tpage, isRaw, isBlend);
+  rasterizeTexturedTriangle(v[0], v[1], v[2], t[0], t[1], t[2], c16, extractColor24(c),
+                            clut, tpage, isRaw, isBlend);
 }
 
 void GPU::executeTexturedPoly4() {
@@ -1060,10 +1222,10 @@ void GPU::executeTexturedPoly4() {
   bool isRaw = (opcode & 1) != 0;
   bool isBlend = (opcode & 2) != 0;
 
-  rasterizeTexturedTriangle(v[0], v[1], v[2], t[0], t[1], t[2], c16, clut,
-                            tpage, isRaw, isBlend);
-  rasterizeTexturedTriangle(v[1], v[2], v[3], t[1], t[2], t[3], c16, clut,
-                            tpage, isRaw, isBlend);
+  rasterizeTexturedTriangle(v[0], v[1], v[2], t[0], t[1], t[2], c16, extractColor24(c),
+                            clut, tpage, isRaw, isBlend);
+  rasterizeTexturedTriangle(v[1], v[2], v[3], t[1], t[2], t[3], c16, extractColor24(c),
+                            clut, tpage, isRaw, isBlend);
 }
 
 static int edgeFunction(const Vertex &a, const Vertex &b, const Vertex &c) {
@@ -1082,11 +1244,9 @@ static inline bool insideEdge(int w, const Vertex &a, const Vertex &b) {
 }
 
 Color16 GPU::shade(int r, int g, int b, int x, int y, bool dither, uint16_t stp) const {
-  if (dither && ditherEnable_ && !dedither_) {
+  if (dither && ditherEnable_ && ditherActive()) {
     // psx-spx "Dithering": the 4x4 offsets go onto the 8-bit colour, which
     // is then clamped and cut to 5 bits per channel.
-    static const int8_t kDither[4][4] = {
-        {-4, 0, -3, 1}, {2, -2, 3, -1}, {-3, 1, -4, 0}, {3, -1, 2, -2}};
     const int o = kDither[y & 3][x & 3];
     r += o;
     g += o;
@@ -1242,7 +1402,7 @@ void GPU::censusDump(const char *path) const {
 }
 
 void GPU::rasterizeTriangle(Vertex v0, Vertex v1, Vertex v2, Color16 color,
-                            bool blend) {
+                            Color24 color24, bool blend) {
   // Check winding and swap if necessary so we have CCW
   int area = edgeFunction(v0, v1, v2);
   censusTriangle(v0, v1, v2, area == 0);
@@ -1277,6 +1437,10 @@ void GPU::rasterizeTriangle(Vertex v0, Vertex v1, Vertex v2, Color16 color,
         Color16 finalColor = color;
 
         uint32_t idx = (p.y % VRAM_HEIGHT) * VRAM_WIDTH + (p.x % VRAM_WIDTH);
+        if (trueColor_) {
+          plotTrue(idx, p.x, p.y, color24.r, color24.g, color24.b, false, blend, 0);
+          continue;
+        }
         if (blend) {
           Color16 bg = vram_[idx];
           finalColor = applyBlend(finalColor, bg);
@@ -1290,7 +1454,7 @@ void GPU::rasterizeTriangle(Vertex v0, Vertex v1, Vertex v2, Color16 color,
 
 void GPU::rasterizeTexturedTriangle(Vertex v0, Vertex v1, Vertex v2,
                                     TexCoord t0, TexCoord t1, TexCoord t2,
-                                    Color16 color, uint16_t clut,
+                                    Color16 color, Color24 color24, uint16_t clut,
                                     uint16_t tpage, bool isRaw, bool blend) {
   int area = edgeFunction(v0, v1, v2);
   censusTriangle(v0, v1, v2, area == 0);
@@ -1370,6 +1534,21 @@ void GPU::rasterizeTexturedTriangle(Vertex v0, Vertex v1, Vertex v2,
 
         uint32_t idx = (y % VRAM_HEIGHT) * VRAM_WIDTH + (x % VRAM_WIDTH);
 
+        if (trueColor_) {
+          // The full 8-bit colour modulates (15-bit colour cuts it to 5 bits
+          // first, as this rasteriser always has).
+          int r = (texColor.raw & 0x1F) << 3, g = ((texColor.raw >> 5) & 0x1F) << 3,
+              b = ((texColor.raw >> 10) & 0x1F) << 3;
+          if (!isRaw) {
+            r = r * color24.r / 128;
+            g = g * color24.g / 128;
+            b = b * color24.b / 128;
+          }
+          plotTrue(idx, x, y, r, g, b, !isRaw, blend && (texColor.raw & 0x8000),
+                   texColor.raw & 0x8000);
+          continue;
+        }
+
         Color16 finalColor = texColor;
         if (!isRaw) {
           // Modulate: texel * colour / 128 per channel (0x80 = identity).
@@ -1427,16 +1606,24 @@ void GPU::drawLineSegment(int x0, int y0, uint32_t c0, int x1, int y1,
   for (int n = 0;; ++n) {
     if (x >= drawAreaX1_ && x <= drawAreaX2_ && y >= drawAreaY1_ && y <= drawAreaY2_) {
       const uint32_t idx = (y % VRAM_HEIGHT) * VRAM_WIDTH + (x % VRAM_WIDTH);
-      Color16 px;
-      if (gouraud) // shaded lines are dithered, flat ones aren't
-        px = steps > 0 ? shade(r0 + (r1 - r0) * n / steps, g0 + (g1 - g0) * n / steps,
-                               b0 + (b1 - b0) * n / steps, x, y, true)
-                       : shade(r0, g0, b0, x, y, true);
-      else
-        px = to16(r0, g0, b0);
-      if (blend)
-        px = applyBlend(px, vram_[idx]);
-      plot(idx, px);
+      if (trueColor_) {
+        if (gouraud && steps > 0)
+          plotTrue(idx, x, y, r0 + (r1 - r0) * n / steps, g0 + (g1 - g0) * n / steps,
+                   b0 + (b1 - b0) * n / steps, true, blend, 0);
+        else
+          plotTrue(idx, x, y, r0, g0, b0, gouraud, blend, 0);
+      } else {
+        Color16 px;
+        if (gouraud) // shaded lines are dithered, flat ones aren't
+          px = steps > 0 ? shade(r0 + (r1 - r0) * n / steps, g0 + (g1 - g0) * n / steps,
+                                 b0 + (b1 - b0) * n / steps, x, y, true)
+                         : shade(r0, g0, b0, x, y, true);
+        else
+          px = to16(r0, g0, b0);
+        if (blend)
+          px = applyBlend(px, vram_[idx]);
+        plot(idx, px);
+      }
     }
     if (x == x1 && y == y1)
       break;
@@ -1542,6 +1729,26 @@ void GPU::executeRect() {
           py > drawAreaY2_)
         continue;
       uint32_t idx = (py % VRAM_HEIGHT) * VRAM_WIDTH + (px % VRAM_WIDTH);
+      if (trueColor_) {
+        if (!isTextured) {
+          plotTrue(idx, px, py, cR, cG, cB, false, isBlend, 0);
+          continue;
+        }
+        const Color16 texel = sampleTexel((uBase + dx) & 0xFF, (vBase + dy) & 0xFF,
+                                          currentTexpage_, clut);
+        if (texel.raw == 0)
+          continue;
+        int r = (texel.raw & 0x1F) << 3, g = ((texel.raw >> 5) & 0x1F) << 3,
+            b = ((texel.raw >> 10) & 0x1F) << 3;
+        if (!isRaw) {
+          r = std::min(r * cR / 128, 255);
+          g = std::min(g * cG / 128, 255);
+          b = std::min(b * cB / 128, 255);
+        }
+        plotTrue(idx, px, py, r, g, b, false, isBlend && (texel.raw & 0x8000),
+                 texel.raw & 0x8000);
+        continue;
+      }
       Color16 finalColor;
       if (isTextured) {
         // Texture coordinates are 8-bit and wrap (psx-spx, "Rectangle").
@@ -1654,6 +1861,10 @@ void GPU::executeFillRect() {
       uint32_t px = (x + dx) % VRAM_WIDTH;
       uint32_t py = (y + dy) % VRAM_HEIGHT;
       vram_[py * VRAM_WIDTH + px] = c16;
+      if (trueColor_) { // the fill colour at 8 bits
+        hiRgb_[py * VRAM_WIDTH + px] = color;
+        hiTag_[py * VRAM_WIDTH + px] = c16.raw;
+      }
     }
   }
 }
@@ -1719,6 +1930,17 @@ void GPU::executeCopyVRAM() {
           ((sy + py) % VRAM_HEIGHT) * VRAM_WIDTH + ((sx + px) % VRAM_WIDTH);
       uint32_t d_idx =
           ((dy + py) % VRAM_HEIGHT) * VRAM_WIDTH + ((dx + px) % VRAM_WIDTH);
+      if (trueColor_) {
+        // The copy keeps the source's 8-bit colour.
+        if (maskCheck_ && (vram_[d_idx].raw & 0x8000))
+          continue;
+        const uint32_t c = hiColor(s_idx);
+        const uint16_t word = vram_[s_idx].raw | maskSet_;
+        vram_[d_idx].raw = word;
+        hiRgb_[d_idx] = c;
+        hiTag_[d_idx] = word;
+        continue;
+      }
       plot(d_idx, vram_[s_idx]); // VRAM-to-VRAM obeys the mask bits
     }
   }
@@ -1750,14 +1972,6 @@ void GPU::executeVRAMToCPU() {
 }
 
 // Gouraud Shading Polygons
-
-static Color24 extractColor24(uint32_t word) {
-  Color24 c;
-  c.r = word & 0xFF;
-  c.g = (word >> 8) & 0xFF;
-  c.b = (word >> 16) & 0xFF;
-  return c;
-}
 
 void GPU::executeGouraudPoly3() {
   // Word layout: c0+cmd, v0, c1, v1, c2, v2
@@ -1918,9 +2132,13 @@ void GPU::rasterizeGouraudTriangle(Vertex v0, Vertex v1, Vertex v2, Color24 c0,
         g = std::clamp(g, 0, 255);
         b = std::clamp(b, 0, 255);
 
+        uint32_t idx = (y % VRAM_HEIGHT) * VRAM_WIDTH + (x % VRAM_WIDTH);
+        if (trueColor_) {
+          plotTrue(idx, x, y, r, g, b, true, blend, 0);
+          continue;
+        }
         Color16 finalColor = shade(r, g, b, x, y, true);
 
-        uint32_t idx = (y % VRAM_HEIGHT) * VRAM_WIDTH + (x % VRAM_WIDTH);
         if (blend) {
           finalColor = applyBlend(finalColor, vram_[idx]);
         }
@@ -2010,6 +2228,18 @@ void GPU::rasterizeGouraudTexturedTriangle(Vertex v0, Vertex v1, Vertex v2,
 
         uint32_t idx = (y % VRAM_HEIGHT) * VRAM_WIDTH + (x % VRAM_WIDTH);
 
+        if (trueColor_) {
+          int r = (texColor.raw & 0x1F) << 3, g = ((texColor.raw >> 5) & 0x1F) << 3,
+              b = ((texColor.raw >> 10) & 0x1F) << 3;
+          if (!isRaw) {
+            r = r * ((w0 * c0.r + w1 * c1.r + w2 * c2.r) / area) / 128;
+            g = g * ((w0 * c0.g + w1 * c1.g + w2 * c2.g) / area) / 128;
+            b = b * ((w0 * c0.b + w1 * c1.b + w2 * c2.b) / area) / 128;
+          }
+          plotTrue(idx, x, y, r, g, b, !isRaw, blend && (texColor.raw & 0x8000),
+                   texColor.raw & 0x8000);
+          continue;
+        }
         if (isRaw) {
           // Raw textures aren't modulated or dithered, but still blend.
           Color16 finalColor = texColor;

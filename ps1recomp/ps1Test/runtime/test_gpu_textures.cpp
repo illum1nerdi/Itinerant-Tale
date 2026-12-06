@@ -128,7 +128,7 @@ TEST_F(GpuTexturesTest, TexelWithoutFlagIsOpaqueInSemiTransparentCommand) {
   EXPECT_EQ(pixel(gpu, 4, 4), 0x0010) << "written as-is";
 }
 
-// F2 (dedither) overrides the game's dither bit: a Gouraud triangle drawn
+// Dither "off" (F2) overrides the game's dither bit: a Gouraud triangle drawn
 // with dithering on comes out as one exact colour.
 TEST_F(GpuTexturesTest, DeditherIgnoresTheGameDitherBit) {
   auto draw = [&] {
@@ -145,7 +145,7 @@ TEST_F(GpuTexturesTest, DeditherIgnoresTheGameDitherBit) {
   };
   draw();
   EXPECT_NE(pixel(gpu, 1, 1), pixel(gpu, 2, 1)) << "game dithering visible";
-  gpu.setDedither(true);
+  gpu.setDither(DitherMode::Off);
   draw();
   EXPECT_EQ(pixel(gpu, 1, 1), pixel(gpu, 2, 1));
   EXPECT_EQ(pixel(gpu, 1, 1), pixel(gpu, 3, 2));

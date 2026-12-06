@@ -16,6 +16,7 @@
 #include <string>
 #include <atomic>
 #include <cstdint>
+#include <cstdio>
 #include <deque>
 #include <mutex>
 #include <vector>
@@ -54,6 +55,15 @@ struct TexCoord {
 struct DisplayState {
   uint32_t stat = 0, x0 = 0, y0 = 0, x1 = 0, x2 = 0, y1 = 0, y2 = 0;
   bool modeSet = false, blanked = false;
+};
+
+// The PS1's 4x4 ordered dither (GP0 E1 bit 9) on Gouraud-shaded and
+// texture-modulated primitives, as a host option.
+enum class DitherMode : int {
+  Auto = 0, // the default: as the game asks in 15-bit colour, off in true colour
+  On,       // as the game asks, in either colour depth
+  Off,      // never: the plain truncation to 15 bits
+  Count
 };
 
 /**
@@ -95,10 +105,30 @@ public:
   // Get a pointer to the 1024x512 VRAM framebuffer (live -- game thread writes here)
   const Color16 *getVRAM() const { return vram_.data(); }
 
-  // Host display option: ignore the game's dither bit (set from the UI
-  // thread while the game thread draws).
-  void setDedither(bool on) { dedither_ = on; }
-  bool dedither() const { return dedither_; }
+  // Host colour options, set from any thread (the UI thread while the game
+  // thread draws). The default (Auto, true colour off) is the console's own
+  // output, bit for bit.
+  //
+  // Dither: see DitherMode. Takes effect from the next pixel drawn.
+  void setDither(DitherMode m) { ditherMode_.store(static_cast<int>(m), std::memory_order_relaxed); }
+  DitherMode dither() const {
+    return static_cast<DitherMode>(ditherMode_.load(std::memory_order_relaxed));
+  }
+  // Whether the dither pattern shows with the current settings (when the
+  // game enables it): On, or Auto in 15-bit colour.
+  bool ditherShown() const {
+    const DitherMode m = dither();
+    return m == DitherMode::On || (m == DitherMode::Auto && !trueColor());
+  }
+  // True colour: primitives are shaded and blended at 8 bits per channel and
+  // the display shows those colours, so gradients don't band. VRAM still
+  // holds the 15-bit words (truncated from the 8-bit colour), which uploads,
+  // copies, texture reads and VRAM-to-CPU reads see; a parallel buffer keeps
+  // the 8-bit colour of every drawn pixel, tagged with the word drawn, and
+  // the display uses it only while that word is still in VRAM. The game
+  // thread picks a change up at its next GP0 word.
+  void setTrueColor(bool on) { trueColorReq_.store(on, std::memory_order_relaxed); }
+  bool trueColor() const { return trueColorReq_.load(std::memory_order_relaxed); }
 
   /// Push accumulated GPU counters into ps1::metrics at shutdown.
   /// `ps1::metrics::count()` accumulates, so this publishes only what has
@@ -130,6 +160,16 @@ public:
     std::lock_guard<std::mutex> lock(displayMutex_);
     vram.assign(displayVram_.begin(), displayVram_.end());
     ds = displaySnap_;
+  }
+  // The same, plus the true-colour picture of that snapshot: the display
+  // area (displaySize(ds)) as RGB888 when true colour drew it, else empty
+  // (15-bit colour, a 24-bit display or a blanked one: compose `vram`).
+  void copyDisplaySnapshot(std::vector<Color16> &vram, DisplayState &ds,
+                           std::vector<uint8_t> &trueColorRgb) const {
+    std::lock_guard<std::mutex> lock(displayMutex_);
+    vram.assign(displayVram_.begin(), displayVram_.end());
+    ds = displaySnap_;
+    trueColorRgb.assign(displayRgb_.begin(), displayRgb_.end());
   }
 
   // Snapshot the current display region into the display buffer.
@@ -183,6 +223,9 @@ private:
 
   // Display snapshot buffer (read by renderer at frame time)
   std::vector<Color16> displayVram_;
+  // True colour: the snapshot's display area as RGB888 (see setTrueColor);
+  // empty when the snapshot has none. Guarded by displayMutex_.
+  std::vector<uint8_t> displayRgb_;
 
   // Mutex for snapshot buffer access
   mutable std::mutex displayMutex_;
@@ -202,6 +245,16 @@ private:
   // main thread at shutdown, so these need no synchronisation of their own.
   mutable uint64_t gp0HistPublished_[256]{};
   mutable uint64_t gp0WordsPublished_{0};
+
+  // Debug (PS1_GPU_RECORD=<file>): every GP0/GP1 word, GPUREAD read and host
+  // VRAM write, in order, so tools/gpu_replay.cpp can feed the game's exact
+  // GPU input to two builds of this class and compare their VRAM. Stops after
+  // PS1_GPU_RECORD_MB megabytes (default 2048).
+  std::FILE *record_ = nullptr;
+  uint64_t recordLeft_ = 0;
+  std::mutex recordMutex_;
+  void record(char tag, const void *data, size_t bytes, const void *data2 = nullptr,
+              size_t bytes2 = 0);
 
   // Command buffering
   std::deque<uint32_t> commandQueue_;
@@ -228,7 +281,52 @@ private:
   int32_t drawAreaX2_;
   int32_t drawAreaY2_;
   bool ditherEnable_;
-  std::atomic<bool> dedither_{false};
+  std::atomic<int> ditherMode_{static_cast<int>(DitherMode::Auto)};
+  // Whether the dither offsets apply to a primitive the game dithers.
+  bool ditherActive() const {
+    const DitherMode m = static_cast<DitherMode>(ditherMode_.load(std::memory_order_relaxed));
+    return m == DitherMode::On || (m == DitherMode::Auto && !trueColor_);
+  }
+
+  // True colour (setTrueColor). trueColorReq_ is the request from any
+  // thread; trueColor_ and the writes to hiRgb_ / hiTag_ belong to the game
+  // thread. snapshotDisplayBuffer runs on the VBlank thread: it reads the
+  // buffers only while trueColorShown_ is set, which is set after they are
+  // allocated and seeded (they are never reallocated), so at worst it sees
+  // a half-drawn frame, as its VRAM copy can.
+  std::atomic<bool> trueColorReq_{false};
+  bool trueColor_ = false;
+  std::atomic<bool> trueColorShown_{false};
+  // Per VRAM pixel: the 8-bit colour drawn there (0x00BBGGRR, on the GPU's
+  // internal scale where a 5-bit channel c is c << 3), valid while
+  // hiTag_ equals the VRAM word.
+  std::vector<uint32_t> hiRgb_;
+  std::vector<uint16_t> hiTag_;
+  // Applies a pending setTrueColor (game thread: every GP0 word); on
+  // switching on, every pixel's colour starts as its VRAM word's.
+  void syncTrueColor() {
+    const bool want = trueColorReq_.load(std::memory_order_relaxed);
+    if (want != trueColor_)
+      applyTrueColor(want);
+  }
+  void applyTrueColor(bool on);
+  // The pixel's colour at 8 bits: the true colour drawn there if still
+  // current, else its 15-bit word's.
+  uint32_t hiColor(uint32_t idx) const {
+    const uint16_t w = vram_[idx].raw;
+    if (hiTag_[idx] == w)
+      return hiRgb_[idx];
+    return ((w & 0x1Fu) << 3) | (((w >> 5) & 0x1Fu) << 11) | (((w >> 10) & 0x1Fu) << 19);
+  }
+  // True colour's pixel write: `r`, `g`, `b` at 8 bits, dithered if `dither`
+  // (and E1 and the setting allow it), blended at 8 bits with the pixel's
+  // colour if `blend`, then stored with `stp` as bit 15 (E6 mask bits
+  // honoured, as plot()).
+  void plotTrue(uint32_t idx, int x, int y, int r, int g, int b, bool dither, bool blend,
+                uint16_t stp);
+  // Composes displayRgb_ from the live VRAM and the true colours (the
+  // display area of displaySnap_); called under displayMutex_.
+  void composeTrueColor();
   uint8_t blendMode_; // 0: B/2+F/2, 1: B+F, 2: B-F, 3: B+F/4
   // Current texture page from the last GP0(0xE1) draw-mode command. Sprites
   // (GP0 0x64-0x7F) carry no tpage word of their own and sample from this.
@@ -336,8 +434,9 @@ private:
   bool maskCheck_ = false;
   uint16_t maskSet_ = 0; // 0x8000 when E6 bit 0 is set
 
-  // Rasterize a solid monochrome triangle
-  void rasterizeTriangle(Vertex v0, Vertex v1, Vertex v2, Color16 c,
+  // Rasterize a solid monochrome triangle (`c24`: its colour before the
+  // cut to 15 bits, for true colour)
+  void rasterizeTriangle(Vertex v0, Vertex v1, Vertex v2, Color16 c, Color24 c24,
                          bool blend);
 
   // Sample a single texel from VRAM (texture page + CLUT). raw==0 = transparent.
@@ -346,8 +445,8 @@ private:
   // Rasterize a textured triangle
   void rasterizeTexturedTriangle(Vertex v0, Vertex v1, Vertex v2, TexCoord t0,
                                  TexCoord t1, TexCoord t2, Color16 color,
-                                 uint16_t clut, uint16_t tpage, bool isRaw,
-                                 bool blend);
+                                 Color24 color24, uint16_t clut, uint16_t tpage,
+                                 bool isRaw, bool blend);
 
   // Rasterize a gouraud-shaded triangle (per-vertex color interpolation)
   void rasterizeGouraudTriangle(Vertex v0, Vertex v1, Vertex v2,

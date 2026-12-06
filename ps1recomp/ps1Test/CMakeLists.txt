@@ -85,6 +85,7 @@ add_executable(ps1Runtime_tests
     runtime/test_gpu_blend.cpp
     runtime/test_gpu_display.cpp
     runtime/test_gpu_vram.cpp
+    runtime/test_gpu_true_color.cpp
     runtime/test_spu.cpp
     runtime/test_cdrom_controller.cpp
     runtime/test_xa_adpcm.cpp

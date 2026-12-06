@@ -272,7 +272,8 @@ RendererOpenGL::Source RendererOpenGL::uploadSnapshot() {
   // always re-send GP1(0x03) after a GPU reset, so isDisplayEnabled() can stay
   // false even though VRAM has valid content.
   DisplayState ds;
-  gpu_.copyDisplaySnapshot(snapVram_, ds);
+  // rgbBuf_: the true-colour picture, if true colour drew this snapshot.
+  gpu_.copyDisplaySnapshot(snapVram_, ds, rgbBuf_);
   glBindTexture(GL_TEXTURE_2D, vramTexture_);
   glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, GPU::VRAM_WIDTH, GPU::VRAM_HEIGHT,
                   GL_RGBA, GL_UNSIGNED_SHORT_1_5_5_5_REV,
@@ -299,10 +300,15 @@ RendererOpenGL::Source RendererOpenGL::uploadSnapshot() {
 
   // 24-bit display (GPUSTAT bit 21): the display area is a packed RGB888
   // byte stream, not 15-bit pixels. Compose it on the CPU (shared with the
-  // display dump) and sample that image from its own texture instead.
-  if (ds.modeSet && (ds.stat & (1u << 21))) {
+  // display dump) and sample that image from its own texture instead. The
+  // true-colour picture comes composed and goes the same way.
+  const bool trueColor = !rgbBuf_.empty();
+  if (trueColor || (ds.modeSet && (ds.stat & (1u << 21)))) {
     uint32_t cw = 0, ch = 0;
-    composeDisplay(ds, snapVram_.data(), rgbBuf_, cw, ch);
+    if (trueColor)
+      displaySize(ds, cw, ch);
+    else
+      composeDisplay(ds, snapVram_.data(), rgbBuf_, cw, ch);
     drawOsd(rgbBuf_, cw, ch, osd().fastForward.load(std::memory_order_relaxed));
     glBindTexture(GL_TEXTURE_2D, rgbTexture_);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);

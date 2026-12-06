@@ -1182,8 +1182,7 @@ bool PresenterVulkan::capture(const std::vector<FilterParams> &filters, uint32_t
   // OSD. Taken once, so every filter shows the same frame.
   uint32_t w = 0, h = 0;
   DisplayState ds;
-  gpu_.copyDisplaySnapshot(snapVram_, ds);
-  composeDisplay(ds, snapVram_.data(), capRgb_, w, h);
+  composeDisplaySnapshot(gpu_, snapVram_, ds, capRgb_, w, h);
   drawOsd(capRgb_, w, h, osd().fastForward.load(std::memory_order_relaxed));
   if (w == 0 || h == 0 || w > kSrcW || h > kSrcH)
     return false;
@@ -1275,11 +1274,11 @@ void PresenterVulkan::renderFrame() {
     return;
   VulkanState &v = *vk_;
 
-  // Compose the display area (15- or 24-bit) exactly as the display dump does.
+  // Compose the display area (15- or 24-bit, or the true-colour picture)
+  // exactly as the display dump does.
   uint32_t w = 0, h = 0;
   DisplayState ds;
-  gpu_.copyDisplaySnapshot(snapVram_, ds);
-  composeDisplay(ds, snapVram_.data(), rgb_, w, h);
+  composeDisplaySnapshot(gpu_, snapVram_, ds, rgb_, w, h);
   drawOsd(rgb_, w, h, osd().fastForward.load(std::memory_order_relaxed));
   if (w == 0 || h == 0 || w > kSrcW || h > kSrcH)
     return;

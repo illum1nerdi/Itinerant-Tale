@@ -30,6 +30,12 @@ void composeDisplay(const GPU &gpu, const Color16 *vram, std::vector<uint8_t> &r
 void composeDisplay(const DisplayState &ds, const Color16 *vram, std::vector<uint8_t> &rgb,
                     uint32_t &w, uint32_t &h);
 
+/// What the window shows for the last VBlank snapshot: the true-colour
+/// picture when true colour drew it (GPU::setTrueColor), else composeDisplay
+/// of the snapshot. `vram` is scratch space; `ds` is the snapshot's state.
+void composeDisplaySnapshot(const GPU &gpu, std::vector<Color16> &vram, DisplayState &ds,
+                            std::vector<uint8_t> &rgb, uint32_t &w, uint32_t &h);
+
 /// Write the displayed image (composeDisplay of live VRAM) as a P6 PPM.
 bool writeDisplayPpm(const GPU &gpu, const char *path);
 /// The same for the last VBlank snapshot (GPU::copyDisplaySnapshot): exactly

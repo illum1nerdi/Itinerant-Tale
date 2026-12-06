@@ -87,6 +87,39 @@ VideoSignal cycleVideoSignal(VideoSignal s, int step) {
   return static_cast<VideoSignal>(((static_cast<int>(s) + step) % n + n) % n);
 }
 
+const char *ditherModeName(DitherMode m) {
+  switch (m) {
+  case DitherMode::On: return "on";
+  case DitherMode::Off: return "off";
+  default: return "auto";
+  }
+}
+
+bool parseOnOff(std::string_view name, bool &out) {
+  const std::string n = lower(name);
+  if (n == "on" || n == "true" || n == "1" || n == "yes") {
+    out = true;
+    return true;
+  }
+  if (n == "off" || n == "false" || n == "0" || n == "no") {
+    out = false;
+    return true;
+  }
+  return false;
+}
+
+bool parseDitherMode(std::string_view name, DitherMode &out) {
+  if (lower(name) == "auto") {
+    out = DitherMode::Auto;
+    return true;
+  }
+  bool on = false;
+  if (!parseOnOff(name, on))
+    return false;
+  out = on ? DitherMode::On : DitherMode::Off;
+  return true;
+}
+
 int applyDisplayToml(std::string_view text, FilterSettings &s, std::vector<std::string> &errors) {
   toml::value doc;
   try {
@@ -132,6 +165,29 @@ int applyDisplayToml(std::string_view text, FilterSettings &s, std::vector<std::
         continue;
       }
       s.setScaling(sc);
+    } else if (name == "true_color") {
+      bool on = false;
+      const bool ok = v.is_boolean() ? (on = v.as_boolean(), true)
+                      : v.is_string() ? parseOnOff(v.as_string(), on)
+                                      : false;
+      if (!ok) {
+        errors.push_back(fmt::format("{}: expected true or false", where));
+        continue;
+      }
+      s.trueColor.store(on, std::memory_order_relaxed);
+    } else if (name == "dither") {
+      DitherMode m = DitherMode::Auto;
+      bool on = false;
+      const bool ok = v.is_boolean() ? (on = v.as_boolean(), true)
+                      : v.is_string() ? parseDitherMode(v.as_string(), m)
+                                      : false;
+      if (!ok) {
+        errors.push_back(fmt::format("{}: expected \"auto\", \"on\" or \"off\"", where));
+        continue;
+      }
+      if (v.is_boolean())
+        m = on ? DitherMode::On : DitherMode::Off;
+      s.setDither(m);
     } else if (name == "scanline_strength" || name == "crt_curvature") {
       const double d = v.is_floating() ? v.as_floating()
                        : v.is_integer() ? static_cast<double>(v.as_integer())

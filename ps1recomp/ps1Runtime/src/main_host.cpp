@@ -581,7 +581,8 @@ static void warnReservedKeys() {
       {SDLK_ESCAPE, "quit"},          {SDLK_F2, "dithering"},
       {SDLK_F3, "screen filter"},     {SDLK_F4, "scanline strength"},
       {SDLK_F5, "CRT curvature"},     {SDLK_F6, "video signal"},
-      {SDLK_F7, "scaling"},           {SDLK_F11, "full screen"},
+      {SDLK_F7, "scaling"},           {SDLK_F9, "true colour"},
+      {SDLK_F11, "full screen"},
   };
   auto use = [](SDL_Keycode k) -> const char * {
     for (const auto &r : kReserved)
@@ -668,6 +669,7 @@ static void printPadBindings() {
   fmt::print("[pad]   {:<12} -> {}\n", "Esc", "quit");
   fmt::print("[pad]   {:<12} -> {}\n", "F2", "dithering on/off");
   fmt::print("[pad]   {:<12} -> {}\n", "F7", "scaling: integer, fit, stretch");
+  fmt::print("[pad]   {:<12} -> {}\n", "F9", "true colour on/off");
   fmt::print("[pad]   {:<12} -> {}\n", "F11", "full screen on/off (also Alt+Enter)");
 }
 
@@ -769,6 +771,11 @@ int main(int argc, char *argv[]) {
   // (default: [display] scaling, else integer; PS1_SCALING likewise).
   std::string display_mode_name;
   std::string scaling_name;
+  // --true-color / --no-true-color and --dither auto|on|off (the GPU's
+  // colour options; default: controls.toml [display] true_color / dither,
+  // else 15-bit colour, auto; PS1_TRUE_COLOR / PS1_DITHER likewise).
+  std::string true_color_name;
+  std::string dither_name;
   g_baseSpeed = parseSpeed(std::getenv("PS1_SPEED"), 1.0);
   g_ffSpeed = parseSpeed(std::getenv("PS1_FF_SPEED"), 4.0);
   if (const char *e = std::getenv("PS1_SKIP_INTRO"))
@@ -788,6 +795,12 @@ int main(int argc, char *argv[]) {
       display_mode_name = "windowed";
     } else if (std::string(argv[i]) == "--scaling" && i + 1 < argc) {
       scaling_name = argv[++i];
+    } else if (std::string(argv[i]) == "--true-color") {
+      true_color_name = "on";
+    } else if (std::string(argv[i]) == "--no-true-color") {
+      true_color_name = "off";
+    } else if (std::string(argv[i]) == "--dither" && i + 1 < argc) {
+      dither_name = argv[++i];
     } else if (std::string(argv[i]) == "--speed" && i + 1 < argc) {
       g_baseSpeed = parseSpeed(argv[++i], 1.0);
     } else if (std::string(argv[i]) == "--skipintro") {
@@ -922,6 +935,32 @@ int main(int argc, char *argv[]) {
         fmt::print(stderr, "[display] unknown scaling '{}' (integer, fit, stretch)\n",
                    scaling_name);
     }
+    // Colour depth and dithering: the command line, then PS1_TRUE_COLOR /
+    // PS1_DITHER, override controls.toml.
+    if (true_color_name.empty())
+      if (const char *e = std::getenv("PS1_TRUE_COLOR"))
+        true_color_name = e;
+    bool tc = false;
+    if (!true_color_name.empty()) {
+      if (ps1::gpu::parseOnOff(true_color_name, tc))
+        fs.trueColor.store(tc, std::memory_order_relaxed);
+      else
+        fmt::print(stderr, "[display] true colour: expected on or off, got '{}'\n",
+                   true_color_name);
+    }
+    if (dither_name.empty())
+      if (const char *e = std::getenv("PS1_DITHER"))
+        dither_name = e;
+    ps1::gpu::DitherMode dm;
+    if (!dither_name.empty()) {
+      if (ps1::gpu::parseDitherMode(dither_name, dm))
+        fs.setDither(dm);
+      else
+        fmt::print(stderr, "[display] unknown dither mode '{}' (auto, on, off)\n", dither_name);
+    }
+    fmt::print("[display] colour: {} (F9 switches); dithering: {} (F2 switches)\n",
+               fs.trueColor.load(std::memory_order_relaxed) ? "true colour" : "15-bit",
+               ps1::gpu::ditherModeName(fs.currentDither()));
   }
   // [fast_forward] settings; PS1_FF_SPEED still overrides for test runs.
   if (!std::getenv("PS1_FF_SPEED"))
@@ -934,6 +973,8 @@ int main(int argc, char *argv[]) {
   // Core
   ps1::Memory memory;
   ps1::gpu::GPU gpu;
+  gpu.setDither(ps1::gpu::filterSettings().currentDither());
+  gpu.setTrueColor(ps1::gpu::filterSettings().trueColor.load(std::memory_order_relaxed));
   ps1::spu::SPU spu;
   ps1::DMA dma;
   ps1::InterruptController irqCtrl;
@@ -2607,9 +2648,19 @@ int main(int argc, char *argv[]) {
                                                (event.key.keysym.mod & KMOD_SHIFT) ? -1 : 1));
           fmt::print("[display] scaling: {}\n", ps1::gpu::scalingName(fs.currentScaling()));
         } else if (event.key.keysym.sym == SDLK_F2 && !event.key.repeat) {
-          gpu.setDedither(!gpu.dedither());
-          fmt::print("[display] dithering {}\n",
-                     gpu.dedither() ? "off" : "on (game default)");
+          // Dithering on/off (from "auto", the opposite of what shows now).
+          const auto m = gpu.ditherShown() ? ps1::gpu::DitherMode::Off : ps1::gpu::DitherMode::On;
+          gpu.setDither(m);
+          ps1::gpu::filterSettings().setDither(m);
+          fmt::print("[display] dithering {}\n", ps1::gpu::ditherModeName(m));
+        } else if (event.key.keysym.sym == SDLK_F9 && !event.key.repeat) {
+          // True colour on/off (dithering "auto" follows it).
+          const bool on = !gpu.trueColor();
+          gpu.setTrueColor(on);
+          ps1::gpu::filterSettings().trueColor.store(on, std::memory_order_relaxed);
+          fmt::print("[display] colour: {}; dithering {}\n",
+                     on ? "true colour (smooth gradients)" : "15-bit (as the console)",
+                     gpu.ditherShown() ? "on" : "off");
         } else if (event.key.keysym.sym == SDLK_F3 && !event.key.repeat) {
           // Screen filter: F3 next, Shift+F3 previous.
           auto &fs = ps1::gpu::filterSettings();

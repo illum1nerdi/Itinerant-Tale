@@ -150,13 +150,51 @@ TEST(ScreenFilter, TheExampleFileLoadsCleanly) {
   std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
   FilterSettings s;
   std::vector<std::string> errors;
-  EXPECT_EQ(applyDisplayToml(text, s, errors), 6);
+  EXPECT_EQ(applyDisplayToml(text, s, errors), 8);
   EXPECT_TRUE(errors.empty()) << errors.front();
   EXPECT_EQ(s.current(), ScreenFilter::None);
   EXPECT_FLOAT_EQ(s.crtCurvature.load(), 0.0f);
   EXPECT_EQ(s.currentSignal(), VideoSignal::Rgb);
   EXPECT_EQ(s.currentWindowMode(), WindowMode::Fullscreen);
   EXPECT_EQ(s.currentScaling(), Scaling::Integer);
+  EXPECT_FALSE(s.trueColor.load());
+  EXPECT_EQ(s.currentDither(), DitherMode::Auto);
+}
+
+TEST(ColourOptions, DisplayTomlApplies) {
+  FilterSettings s;
+  std::vector<std::string> errors;
+  EXPECT_EQ(applyDisplayToml("[display]\ntrue_color = true\ndither = \"Off\"\n", s, errors), 2);
+  EXPECT_TRUE(errors.empty());
+  EXPECT_TRUE(s.trueColor.load());
+  EXPECT_EQ(s.currentDither(), DitherMode::Off);
+  EXPECT_EQ(applyDisplayToml("[display]\ntrue_color = \"off\"\ndither = true\n", s, errors), 2);
+  EXPECT_FALSE(s.trueColor.load());
+  EXPECT_EQ(s.currentDither(), DitherMode::On);
+}
+
+TEST(ColourOptions, BadValuesKeepTheSetting) {
+  FilterSettings s;
+  std::vector<std::string> errors;
+  EXPECT_EQ(applyDisplayToml("[display]\ntrue_color = 2\ndither = \"sometimes\"\n", s, errors), 0);
+  EXPECT_EQ(errors.size(), 2u);
+  EXPECT_FALSE(s.trueColor.load());
+  EXPECT_EQ(s.currentDither(), DitherMode::Auto);
+}
+
+TEST(ColourOptions, Names) {
+  for (int i = 0; i < static_cast<int>(DitherMode::Count); ++i) {
+    const auto m = static_cast<DitherMode>(i);
+    DitherMode back = DitherMode::Count;
+    ASSERT_TRUE(parseDitherMode(ditherModeName(m), back));
+    EXPECT_EQ(back, m);
+  }
+  bool on = false;
+  EXPECT_TRUE(parseOnOff("1", on));
+  EXPECT_TRUE(on);
+  EXPECT_TRUE(parseOnOff("OFF", on));
+  EXPECT_FALSE(on);
+  EXPECT_FALSE(parseOnOff("maybe", on));
 }
 
 TEST(VideoSignal, NamesRoundTrip) {
