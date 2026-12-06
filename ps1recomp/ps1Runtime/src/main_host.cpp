@@ -712,6 +712,23 @@ int main(int argc, char *argv[]) {
   bios.setInterruptController(&irqCtrl);
   if (!std::getenv("PS1_CD_NO_YIELD_DELIVER")) // A/B switch while this is new
     bios.setCdDeliver(cdromCtrl.deliveryHintFlag(), [&cdromCtrl] { cdromCtrl.deliverIfDue(); });
+  // PS1_CD_OVERRUN_DIAG=1: libcd stream state at each dropped sector (Vagrant
+  // Story addresses: 0x80039C24 last-sector DMA pending, 0x80039C14 deferred
+  // read, 0x800325DC last StCdInterrupt result, 0x80039C0C/08 expected
+  // sector/frame).
+  if (std::getenv("PS1_CD_OVERRUN_DIAG"))
+    cdromCtrl.setOverrunHook([&memory, &irqCtrl](uint32_t lba) {
+      const uint8_t *ram = memory.ramPtr();
+      auto w = [ram](uint32_t a) {
+        uint32_t v;
+        std::memcpy(&v, ram + (a & 0x1FFFFF), 4);
+        return v;
+      };
+      fmt::print(stderr,
+                 "[cd-overrun] lba={} pend={} defer={} res={} sec={} frame={} istat=0x{:X}\n",
+                 lba, w(0x80039C24), w(0x80039C14), w(0x800325DC), w(0x80039C0C),
+                 w(0x80039C08), irqCtrl.readIStat());
+    });
 
   // Game-specific runtime options: `[runtime]` in the --config TOML.
   if (!config_path.empty()) {
@@ -1437,10 +1454,10 @@ int main(int argc, char *argv[]) {
           const uint64_t st = cdromCtrl.stalledCycles();
           fmt::print(stderr,
                      "[movie-stats] vsync={} sectors={} delivered={} decodes={} mode=0x{:02X} "
-                     "stalled={:.0f}ms capped={:.0f}ms ticks={}\n", newCount, r - lastRead,
+                     "stalled={:.0f}ms capped={:.0f}ms ticks={} overruns={}\n", newCount, r - lastRead,
                      dl - lastDel, dc - lastDec, cdromCtrl.modeByte(),
                      (st - lastStall) / 33868.8, (cdromCtrl.cappedCycles() - lastCap) / 33868.8,
-                     cdromCtrl.tickCalls() - lastTicks);
+                     cdromCtrl.tickCalls() - lastTicks, cdromCtrl.overrunDrops());
           lastStall = st;
           lastCap = cdromCtrl.cappedCycles();
           lastTicks = cdromCtrl.tickCalls();

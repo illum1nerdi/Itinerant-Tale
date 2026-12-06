@@ -400,6 +400,9 @@ void CdromController::tick(uint32_t cycles) {
         return;
       CDROM_LOG("[CDROM] overrun: lba {} never read, dropped\n", currentLba_ - 1);
       sectorReady_ = false;
+      ++overrunDrops_;
+      if (overrunHook_)
+        overrunHook_(currentLba_ - 1);
     }
     holdCycles_ = 0;
     if (!banked) {

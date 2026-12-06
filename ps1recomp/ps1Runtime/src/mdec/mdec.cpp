@@ -41,6 +41,7 @@ void MDEC::reset() {
   hasCustomQuantTable_ = false;
   inputBuffer_.clear();
   outputBuffer_.clear();
+  outputPos_ = 0;
   std::memset(block_, 0, sizeof(block_));
 }
 
@@ -86,9 +87,12 @@ void MDEC::writeControl(uint32_t val) {
 }
 
 uint32_t MDEC::readData() {
-  if (!outputBuffer_.empty()) {
-    uint32_t val = outputBuffer_.front();
-    outputBuffer_.erase(outputBuffer_.begin());
+  if (outputPos_ < outputBuffer_.size()) {
+    const uint32_t val = outputBuffer_[outputPos_++];
+    if (outputPos_ == outputBuffer_.size()) {
+      outputBuffer_.clear();
+      outputPos_ = 0;
+    }
     return val;
   }
   return 0;

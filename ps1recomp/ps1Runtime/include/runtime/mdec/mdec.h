@@ -22,10 +22,10 @@ public:
 
   // DMA interface
   void dmaIn(const uint32_t *data, uint32_t wordCount);
-  bool dmaOutReady() const { return !outputBuffer_.empty(); }
+  bool dmaOutReady() const { return outputPos_ < outputBuffer_.size(); }
   uint32_t dmaOutRead();
   uint32_t dmaOutRemaining() const {
-    return static_cast<uint32_t>(outputBuffer_.size());
+    return static_cast<uint32_t>(outputBuffer_.size() - outputPos_);
   }
 
   // Status
@@ -33,7 +33,7 @@ public:
   // Decode commands seen so far (a movie is playing while this advances).
   uint32_t decodeCount() const { return decodeCount_; }
   bool dataInFull() const { return inputBuffer_.size() >= 0xFFFF; }
-  bool dataOutEmpty() const { return outputBuffer_.empty(); }
+  bool dataOutEmpty() const { return outputPos_ >= outputBuffer_.size(); }
 
   // Zigzag scan order (public for testing)
   static const uint8_t ZIGZAG[64];
@@ -64,7 +64,11 @@ private:
 
   // Data buffers
   std::vector<uint16_t> inputBuffer_;
+  // Read from outputPos_ on; cleared once drained. Erasing each word from the
+  // front made draining a 320x224 RGB24 frame (~54k words) quadratic, about
+  // 60 ms a frame, and the intro movie ran at 13 fps instead of 15.
   std::vector<uint32_t> outputBuffer_;
+  size_t outputPos_ = 0;
 
   // 8x8 block scratch
   int16_t block_[64]; // current 8x8 block

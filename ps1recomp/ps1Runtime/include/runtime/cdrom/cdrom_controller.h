@@ -106,10 +106,13 @@ public:
   // On: tick() only banks, and every INT1 goes out through deliverIfDue from
   // the yield-point hook (set when that hook is wired, native-IRQ games).
   void setGatedDelivery(bool on) { gatedDelivery_ = on; }
+  // Diagnostics: called with the LBA of each sector dropped by the overrun hold.
+  void setOverrunHook(std::function<void(uint32_t)> f) { overrunHook_ = std::move(f); }
   void deliverIfDue();
   // Drive time thrown away because a sector was already banked while the
   // game hadn't acknowledged/taken the previous one (cycles).
   uint64_t stalledCycles() const { return stalledCycles_; }
+  uint64_t overrunDrops() const { return overrunDrops_; } // announced, never read
   uint64_t cappedCycles() const { return cappedCycles_; } // lost to the kBankSectors cap
   uint32_t tickCalls() const { return tickCalls_; }
 
@@ -248,6 +251,8 @@ private:
   uint64_t stalledCycles_ = 0, cappedCycles_ = 0;
   std::atomic<bool> deliverHint_{false};
   bool gatedDelivery_ = false;
+  uint64_t overrunDrops_ = 0;
+  std::function<void(uint32_t)> overrunHook_;
   bool inDeliver_ = false;
   uint32_t tickCalls_ = 0;
   // The data FIFO: read sequentially, position kept across DMAs (libds takes
