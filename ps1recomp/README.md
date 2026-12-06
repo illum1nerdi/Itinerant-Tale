@@ -173,8 +173,12 @@ button that reached the pad from one that never got there.
 <kbd>F3</kbd> (<kbd>Shift</kbd>+<kbd>F3</kbd> backwards) cycles the screen
 filter: none (sharp pixels), bilinear, scanlines, CRT and LCD.
 <kbd>F4</kbd> (<kbd>Shift</kbd>+<kbd>F4</kbd> down) steps the scanline strength
-in quarters. The start-up filter comes from `--filter <name>`, `PS1_FILTER`, or
-`[display] filter` in `controls.toml` (see `configs/controls.example.toml`).
+in quarters. <kbd>F5</kbd> (<kbd>Shift</kbd>+<kbd>F5</kbd> down) steps the CRT
+filter's screen curvature in tenths, from 0 (flat, the default) to 1 (a strong
+curve). The start-up filter comes from `--filter <name>`, `PS1_FILTER`, or
+`[display] filter` in `controls.toml`; the curvature from
+`[display] crt_curvature` or `PS1_CRT_CURVATURE` (see
+`configs/controls.example.toml`).
 
 ### Gamepads (XInput)
 

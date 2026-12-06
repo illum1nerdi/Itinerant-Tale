@@ -91,12 +91,18 @@ hold_off_ms = 1000
 #   "scanlines" dark lines between the picture's lines (scanline_strength)
 #   "crt"       a CRT TV: beam-shaped scanlines, glow, shadow mask, curved glass
 #   "lcd"       a handheld LCD: RGB subpixels and a pixel grid
-# In game, F3 / Shift+F3 cycle the filter and F4 / Shift+F4 step the scanline
-# strength. --filter <name> or PS1_FILTER override this setting.
+# In game, F3 / Shift+F3 cycle the filter, F4 / Shift+F4 step the scanline
+# strength and F5 / Shift+F5 the CRT curvature. --filter <name> or PS1_FILTER
+# override this setting.
 filter = "none"
 # How dark the scanlines get, from 0 (none) to 1 (black). PS1_SCANLINES
 # overrides it.
 scanline_strength = 0.5
+# "crt" only: how curved the glass is, from 0 (flat: the picture fills its
+# rectangle, no rounded corners) to 1 (a strong barrel curve). Scanlines,
+# shadow mask and glow stay either way. F5 / Shift+F5 step it in tenths;
+# PS1_CRT_CURVATURE overrides it.
+crt_curvature = 0
 
 [fast_forward]
 # How fast the game runs while the fast-forward key/button is held (2 to 64).

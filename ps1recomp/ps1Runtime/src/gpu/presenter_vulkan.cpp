@@ -178,7 +178,7 @@ struct VulkanState {
 };
 
 // Push constants of present.frag (std430 layout: vec2s at 0/8/16/24, then
-// the int and the float).
+// the int and two floats).
 struct FilterPush {
   float srcW, srcH;
   float outW, outH;
@@ -186,8 +186,9 @@ struct FilterPush {
   float outX, outY;
   int32_t mode;
   float scanline;
+  float curvature;
 };
-static_assert(sizeof(FilterPush) == 40);
+static_assert(sizeof(FilterPush) == 44);
 
 namespace {
 
@@ -992,7 +993,7 @@ static void recordBlit(VulkanState &v, VkImage dst, const Viewport &vp, uint32_t
 // A screen filter: clear `fb` (`ext`) to black and draw the picture through
 // the shader into the viewport (left in COLOR_ATTACHMENT_OPTIMAL).
 static void recordFilter(VulkanState &v, VkFramebuffer fb, VkExtent2D ext, const Viewport &vp,
-                         ScreenFilter filter, uint32_t w, uint32_t h) {
+                         const FilterParams &filter, uint32_t w, uint32_t h) {
   VkClearValue clear{};
   clear.color = {{0.0f, 0.0f, 0.0f, 1.0f}};
   VkRenderPassBeginInfo rbi{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
@@ -1019,14 +1020,15 @@ static void recordFilter(VulkanState &v, VkFramebuffer fb, VkExtent2D ext, const
   push.texH = static_cast<float>(kSrcH);
   push.outX = static_cast<float>(vp.x);
   push.outY = static_cast<float>(vp.y);
-  push.mode = screenFilterMode(filter);
-  push.scanline = filterSettings().scanlineStrength.load(std::memory_order_relaxed);
+  push.mode = screenFilterMode(filter.filter);
+  push.scanline = clampUnit(filter.scanlineStrength);
+  push.curvature = clampUnit(filter.crtCurvature);
   v.vkCmdPushConstants(v.cmd, v.pipeLayout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof push, &push);
   v.vkCmdDraw(v.cmd, 3, 1, 0, 0);
   v.vkCmdEndRenderPass(v.cmd);
 }
 
-bool PresenterVulkan::capture(const std::vector<ScreenFilter> &filters, uint32_t outW,
+bool PresenterVulkan::capture(const std::vector<FilterParams> &filters, uint32_t outW,
                               uint32_t outH, std::vector<std::vector<uint8_t>> &images) {
   images.assign(filters.size(), {});
   if (!vk_ || !vk_->device || outW == 0 || outH == 0)
@@ -1052,10 +1054,10 @@ bool PresenterVulkan::capture(const std::vector<ScreenFilter> &filters, uint32_t
 }
 
 // One filter of capture(): capRgb_ (w x h) through `filter` into `out`.
-bool PresenterVulkan::captureOne(ScreenFilter filter, uint32_t outW, uint32_t outH, uint32_t w,
+bool PresenterVulkan::captureOne(const FilterParams &filter, uint32_t outW, uint32_t outH, uint32_t w,
                                  uint32_t h, std::vector<uint8_t> &out) {
   VulkanState &v = *vk_;
-  const bool shaded = filter != ScreenFilter::None;
+  const bool shaded = filter.filter != ScreenFilter::None;
   if (shaded && !v.pipeline)
     return false;
   if (v.submitted) {
@@ -1162,8 +1164,8 @@ void PresenterVulkan::renderFrame() {
     return;
   // "none" keeps the transfer-only blit path; the other filters draw with
   // the fragment shader (when its pipeline exists).
-  const ScreenFilter filter = filterSettings().current();
-  const bool shaded = filter != ScreenFilter::None && filtersReady();
+  const FilterParams filter = filterSettings().params();
+  const bool shaded = filter.filter != ScreenFilter::None && filtersReady();
   if (!shaded && !preparePrescale(vp, w, h))
     return;
   fillStaging(rgb_, w, h);

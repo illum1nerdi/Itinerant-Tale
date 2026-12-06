@@ -8,6 +8,7 @@
 //   uMode      int    filter: 0 sharp bilinear, 1 bilinear, 2 scanlines,
 //                     3 CRT, 4 LCD (runtime/gpu/screen_filter.h)
 //   uScanline  float  scanline strength, 0..1 (scanlines mode)
+//   uCurvature float  CRT glass curvature, 0 (flat) .. 1 (full curve)
 //   vec3 srcFetch(ivec2 p)   one PS1 pixel, clamped to the picture
 //   vec3 srcLinear(vec2 p)   bilinear sample; p in PS1 pixels (centres at
 //                            i + 0.5), clamped to the picture
@@ -66,13 +67,14 @@ const float kCrtGain = 1.25;      // linear-light gain: the dark gaps cost brigh
 const float kCrtBloomScan = -2.0; // bloom: a wide, soft version of the above
 const float kCrtBloomPix = -1.5;
 const float kCrtBloom = 0.12;     // how much bloom is added
-const vec2 kCrtWarp = vec2(1.0 / 32.0, 1.0 / 24.0); // barrel curvature
+const vec2 kCrtWarp = vec2(1.0 / 32.0, 1.0 / 24.0); // barrel curve at uCurvature 1
 const float kCrtMaskDark = 0.55;  // shadow mask: the other phosphors' level
 const float kCrtMaskLight = 1.45; // and the lit phosphor's
 
-vec2 crtWarp(vec2 uv) {
+vec2 crtWarp(vec2 uv, float curve) {
   vec2 c = uv * 2.0 - 1.0;
-  c *= vec2(1.0 + c.y * c.y * kCrtWarp.x, 1.0 + c.x * c.x * kCrtWarp.y);
+  vec2 k = kCrtWarp * curve;
+  c *= vec2(1.0 + c.y * c.y * k.x, 1.0 + c.x * c.x * k.y);
   return c * 0.5 + 0.5;
 }
 
@@ -144,7 +146,10 @@ vec3 crtMask(vec2 fragCoord) {
 }
 
 vec3 crt(vec2 uv, vec2 fragCoord) {
-  vec2 w = crtWarp(uv);
+  // Curvature 0 is flat glass: no warp and no corner rounding, so the
+  // picture fills its rectangle.
+  float curve = clamp(uCurvature, 0.0, 1.0);
+  vec2 w = crtWarp(uv, curve);
   if (w.x < 0.0 || w.y < 0.0 || w.x > 1.0 || w.y > 1.0)
     return vec3(0.0);
   vec2 p = vec2(w.x * uSrcSize.x, w.y * beamLines());
@@ -153,9 +158,12 @@ vec3 crt(vec2 uv, vec2 fragCoord) {
   // phosphors; below that it only adds colour fringes, so fade it out.
   float maskAmt = clamp(uOutSize.x / uSrcSize.x - 1.5, 0.0, 1.0);
   c *= mix(vec3(1.0), crtMask(fragCoord), maskAmt);
-  // Soften the corners like a rounded tube face.
-  vec2 e = min(w, 1.0 - w) * uOutSize;
-  c *= clamp(min(e.x, e.y) / 3.0, 0.0, 1.0);
+  // Soften the edges of the curved tube face (up to 3 window pixels at full
+  // curvature; none when flat).
+  if (curve > 0.0) {
+    vec2 e = min(w, 1.0 - w) * uOutSize;
+    c *= clamp(min(e.x, e.y) / (3.0 * curve), 0.0, 1.0);
+  }
   return toGamma(c);
 }
 

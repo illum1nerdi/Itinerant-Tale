@@ -32,7 +32,7 @@ public:
   void destroy() override;
   const char *name() const override { return "Vulkan"; }
   SDL_Window *window() const override { return window_; }
-  bool capture(const std::vector<ScreenFilter> &filters, uint32_t w, uint32_t h,
+  bool capture(const std::vector<FilterParams> &filters, uint32_t w, uint32_t h,
                std::vector<std::vector<uint8_t>> &images) override;
 
   // Why init() failed (empty on success), and the chosen GPU's name.
@@ -45,7 +45,7 @@ private:
   void destroySwapchain();
   bool ensurePrescale(uint32_t w, uint32_t h);
   bool filtersReady() const;
-  bool captureOne(ScreenFilter filter, uint32_t outW, uint32_t outH, uint32_t w, uint32_t h,
+  bool captureOne(const FilterParams &filter, uint32_t outW, uint32_t outH, uint32_t w, uint32_t h,
                   std::vector<uint8_t> &out);
   bool preparePrescale(const Viewport &vp, uint32_t w, uint32_t h);
   void fillStaging(const std::vector<uint8_t> &rgb, uint32_t w, uint32_t h);

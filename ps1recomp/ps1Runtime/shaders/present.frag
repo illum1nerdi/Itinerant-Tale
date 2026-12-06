@@ -17,12 +17,14 @@ layout(push_constant) uniform Push {
   vec2 outOrigin;
   int mode;
   float scanline;
+  float curvature;
 } pc;
 
 #define uSrcSize pc.srcSize
 #define uOutSize pc.outSize
 #define uMode pc.mode
 #define uScanline pc.scanline
+#define uCurvature pc.curvature
 
 vec3 srcFetch(ivec2 p) {
   return texelFetch(srcTex, clamp(p, ivec2(0), ivec2(pc.srcSize) - 1), 0).rgb;

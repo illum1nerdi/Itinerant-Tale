@@ -67,6 +67,7 @@ uniform vec2 uOutSize;
 uniform vec2 uOutOrigin;
 uniform int uMode;
 uniform float uScanline;
+uniform float uCurvature;
 
 vec3 srcFetch(ivec2 p) {
     return texelFetch(srcTex, ivec2(uOrigin) + clamp(p, ivec2(0), ivec2(uSrcSize) - 1), 0).rgb;
@@ -286,7 +287,8 @@ RendererOpenGL::Source RendererOpenGL::uploadSnapshot() {
 
 // Clears the bound framebuffer (`fbW` x `fbH`) to black and draws the
 // picture through `filter` into its 4:3 box.
-void RendererOpenGL::drawPicture(const Source &src, int fbW, int fbH, ScreenFilter filter) {
+void RendererOpenGL::drawPicture(const Source &src, int fbW, int fbH,
+                                 const FilterParams &filter) {
   glViewport(0, 0, fbW, fbH);
   glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
   glClear(GL_COLOR_BUFFER_BIT);
@@ -308,9 +310,10 @@ void RendererOpenGL::drawPicture(const Source &src, int fbW, int fbH, ScreenFilt
               static_cast<float>(vp.h));
   glUniform2f(glGetUniformLocation(shaderProgram_, "uOutOrigin"), static_cast<float>(vp.x),
               static_cast<float>(vp.y));
-  glUniform1i(glGetUniformLocation(shaderProgram_, "uMode"), screenFilterMode(filter));
+  glUniform1i(glGetUniformLocation(shaderProgram_, "uMode"), screenFilterMode(filter.filter));
   glUniform1f(glGetUniformLocation(shaderProgram_, "uScanline"),
-              filterSettings().scanlineStrength.load(std::memory_order_relaxed));
+              clampUnit(filter.scanlineStrength));
+  glUniform1f(glGetUniformLocation(shaderProgram_, "uCurvature"), clampUnit(filter.crtCurvature));
 
   glBindVertexArray(vao_);
   glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_INT, 0);
@@ -322,11 +325,11 @@ void RendererOpenGL::renderFrame() {
   int w, h;
   SDL_GL_GetDrawableSize(window_, &w, &h); // pixels, not points (HiDPI)
   const Source src = uploadSnapshot();
-  drawPicture(src, w, h, filterSettings().current());
+  drawPicture(src, w, h, filterSettings().params());
   SDL_GL_SwapWindow(window_);
 }
 
-bool RendererOpenGL::capture(const std::vector<ScreenFilter> &filters, uint32_t w, uint32_t h,
+bool RendererOpenGL::capture(const std::vector<FilterParams> &filters, uint32_t w, uint32_t h,
                              std::vector<std::vector<uint8_t>> &images) {
   images.assign(filters.size(), {});
   if (!window_ || w == 0 || h == 0 || w > 8192 || h > 8192)

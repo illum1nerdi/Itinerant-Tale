@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
+#include <cstdlib>
 #include <fmt/format.h>
 #include <toml.hpp>
 
@@ -71,15 +73,16 @@ int applyDisplayToml(std::string_view text, FilterSettings &s, std::vector<std::
         continue;
       }
       s.set(f);
-    } else if (name == "scanline_strength") {
+    } else if (name == "scanline_strength" || name == "crt_curvature") {
       const double d = v.is_floating() ? v.as_floating()
                        : v.is_integer() ? static_cast<double>(v.as_integer())
                                         : -1.0;
-      if (d < 0 || d > 1) {
+      if (!(d >= 0 && d <= 1)) {
         errors.push_back(fmt::format("{}: expected a number from 0 to 1", where));
         continue;
       }
-      s.scanlineStrength.store(static_cast<float>(d), std::memory_order_relaxed);
+      (name == "crt_curvature" ? s.crtCurvature : s.scanlineStrength)
+          .store(static_cast<float>(d), std::memory_order_relaxed);
     } else {
       errors.push_back(fmt::format("{}: unknown setting", where));
       continue;
@@ -89,9 +92,30 @@ int applyDisplayToml(std::string_view text, FilterSettings &s, std::vector<std::
   return applied;
 }
 
-std::vector<ScreenFilter> parseScreenFilterList(std::string_view list,
-                                                std::vector<std::string> &errors) {
-  std::vector<ScreenFilter> out;
+float clampUnit(float v) { return v > 0.0f ? (v < 1.0f ? v : 1.0f) : 0.0f; }
+
+float stepTenths(float v, int steps) {
+  const int tenths = static_cast<int>(std::lround(clampUnit(v) * 10.0f)) + steps;
+  return static_cast<float>(std::clamp(tenths, 0, 10)) / 10.0f;
+}
+
+std::string FilterShot::name() const {
+  if (crtCurvature < 0.0f)
+    return screenFilterName(filter);
+  return fmt::format("{}-c{:g}", screenFilterName(filter), crtCurvature);
+}
+
+FilterParams FilterShot::params(const FilterParams &base) const {
+  FilterParams p = base;
+  p.filter = filter;
+  if (crtCurvature >= 0.0f)
+    p.crtCurvature = crtCurvature;
+  return p;
+}
+
+std::vector<FilterShot> parseScreenFilterList(std::string_view list,
+                                              std::vector<std::string> &errors) {
+  std::vector<FilterShot> out;
   size_t start = 0;
   while (start <= list.size()) {
     size_t end = list.find(',', start);
@@ -102,24 +126,41 @@ std::vector<ScreenFilter> parseScreenFilterList(std::string_view list,
       item.remove_prefix(1);
     while (!item.empty() && std::isspace(static_cast<unsigned char>(item.back())))
       item.remove_suffix(1);
-    if (!item.empty()) {
-      ScreenFilter f;
-      if (lower(item) == "all") {
-        for (int i = 0; i < static_cast<int>(ScreenFilter::Count); ++i)
-          out.push_back(static_cast<ScreenFilter>(i));
-      } else if (parseScreenFilter(item, f)) {
-        out.push_back(f);
-      } else {
-        errors.push_back(fmt::format("unknown screen filter \"{}\"", item));
-      }
-    }
     start = end + 1;
+    if (item.empty())
+      continue;
+    // "crt@0.5": a curvature of its own (CRT only).
+    float curvature = -1.0f;
+    if (const size_t at = item.find('@'); at != std::string_view::npos) {
+      const std::string num(item.substr(at + 1));
+      char *stop = nullptr;
+      const float c = std::strtof(num.c_str(), &stop);
+      item = item.substr(0, at);
+      ScreenFilter f;
+      if (num.empty() || *stop != '\0' || !(c >= 0.0f && c <= 1.0f) ||
+          !parseScreenFilter(item, f) || f != ScreenFilter::Crt) {
+        errors.push_back(fmt::format("bad screen filter shot \"{}@{}\" (crt@<0..1>)", item, num));
+        continue;
+      }
+      curvature = c;
+    }
+    ScreenFilter f;
+    if (lower(item) == "all" && curvature < 0.0f) {
+      for (int i = 0; i < static_cast<int>(ScreenFilter::Count); ++i)
+        out.push_back({static_cast<ScreenFilter>(i)});
+    } else if (parseScreenFilter(item, f)) {
+      out.push_back({f, curvature});
+    } else {
+      errors.push_back(fmt::format("unknown screen filter \"{}\"", item));
+    }
   }
-  // Each filter once, in list order.
-  std::vector<ScreenFilter> unique;
-  for (ScreenFilter f : out)
-    if (std::find(unique.begin(), unique.end(), f) == unique.end())
-      unique.push_back(f);
+  // Each shot once, in list order.
+  std::vector<FilterShot> unique;
+  for (const FilterShot &s : out)
+    if (std::none_of(unique.begin(), unique.end(), [&](const FilterShot &u) {
+          return u.filter == s.filter && u.crtCurvature == s.crtCurvature;
+        }))
+      unique.push_back(s);
   return unique;
 }
 

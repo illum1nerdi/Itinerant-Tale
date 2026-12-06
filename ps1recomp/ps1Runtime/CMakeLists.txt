@@ -75,8 +75,9 @@ target_link_libraries(ps1Runtime_lib
 #  - OpenGL compiles it at runtime; it is embedded as a string below.
 #  - Vulkan needs SPIR-V: present.vert/present.frag (which #include it) are
 #    compiled at build time with glslangValidator (msys2:
-#    mingw-w64-x86_64-glslang; Linux: glslang-tools). Without it, the build
-#    uses the pre-built copies in shaders/spv/; after changing a shader, run
+#    mingw-w64-x86_64-glslang; Linux: glslang-tools), for Vulkan 1.0.
+#    Without it, or if it fails, the build uses the pre-built copies in
+#    shaders/spv/; after changing a shader, run
 #    `cmake --build <dir> --target update_spirv` to refresh them.
 # ---------------------------------------------------------------------------
 set(PS1_SHADER_DIR ${CMAKE_CURRENT_SOURCE_DIR}/shaders)
@@ -105,11 +106,16 @@ if(PS1_GLSLANG)
         else()
             set(var kPresentFragSpv)
         endif()
+        # Falls back to the pre-built header if glslangValidator fails.
         add_custom_command(
             OUTPUT ${out}
-            COMMAND ${PS1_GLSLANG} -V -g0 --target-env vulkan1.1 --vn ${var}
-                    -I${PS1_SHADER_DIR} -o ${out} ${PS1_SHADER_DIR}/present.${stage}
+            COMMAND ${CMAKE_COMMAND} -DGLSLANG=${PS1_GLSLANG}
+                    -DSRC=${PS1_SHADER_DIR}/present.${stage} -DOUT=${out} -DVAR=${var}
+                    -DINCLUDE_DIR=${PS1_SHADER_DIR}
+                    -DFALLBACK=${PS1_SHADER_DIR}/spv/present_${stage}.spv.h
+                    -P ${PS1_SHADER_DIR}/compile_spirv.cmake
             DEPENDS ${PS1_SHADER_DIR}/present.${stage} ${PS1_SHADER_DIR}/screen_filters.glsl
+                    ${PS1_SHADER_DIR}/compile_spirv.cmake
             COMMENT "SPIR-V: present.${stage}"
             VERBATIM)
         list(APPEND PS1_SPV_HEADERS ${out})
@@ -122,8 +128,10 @@ if(PS1_GLSLANG)
         COMMENT "Refreshing the pre-built SPIR-V in shaders/spv/")
 else()
     set(PS1_SPV_DIR ${PS1_SHADER_DIR}/spv)
-    message(STATUS "glslangValidator not found: Vulkan shaders come from the "
-                   "pre-built SPIR-V in ${PS1_SPV_DIR}")
+    message(WARNING "glslangValidator not found: the Vulkan presenter uses the "
+                    "pre-built SPIR-V in ${PS1_SPV_DIR}, so edits to "
+                    "shaders/screen_filters.glsl or present.* won't reach Vulkan "
+                    "(OpenGL still gets them). Install glslang to rebuild them.")
 endif()
 target_include_directories(ps1Runtime_lib PRIVATE ${PS1_SPV_DIR} ${PS1_SHADER_OUT})
 

@@ -795,14 +795,25 @@ int main(int argc, char *argv[]) {
         fmt::print(stderr, "[display] unknown filter '{}' (none, bilinear, scanlines, crt, lcd)\n",
                    filter_name);
     }
-    if (const char *e = std::getenv("PS1_SCANLINES")) {
-      const float s = std::strtof(e, nullptr);
-      if (s >= 0.0f && s <= 1.0f)
-        fs.scanlineStrength.store(s, std::memory_order_relaxed);
-    }
-    fmt::print("[display] filter: {} (F3 / Shift+F3 cycle; F4 scanline strength {:.2f})\n",
+    // A number from 0 to 1, or the setting keeps its value (with a warning).
+    auto unitEnv = [](const char *name, std::atomic<float> &out) {
+      const char *e = std::getenv(name);
+      if (!e)
+        return;
+      char *end = nullptr;
+      const float v = std::strtof(e, &end);
+      if (end != e && *end == '\0' && v >= 0.0f && v <= 1.0f)
+        out.store(v, std::memory_order_relaxed);
+      else
+        fmt::print(stderr, "[display] {}: expected a number from 0 to 1, got '{}'\n", name, e);
+    };
+    unitEnv("PS1_SCANLINES", fs.scanlineStrength);
+    unitEnv("PS1_CRT_CURVATURE", fs.crtCurvature);
+    fmt::print("[display] filter: {} (F3 / Shift+F3 cycle; F4 scanline strength {:.2f}; "
+               "F5 CRT curvature {:.1f})\n",
                ps1::gpu::screenFilterName(fs.current()),
-               fs.scanlineStrength.load(std::memory_order_relaxed));
+               fs.scanlineStrength.load(std::memory_order_relaxed),
+               fs.crtCurvature.load(std::memory_order_relaxed));
   }
   // [fast_forward] settings; PS1_FF_SPEED still overrides for test runs.
   if (!std::getenv("PS1_FF_SPEED"))
@@ -2409,6 +2420,15 @@ int main(int argc, char *argv[]) {
           step = step > 4 ? 1 : step < 1 ? 4 : step;
           fs.scanlineStrength.store(step * 0.25f, std::memory_order_relaxed);
           fmt::print("[display] scanline strength {:.2f}\n", step * 0.25f);
+        } else if (event.key.keysym.sym == SDLK_F5) {
+          // CRT curvature in tenths, 0 (flat) to 1 (Shift+F5 lowers it);
+          // held, it keeps stepping, like a slider.
+          auto &fs = ps1::gpu::filterSettings();
+          const float c = ps1::gpu::stepTenths(fs.crtCurvature.load(std::memory_order_relaxed),
+                                               (event.key.keysym.mod & KMOD_SHIFT) ? -1 : 1);
+          fs.crtCurvature.store(c, std::memory_order_relaxed);
+          fmt::print("[display] CRT curvature {:.1f}{}\n", c,
+                     fs.current() == ps1::gpu::ScreenFilter::Crt ? "" : " (shows with the CRT filter)");
         } else if (g_bindings.fastForwardKey != SDLK_UNKNOWN &&
                    event.key.keysym.sym == g_bindings.fastForwardKey) {
           if (!event.key.repeat) {
@@ -2596,11 +2616,12 @@ int main(int argc, char *argv[]) {
         // The window's look: the same snapshot through the screen filters,
         // rendered by the presenter offscreen at PS1_SHOT_FILTER_SIZE (WxH,
         // default 1280x960) into filt_<vblank>_<filter>.ppm. Which filters:
-        // PS1_SHOT_FILTERS ("all", or a list like "crt,lcd"); by default the
-        // current one, when it isn't "none".
-        static const std::vector<ps1::gpu::ScreenFilter> shotFilters = [] {
+        // PS1_SHOT_FILTERS ("all", a list like "crt,lcd", or CRT curvatures
+        // like "crt@0,crt@0.5,crt@1", written as filt_<vblank>_crt-c0.5;
+        // "none" is skipped); by default the current one, if not "none".
+        static const std::vector<ps1::gpu::FilterShot> shotFilters = [] {
           std::vector<std::string> errors;
-          std::vector<ps1::gpu::ScreenFilter> v;
+          std::vector<ps1::gpu::FilterShot> v;
           if (const char *e = std::getenv("PS1_SHOT_FILTERS"))
             v = ps1::gpu::parseScreenFilterList(e, errors);
           for (const auto &err : errors)
@@ -2615,15 +2636,24 @@ int main(int argc, char *argv[]) {
               w = 1280, h = 960;
           return std::pair<uint32_t, uint32_t>{w, h};
         }();
-        std::vector<ps1::gpu::ScreenFilter> want = shotFilters;
-        if (want.empty() && ps1::gpu::filterSettings().current() != ps1::gpu::ScreenFilter::None)
-          want.push_back(ps1::gpu::filterSettings().current());
+        std::vector<ps1::gpu::FilterShot> want = shotFilters;
+        const ps1::gpu::FilterParams now = ps1::gpu::filterSettings().params();
+        if (want.empty() && now.filter != ps1::gpu::ScreenFilter::None)
+          want.push_back({now.filter});
+        std::vector<ps1::gpu::FilterParams> params;
+        // "none" is the disp_* shot already (and would resize the Vulkan
+        // prescale image twice per shot).
+        std::erase_if(want, [](const ps1::gpu::FilterShot &s) {
+          return s.filter == ps1::gpu::ScreenFilter::None;
+        });
+        for (const auto &s : want)
+          params.push_back(s.params(now));
         std::vector<std::vector<uint8_t>> pix;
         const auto [fw, fh] = shotFilterSize;
-        if (!want.empty())
-          renderer.capture(want, fw, fh, pix); // one snapshot for all of them
+        if (!params.empty())
+          renderer.capture(params, fw, fh, pix); // one snapshot for all of them
         for (size_t i = 0; i < pix.size(); ++i) {
-          const char *name = ps1::gpu::screenFilterName(want[i]);
+          const std::string name = want[i].name();
           if (pix[i].empty()) {
             fmt::print(stderr, "[display] filter shot '{}' failed\n", name);
             continue;

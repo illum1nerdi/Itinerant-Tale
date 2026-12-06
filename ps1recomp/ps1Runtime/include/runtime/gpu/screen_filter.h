@@ -3,8 +3,8 @@
 // window pixels, applied after scaling to the window (shaders/
 // screen_filters.glsl). Selected with --filter / PS1_FILTER / controls.toml
 // [display] filter, and cycled at runtime with F3 (Shift+F3 backwards); F4
-// steps the scanline strength. The presenters read the current choice every
-// frame.
+// steps the scanline strength, F5 the CRT curvature. The presenters read the
+// current choice every frame.
 
 #include <atomic>
 #include <string>
@@ -31,28 +31,60 @@ ScreenFilter cycleScreenFilter(ScreenFilter f, int step);
 /// The shader's mode number (uMode in screen_filters.glsl).
 inline int screenFilterMode(ScreenFilter f) { return static_cast<int>(f); }
 
+/// Clamps a setting to 0..1 (NaN gives 0).
+float clampUnit(float v);
+/// `v` moved by `steps` tenths, rounded to a tenth and clamped to 0..1 (the
+/// F5 curvature hotkey).
+float stepTenths(float v, int steps);
+
+/// Everything a presenter needs to draw one frame through a filter.
+struct FilterParams {
+  ScreenFilter filter = ScreenFilter::None;
+  float scanlineStrength = 0.5f; // scanlines mode: 0 (none) to 1 (black lines)
+  float crtCurvature = 0.0f;     // CRT mode: 0 (flat glass) to 1 (full curve)
+};
+
 struct FilterSettings {
   std::atomic<int> filter{static_cast<int>(ScreenFilter::None)};
   /// Scanlines mode: how dark the lines get, 0 (none) to 1 (black).
   std::atomic<float> scanlineStrength{0.5f};
+  /// CRT mode: how curved the glass is, 0 (flat: the picture fills its
+  /// rectangle) to 1 (a strong barrel curve with rounded corners).
+  std::atomic<float> crtCurvature{0.0f};
 
   ScreenFilter current() const {
     return static_cast<ScreenFilter>(filter.load(std::memory_order_relaxed));
   }
   void set(ScreenFilter f) { filter.store(static_cast<int>(f), std::memory_order_relaxed); }
+  FilterParams params() const {
+    return {current(), scanlineStrength.load(std::memory_order_relaxed),
+            crtCurvature.load(std::memory_order_relaxed)};
+  }
 };
 
 /// The process-wide choice: the host sets it, the presenters read it.
 FilterSettings &filterSettings();
 
-/// Applies controls.toml's [display] table (`filter`, `scanline_strength`)
-/// to `s`. Bad entries are described in `errors` and skipped. Returns the
-/// number of entries applied.
+/// Applies controls.toml's [display] table (`filter`, `scanline_strength`,
+/// `crt_curvature`) to `s`. Bad entries are described in `errors` and
+/// skipped. Returns the number of entries applied.
 int applyDisplayToml(std::string_view text, FilterSettings &s, std::vector<std::string> &errors);
 
-/// A list like "crt,lcd" or "all" (every filter, none included); unknown
-/// names are described in `errors`.
-std::vector<ScreenFilter> parseScreenFilterList(std::string_view list,
-                                                std::vector<std::string> &errors);
+/// One screenshot of PS1_SHOT_FILTERS: a filter, and for the CRT optionally
+/// its own curvature ("crt@0.5"); otherwise the current settings apply.
+struct FilterShot {
+  ScreenFilter filter = ScreenFilter::None;
+  float crtCurvature = -1.0f; // < 0: the current setting
+  /// The file-name part: "crt", or "crt-c0.5" with a curvature of its own.
+  std::string name() const;
+  /// `base` (the current settings) with this shot's filter and overrides.
+  FilterParams params(const FilterParams &base) const;
+};
+
+/// A list like "crt,lcd", "all" (every filter, none included) or
+/// "crt@0,crt@0.5,crt@1" (the CRT at those curvatures, 0..1). Unknown or bad
+/// entries are described in `errors` and skipped.
+std::vector<FilterShot> parseScreenFilterList(std::string_view list,
+                                              std::vector<std::string> &errors);
 
 } // namespace ps1::gpu

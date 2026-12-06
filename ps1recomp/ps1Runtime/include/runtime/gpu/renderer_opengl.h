@@ -28,7 +28,7 @@ public:
 
   const char *name() const override { return "OpenGL"; }
   SDL_Window *window() const override { return window_; }
-  bool capture(const std::vector<ScreenFilter> &filters, uint32_t w, uint32_t h,
+  bool capture(const std::vector<FilterParams> &filters, uint32_t w, uint32_t h,
                std::vector<std::vector<uint8_t>> &images) override;
 
 private:
@@ -60,7 +60,7 @@ private:
     int w, h;
   };
   Source uploadSnapshot();
-  void drawPicture(const Source &src, int fbW, int fbH, ScreenFilter filter);
+  void drawPicture(const Source &src, int fbW, int fbH, const FilterParams &filter);
 };
 
 } // namespace ps1::gpu
