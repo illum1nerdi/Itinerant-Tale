@@ -467,6 +467,42 @@ TEST_F(BiosCardTest, AsyncFileTransfersReportDoneOnSwCard) {
   EXPECT_FALSE(fired(0));
 }
 
+// B(44h) rename: Vagrant Story renames its save to a temporary name, writes
+// and verifies it, then renames it back.
+TEST_F(BiosCardTest, RenameKeepsTheFileUnderItsNewName) {
+  writeString(0x80030000, "bu00:BASLUS-01040VAG1");
+  writeString(0x80030040, "bu00:BASLUS-01040VAGA");
+  ctx.r[A0] = 0x80030000; ctx.r[A1] = 0x200 | (3u << 16);
+  b0(0x32);
+  ctx.r[A0] = ctx.r[V0];
+  b0(0x36);
+
+  ctx.r[A0] = 0x80030000; ctx.r[A1] = 0x80030040;
+  b0(0x44);
+  EXPECT_EQ(ctx.r[V0], 1u);
+  ctx.r[A0] = 0x80030000; ctx.r[A1] = 0x1;
+  b0(0x32);
+  EXPECT_EQ(static_cast<int32_t>(ctx.r[V0]), -1) << "old name still there";
+  ctx.r[A0] = 0x80030040; ctx.r[A1] = 0x1;
+  b0(0x32);
+  const int32_t fd = static_cast<int32_t>(ctx.r[V0]);
+  ASSERT_GE(fd, 0);
+  ctx.r[A0] = fd;
+  b0(0x36);
+
+  // A missing source fails; so does a name another file already has.
+  ctx.r[A0] = 0x80030000; ctx.r[A1] = 0x80030040;
+  b0(0x44);
+  EXPECT_EQ(ctx.r[V0], 0u);
+  ctx.r[A0] = 0x80030000; ctx.r[A1] = 0x200 | (1u << 16);
+  b0(0x32);
+  ctx.r[A0] = ctx.r[V0];
+  b0(0x36);
+  ctx.r[A0] = 0x80030000; ctx.r[A1] = 0x80030040;
+  b0(0x44);
+  EXPECT_EQ(ctx.r[V0], 0u);
+}
+
 TEST_F(BiosCardTest, SaveFileRoundTrips) {
   writeString(0x80030000, "bu00:BASCUS-94900CRASH");
   for (uint32_t i = 0; i < 256; ++i)

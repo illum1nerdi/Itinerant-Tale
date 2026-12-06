@@ -247,6 +247,18 @@ void Bios::handleB0(uint32_t index) {
   case 0x43: // nextfile(direntry)
     ctx_.r[V0] = cardFindNext(ctx_.r[A0]);
     break;
+  case 0x44: { // rename(old, new) -- both on the same card; 1 done, 0 failed
+    // Vagrant Story saves by renaming "...VAG1" to its temporary "...VAGA",
+    // writing and verifying that, then renaming it back.
+    std::string oldName, newName;
+    const std::string oldPath = readString(*ctx_.mem, ctx_.r[A0]);
+    const std::string newPath = readString(*ctx_.mem, ctx_.r[A1]);
+    input::MemoryCard *card = cardForPath(oldPath, oldName);
+    input::MemoryCard *newCard = cardForPath(newPath, newName);
+    const int block = card && card == newCard ? cardfs::find(*card, oldName) : -1;
+    ctx_.r[V0] = block >= 0 && cardfs::rename(*card, block, newName);
+    BIOS_LOG("[BIOS] rename('{}', '{}') -> {}\n", oldPath, newPath, ctx_.r[V0]);
+  } break;
   case 0x45: { // erase(filename)
     std::string name;
     std::string path = readString(*ctx_.mem, ctx_.r[A0]);

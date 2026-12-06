@@ -34,6 +34,10 @@ int create(input::MemoryCard &card, const std::string &name, int blocks);
 /// Marks every block of the file deleted (A1h/A2h/A3h).
 void erase(input::MemoryCard &card, int firstBlock);
 
+/// Renames the file whose first block is `firstBlock` (its directory frame
+/// keeps the name).  False when `newName` is taken by another file.
+bool rename(input::MemoryCard &card, int firstBlock, const std::string &newName);
+
 /// Card sector holding byte `offset` of the file, or -1 past its last block.
 int sectorAt(const input::MemoryCard &card, int firstBlock, uint32_t offset);
 

@@ -114,6 +114,21 @@ void erase(MemoryCard &card, int firstBlock) {
   card.flush();
 }
 
+bool rename(MemoryCard &card, int firstBlock, const std::string &newName) {
+  const int other = find(card, newName);
+  if (other >= 0 && other != firstBlock)
+    return false;
+  Frame f = readFrame(card, firstBlock);
+  std::memset(f.b + 0x0A, 0, 21);
+  std::memcpy(f.b + 0x0A, newName.c_str(), std::min<std::size_t>(newName.size(), 20));
+  f.b[0x7F] = 0;
+  for (int i = 0; i < 0x7F; ++i)
+    f.b[0x7F] ^= f.b[i];
+  card.writeSector(static_cast<uint32_t>(firstBlock + 1), f.b);
+  card.flush();
+  return true;
+}
+
 int sectorAt(const MemoryCard &card, int firstBlock, uint32_t offset) {
   int b = firstBlock;
   for (uint32_t skip = offset / kBlockBytes; skip > 0 && b >= 0; --skip) {
