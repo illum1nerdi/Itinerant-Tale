@@ -1567,17 +1567,18 @@ int main(int argc, char *argv[]) {
           // a millisecond, but a sleep can last until the next VBlank
           // (Windows' default timer granularity is 15.6 ms; a hidden
           // window doesn't get the 1 ms SDL asks for), which held a load
-          // to one bank of sectors a frame. Yield instead, while the drive
-          // keeps delivering (a read the game abandoned doesn't spin).
-          static uint32_t lastDelivered = 0, lastReads = 0;
-          static steady_clock::time_point lastDeliveryAt{};
-          if (const uint32_t d = cdromCtrl.sectorsDelivered(), r = cdromCtrl.readsStarted();
-              d != lastDelivered || r != lastReads) {
-            lastDelivered = d;
+          // to one bank of sectors a frame. Yield instead, while the game
+          // keeps taking sectors: a read it abandoned (sectors announced,
+          // then dropped by the overrun hold) goes back to sleeping.
+          static uint32_t lastTaken = 0, lastReads = 0;
+          static steady_clock::time_point lastTakenAt{};
+          if (const uint32_t d = cdromCtrl.sectorsTaken(), r = cdromCtrl.readsStarted();
+              d != lastTaken || r != lastReads) {
+            lastTaken = d;
             lastReads = r;
-            lastDeliveryAt = now;
+            lastTakenAt = now;
           }
-          if (cdromCtrl.fastReading() && now - lastDeliveryAt < milliseconds(100))
+          if (cdromCtrl.fastReading() && now - lastTakenAt < milliseconds(100))
             std::this_thread::yield();
           else
             std::this_thread::sleep_until(std::min(next, now + microseconds(1000)));

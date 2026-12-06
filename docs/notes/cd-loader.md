@@ -97,10 +97,18 @@ ReadS streams and XA reads keep the drive's real period.
 Per file, `PS1_CD_TRACE=1` shows `GetStat, Setmode, Setloc, ReadN`, then a
 GetStat from `DS_vsync_handler` on the next VBlank (libds waits for the
 "reading" status bit before it is ready), then the sectors and a Pause from
-`DsEndReadySystem`. A sector that arrives before that GetStat has completed
-is lost, which is why the seek after ReadN stays 4 real sector times by
-default. With fast loading the GetStat itself ends the seek (only with gated
-delivery, so the first INT1 can't overwrite the GetStat's INT3).
+`DsEndReadySystem`.
+
+The sector handler is armed earlier than that GetStat. ReadN completes on
+its INT3 (libcd `CD_getintr`: `CD_comAttr[0][6]` is 0, so no second
+response), and `DS_sync_dispatch` -> `DS_sync_user` -> `DS_queue_sync_cb`
+call the packet's callback, `diskReadCommandCallback` ->
+`DsStartReadySystem`, inside the handler that acknowledges ReadN. A sector
+that beats that handler is lost (`readyCallback` then sees N+1 and restarts
+the read), which is why the seek after ReadN stays 4 real sector times by
+default. With fast loading the GetStat ends the seek (only with gated
+delivery, so the first INT1 can't overwrite the GetStat's INT3), a frame
+after the arming.
 
 The idle-loop sleep (`vblankTick`) wakes when a sector is due and yields
 instead of sleeping while a fast read is delivering: a 1 ms sleep lasts a

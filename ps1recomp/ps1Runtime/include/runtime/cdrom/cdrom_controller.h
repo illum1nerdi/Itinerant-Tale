@@ -7,13 +7,13 @@
  * game's libcd code talks to via I/O registers at `0x1F801800`-`0x1F801803`.
  * Disc data is sourced from `ps1::cdrom::VirtualFs` (CUE/BIN or ISO 9660).
  *
- * Threading: `writeRegister`/`readRegister` run on the game thread; `tick`
- * runs on the SDL render thread.  IRQs raised from either thread are
- * funnelled through `interruptCallback` and ultimately queued for delivery
- * on the game thread by `Bios::queueCdromEvent` (Phase 3.3).
+ * Threading: `writeRegister`/`readRegister` and `tick` (from the VBlank
+ * pump, `main_host.cpp`) all run on the game thread.  IRQs are funnelled
+ * through `interruptCallback` and queued for delivery by
+ * `Bios::queueCdromEvent` (Phase 3.3).
  *
- * Every public entry point takes `mtx_`, so the two threads cannot interleave
- * inside the state machine.  The lock is recursive because the interrupt
+ * Every public entry point takes `mtx_`, so a host that ticks the drive
+ * from another thread cannot interleave inside the state machine.  The lock is recursive because the interrupt
  * callback re-enters the controller when it fires on the game thread
  * (`Bios::queueCdromEvent` drains inline there, and the drain reads the
  * sector).  Consume a sector with `takeSectorPayload`, never by holding the
@@ -114,6 +114,8 @@ public:
   uint32_t sectorsRead() const { return sectorsRead_; }
   uint32_t sectorsDelivered() const { return sectorsDelivered_; }
   uint32_t readsStarted() const { return readsStarted_; } // ReadN/ReadS commands
+  // Sectors the game has taken into the data FIFO (BFRD or a DMA).
+  uint32_t sectorsTaken() const { return sectorsTaken_; }
   uint8_t modeByte() const { return mode_; }
   // Drive time banked while the host ticks coarsely, in sectors: tick() runs
   // from the VBlank pump, as rarely as ~60 times a second during a movie,
@@ -279,7 +281,7 @@ private:
   bool sectorReady_ = false;
   bool streaming_ = false; // last read was ReadS (movie/audio stream)
   double speed_ = 1.0;     // see setSpeed
-  uint32_t sectorsRead_ = 0, sectorsDelivered_ = 0, readsStarted_ = 0;
+  uint32_t sectorsRead_ = 0, sectorsDelivered_ = 0, readsStarted_ = 0, sectorsTaken_ = 0;
   uint64_t stalledCycles_ = 0, cappedCycles_ = 0;
   std::atomic<bool> deliverHint_{false};
   bool gatedDelivery_ = false;
@@ -342,6 +344,7 @@ private:
   void cmdSetLoc();
   void cmdReadN();
   void cmdReadS();
+  void startRead(bool streaming);
   void cmdStop();
   void cmdPause();
   void cmdInit();

@@ -315,6 +315,7 @@ void CdromController::loadDataFifo() {
   fifoLoaded_ = true;
   fifoLba_ = currentLba_ - 1;
   sectorReady_ = false;
+  ++sectorsTaken_;
 }
 
 void CdromController::deliverIfDue() {
@@ -637,7 +638,9 @@ void CdromController::cmdPlay() {
   pushResponse(INT_ACKNOWLEDGE, {buildStatusByte()});
 }
 
-void CdromController::cmdReadN() {
+void CdromController::cmdReadN() { startRead(false); }
+
+void CdromController::startRead(bool streaming) {
   motorOn_ = true;
   // NOTE: do NOT clear waitingForAck_ here.  The callback-based approach
   // handles INT1 sequentially: triggerCdromEvent queues the callback,
@@ -651,7 +654,7 @@ void CdromController::cmdReadN() {
   // Transition to reading data state, tick() will handle INT1
   state_ = CdromState::ReadingData;
   ++readsStarted_;
-  streaming_ = false;
+  streaming_ = streaming; // before applySectorPeriod: streams keep real time
   currentLba_ = seekTarget_;
   // A new read discards the drive's buffered sector. The data FIFO is only
   // reset by the request register, so a handler can still DMA the rest of
@@ -665,17 +668,25 @@ void CdromController::cmdReadN() {
   // Seek delay before the first sector: 3 sector times (~20 ms at 2x), still
   // shorter than a real drive's seek. The drive is ticked once per frame
   // (~2.5 sectors at 2x), so the first INT1 lands two frames after ReadN.
-  // libds needs that: after ReadN's acknowledge it sends GetStat and only
-  // installs its sector handler once that completes, so a sector arriving in
-  // the very next tick was dropped and the handler then saw sector N+1 where
-  // it expected N, and restarted the read forever (Vagrant Story boot).
-  // Fast loading shortens that wait without racing libds: a GetStat during
-  // the seek ends it (cmdGetStat), so the first sector comes one delivery
-  // period after that GetStat's acknowledge, once libds is listening. libds
-  // sends it from the VBlank after ReadN, so a fast read starts within a
-  // frame rather than ~3. A host that never polls still gets the first
-  // sector 4 real sector times after ReadN (3 of seek, then one delivery
-  // period, which fast loading shortens), as without fast loading.
+  // When that was a single tick, a sector arriving in the very next tick was
+  // dropped, libds's handler then saw sector N+1 where it expected N, and it
+  // restarted the read forever (Vagrant Story boot).
+  //
+  // Where libds arms its handler (rood-reverse's matching decomp of VS's
+  // libcd/libds): ReadN completes on its INT3 (libcd CD_getintr, CD_comAttr
+  // has no second response for it), DS_sync_dispatch -> DS_sync_user ->
+  // DS_queue_sync_cb then call the DsPacket's callback, which is VS's
+  // diskReadCommandCallback -> DsStartReadySystem: the handler is armed
+  // inside the handler that acknowledges ReadN. The GetStat that
+  // DS_vsync_handler sends on the next VBlank (systemStatus 0x11, waiting
+  // for the "reading" bit) comes later still.
+  //
+  // Fast loading ends the seek at that GetStat (cmdGetStat), with gated
+  // delivery only, so the first sector comes one delivery period after its
+  // acknowledge, at a yield point outside the interrupt handler: after the
+  // arming, with a frame to spare. A host that never polls still gets the
+  // first sector 4 real sector times after ReadN (3 of seek, then one
+  // delivery period, which fast loading shortens).
   readCycleCounter_ =
       -static_cast<int32_t>(4 * realCyclesPerSector_ - cyclesPerSector_);
 }
@@ -687,11 +698,7 @@ void CdromController::applySectorPeriod() {
                                       : 2 * kFastSectorCycles;
 }
 
-void CdromController::cmdReadS() {
-  cmdReadN(); // Same as ReadN for our purposes
-  streaming_ = true;
-  applySectorPeriod(); // streams (movies) keep the real rate
-}
+void CdromController::cmdReadS() { startRead(true); }
 
 void CdromController::cmdStop() {
   state_ = CdromState::Idle;

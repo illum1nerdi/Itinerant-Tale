@@ -538,3 +538,23 @@ TEST_F(CdromCommandTest, DeliveryDueOnlyOnceTheLastSectorIsTaken) {
   EXPECT_EQ(cd.takeSectorPayload(buf, sizeof buf), 2048u);
   EXPECT_TRUE(cd.deliveryDue()) << "banked drive time covers the next sector";
 }
+
+// A stream's seek is 3 real sector times, then one real period: the seek is
+// computed with the stream's own (real) period, not the fast one.
+TEST_F(CdromCommandTest, ReadsSeeksWithTheRealPeriodUnderFastLoading) {
+  FilledFs fs;
+  cd.attachVirtualFs(&fs);
+  cd.setFastLoad(true);
+  send(0x0E, {0x80});
+  ack();
+  send(0x1B);
+  ack();
+  const uint32_t real = 33868800u / 150;
+  uint32_t t = 0;
+  while (!cd.hasSectorReady() && t < 6 * real) {
+    cd.tick(10000);
+    t += 10000;
+  }
+  EXPECT_GE(t, 4 * real);
+  EXPECT_LE(t, 4 * real + 20000);
+}
