@@ -76,6 +76,17 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - The window is too small, and the volume is too loud.
 - **Display scaling decided (user):** the default is pure integer scaling, with non-integer scaling as a Video-menu option (ROADMAP "Display modes for every device").
 - **Regression check made robust:** `boot-to-new-game` failed once because its very last shot landed on a cutscene fade to black (`runs/20261206-113240-...`). The passing run fades at VBlanks 1206, 6601 and 9900 too. `regress.py` now accepts a lit frame among the last three.
+- **Map tracers and minimap (parallel agent, `worktree-agent-a418a044fb0d9b001`).** Neither screen could be reached in a test run, so no GPU change was made.
+  - **Map tracers, likely fixed by bea34a9** (from rood-reverse code):
+    - MENU5 sets GP0(E6h)=1 before `darkenBackground` copies the previous frame back with raw semi-transparent sprites. Only bit-15 texels blend, and the mask bit is what sets them.
+    - With E6 ignored (before bea34a9) the copy was opaque, so old map lines never faded: the user's tracers.
+    - Two new tests model the sequence: with the mask bit a line fades 31→16→8→…→1, without it the line stays.
+  - **Minimap border only: not explained.** It only draws its rooms when room data 0x800F1BF8 == 0x101, `simpleMap` bit 0 is set and the map pointer 0x800F1C94 is non-null. In every prologue room the pointer is null, so only the border shows there, which may be correct.
+    - Needs a GP0 capture in a room with a map (after the dragon).
+  - **Blocker found: the game hangs after the dragon's death cutscene** (beaten with local cheats).
+    - The camera shot of the floor's underside keeps rendering, but the Wine Cellar never loads. The last CD commands are Setloc 75100, ReadN, Getstat, Pause.
+    - Runs: `runs/20261206-131636-mm-hang` etc. in that worktree.
+    - Being investigated next.
 - **SFX "too slow / reverb too long" fixed: the sound driver ran at 45% tempo** (parallel agent, `worktree-agent-a28c9c4a70dc00c64`, merged).
   - **Cause:** VS's driver runs on a 240 Hz root-counter-2 callback. Our game-thread pump fired several due ticks in one loop, and they merged into one, so 55% were lost (counter 0x8002F54C advanced ~110/s).
   - **Fix:** ticks queue (cap 8) and all run. Ticks that arrive while the event is disabled are held and run after EnableEvent (reviewer fix).
