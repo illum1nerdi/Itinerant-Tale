@@ -54,8 +54,11 @@ dpdown = "down"
 dpleft = "left"
 dpright = "right"
 
-# Held: fast forward. A quick tap still reaches the game as this button's own
-# binding (rightstick: R3, which is Vagrant Story's first-person view).
+# Held: fast forward. If this button also has a game binding above, a quick
+# tap still sends that to the game and fast forward starts after a 1/4 s hold.
+# Vagrant Story's defaults (configs/vagrant_story.toml [input.controls]) put
+# its first-person view on leftstick and set rightstick = "none", so R3 is
+# fast forward alone and starts at once.
 fast_forward = "rightstick"
 
 # On Nintendo pads, trade the bottom/right (and left/top) bindings, so the

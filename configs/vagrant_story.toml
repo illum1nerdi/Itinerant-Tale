@@ -27,6 +27,14 @@ fast_load = true
 # the d-pad (looking around) instead of L1/R1 (camera rotation).
 first_person_flag = "0x800F186C"
 
+# Default controls for this game, under the player's controls.toml (same
+# format: configs/controls.example.toml). Vagrant Story's first-person view is
+# the PS1's R3; it goes on the L3 click, which the game doesn't otherwise use,
+# so the R3 click is fast forward alone (user, 2026-12-06).
+[input.controls.controller]
+leftstick = "r3"
+rightstick = "none"
+
 [prompt_icons]
 # Vagrant Story's button icons: the 4-bit font page (VRAM words) and its CLUT.
 # Verified layout in docs/notes/button-icons.md. Each slot is one icon, at

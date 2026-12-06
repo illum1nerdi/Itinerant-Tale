@@ -474,6 +474,27 @@ static void audioCallback(void * /*userdata*/, uint8_t *stream, int len) {
 // file `PS1_CONTROLS` names. Format: configs/controls.example.toml.
 static ps1::input::Bindings g_bindings = ps1::input::Bindings::defaults();
 
+// The game's own defaults come first: `[input.controls]` in its --config TOML,
+// in controls.toml's format (VS moves its first-person view, the PS1's R3, to
+// the L3 click). The player's controls.toml then overrides them.
+static void loadGameControls(const std::string &configPath) {
+  if (configPath.empty())
+    return;
+  try {
+    const auto cfg = toml::parse(configPath);
+    if (!cfg.contains("input") || !cfg.at("input").contains("controls"))
+      return;
+    std::vector<std::string> errors;
+    const int applied =
+        g_bindings.applyToml(toml::format(cfg.at("input").at("controls")), errors);
+    fmt::print("[input] game defaults: {} change{}\n", applied, applied == 1 ? "" : "s");
+    for (const auto &e : errors)
+      fmt::print(stderr, "[input] [input.controls]: {}\n", e);
+  } catch (const std::exception &e) {
+    fmt::print(stderr, "[input] [input.controls]: {}\n", e.what());
+  }
+}
+
 static void loadControls() {
   std::string path;
   if (const char *p = std::getenv("PS1_CONTROLS")) {
@@ -504,9 +525,11 @@ static void printControllerBindings() {
     const auto button = static_cast<SDL_GameControllerButton>(b);
     const char *name = SDL_GameControllerGetStringForButton(button);
     const uint16_t pad = g_bindings.pad(static_cast<uint8_t>(b));
-    if (b == g_bindings.fastForwardButton)
+    if (b == g_bindings.fastForwardButton && pad)
       fmt::print("[pad]   {:<14} -> {} (tap); hold = fast forward\n", name,
                  ps1::input::padButtonName(pad));
+    else if (b == g_bindings.fastForwardButton)
+      fmt::print("[pad]   {:<14} -> fast forward (held)\n", name);
     else if (pad)
       fmt::print("[pad]   {:<14} -> {}\n", name, ps1::input::padButtonName(pad));
   }
@@ -701,6 +724,7 @@ int main(int argc, char *argv[]) {
     return 1;
   }
   fmt::print("ps1Runtime -- PS1 Hardware Simulation (Full Integration)\n");
+  loadGameControls(config_path);
   loadControls();
   // [fast_forward] settings; PS1_FF_SPEED still overrides for test runs.
   if (!std::getenv("PS1_FF_SPEED"))
@@ -2196,12 +2220,16 @@ int main(int argc, char *argv[]) {
       fmt::print("[input] prompts: keyboard\n");
     publishPrompts();
   };
-  // Fast forward is held by Tab or the controller's R3; either one keeps it on.
-  // R3 is shared: a tap goes to the game (first-person view), a hold is
-  // fast forward (host_bindings.h TapOrHold).
+  // Fast forward is held by Tab or the controller's fast-forward button (R3);
+  // either one keeps it on. If that button also has a game binding, it is
+  // shared: a tap goes to the game, a hold is fast forward (host_bindings.h
+  // TapOrHold). Bound to "none" (VS, whose first person moved to L3), it is
+  // fast forward the moment it goes down.
   bool ffByKey = false, ffByPad = false, r3ToGame = false;
   uint16_t ffTapButton = 0;
-  ps1::input::TapOrHold r3;
+  const bool ffShared = g_bindings.fastForwardButton >= 0 &&
+                        g_bindings.pad(static_cast<uint8_t>(g_bindings.fastForwardButton)) != 0;
+  ps1::input::TapOrHold r3(ffShared ? 250 : 0);
   while (running) {
     // 1. Poll SDL2 Events.  Wait at most 1 ms for one, so a key press reaches
     // the pad within a millisecond instead of after the next presented frame.

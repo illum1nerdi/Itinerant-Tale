@@ -6,9 +6,7 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 
 ## Questions for the user
 
-- **R3 is both first-person view (the game's own button) and fast forward (your default).** I split it: tap = first person, hold ≥¼ s = fast forward. Taps reach the game on release, so first person starts a fraction later than on a PS1. Fine, or would you rather fast forward move to another button (e.g. L3, which the game doesn't use)?
-
-- **Bug-report hotkeys (2026-12-05):** the plan in `docs/notes/bug-reports.md` uses F9 and the controller chord L3+R3 to save a report bundle. OK, or different buttons? Should it ask for a one-line note on the spot, or later? Always-on recording costs a few MB an hour of disk; always on, or a setting?
+- **Bug-report hotkeys (2026-12-05):** the plan in `docs/notes/bug-reports.md` uses F9 and the controller chord L3+R3 to save a report bundle. (Since L3 is now first person and R3 fast forward, the chord would trigger both, so it may want other buttons.) OK, or different buttons? Should it ask for a one-line note on the spot, or later? Always-on recording costs a few MB an hour of disk; always on, or a setting?
 - **Dual-screen layout (asked 2026-12-05).** Which elements should move to the bottom screen by default? My proposal: the area map and HP/MP/RISK always; menus (equipment, inventory, workshop) open on the bottom screen while the game keeps running on top; the Chain/Defense gauges and target info stay on the top screen, because you watch them during combat timing. Not blocking: this needs the Android build, the hardware renderer and the HUD/UI work first.
 - **DLSS Frame Generation and the GPL (asked 2026-12-05).** NVIDIA's Streamline/DLSS SDK is proprietary. This project is GPL-3.0 (from ps1-recomp), and shipping a GPL program linked to a proprietary SDK is a licence problem; the GPL's system-library exception probably doesn't cover it. Options: (a) FSR 3 only (MIT, works on every vendor's GPU); (b) DLSS loaded as an optional plugin the user installs separately; (c) get ps1-recomp's authors to agree to a licence exception. Nothing is blocked yet: frame generation needs the hardware renderer first. Recommendation: (a) now, revisit (b) later.
 
@@ -32,6 +30,11 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 - **Further in (Loop 23):** with ○ repeated for the whole run, the game plays through the Sydney/Hardin cutscene into the dragon fight, in battle mode with the HUD (`runs/20261206-090809-next-room`, disp_72000).
   - ○ alone loses that fight, and the Game Over screen (Continue / Title) renders correctly (disp_121501). Continue restarts the fight.
   - No screen on this path draws the button-icon cells (`PS1_TEX_WATCH`, `runs/20261206-091319-icon-hunt`), so tutorial and save-screen prompts need debug warps first.
+- **First person moved to L3 (user decision, 2026-12-06).**
+  - Vagrant Story's config now has `[input.controls.controller]`: `leftstick = "r3"` (the L3 click sends the game its R3, its first-person view) and `rightstick = "none"`.
+  - The runtime loads a game's `[input.controls]` as defaults under the player's controls.toml.
+  - A fast-forward button with no game binding now engages the moment it goes down, with no ¼ s tap window.
+  - A run logs `[input] game defaults: 2 changes` (`runs/20261206-093741-l3-first-person`). Not tried on a real pad here: none is connected.
 - **Debug cheats (Loop 23):** debug mode (`--debug` / `PS1_DEBUG=1`) plus `[[debug.cheats]]` in the game TOML: pointer chain, offset, size, and a constant or a copied field. They are applied every VBlank, switched on with `PS1_CHEATS`.
   - Ashley's stats come from RAM dumps (`runs/20261206-091807-ram-hp`) and are confirmed through `vs_battle_actors[0]`→`stats`. HP is at 0x8011FA58 in every dump.
   - `invincible` holds HP 250/250 through the dragon fight with no Game Over (`runs/20261206-092353-invincible`, disp_93000).
