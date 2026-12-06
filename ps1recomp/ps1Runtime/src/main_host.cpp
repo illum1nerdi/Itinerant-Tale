@@ -46,6 +46,7 @@
 #include <runtime/gpu/vram_dump.h>
 #include <runtime/input/input_script.h>
 #include <runtime/debug/cheats.h>
+#include <runtime/gpu/osd.h>
 #include <runtime/mdec/mdec.h>
 #include <runtime/memory.h>
 #include <runtime/config.h>
@@ -436,6 +437,11 @@ static bool g_debug = false;
 static ps1::debug::Cheats g_cheats;
 static double g_ffSpeed = 4.0;
 static std::atomic<bool> g_fastForwardHeld{false};
+static std::atomic<bool> g_fastForwardScript{false}; // PS1_INPUT_SCRIPT `ff`
+static bool fastForwardActive() {
+  return g_fastForwardHeld.load(std::memory_order_relaxed) ||
+         g_fastForwardScript.load(std::memory_order_relaxed);
+}
 static std::atomic<bool> g_fastForwardMute{false}; // controls.toml [fast_forward] audio
 // Which button icons the game thread paints into VRAM: -1 the game's own,
 // 0 keyboard, 1 + PadFamily for a pad. Written by the event loop.
@@ -449,7 +455,7 @@ static uint64_t g_cdClippedUs = 0; // wall time cdSlice dropped (gaps > 6 frames
 static std::atomic<int> g_loadTurboFrames{0};
 static constexpr int kLoadTurboTail = 30;
 static double currentSpeed() {
-  double s = g_fastForwardHeld.load(std::memory_order_relaxed) ? g_ffSpeed : g_baseSpeed;
+  double s = fastForwardActive() ? g_ffSpeed : g_baseSpeed;
   if (g_loadTurboFrames.load(std::memory_order_relaxed) > 0)
     s = std::max(s, g_loadSpeed);
   return s;
@@ -465,7 +471,7 @@ static void audioCallback(void * /*userdata*/, uint8_t *stream, int len) {
   // Muted fast forward still runs the mixer, so voices and envelopes stay
   // in step for when it is let go.
   if (g_fastForwardMute.load(std::memory_order_relaxed) &&
-      g_fastForwardHeld.load(std::memory_order_relaxed))
+      fastForwardActive())
     std::memset(stream, 0, len);
 }
 
@@ -1768,7 +1774,11 @@ int main(int argc, char *argv[]) {
             newCount, [&memory](uint32_t addr) { return memory.read8(addr); },
             [](const std::string &line) { fmt::print(stderr, "{}\n", line); });
         for (const auto &e : events) {
-          if (e.down) {
+          if (e.button == ps1::input::InputScript::kFastForward) {
+            g_fastForwardScript.store(e.down, std::memory_order_relaxed);
+            fmt::print(stderr, "[script] vsync={} {} fast forward\n", newCount,
+                       e.down ? "down" : "up");
+          } else if (e.down) {
             input.press(e.button, 0);
             fmt::print(stderr, "[script] vsync={} down {}\n", newCount,
                        ps1::input::padButtonName(e.button));
@@ -1961,6 +1971,9 @@ int main(int argc, char *argv[]) {
         fmt::print(stderr, "[poke] 0x{:08X}: 0x{:X} -> 0x{:X}\n", poke[0],
                    poke[1], poke[2]);
       }
+      // The fast-forward indicator (runtime/gpu/osd.h), for the presenters
+      // and the display dumps.
+      ps1::gpu::osd().fastForward.store(fastForwardActive(), std::memory_order_relaxed);
       if (g_debug && g_cheats.anyEnabled())
         g_cheats.apply(
             [&memory](uint32_t a, int size) -> uint32_t {

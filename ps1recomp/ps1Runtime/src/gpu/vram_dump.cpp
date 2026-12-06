@@ -1,4 +1,5 @@
 #include <runtime/gpu/vram_dump.h>
+#include <runtime/gpu/osd.h>
 
 #include <cstdio>
 #include <fmt/format.h>
@@ -126,6 +127,7 @@ bool writeDisplaySnapshotPpm(const GPU &gpu, const char *path) {
   std::vector<uint8_t> rgb;
   uint32_t w = 0, h = 0;
   composeDisplay(ds, vram.data(), rgb, w, h);
+  drawOsd(rgb, w, h, osd().fastForward.load(std::memory_order_relaxed));
   std::FILE *f = std::fopen(path, "wb");
   if (!f)
     return false;

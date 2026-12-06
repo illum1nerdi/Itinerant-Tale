@@ -16,7 +16,8 @@
 // previous step's VBlank and gives up after <max> VBlanks (default: never),
 // which is logged; later steps then count from the give-up point.
 // Buttons: up down left right cross circle square triangle start select
-// l1 r1 l2 r2 l3 r3. Addresses and values take 0x hex or decimal.
+// l1 r1 l2 r2 l3 r3, and `ff`: the host's fast forward, held like a button
+// (not sent to the game). Addresses and values take 0x hex or decimal.
 //
 // Waits make menu walks repeatable: game timing drifts between runs, so a
 // press at a fixed VBlank can land before the menu it was meant for.
@@ -31,6 +32,9 @@ namespace ps1::input {
 
 class InputScript {
 public:
+  /// The `ff` pseudo-button: fast forward, which the host applies itself.
+  static constexpr uint16_t kFastForward = 0xFFFF;
+
   struct Step {
     enum Kind : uint8_t { Press, Wait } kind = Press;
     bool relative = false;   // Press: `at` counts from the previous step

@@ -95,3 +95,14 @@ TEST(InputScript, AWaitCanRetryAPressUntilItTakes) {
       "150+" + std::to_string(BTN_DOWN), "158-" + std::to_string(BTN_DOWN)};
   EXPECT_EQ(ev, want);
 }
+
+TEST(InputScript, FfHoldsTheHostsFastForward) {
+  std::vector<std::string> errors;
+  InputScript s = InputScript::parse("10:ff/100", &errors);
+  EXPECT_TRUE(errors.empty());
+  std::map<uint32_t, uint8_t> ram;
+  const auto ev = run(s, ram, 0, 200);
+  const std::string ff = std::to_string(InputScript::kFastForward);
+  const std::vector<std::string> want = {"10+" + ff, "110-" + ff};
+  EXPECT_EQ(ev, want);
+}

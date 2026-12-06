@@ -68,7 +68,7 @@ InputScript InputScript::parse(const std::string &spec, std::vector<std::string>
           }
           retry.resize(at);
         }
-        s.retryButton = padButtonFromName(retry);
+        s.retryButton = retry == "ff" ? kFastForward : padButtonFromName(retry);
         if (s.retryButton == 0) {
           bad(item, "unknown retry button");
           continue;
@@ -103,7 +103,7 @@ InputScript InputScript::parse(const std::string &spec, std::vector<std::string>
         bad(item, "bad /<hold> VBlanks");
         continue;
       }
-      s.button = padButtonFromName(what);
+      s.button = what == "ff" ? kFastForward : padButtonFromName(what);
       if (s.button == 0) {
         bad(item, "unknown button");
         continue;

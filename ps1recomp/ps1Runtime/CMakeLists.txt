@@ -27,6 +27,7 @@ add_library(ps1Runtime_lib STATIC
     src/gpu/presenter_vulkan.cpp
     src/gpu/vram_dump.cpp
     src/gpu/icon_swap.cpp
+    src/gpu/osd.cpp
     src/debug/cheats.cpp
     src/spu/spu.cpp
     src/dma/dma.cpp

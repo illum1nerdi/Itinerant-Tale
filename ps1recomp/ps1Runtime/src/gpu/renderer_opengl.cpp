@@ -1,6 +1,7 @@
 #include "runtime/gpu/renderer_opengl.h"
 #include <fmt/format.h>
 #include "runtime/gpu/vram_dump.h"
+#include "runtime/gpu/osd.h"
 #include <iostream>
 
 #if !defined(_WIN32)
@@ -285,6 +286,7 @@ void RendererOpenGL::renderFrame() {
   if (ds.modeSet && (stat & (1u << 21))) {
     uint32_t cw = 0, ch = 0;
     composeDisplay(ds, snapVram_.data(), rgbBuf_, cw, ch);
+    drawOsd(rgbBuf_, cw, ch, osd().fastForward.load(std::memory_order_relaxed));
     glBindTexture(GL_TEXTURE_2D, rgbTexture_);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, cw, ch, GL_RGB, GL_UNSIGNED_BYTE,

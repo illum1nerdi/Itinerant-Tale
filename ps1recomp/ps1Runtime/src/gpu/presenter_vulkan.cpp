@@ -1,5 +1,6 @@
 #include "runtime/gpu/presenter_vulkan.h"
 #include "runtime/gpu/vram_dump.h"
+#include "runtime/gpu/osd.h"
 
 // Headers only (Khronos Vulkan-Headers submodule); every entry point is
 // fetched at runtime through SDL's loader, so a machine without Vulkan
@@ -501,6 +502,7 @@ void PresenterVulkan::renderFrame() {
   DisplayState ds;
   gpu_.copyDisplaySnapshot(snapVram_, ds);
   composeDisplay(ds, snapVram_.data(), rgb_, w, h);
+  drawOsd(rgb_, w, h, osd().fastForward.load(std::memory_order_relaxed));
   if (w == 0 || h == 0 || w > kSrcW || h > kSrcH)
     return;
 

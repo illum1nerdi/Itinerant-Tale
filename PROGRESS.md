@@ -30,6 +30,11 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 - **Further in (Loop 23):** with ○ repeated for the whole run, the game plays through the Sydney/Hardin cutscene into the dragon fight, in battle mode with the HUD (`runs/20261206-090809-next-room`, disp_72000).
   - ○ alone loses that fight, and the Game Over screen (Continue / Title) renders correctly (disp_121501). Continue restarts the fight.
   - No screen on this path draws the button-icon cells (`PS1_TEX_WATCH`, `runs/20261206-091319-icon-hunt`), so tutorial and save-screen prompts need debug warps first.
+- **Fast-forward icon (user request, 2026-12-06).**
+  - `runtime/gpu/osd.h`: host-drawn indicators painted into the composed display image before upload (Vulkan and OpenGL) and into the `disp_*` dumps, never into VRAM.
+  - Fast forward shows a light ">>" with a dark outline in the top-right. The glyph is 15x13 at 320x240 and scales 2x per axis in 512/640-wide and 480-line modes.
+  - `ff` in `PS1_INPUT_SCRIPT` holds the host's fast forward, so a script can now test it, including the mute setting.
+  - Evidence: `runs/20261206-094037-ff-icon`. The title (512x448) shows the icon at disp_01500, during `1100:ff/600`, and not at disp_01800. 5 new unit tests (4 OSD, 1 script).
 - **First person moved to L3 (user decision, 2026-12-06).**
   - Vagrant Story's config now has `[input.controls.controller]`: `leftstick = "r3"` (the L3 click sends the game its R3, its first-person view) and `rightstick = "none"`.
   - The runtime loads a game's `[input.controls]` as defaults under the player's controls.toml.
