@@ -209,3 +209,58 @@ TEST_F(GpuTexturesTest, MaskBitsForceAndProtect) {
   tri(0xF80000);
   EXPECT_EQ(pixel(gpu, 2, 2), 0x7C00);
 }
+
+// Vagrant Story's map screen (MENU5.PRG renderScreen/darkenBackground,
+// rood-reverse names). Each frame the main menu redraws its background
+// opaquely, then MENU5 sends GP0(E6h)=1 (set mask) and copies the previous
+// frame (the other display buffer) over it with two raw, semi-transparent
+// 15-bit sprites before drawing the map. A copied texel blends (B/2 + F/2)
+// only if its bit 15 is set, and the mask bit is what sets it, so an old map
+// line fades out over a few frames. Without the mask bit the copy is opaque
+// and every old map line stays: the "tracers" of the 2026-12-06 play test,
+// from before GP0(E6h) was implemented.
+namespace {
+void mapScreenFrame(GPU &gpu, int frame, int mapX, bool setMask) {
+  const uint32_t dst = (frame & 1) ? 64 : 0, src = 64 - dst;
+  gpu.writeGP0(0xE3000000 | dst);
+  gpu.writeGP0(0xE4000000 | (7 << 10) | (dst + 63));
+  gpu.writeGP0(0xE5000000 | dst);
+  gpu.writeGP0(setMask ? 0xE6000001 : 0xE6000000);
+  gpu.writeGP0(0x60080808); // background, opaque
+  gpu.writeGP0(0);
+  gpu.writeGP0((8 << 16) | 64);
+  gpu.writeGP0(0xE1000000 | (2 << 7) | (src / 64)); // 15-bit page, B/2+F/2
+  gpu.writeGP0(0x67808080); // raw semi-transparent sprite: the previous frame
+  gpu.writeGP0(0);
+  gpu.writeGP0(0);
+  gpu.writeGP0((8 << 16) | 64);
+  gpu.writeGP0(0x60F8F8F8); // the map: a white bar
+  gpu.writeGP0(static_cast<uint32_t>(mapX));
+  gpu.writeGP0((8 << 16) | 4);
+}
+int red(const GPU &gpu, int frame, int x) {
+  return pixel(gpu, ((frame & 1) ? 64 : 0) + x, 4) & 0x1F;
+}
+} // namespace
+
+TEST_F(GpuTexturesTest, MapScreenTrailsFadeWithTheMaskBit) {
+  mapScreenFrame(gpu, 0, 8, true);
+  ASSERT_EQ(red(gpu, 0, 8), 31);
+  int last = 31;
+  for (int f = 1; f <= 6; ++f) { // the map has moved on to x=40
+    mapScreenFrame(gpu, f, 40, true);
+    if (last > 1) // halves each frame (31, 16, 8, 4, 2, 1) down to the background
+      EXPECT_LT(red(gpu, f, 8), last) << "frame " << f;
+    last = red(gpu, f, 8);
+    EXPECT_EQ(red(gpu, f, 40), 31);
+  }
+  EXPECT_EQ(red(gpu, 6, 8), 1) << "back to the background";
+  EXPECT_EQ(pixel(gpu, 8, 4) & 0x8000, 0x8000) << "everything drawn carries the mask bit";
+}
+
+TEST_F(GpuTexturesTest, MapScreenCopyIsOpaqueWithoutTheMaskBit) {
+  mapScreenFrame(gpu, 0, 8, false);
+  for (int f = 1; f <= 6; ++f)
+    mapScreenFrame(gpu, f, 40, false);
+  EXPECT_EQ(red(gpu, 6, 8), 31) << "the old bar is copied forward unchanged";
+}
