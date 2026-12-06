@@ -38,7 +38,9 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - **Menu works.** MAINMENU and the MENUx submenus (MENU6 isn't on the disc) are now in `configs/overlays.txt`. Triangle opens the COMMAND menu (Items / Status / Data / Options / Quick Manual), drawn correctly, with no dispatch misses besides 0x800E7540 (`runs/20261206-024035-menu-open2`, `disp_22711.png`).
     - The menu closes again after about 200 VBlanks, probably from `PS1_AUTO_CROSS`.
     - The first fight now plays out: with no input, Ashley reaches Game Over by VBlank ~27800 (`runs/20261206-023841-menu-open`). Before, the battle froze because the callback list stopped after its first entry.
-    - The COMMAND menu shows no button icons, so the on-screen icon check needs a screen that does (Quick Manual, tutorial text). Next.
+    - The COMMAND menu shows no button icons, so the on-screen icon check needs a screen that does.
+    - New `PS1_AUTO_CROSS=<period>,<until>` stops the Cross taps at a VBlank so a script can drive menus. The d-pad moves the menu cursor (`runs/20261206-024258-qmanual`, `disp_21810.png`). Cross on QUICK MANUAL during the first fight closes the menu and play resumes (`disp_21991`, `disp_22051`).
+    - Next: find a screen with the icons. Try the Quick Manual after the fight, or the tutorial text in the first rooms, or locate the text that uses the inline glyphs (the `mips-analyst` agent, one narrow question).
   - Known test failure, pre-existing and not from this change: `HijackedReturnAddress.OrdinaryIndirectJumpStillReturns` still expects the plain return from before external-`$ra` resumes.
 
 ## 2026-12-05: Loop 16, movie data rate and dropped frames; display blanking

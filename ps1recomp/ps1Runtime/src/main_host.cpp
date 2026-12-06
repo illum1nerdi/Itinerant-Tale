@@ -1199,6 +1199,13 @@ int main(int argc, char *argv[]) {
       std::getenv("PS1_AUTO_CROSS")
           ? std::strtoul(std::getenv("PS1_AUTO_CROSS"), nullptr, 10)
           : 0;
+  // `PS1_AUTO_CROSS=<period>,<until>` stops at VBlank <until>, so an input
+  // script can take over (menus, where a stray X would pick an entry).
+  const uint32_t autoCrossUntil = [] {
+    const char *e = std::getenv("PS1_AUTO_CROSS");
+    const char *comma = e ? std::strchr(e, ',') : nullptr;
+    return comma ? static_cast<uint32_t>(std::strtoul(comma + 1, nullptr, 10)) : 0xFFFFFFFFu;
+  }();
   // `PS1_METRICS=<period>` prints a per-<period>-VBlank delta panel: how many
   // yield points the recompiled code hit, how many reached the drain slow
   // path, how many were refused as re-entrant, and where dispatched callback
@@ -1720,9 +1727,9 @@ int main(int argc, char *argv[]) {
           input.release(p.button, 0);
         }
       }
-      if (autoCrossEvery != 0) {
+      if (autoCrossEvery != 0 && newCount <= autoCrossUntil + 8) {
         const uint32_t phase = newCount % autoCrossEvery;
-        if (phase == 0)
+        if (phase == 0 && newCount <= autoCrossUntil)
           input.press(ps1::input::BTN_CROSS, 0);
         else if (phase == 8)
           input.release(ps1::input::BTN_CROSS, 0);
