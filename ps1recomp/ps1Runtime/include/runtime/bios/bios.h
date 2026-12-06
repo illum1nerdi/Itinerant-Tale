@@ -370,6 +370,10 @@ private:
   cdrom::CdromController *cdrom_ = nullptr;
   ::ps1::DMA *dma_ = nullptr;
 
+  // The kernel's device table at [150h] ("tty", "cdrom", "bu"), which PsyQ
+  // libapi's firstfile() searches before calling B(42h).
+  static void installDeviceTable(Memory &mem);
+
   // Memory card BIOS functions (syscall_b.cpp).  I/O completes at once and
   // reports through the SwCARD/HwCARD events.
   enum class CardOp { Info, Read, Write };
@@ -385,6 +389,7 @@ private:
     int block = -1; // first block
     uint32_t pos = 0;
     uint32_t size = 0;
+    bool async = false; // opened with FASYNC (8000h): completion is an event
   };
   static constexpr int32_t kCardFdBase = 16;
   CardFile cardFiles_[16];

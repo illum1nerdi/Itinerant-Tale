@@ -60,6 +60,51 @@ Bios::Bios(recomp_context &ctx, cdrom::VirtualFs &fs, Memory &mem)
   // K0/K1 are kernel-reserved registers; the game must not rely on them.
   ctx_.r[K0] = b0Addr;
   ctx_.r[K1] = c0Addr;
+
+  installDeviceTable(mem);
+}
+
+// The kernel's device control blocks (DCBs): the table at [150h], its size
+// in bytes at [154h], 50h bytes per device (psx-spx kernelbios.md, "BIOS
+// Memory Map" and "Device Control Blocks").  The BIOS's own devices are
+// handled in C++ here, so only the table itself is needed: PsyQ libapi's
+// firstfile() looks the device up by name ("bu" for "bu00:...") before it
+// calls B(42h), and lists nothing if the device is not there.  Vagrant
+// Story's save and load screens find their saves through it.
+void Bios::installDeviceTable(Memory &mem) {
+  constexpr uint32_t kTable = 0x80006000; // free kernel RAM in the HLE BIOS
+  constexpr uint32_t kStrings = 0x80006400;
+  constexpr uint32_t kEntrySize = 0x50;
+  constexpr uint32_t kEntries = 10; // what the retail kernel reserves
+  struct Device {
+    const char *name, *desc;
+    uint32_t flags, sectorSize;
+  };
+  static constexpr Device kDevices[] = {
+      {"tty", "CONSOLE", 0x01, 1},
+      {"cdrom", "CD-ROM", 0x14, 0x800},
+      {"bu", "MEMORY CARD", 0x14, 0x80},
+  };
+  for (uint32_t i = 0; i < kEntries * kEntrySize; i += 4)
+    mem.write32(kTable + i, 0);
+  uint32_t str = kStrings;
+  auto putString = [&mem, &str](const char *s) {
+    const uint32_t at = str;
+    for (std::size_t i = 0; i <= std::strlen(s); ++i)
+      mem.write8(str++, static_cast<uint8_t>(s[i]));
+    str = (str + 3) & ~3u;
+    return at;
+  };
+  uint32_t entry = kTable;
+  for (const Device &d : kDevices) {
+    mem.write32(entry + 0x00, putString(d.name));
+    mem.write32(entry + 0x04, d.flags);
+    mem.write32(entry + 0x08, d.sectorSize);
+    mem.write32(entry + 0x0C, putString(d.desc));
+    entry += kEntrySize;
+  }
+  mem.write32(0x80000150, kTable);
+  mem.write32(0x80000154, kEntries * kEntrySize);
 }
 
 Bios::~Bios() = default;

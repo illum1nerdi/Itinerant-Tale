@@ -335,7 +335,7 @@ int32_t Bios::cardOpen(const std::string &path, uint32_t mode) {
   for (int32_t i = 0; i < 16; ++i)
     if (!cardFiles_[i].open) {
       cardFiles_[i] = {true, path.size() > 2 && path[2] == '1', block, 0,
-                       cardfs::size(*card, block)};
+                       cardfs::size(*card, block), (mode & 0x8000) != 0};
       return kCardFdBase + i;
     }
   return -1;
@@ -370,6 +370,14 @@ int32_t Bios::cardTransfer(int32_t fd, uint32_t addr, int32_t len, bool write) {
   }
   if (write)
     card.flush();
+  // FASYNC: the call returns at once and the kernel reports the end of the
+  // transfer on the SwCARD event (and HwCARD, as each sector completes).
+  // The data is already moved, so it is reported done straight away.
+  // Vagrant Story clears its SwCARD events, starts the transfer, then polls.
+  if (f.async) {
+    eventSystem_.triggerEvent(0xF4000001, 0x0004);
+    eventSystem_.triggerEvent(0xF0000011, 0x0004);
+  }
   return done;
 }
 

@@ -1,4 +1,5 @@
 #include "test_env.h"
+#include <algorithm>
 #include <vector>
 #include "runtime/bios/bios.h"
 #include "runtime/cdrom/cdrom_controller.h"
@@ -412,6 +413,58 @@ TEST_F(BiosCardTest, FirstfileOnAnEmptyCardFindsNothing) {
   ctx.r[A0] = 0x80030000; ctx.r[A1] = 0x80031000;
   b0(0x42);
   EXPECT_EQ(ctx.r[V0], 0u);
+}
+
+// PsyQ libapi's firstfile() (Vagrant Story 0x80026B94) walks the kernel's
+// device table -- pointer at [150h], size in bytes at [154h], 50h per entry,
+// name pointer first -- for the path's device before it calls B(42h); without
+// a "bu" entry the save screens report no data.
+TEST_F(BiosCardTest, KernelDeviceTableListsTheMemoryCard) {
+  const uint32_t table = mem.read32(0x00000150);
+  const uint32_t bytes = mem.read32(0x00000154);
+  ASSERT_NE(table, 0u);
+  ASSERT_EQ(bytes % 0x50, 0u);
+  std::vector<std::string> names;
+  for (uint32_t e = table; e < table + bytes; e += 0x50)
+    if (const uint32_t name = mem.read32(e))
+      names.push_back(readString(name));
+  EXPECT_NE(std::find(names.begin(), names.end(), "bu"), names.end());
+  EXPECT_NE(std::find(names.begin(), names.end(), "cdrom"), names.end());
+}
+
+// Vagrant Story creates its save (open 30200h), closes it, reopens it with
+// FASYNC|FWRITE (8002h), clears its SwCARD events, writes, then polls them;
+// loading is the same with FASYNC|FREAD (8001h).
+TEST_F(BiosCardTest, AsyncFileTransfersReportDoneOnSwCard) {
+  writeString(0x80030000, "bu00:BASLUS-01040VAG0");
+  ctx.r[A0] = 0x80030000; ctx.r[A1] = 0x200 | (3u << 16);
+  b0(0x32);
+  ctx.r[A0] = ctx.r[V0];
+  b0(0x36);
+
+  for (uint32_t mode : {0x8002u, 0x8001u}) {
+    ctx.r[A0] = 0x80030000; ctx.r[A1] = mode;
+    b0(0x32);
+    const int32_t fd = static_cast<int32_t>(ctx.r[V0]);
+    ASSERT_GE(fd, 0) << std::hex << mode;
+    for (uint32_t id = 0; id < 8; ++id)
+      fired(id); // clear
+    ctx.r[A0] = fd; ctx.r[A1] = 0x80040000; ctx.r[A2] = 0x5C00;
+    b0(mode == 0x8002 ? 0x35 : 0x34);
+    EXPECT_EQ(ctx.r[V0], 0x5C00u) << std::hex << mode;
+    EXPECT_TRUE(fired(0)) << "SwCARD done, mode " << std::hex << mode;
+    EXPECT_FALSE(fired(1)) << "no error";
+    ctx.r[A0] = fd;
+    b0(0x36);
+  }
+
+  // A synchronous transfer reports nothing.
+  ctx.r[A0] = 0x80030000; ctx.r[A1] = 0x1;
+  b0(0x32);
+  const int32_t fd = static_cast<int32_t>(ctx.r[V0]);
+  ctx.r[A0] = fd; ctx.r[A1] = 0x80040000; ctx.r[A2] = 0x80;
+  b0(0x34);
+  EXPECT_FALSE(fired(0));
 }
 
 TEST_F(BiosCardTest, SaveFileRoundTrips) {
