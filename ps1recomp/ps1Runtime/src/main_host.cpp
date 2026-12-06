@@ -1466,6 +1466,21 @@ int main(int argc, char *argv[]) {
         dump("ram", memory.ramPtr(), 2 * 1024 * 1024);
         dump("scratch", memory.scratchpadPtr(), 1024);
       }
+      // PS1_VRAM_EVERY=<n>: raw VRAM (1024x512 16-bit words, little-endian) as
+      // vram_<vblank>.bin. Unlike the PPM dumps it keeps bit 15, which 4-bit
+      // and 8-bit texture pages need. Read without a lock: a frame being drawn
+      // may be half-updated.
+      static const uint32_t vramEvery = [] {
+        const char *e = std::getenv("PS1_VRAM_EVERY");
+        return e ? static_cast<uint32_t>(std::strtoul(e, nullptr, 10)) : 0u;
+      }();
+      if (vramEvery && ramDir && v % vramEvery == 0) {
+        static_assert(sizeof(ps1::gpu::Color16) == 2);
+        if (std::FILE *f = std::fopen(fmt::format("{}/vram_{:05}.bin", ramDir, v).c_str(), "wb")) {
+          std::fwrite(gpu.getVRAM(), 2, ps1::gpu::GPU::VRAM_WIDTH * ps1::gpu::GPU::VRAM_HEIGHT, f);
+          std::fclose(f);
+        }
+      }
     }
     {
       uint32_t newCount = ps1::psyq::psyq_state().vsyncCounter.fetch_add(

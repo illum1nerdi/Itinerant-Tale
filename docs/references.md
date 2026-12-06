@@ -97,7 +97,7 @@ These are facts and addresses restated in our own words. **[inf]** means the add
 - **XA:** `vs_main_streamXa` ~0x800449E8.
 - **Logo skip:** the TITLE logo loop compares against 364 frames at 0x8006F6EC (counter in s2). Setting it to 331 jumps to the fade.
 
-### Button icons in VRAM (VSR; verify ourselves)
+### Button icons in VRAM (VSR; verified by us, see docs/notes/button-icons.md)
 - The game's 4-bit font page is at x=768:
   - round face-button icons at (768,128), 16x16
   - L1/R1/L2/R2 caps at (768,145), 16x12

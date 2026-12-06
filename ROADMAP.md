@@ -141,7 +141,7 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - **Done (Loop 18, first set):** `tools/make_button_icons.py`, dependency-free: signed-distance shapes plus our own stroke font, written straight to PNG. It writes `assets/icons/<family>.png` (native 16x16 / 16x12 and 12x9 inline), `<family>@4x.png`, `icons.toml` (rects) and its own MANIFEST block, and reproduces byte for byte. 112 icons in families xbox, playstation (+ PS3 start/select), nintendo, generic, keyboard (A-Z, 0-9, arrows, Enter/Shift/Backspace/Tab/Space/Esc). Native sizes checked at 4x zoom. Open: inline 12x9 versions are soft (hand-tuned inline shapes later); PS "Create" is a stand-in spark.
 
     Match the in-game look: small, readable at the game's native glyph sizes (16×16 face icons, 12×9 inline text glyphs). Also produce high-res variants for the future hardware renderer and the UI.
-  - **In-game icon swap.** Vagrant Story draws its button icons from its 4-bit font page in VRAM. Facts from vagrantstory_recomp, still to be verified by us:
+  - **In-game icon swap.** Vagrant Story draws its button icons from its 4-bit font page in VRAM. **Verified (Loop 18), with exact per-icon rects and order in docs/notes/button-icons.md;** the page is uploaded once at boot and never changes in the opening run. Facts from vagrantstory_recomp:
     - round face icons at (768,128), 16×16
     - L1/R1/L2/R2 caps at (768,145), 16×12
     - inline text glyphs at (850,98), 12×9

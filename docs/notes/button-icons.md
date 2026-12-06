@@ -1,0 +1,32 @@
+# Vagrant Story's button icons in VRAM (verified)
+
+Verified on our own runs (Loop 18) from raw VRAM dumps (`PS1_VRAM_EVERY=<n>`
+writes `vram_<vblank>.bin` next to the shots; game data, never commit).
+Facts first came from vagrantstory_recomp (ideas only, see
+docs/references.md); these numbers are ours.
+
+All icons live in the 4-bit font page whose texture page starts at VRAM word
+x=768, y=0. One CLUT serves the whole page: 16 entries at (944,223).
+Coordinates below are **texels** from x=768 (a 16-bit VRAM word holds 4
+texels, low nibble first), so word x = 768 + texel_x / 4.
+
+| Icons | Texel rect (x, y, w, h) per icon | Order (left to right) |
+|---|---|---|
+| Face buttons, round | x = 0, 16, 32, 48; y = 128; 16x16 | triangle, square, circle, cross |
+| Shoulder caps | x = 0, 16, 32, 48; y = 145; 16x12 | L1, R1, L2, R2 |
+| Inline text glyphs | x = 328, 340, 352, 364; y = 98; 12x9 | triangle, square, circle, cross |
+
+Also on the page, not mapped yet: a d-pad (~texel 194,161, 19x19), two pill
+buttons (~185,170 and ~216,169; probably Start/Select), and arrow and shape
+glyphs in the small font around texel (330..460, 70..80).
+
+CLUT (15-bit BGR): `0000 0842 1084 18c6 2108 2529 294a 2d6c 318c 2d1b 420f
+299f 5b39 6ab2 765b 374e`. Index 0 is transparent. It's mostly greys, plus
+red, green, pale blue and pink for the PlayStation symbols. There is no yellow
+or saturated blue, so repainted icons must be quantised to these 16 colours,
+or use a CLUT of our own if one fits somewhere unused.
+
+**Stable:** the face, shoulder and inline rects and the CLUT hash the same in
+every dump from VBlank 1500 (boot) to 34500 (in the first area,
+`runs/20261206-011937-vram-icons`). The font page is uploaded once at boot.
+The swap should still re-check its hashes, in case a later module reloads it.
