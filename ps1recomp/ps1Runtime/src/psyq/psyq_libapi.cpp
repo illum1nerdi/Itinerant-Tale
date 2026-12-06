@@ -147,6 +147,7 @@ void psyq_register_libapi() {
   psyq_register("libapi_StartPAD2",            &hle_libapi_StartPAD2);
   psyq_register("libapi_StopPAD2",             &hle_libapi_StopPAD2);
   psyq_register_entry_hook("libpad_PadInitDirect", &hook_libpad_PadInitDirect);
+  psyq_register_diag();
   psyq_register("libapi_ChangeClearPAD",       &hle_libapi_ChangeClearPAD);
   psyq_register("libapi_InitHeap",             &hle_libapi_InitHeap);
   psyq_register("libapi_GPU_cw",               &hle_libapi_GPU_cw);

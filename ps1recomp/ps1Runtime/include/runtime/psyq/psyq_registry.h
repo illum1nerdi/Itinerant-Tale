@@ -39,6 +39,8 @@ void psyq_dispatch(const char *name, recomp_context *ctx);
 /// once and does nothing.
 void psyq_register_entry_hook(const char *name, PsyqHleFn fn);
 void psyq_entry_hook(const char *name, recomp_context *ctx);
+/// Diagnostic entry hooks (src/psyq/psyq_diag.cpp), inert unless enabled.
+void psyq_register_diag();
 
 // Runtime flags for flagged code patches (configs/patches.txt, set
 // "flag:<name>"): the recompiler emits both the original and the patched

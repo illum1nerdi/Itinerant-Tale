@@ -155,7 +155,7 @@ def append_hle_enable(toml_path):
 
 
 def append_entry_hooks(toml_path):
-    """Append configs/entry_hooks.txt ('<address> <hook>') as [[entry_hooks]].
+    """Append configs/entry_hooks.txt ('[<OVERLAY>:]<address> <hook>') as [[entry_hooks]].
 
     The function is still translated; the runtime hook registered under
     <hook> (psyq_register_entry_hook) runs on entry to observe arguments.
@@ -176,11 +176,13 @@ def append_entry_hooks(toml_path):
             if not parts:
                 continue
             if len(parts) != 2:
-                sys.exit(f"entry_hooks: malformed line (want '<address> <hook>'): {line.strip()}")
-            addr, name = int(parts[0], 16), parts[1]
+                sys.exit(f"entry_hooks: malformed line (want '[<OVERLAY>:]<address> <hook>'): {line.strip()}")
+            module, _, addr_s = parts[0].rpartition(":")
+            addr, name = int(addr_s, 16), parts[1]
             if name not in registered:
                 sys.exit(f"entry_hooks: {name} is not registered (psyq_register_entry_hook)")
-            f.write(f'[[entry_hooks]]\nname = "{name}"\naddress = "0x{addr:08X}"\n\n')
+            mod = f'module = "{module}"\n' if module else ""
+            f.write(f'[[entry_hooks]]\nname = "{name}"\naddress = "0x{addr:08X}"\n{mod}\n')
             n += 1
     print(f"entry_hooks: {n}")
 

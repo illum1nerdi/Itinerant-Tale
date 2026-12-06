@@ -1,3 +1,10 @@
-# <address> <hook>: run a runtime hook (psyq_register_entry_hook) on entry
+# [<OVERLAY>:]<address> <hook>: run a runtime hook (psyq_register_entry_hook) on entry
 # to a translated function, before its body. The function itself still runs.
 0x8002DCC4  libpad_PadInitDirect   # BOOT: record the pad receive buffers
+# Diagnostics (PS1_ROOM_DIAG, docs/notes/battle-room-render.md): uncomment and
+# regenerate; each costs a hook call per room polygon.
+# BATTLE:0x80097388  diag_room_object  # room mesh emitter (PS1_ROOM_DIAG)
+# BATTLE:0x80098014  diag_room_rect    # room screen-rectangle check
+# BATTLE:0x800980F8  diag_room_otz     # room OTZ range check + AddPrim
+# BATTLE:0x8009874C  diag_room_rotyxz  # room RotMatrixYXZ_gte copy
+# BATTLE:0x800989B8  diag_room_mul2    # room MulMatrix2 copy
