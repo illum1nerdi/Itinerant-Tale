@@ -81,6 +81,17 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - The window is too small, and the volume is too loud.
 - **Display scaling decided (user):** the default is pure integer scaling, with non-integer scaling as a Video-menu option (ROADMAP "Display modes for every device").
 - **Regression check made robust:** `boot-to-new-game` failed once because its very last shot landed on a cutscene fade to black (`runs/20261206-113240-...`). The passing run fades at VBlanks 1206, 6601 and 9900 too. `regress.py` now accepts a lit frame among the last three.
+- **Post-dragon hang fixed: recompiler jump tables** (parallel agent, `worktree-agent-a021e0cd986e35dcc`, merged).
+  - **Cause:** BATTLE `func_800AC168` (a per-colour fade) forms its switch-table pointer before a loop, 13 instructions before the `jr`. The detector looked back only 12, so the case labels 0x800AC1D0/0x800AC344 went to runtime dispatch, the fade never ran, and the scene never advanced.
+    - `detectJumpTable` now accepts a pointer register written exactly once, with a bound check and the first entry inside the function. 6 unit tests.
+  - **Minimap fixed:**
+    - HLE ResetGraph left libgpu's VRAM size at 0x80033448 at 0, so `SetDrawArea` clamped the minimap's area to one pixel.
+    - `gpu_env_addr = 0x80033444` in configs/vagrant_story.toml fixes it: the room shows in the Wine Cellar (`runs/20261206-143400-cellar-minimap2` in that worktree).
+    - Other SetDrawArea users were probably affected too.
+  - **Map screen:** one frame showed no trails; not exercised further.
+  - **New regress checkpoint `past-the-dragon`:** cheats `invincible` + `strong`, reaches ZONE009 (target 2846). On main after regen: 1400 + 194 tests pass.
+    - 5/6 pass. past-the-dragon reaches the cellar but logs `[DISPATCH] Unknown target: 0x800E3FF4` (RA 0x800E389C): a `jalr` through the BATTLE function-pointer table at 0x800F1760 into a function the recompiler never found (`runs/20261206-150608-regress-past-the-dragon`). Being fixed next.
+  - **Quick Manual:** content pages render blank and □ doesn't turn the page (found by the prompts agent, `runs/20261206-142039-qm-off`). Not chased yet.
 - **Intro movie sound fixed: XA-ADPCM audio merged** (parallel agent, `worktree-agent-a64e6c10c427102f4`). See the ROADMAP XA item. On main: 1400 tests and regress 5/5.
 - **Display modes merged** (parallel agent, `worktree-agent-a2991cf648cffd2a1`): borderless full screen with integer scaling by default (see ROADMAP "Display modes"). Window captures: `runs/20261206-133606-fix-win` in that worktree. On main: 1376 tests and regress 5/5.
 - **Map tracers and minimap (parallel agent, `worktree-agent-a418a044fb0d9b001`).** Neither screen could be reached in a test run, so no GPU change was made.
