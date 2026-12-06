@@ -5,6 +5,11 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 ---
 
 ## Questions for the user
+- **Display scaling (2026-12-06):**
+  - (1) The 512×448 title screen fills the same frame as gameplay. Its horizontal scale isn't a whole number (sharp-bilinear evens it out). Square pixels would make it noticeably narrower than gameplay. OK?
+  - (2) Keeping one multiple for every mode costs one step for 224-line gameplay on 2560×1600 (7×→6×), 1600×900, 1440×900 (4×→3×) and 2880×1800. Common screens are unaffected. OK, or prefer the bigger picture with a jump when the game changes mode?
+  - (3) On desktops scaled to 125/150%, the windowed size is now in real pixels, so the window looks smaller there. OK?
+  - (4) Keep `stretch` as a third scaling choice?
 - **Screen filters (2026-12-06):**
   - Should CRT be the default filter? It is "none" for now.
   - Is the LCD look right? It has about 15% grid gaps and is slightly dimmer than the original.
@@ -76,6 +81,7 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - The window is too small, and the volume is too loud.
 - **Display scaling decided (user):** the default is pure integer scaling, with non-integer scaling as a Video-menu option (ROADMAP "Display modes for every device").
 - **Regression check made robust:** `boot-to-new-game` failed once because its very last shot landed on a cutscene fade to black (`runs/20261206-113240-...`). The passing run fades at VBlanks 1206, 6601 and 9900 too. `regress.py` now accepts a lit frame among the last three.
+- **Display modes merged** (parallel agent, `worktree-agent-a2991cf648cffd2a1`): borderless full screen with integer scaling by default (see ROADMAP "Display modes"). Window captures: `runs/20261206-133606-fix-win` in that worktree. On main: 1376 tests and regress 5/5.
 - **Map tracers and minimap (parallel agent, `worktree-agent-a418a044fb0d9b001`).** Neither screen could be reached in a test run, so no GPU change was made.
   - **Map tracers, likely fixed by bea34a9** (from rood-reverse code):
     - MENU5 sets GP0(E6h)=1 before `darkenBackground` copies the previous frame back with raw semi-transparent sprites. Only bit-15 texels blend, and the mask bit is what sets them.

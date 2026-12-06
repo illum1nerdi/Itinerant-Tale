@@ -329,6 +329,24 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - **Video menu option: non-integer scaling.** Fill the screen, or the aspect-correct 4:3 view with the sharp-bilinear filter.
   - Belongs with the presenters (Vulkan first, OpenGL fallback). Do it after the screen-filters work merges, since both change the final blit.
   - *Done when:* on a 1080p and a 1440p display the game starts borderless at the expected multiple, with no resizing needed, and switching modes from a controller works.
+  - **2026-12-06 (parallel agent, merged):**
+    - **Default:** borderless desktop full screen, integer-scaled.
+      - The multiple comes from a fixed 320×240 envelope, so the picture never jumps when the game switches between 224/240/448i/480i lines.
+      - Hi-res modes fill the same frame, with sharp-bilinear horizontally.
+      - Examples: 1080p 4×, 1440p 6×, 4K 9×, 5120×1440 6×.
+    - **Scaling modes:** `fit` and `stretch` (F7 cycles).
+    - **Toggling:** F11 or Alt+Enter toggles windowed (`PS1_WINDOW_SCALE` × 800×600).
+    - **Settings:** `[display] mode/scaling`, `PS1_DISPLAY_MODE` / `PS1_SCALING`, and `--fullscreen` / `--windowed` / `--scaling`.
+    - **Other behaviour:**
+      - the window is created hidden, so there is no flash at start;
+      - per-monitor DPI awareness;
+      - interlace comes from GPUSTAT;
+      - reserved keys in controls.toml are warned about.
+    - **Tests stay windowed:** smoke forces windowed. `PS1_SHOT_WINDOW` captures the window.
+    - **Checks:** reviewer fixes applied; 1376 tests and regress 5/5 on main.
+    - **Still open:**
+      - the controller-reachable Video-menu switch (Settings menu);
+      - testing on a real 1080p panel and a handheld.
 
 ## Known issues / parking lot
 - **Conditional branches into other functions** (review, 2026-12-05): `tools/gen_overlays.py` makes cross-function `j`/`b` targets into entry points. Its back-crossing check rejects any entry point that would split a loop. BATTLE still has 45 *conditional* branches into the middle of another function (e.g. 0x800B63D0 → 0x800B6424, 0x80082C08 → 0x80082C38). Each is a dispatch miss if taken, and some may point to bad symbol starts. Handle them the same way, with the same check, when the census shows one.
