@@ -76,6 +76,20 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - The window is too small, and the volume is too loud.
 - **Display scaling decided (user):** the default is pure integer scaling, with non-integer scaling as a Video-menu option (ROADMAP "Display modes for every device").
 - **Regression check made robust:** `boot-to-new-game` failed once because its very last shot landed on a cutscene fade to black (`runs/20261206-113240-...`). The passing run fades at VBlanks 1206, 6601 and 9900 too. `regress.py` now accepts a lit frame among the last three.
+- **SFX "too slow / reverb too long" fixed: the sound driver ran at 45% tempo** (parallel agent, `worktree-agent-a28c9c4a70dc00c64`, merged).
+  - **Cause:** VS's driver runs on a 240 Hz root-counter-2 callback. Our game-thread pump fired several due ticks in one loop, and they merged into one, so 55% were lost (counter 0x8002F54C advanced ~110/s).
+  - **Fix:** ticks queue (cap 8) and all run. Ticks that arrive while the event is disabled are held and run after EnableEvent (reviewer fix).
+  - **Evidence:** DuckStation's audio was recorded with a per-process loopback recorder (scratchpad `proccap`) over the same 36 s of the opening cutscene.
+    - Before → after, loudness-envelope correlation: 0.590 → 0.969.
+    - Before → after, mean level difference: 4.88 → 1.05 dB.
+    - Pitch was always right (441 Hz in both); sequence events used to come about 2× late.
+    - Our SPU reverb and envelopes already matched.
+  - **Music is now faster too:** earlier "music sounds right" impressions were at 45% tempo.
+  - **On main:** 1353 tests, regress 5/5.
+  - **Left:**
+    - ticks still arrive in bursts of ~2 (up to ~8 ms jitter);
+    - the SPUCNT mute bit, pitch-modulation source and clamp order differ slightly from DuckStation;
+    - no sound for the logo or intro movie.
 - **Screen filters, CRT curvature and video-signal emulation merged** (parallel agent, `worktree-agent-a0e83025b99a29e2e`): see the ROADMAP "Screen filters" item. On main: 1350 tests and regress 5/5 (`runs/20261206-1240..-124445`).
 - **Memory card save and load work in game** (parallel agent, `worktree-agent-a74182a3d780b80f9`, merged):
   - **Why saves failed:** VS's own firstfile looks up the "bu" device in the kernel device table (RAM 0x150/0x154), which our HLE BIOS never built, so the game saw no saves.

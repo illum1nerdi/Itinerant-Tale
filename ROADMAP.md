@@ -237,7 +237,7 @@ Order matters here. Reach gameplay first, then do controller support **before an
   - [x] Gaussian interpolation (Loop 24).
   - [x] Reverb (Loop 24), and the noise generator rewritten to spec.
   - [x] Register writes replayed in order at their sample position (Loop 24): voice settings no longer reach the old sound before its key-on, and short notes keep their length.
-  - [ ] User listening test. First play test (2026-12-06, build of 10:55): "Pretty good so far", but **sound effects sound like they play too slow and/or reverb for much longer than they should**. Next: capture the same effect from DuckStation and compare duration, pitch and reverb tail. Add a reverb on/off switch for A/B listening. Ruled out: the audio device opens at 44.1 kHz exactly (SDL converts if needed).
+  - [ ] User listening test. First play test (2026-12-06, build of 10:55): "Pretty good so far", but **sound effects sound like they play too slow and/or reverb for much longer than they should**. **Fixed (2026-12-06):** the sound driver ran at 45% tempo because root-counter-2 ticks merged, and the SPU itself matched DuckStation. Our output now tracks a DuckStation recording of the opening cutscene (correlation 0.97, level within 1 dB). Needs the user's next listen; music is faster now too.
 - [ ] **Framebuffer effects as the original showed them (user request, 2026-12-06: next after sound).** Make the game's own screen effects look as they did on a PS1.
   - **Already known:** both earlier reports are fixed, the logo overlap and the mangled balloons.
   - **User play test, 2026-12-06:**
