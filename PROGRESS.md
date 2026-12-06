@@ -88,6 +88,12 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - Implemented in `runtime/input/input_script.h`, with 6 tests; full suite 1294/1294.
   - Recipe for the COMMAND menu: `wait:0x800F51C0=0/1200:triangle@45`. `vs_battle_menuState.currentMenu` (rood-reverse name) is 0x3F when closed and 0 when the main menu is open. Then `+90:down,+30:circle` opens Status.
   - Fixed-VBlank menu presses missed before because battle timing drifts: the first Triangle can land mid-attack.
+- **All COMMAND submenus open and close (Loop 22).** One scripted walk opens each entry with ○ and backs out with ✕ (`wait:0x800F51C0=0/600:cross@60`).
+  - `currentMenu` goes 0x44 Items → 0x45 Status → 0x47 Data → 0x48 Options → 0x4A Quick Manual. Each loads (byte 3 = 1, then 0) and returns to 0 (`runs/20261206-063129-menu-walk4`).
+  - Screens: ITEMS with the category icons and EQUIP/SETUP; DATA with SAVE/LOAD and play time; QUICK MANUAL's topic list.
+  - The cursor remembers its entry between visits, so each step needs only one Down. Down works only once the main menu has slid back (+90 VBlanks; +40 was too early).
+  - Fixed: the first walk logged a new dispatch miss at BATTLE 0x800C01E0, called from MAINMENU 0x800FFC28. It's an 8-byte block-copy entry point right after another routine's tail jump, so the walker never started a function there. Added to `configs/overlay_functions.txt`. The miss is gone, and only the old 0x800E7540 remains (twice, before the menu).
+  - `generated/vagrant_story_recomp.toml` (addresses only) brought up to date with the overlays added since it was last committed.
 - **Fast loading, follow-up (Loop 22).** A temporary per-sector probe in the CD controller (not committed) found:
   - INT1→ack ≈ 5 µs, ack→take ≈ 3 µs, and within a read 85–90% of take→next INT1 gaps are under 100 µs.
   - The rest is ~10 gaps of ~15 ms per 200 sectors, one per chunk of ~20 sectors: the game issues ReadN once per frame (`runs/20261206-052429-cdprobe5`).

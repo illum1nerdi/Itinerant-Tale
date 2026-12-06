@@ -185,7 +185,7 @@ Order matters here. Reach gameplay first, then do controller support **before an
   *Done when:* the intro FMV plays with correct colours and at its correct speed (the user reports it runs at a fraction of full speed, 2026-12-05).
 - [ ] XA ADPCM streaming audio (CD-XA, Form 2 sectors) through the SPU CD input. Used for music and voice.
   *Done when:* title music is audible and the log shows XA sectors decoded.
-- [ ] Menus (MAINMENU + MENUx sub-overlays) open and close without crashes.
+- [x] Menus (MAINMENU + MENUx sub-overlays) open and close without crashes. **Done (Loop 22):** one scripted run opens and closes all five COMMAND entries in the first fight: Items 0x44, Status 0x45, Data 0x47, Options 0x48, Quick Manual 0x4A (`runs/20261206-063129-menu-walk4`). Fixed on the way: the BATTLE entry 0x800C01E0 that MAINMENU calls.
 - [ ] Battle-effect plugins (`EFFECT/EFFPURGE.BIN` + non-empty `PLG*.BIN`). These are all at 0x800F9800 and already in vsmap. Include them in overlay generation and verify that spell and art effects run from recompiled code.
 - [ ] Memory card save/load round-trips.
 - [ ] Regression suite: recorded input scripts that reach checkpoints (title, first room, first battle, first menu). Run them in CI-like fashion with `tools/smoke.py`.
