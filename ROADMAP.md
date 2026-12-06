@@ -315,13 +315,38 @@ Order matters here. Reach gameplay first, then do controller support **before an
   - *Done when:* on a dual-screen device the map and status appear on the bottom screen and are gone from the top, the layout can be switched off in settings, and single-screen devices are unaffected.
 - [ ] **Faster loads.** Make CD reads instant (no seek/read timing), with an optional turbo during load screens.
 - [ ] **Settings menu on the title screen (user request, 2026-12-05).** A port-settings menu reached from the game's own title menu (NEW GAME / CONTINUE / SOUND), with every port feature in it.
-  - **Nested categories:** Audio, Video (presenter, scaling, filters, widescreen, frame generation), Gameplay (fast forward, faster loads, controls) and Modern/Classic features (clean or original geometry, widescreen UI layout, 60 fps, button prompts). Every later feature gets its entry here as it lands.
+  - **Nested categories:** Audio, Video (presenter, scaling, filters, widescreen, frame generation, brightness/gamma, HDR), Gameplay (fast forward, faster loads, controls) and Modern/Classic features (clean or original geometry, widescreen UI layout, 60 fps, button prompts). Every later feature gets its entry here as it lands.
   - **Fully controller-navigable:** D-pad or stick moves, Cross/Circle (or the device's confirm/back) enter and leave, L1/R1 switch category. Keyboard and mouse work too. It uses the button icons from the controller item.
   - **How:**
     - add the entry by patching TITLE's menu (guarded `configs/patches.txt` / entry hooks) and draw our own menu over the paused title. Don't build the menu out of the game's code.
     - Its look can use the real menu frames and font built from the user's disc into `game_assets/` (see CLAUDE.md), with an original fallback.
   - **Storage:** settings live in a config file next to the save data. Changes apply live where possible, otherwise on restart, with a note saying so.
   - *Done when:* the title menu shows a Settings entry, every category opens and closes with only a controller, and a changed setting survives a restart.
+- [ ] **First Boot menu (user request, 2026-12-06).** A one-time setup screen the first time the game is run.
+  - **When:** it shows **before anything else**: before the PS1 logos, the Square logo and the intro movie (user requirement).
+    - So it is drawn by the host engine before the guest program starts, or with the guest held at reset, not from inside the game's own code.
+    - It doesn't show again once completed: a `first_boot_done` flag in the settings file. It can be reopened from the Settings menu, and with `--first-boot`.
+  - **Look:** made in engine, out of the game's own assets or art that looks like them.
+    - Use the real menu frames and font built at runtime from the user's disc into `game_assets/` (CLAUDE.md "Assets").
+    - The fallback is original art matching the game's native UI resolution and style (assets/README.md "Matching the game's look").
+    - The disc is needed for the real art anyway, so the menu can show after the disc is found and verified. A bad dump or wrong disc message (disc verification item) also belongs here.
+  - **Contents:** each with a live preview where possible.
+    - video mode (full screen/windowed) and size or scaling (integer/fit);
+    - screen filter, CRT curvature, signal type;
+    - widescreen on/off, once widescreen exists;
+    - brightness/gamma: a calibration screen ("adjust until the symbol is barely visible"), also added to Video settings;
+    - controller check: a button prompt style preview;
+    - audio volume.
+  - **Controller-first:** every step works with a pad alone, as the Settings menu does. Keyboard and mouse also work.
+  - **Shared code:** shares its widgets and storage with the Settings menu (item below). Build the shared menu toolkit once.
+  - *Done when:* deleting the settings file and starting the game shows the menu before the first logo; choices made there are applied and survive a restart; and it is never shown again until reset.
+- [ ] **Brightness and gamma (user request, 2026-12-06).** A brightness/gamma adjustment applied in the presenter, after the filters and before output, in both Vulkan and OpenGL. It appears in the First Boot menu and in Video settings. The default is neutral, bit-identical to today.
+- [ ] **HDR output (user request, 2026-12-06; for a future agent).** Render and present in HDR on HDR displays, with a toggle in Video settings (off by default).
+  - **Vulkan:** an HDR10 swapchain (`VK_COLOR_SPACE_HDR10_ST2084_EXT` with A2B10G10R10, or scRGB FP16 where supported).
+  - **Inverse tone mapping:** map the SDR game image to HDR with a paper-white setting (nits) and a peak-brightness setting. The CRT filter's glow and mask can use the extra range.
+  - **Fallback:** to SDR when the display or driver lacks HDR; OpenGL stays SDR.
+  - **Settings:** paper white, peak brightness, and the brightness/gamma above, under Video.
+  - *Done when:* on an HDR display the toggle switches HDR output on and off live, highlights use the extra range without clipping the UI, and SDR output is unchanged when it's off.
 - [ ] Quality of life: rebindable controls, analog stick, borderless fullscreen, quick save/load states (`save_state.cpp` exists). The settings UI is the Settings menu item above.
 - [ ] **Display modes for every device; borderless full screen and integer scaling by default (user request, 2026-12-06).** On handhelds, players can't easily resize a window and use only a controller, so the view must fit the screen by itself.
   - **Default:** borderless full screen on the current display, with the picture integer-scaled to the largest multiple that fits, centred on black.
