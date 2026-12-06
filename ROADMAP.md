@@ -326,6 +326,9 @@ Order matters here. Reach gameplay first, then do controller support **before an
   - **When:** it shows **before anything else**: before the PS1 logos, the Square logo and the intro movie (user requirement).
     - So it is drawn by the host engine before the guest program starts, or with the guest held at reset, not from inside the game's own code.
     - It doesn't show again once completed: a `first_boot_done` flag in the settings file. It can be reopened from the Settings menu, and with `--first-boot`.
+    - **Skipped under `--debug` / `PS1_DEBUG=1` (user request, 2026-12-06),** so a debug boot goes straight into the game. The skip doesn't set `first_boot_done`, so a later normal launch still shows the menu.
+    - Also skipped when the host runs headless or scripted: smoke.py, regress.py, lockstep and `PS1_INPUT_SCRIPT` runs. Those tools must never have to navigate it.
+    - `--first-boot` forces it on even with `--debug`, for testing the menu itself.
   - **Look:** made in engine, out of the game's own assets or art that looks like them.
     - Use the real menu frames and font built at runtime from the user's disc into `game_assets/` (CLAUDE.md "Assets").
     - The fallback is original art matching the game's native UI resolution and style (assets/README.md "Matching the game's look").
