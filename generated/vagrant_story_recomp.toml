@@ -8190,6 +8190,11 @@ address = "0x8001F8BC"
 address = "0x8006F354"
 
 
+# From configs/pump_only.txt (tools/regen.py)
+[[pump_only]]
+address = "0x8002579C"
+
+
 # From configs/overlays.txt (tools/gen_overlays.py)
 [[overlays]]
 name = "TITLE"
