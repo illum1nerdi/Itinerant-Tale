@@ -105,7 +105,11 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - Plain data reads deliver a sector every 12,000 cycles. ReadS streams and XA reads keep the drive's rate, and so do the seek and the overrun hold.
     - At 1×: boot load ~3 s → ~1 s, New Game load ~8 s → ~3–4 s. Sound is unchanged.
     - **Still open:** the game now consumes at most ~380 sectors/s ("capped" drive time in `PS1_MOVIE_STATS`), so the limit is per-sector work on the game side.
-    - Waking the idle sleep on a banked sector changed nothing (tried, reverted). The next step is to find where the game thread spends a sector's time.
+    - **Loop 22, where the time goes:** a temporary probe timed each sector at 1×.
+      - The game handles a sector in about 10 µs from INT1 to ack to take, and within a read sectors follow each other in under 100 µs.
+      - The load time is in ~15 ms pauses, one per ~20-sector chunk: the loader issues its next ReadN once per frame. On hardware a chunk takes ~130 ms, so this never shows there. A few longer pauses are the game working between files.
+      - Three changes made no difference and were reverted: waking the idle sleep on a ready sector, re-raising the delivery hint when a sector is taken, and a 1-sector seek.
+      - What remains is running guest frames faster during loads (the load turbo; `PS1_LOAD_SPEED=4` runs, but the loading music speeds up with it), or patching the loader to queue more per frame. Both are bigger decisions, so the item stops here for now.
 - [ ] **Gameplay bug reports (user request, 2026-12-05).** Once the game looks finished, the user plays it and finds bugs; they need a way to hand over what happened. Design in `docs/notes/bug-reports.md`.
 - [ ] **Fast forward (user request, 2026-12-05; moved up because it speeds up every test run).** Run the game faster than real time while a button is held, or as a toggle, for example 2×, 4× or unlimited.
   - **How:** stop pacing the host loop to 60 Hz and run several guest frames per presented frame. The guest's timers stay tied to guest frames, so the game logic doesn't notice.
