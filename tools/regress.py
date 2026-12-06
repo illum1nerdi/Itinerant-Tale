@@ -47,8 +47,8 @@ def load(path):
     return out
 
 
-def display_lit(run_dir, tail=3):
-    """Whether one of the last `tail` display screenshots has anything on it
+def display_lit(run_dir, tail=5):
+    """Whether one of the last `tail` display screenshots (1500 VBlanks at the default 300) has anything on it
     (smoke.py's summary line `display non-black: n/m  first lit ... last lit:
     X`). Not just the very last: the opening cutscene fades to black between
     scenes, and its timing varies, so the final shot can land on a fade."""

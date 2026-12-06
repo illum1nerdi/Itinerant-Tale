@@ -5,6 +5,10 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 ---
 
 ## Questions for the user
+- **Loading time (2026-12-06):** New Game now loads in about 2.2 s at normal speed (it was 3.0 s). Disc reading takes only 0.7 s of that. The other ~1.4 s is the game itself: it starts one file per frame and works 1–3 frames between files. To get well under a second, choose one:
+  - (a) Run the game faster only while a load is reading; music tempo stays right if the sound driver keeps real time, which is more work.
+  - (b) Patch the loader to start several files per frame.
+  - (c) Leave it at about 2 s.
 
 - **Bug-report hotkeys (2026-12-05):** the plan in `docs/notes/bug-reports.md` uses F9 and the controller chord L3+R3 to save a report bundle. (Since L3 is now first person and R3 fast forward, the chord would trigger both, so it may want other buttons.) OK, or different buttons? Should it ask for a one-line note on the spot, or later? Always-on recording costs a few MB an hour of disk; always on, or a setting?
 - **Dual-screen layout (asked 2026-12-05).** Which elements should move to the bottom screen by default? My proposal: the area map and HP/MP/RISK always; menus (equipment, inventory, workshop) open on the bottom screen while the game keeps running on top; the Chain/Defense gauges and target info stay on the top screen, because you watch them during combat timing. Not blocking: this needs the Android build, the hardware renderer and the HUD/UI work first.
@@ -67,6 +71,7 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - The window is too small, and the volume is too loud.
 - **Display scaling decided (user):** the default is pure integer scaling, with non-integer scaling as a Video-menu option (ROADMAP "Display modes for every device").
 - **Regression check made robust:** `boot-to-new-game` failed once because its very last shot landed on a cutscene fade to black (`runs/20261206-113240-...`). The passing run fades at VBlanks 1206, 6601 and 9900 too. `regress.py` now accepts a lit frame among the last three.
+- **Fast loading merged** (parallel agent, `worktree-agent-aa5c0bffcbd38d36c`, 7109069 + 9eedd0a): see the ROADMAP fast-loading item. At 1×, boot load 0.64 → 0.33 s and New Game 2.98 → 2.16 s. The reviewer's fixes are in. On main: 1326 tests and regress 5/5 (`runs/20261206-1219..-122352`). `regress.py` now accepts a lit frame among the last five shots: the opening's dim "Background Supervisors" credit card also reads as black.
 - **Window and volume:**
   - `PS1_WINDOW_SCALE` defaults to 2× the 800×600 window (1600×1200; user asked for 2× after first trying 3×), clamped to 90% of the desktop at 4:3. `smoke.py` (and so `regress.py`) keeps 1×.
   - `PS1_VOLUME` (0..1, default 0.5) scales the output after the mixer. The faithful SPU level is kept in `PS1_WAV` captures.
