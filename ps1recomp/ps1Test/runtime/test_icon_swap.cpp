@@ -195,21 +195,22 @@ TEST(IconSwap, AShortVariantFillsASlotOfItsSize) {
   EXPECT_EQ(f.word(), 0x3333) << "the red short variant, not the white 16x16 one";
 }
 
-TEST(IconSwap, ASlotWithItsOwnClutIsQuantisedAgainstThatOne) {
-  // VS prints its inline glyphs through a text palette, not the icon CLUT.
+TEST(IconSwap, ASlotWithAFixedPaletteIsQuantisedAgainstIt) {
+  // VS prints its inline glyphs through a text palette, not the icon CLUT,
+  // and fades rewrite that palette: the slot uses a constant copy of it.
   Fixture f;
-  const std::array<uint16_t, 16> textClut = {0x0000, 0x0421, 0x0421, 0x0421, 0x0421, 0x7FFF};
-  f.gpu->writeVramWords(896, 222, 16, 1, textClut.data());
+  const std::array<uint16_t, 16> textRamp = {0x0000, 0x0421, 0x0421, 0x0421, 0x0421, 0xFFFF};
+  const std::array<uint16_t, 16> faded{}; // a fade to black in VRAM: all zero
+  f.gpu->writeVramWords(896, 222, 16, 1, faded.data());
   std::vector<uint16_t> stock(4 * 4, 0x0F0F);
   f.gpu->writeVramWords(768, 98, 4, 4, stock.data());
   IconSlot slot{0, 98, 16, 4, ps1::input::BTN_CIRCLE, false,
                 crc32Words(stock.data(), stock.size())};
-  slot.clutX = 896;
-  slot.clutY = 222;
+  slot.palette = textRamp;
   f.swap.addSlot(slot);
   f.swap.apply(*f.gpu, [](uint16_t) { return std::pair<std::string, std::string>{"xbox", "white"}; });
   EXPECT_EQ(f.gpu->getVRAM()[98 * GPU::VRAM_WIDTH + 768].raw, 0x5555)
-      << "white -> entry 5 of the text palette, not entry 2 of the page CLUT";
+      << "white -> entry 5 of the fixed ramp, whatever VRAM holds";
 }
 
 namespace {
@@ -269,4 +270,71 @@ TEST(IconSwap, RecolouredClutFollowsAReuploadOfTheStockOne) {
   f.gpu->writeVramWords(944, 223, 16, 1, kClut.data()); // the game reloads it
   f.swap.apply(*f.gpu, choose, "xbox");
   EXPECT_EQ(clutAt(*f.gpu)[3], 0x03FF);
+}
+
+TEST(IconSwap, NoRecolourWhileNoSlotHoldsOurIcons) {
+  // The icon page isn't in VRAM (or was overwritten): leave the CLUT alone.
+  Fixture f; // no stock icon uploaded
+  f.swap.setClutGuard(crc32Words(kClut.data(), kClut.size()));
+  f.swap.setClutColours("xbox", {{3, 0x03FF}});
+  f.swap.apply(*f.gpu, [](uint16_t) { return std::pair<std::string, std::string>{"xbox", "red"}; },
+               "xbox");
+  EXPECT_FALSE(f.swap.clutWritten());
+  EXPECT_EQ(clutAt(*f.gpu), kClut);
+}
+
+TEST(IconSwap, RecolourIsUndoneWhenThePageGoesAway) {
+  Fixture f;
+  f.uploadStock();
+  f.swap.setClutGuard(crc32Words(kClut.data(), kClut.size()));
+  f.swap.setClutColours("xbox", {{3, 0x03FF}});
+  auto choose = [](uint16_t) { return std::pair<std::string, std::string>{"xbox", "red"}; };
+  f.swap.apply(*f.gpu, choose, "xbox");
+  ASSERT_EQ(clutAt(*f.gpu)[3], 0x03FF);
+  std::vector<uint16_t> other(4 * 4, 0x7777); // something else loaded over the icon
+  f.gpu->writeVramWords(768, 128, 4, 4, other.data());
+  f.swap.apply(*f.gpu, choose, "xbox");
+  EXPECT_EQ(clutAt(*f.gpu), kClut) << "our CLUT goes back to the stock one";
+}
+
+TEST(IconSwap, AStockFallbackKeepsTheStockColours) {
+  // A binding with no icon of the slot's size shows the game's icon, which
+  // must not show through the recoloured entries.
+  Fixture f;
+  f.uploadStock();
+  f.swap.setClutGuard(crc32Words(kClut.data(), kClut.size()));
+  f.swap.setClutColours("xbox", {{3, 0x03FF}});
+  f.swap.apply(*f.gpu, [](uint16_t) { return std::pair<std::string, std::string>{"xbox", "none"}; },
+               "xbox");
+  EXPECT_EQ(clutAt(*f.gpu), kClut);
+  EXPECT_EQ(f.word(), 0x1212);
+}
+
+TEST(IconSwap, RecolourKeepsTheStockSemiTransparencyBit) {
+  Fixture f;
+  std::array<uint16_t, 16> clut = kClut;
+  clut[3] |= 0x8000;
+  f.gpu->writeVramWords(944, 223, 16, 1, clut.data());
+  f.uploadStock();
+  f.swap.setClutGuard(crc32Words(clut.data(), clut.size()));
+  f.swap.setClutColours("xbox", {{3, 0x03FF}, {4, 0x83FF}});
+  f.swap.apply(*f.gpu, [](uint16_t) { return std::pair<std::string, std::string>{"xbox", "red"}; },
+               "xbox");
+  EXPECT_EQ(clutAt(*f.gpu)[3], 0x83FF) << "stock STP kept";
+  EXPECT_EQ(clutAt(*f.gpu)[4], 0x03FF) << "and not invented";
+}
+
+TEST(IconSwapConfig, ClutColourEntriesAreChecked) {
+  int entry = 0;
+  uint16_t colour = 0;
+  std::string err;
+  EXPECT_TRUE(parseClutColour("14", 0x1EFC, entry, colour, err));
+  EXPECT_EQ(entry, 14);
+  EXPECT_EQ(colour, 0x1EFC);
+  EXPECT_FALSE(parseClutColour("pink", 0x1EFC, entry, colour, err));
+  EXPECT_FALSE(parseClutColour("0", 0x1EFC, entry, colour, err)) << "entry 0 is transparent";
+  EXPECT_FALSE(parseClutColour("16", 0x1EFC, entry, colour, err));
+  EXPECT_FALSE(parseClutColour("14x", 0x1EFC, entry, colour, err));
+  EXPECT_FALSE(parseClutColour("14", 0x8000, entry, colour, err)) << "not 15-bit";
+  EXPECT_FALSE(parseClutColour("14", -1, entry, colour, err));
 }

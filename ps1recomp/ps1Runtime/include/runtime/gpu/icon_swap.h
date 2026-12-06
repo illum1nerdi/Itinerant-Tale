@@ -10,15 +10,28 @@
 // The stock pixels are kept in memory (never on disk) so the original can
 // come back. Anything else in the rect is left alone.
 //
-// A slot may name its own CLUT: Vagrant Story prints its inline button glyphs
-// as text characters through the text palettes (grey ramps), not the icon
-// CLUT, so those slots are quantised against a text palette instead.
+// A slot may carry a fixed palette of its own: Vagrant Story prints its
+// inline button glyphs as text characters through the text palettes (grey
+// ramps whose entries fades rewrite), not the icon CLUT, so those slots are
+// quantised against a constant copy of the white ramp from the game config,
+// never against live VRAM. Our grey shades then always land on the entries
+// the game's own glyphs use, whatever palette they are later shown through.
 //
 // The page CLUT itself can be recoloured per family (`setClutColours`): an
 // entry that only the stock icons use (VS: pink, for the square) can become a
 // colour our icons need (Xbox Y yellow). Only a CLUT whose CRC is the stock
-// one (`setClutGuard`), or the one we wrote, is ever touched, and the stock
-// entries come back for any other family.
+// one (`setClutGuard`), or the one we wrote, is ever touched. The recolour
+// holds only while some page slot holds our icon and none falls back to the
+// stock one (which would show the recoloured entries); otherwise, and for any
+// other family, the stock entries come back. Each entry keeps its stock
+// semi-transparency bit.
+//
+// Save states (not wired up yet): a slot is only recognised as the stock icon
+// or the icon this IconSwap last painted. A state saved under one family and
+// loaded under another leaves VRAM holding icons the slots don't recognise,
+// so they would stay as they are. When save states land, store each slot's
+// stock words and `ours` CRC, plus the stock CLUT, with the state (or reset
+// the swap and re-upload the game's font page on load).
 //
 // Icons come from assets/icons/ (tools/make_button_icons.py): <family>.png
 // atlases and icons.toml rects. The native atlases are PNGs with stored
@@ -28,8 +41,10 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -59,8 +74,14 @@ struct IconSlot {
   uint16_t button = 0;              // PS1 pad button the icon shows
   bool inlineStyle = false;         // the atlas's 12x9 inline variant
   uint32_t stockCrc = 0;            // crc32Words of the game's own icon
-  int clutX = -1, clutY = -1;       // CLUT to quantise against; -1: the page's
+  /// A fixed palette to quantise against instead of the page CLUT.
+  std::optional<std::array<uint16_t, 16>> palette;
 };
+
+/// One `clut_colours` entry from the game config: `key` must be 1..15 and
+/// `value` a 15-bit BGR colour. False (and `err`) otherwise.
+bool parseClutColour(std::string_view key, int64_t value, int &entry, uint16_t &colour,
+                     std::string &err);
 
 class IconSwap {
 public:

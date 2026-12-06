@@ -1073,9 +1073,12 @@ int main(int argc, char *argv[]) {
           slot.button = ps1::input::padButtonFromName(s.at("button").as_string());
           slot.inlineStyle = s.contains("inline") && s.at("inline").as_boolean();
           slot.stockCrc = static_cast<uint32_t>(s.at("stock_crc").as_integer());
-          if (s.contains("clut")) { // a text palette, not the page CLUT
-            slot.clutX = static_cast<int>(s.at("clut").at(0).as_integer());
-            slot.clutY = static_cast<int>(s.at("clut").at(1).as_integer());
+          if (s.contains("palette")) { // a fixed palette (`palettes`), not the page CLUT
+            const auto &pal = toml::find(pi, "palettes", std::string(s.at("palette").as_string())).as_array();
+            std::array<uint16_t, 16> p{};
+            for (size_t i = 0; i < p.size() && i < pal.size(); ++i)
+              p[i] = static_cast<uint16_t>(pal[i].as_integer());
+            slot.palette = p;
           }
           iconSwap.addSlot(slot);
         }
@@ -1084,8 +1087,16 @@ int main(int argc, char *argv[]) {
         if (pi.contains("clut_colours"))
           for (const auto &[family, entries] : toml::find(pi, "clut_colours").as_table()) {
             std::map<int, uint16_t> colours;
-            for (const auto &[k, v] : entries.as_table())
-              colours[std::stoi(k)] = static_cast<uint16_t>(v.as_integer());
+            for (const auto &[k, v] : entries.as_table()) {
+              int entry = 0;
+              uint16_t colour = 0;
+              std::string err;
+              if (v.is_integer() && ps1::gpu::parseClutColour(k, v.as_integer(), entry, colour, err))
+                colours[entry] = colour;
+              else
+                fmt::print(stderr, "[Config] prompt_icons.{} skipped: {}\n", family,
+                           err.empty() ? "colour '" + k + "' is not a number" : err);
+            }
             iconSwap.setClutColours(family, std::move(colours));
           }
         // assets/icons beside the executable (a shipped build), or in the

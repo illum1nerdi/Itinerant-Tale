@@ -51,8 +51,11 @@ clut_crc = 0xB6291764
 clut_colours = { xbox = { 14 = 0x1EFC } }
 # The inline glyphs (font characters 0xAE-0xB1) are printed through the text
 # palettes at (832 + 16*c, 222), grey ramps, not this CLUT. They are
-# quantised against the white one, (896, 222); its ramp order is the stock
-# glyphs' (0 clear, 6/10/15 dim to bright).
+# quantised against this copy of the white one, (896, 222) as the game
+# uploads it, never the live VRAM one (fades rewrite it): our three greys
+# always land on entries 6/10/15, the ones the stock glyphs use.
+palettes = { text = [0x0000, 0x8421, 0x8C63, 0x9084, 0x98C6, 0xA108, 0xA94A, 0xB5AD,
+                     0xBDEF, 0xC631, 0xCE73, 0xDAD6, 0xE318, 0xEB5A, 0xF39C, 0xFFFF] }
 slots = [
   { at = [0, 128],  size = [16, 16], button = "triangle", stock_crc = 0x202DB6B2 },
   { at = [16, 128], size = [16, 16], button = "square",   stock_crc = 0x1B7386C3 },
@@ -62,10 +65,10 @@ slots = [
   { at = [16, 145], size = [16, 12], button = "r1", stock_crc = 0x5C976AFD },
   { at = [32, 145], size = [16, 12], button = "l2", stock_crc = 0xD4782E70 },
   { at = [48, 145], size = [16, 12], button = "r2", stock_crc = 0x64FEFD6E },
-  { at = [328, 98], size = [12, 9], button = "triangle", inline = true, clut = [896, 222], stock_crc = 0x69FC2C55 },
-  { at = [340, 98], size = [12, 9], button = "square",   inline = true, clut = [896, 222], stock_crc = 0xACB9AAA5 },
-  { at = [352, 98], size = [12, 9], button = "circle",   inline = true, clut = [896, 222], stock_crc = 0xC85332C9 },
-  { at = [364, 98], size = [12, 9], button = "cross",    inline = true, clut = [896, 222], stock_crc = 0xC1418A4C },
+  { at = [328, 98], size = [12, 9], button = "triangle", inline = true, palette = "text", stock_crc = 0x69FC2C55 },
+  { at = [340, 98], size = [12, 9], button = "square",   inline = true, palette = "text", stock_crc = 0xACB9AAA5 },
+  { at = [352, 98], size = [12, 9], button = "circle",   inline = true, palette = "text", stock_crc = 0xC85332C9 },
+  { at = [364, 98], size = [12, 9], button = "cross",    inline = true, palette = "text", stock_crc = 0xC1418A4C },
 ]
 
 # Debug cheats (only with --debug / PS1_DEBUG=1; switched on by name with
