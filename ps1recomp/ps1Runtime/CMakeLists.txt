@@ -13,6 +13,7 @@ add_library(ps1Disc_lib STATIC
     src/cdrom/disc_image_ecm.cpp
     src/cdrom/disc_image_chd.cpp
     src/cdrom/disc_image_pbp.cpp
+    src/cdrom/disc_image_cso.cpp
     src/cdrom/disc_verify.cpp
 )
 target_include_directories(ps1Disc_lib

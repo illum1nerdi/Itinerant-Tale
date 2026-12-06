@@ -9,7 +9,9 @@
 // Supported: BIN/CUE (single or multi-track, multi-BIN), raw BIN/IMG/ISO
 // without a cue (2352, 2336 or 2048 bytes per sector, detected), CloneCD
 // (CCD/IMG/SUB), Alcohol (MDS/MDF), ECM (.bin.ecm), CHD (libchdr) and PSP
-// PBP (unencrypted, popstation-style; first disc of a multi-disc PBP).
+// PBP (unencrypted, popstation-style; first disc of a multi-disc PBP), CSO/CISO
+// (v1 and v2 deflate/stored blocks; cooked or raw) and DiscJuggler CDI
+// (v2, v3, v3.5/v4).
 
 #include "runtime/cdrom/sector_reader.h"
 
@@ -104,6 +106,8 @@ std::unique_ptr<DiscImage> openChd(const std::filesystem::path &path,
 std::unique_ptr<DiscImage> openPbp(const std::filesystem::path &path,
                                    std::string *error);
 std::unique_ptr<ByteSource> openEcm(const std::filesystem::path &path,
+                                    std::string *error);
+std::unique_ptr<ByteSource> openCso(const std::filesystem::path &path,
                                     std::string *error);
 std::unique_ptr<ByteSource> openFile(const std::filesystem::path &path,
                                      std::string *error);

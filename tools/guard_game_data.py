@@ -58,7 +58,7 @@ BLOCKED_PATHS = [
 ]
 BLOCKED_EXTS = {
     # disc images
-    ".bin", ".cue", ".iso", ".img", ".ecm", ".chd", ".pbp", ".mdf", ".mds",
+    ".bin", ".cue", ".iso", ".img", ".ecm", ".chd", ".pbp", ".mdf", ".mds", ".cso", ".ciso", ".zso",
     ".ccd", ".sub", ".nrg", ".cdi", ".toc",
     # memory cards / saves
     ".mcr", ".mcd", ".gme", ".vmp", ".psv", ".srm",

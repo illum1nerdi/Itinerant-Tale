@@ -850,7 +850,7 @@ int main(int argc, char *argv[]) {
           input_path = toml::find<std::string>(disc, "exe_path");
         if (disc.contains("cue_path"))
           explicit_disc_path = toml::find<std::string>(disc, "cue_path");
-        // Any image format (BIN/CUE, CHD, ECM, CCD, MDS, PBP, ISO).
+        // Any image format (BIN/CUE, CHD, ECM, CCD, MDS, PBP, CSO, CDI, ISO).
         if (disc.contains("image"))
           explicit_disc_path = toml::find<std::string>(disc, "image");
       }

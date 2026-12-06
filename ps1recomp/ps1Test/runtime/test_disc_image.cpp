@@ -646,6 +646,333 @@ TEST_F(DiscImageTest, FormatsForLaterSayWhatToUse) {
   EXPECT_NE(err.find("CHD"), std::string::npos) << err;
 }
 
+// --- CSO ----------------------------------------------------------------------
+
+namespace {
+
+void put32(std::string &s, uint32_t v) {
+  for (int i = 0; i < 4; ++i)
+    s.push_back(char(v >> (8 * i)));
+}
+
+// A tiny raw-deflate encoder (one fixed-Huffman block): literals, and
+// distance-1 matches for runs, so repeated bytes shrink.  The runtime's
+// miniz is built without its compressor.
+struct DeflateOut {
+  std::string out;
+  uint32_t acc = 0;
+  int n = 0;
+  void bits(uint32_t v, int count) { // LSB first
+    for (int i = 0; i < count; ++i) {
+      acc |= ((v >> i) & 1u) << n;
+      if (++n == 8)
+        out.push_back(char(acc)), acc = 0, n = 0;
+    }
+  }
+  void code(uint32_t c, int len) { // Huffman codes go MSB first
+    for (int i = len - 1; i >= 0; --i)
+      bits((c >> i) & 1u, 1);
+  }
+  void literal(uint8_t b) {
+    if (b < 144)
+      code(0x30 + b, 8);
+    else
+      code(0x190 + (b - 144), 9);
+  }
+};
+
+std::string deflateRaw(const std::string &in) {
+  DeflateOut d;
+  d.bits(1, 1); // final
+  d.bits(1, 2); // fixed Huffman
+  size_t i = 0;
+  while (i < in.size()) {
+    d.literal(uint8_t(in[i]));
+    size_t run = 1;
+    while (i + run < in.size() && in[i + run] == in[i])
+      ++run;
+    size_t left = run - 1;
+    i += 1;
+    while (left >= 3) {
+      const size_t len = std::min<size_t>(left, 258);
+      if (len == 258) {
+        d.code(0xC5, 8); // length symbol 285
+      } else if (len <= 10) {
+        d.code(0x00 + (len - 3 + 1), 7); // symbols 257..264
+      } else {
+        // Not needed by the data used here: fall back to literals.
+        for (size_t k = 0; k < len; ++k)
+          d.literal(uint8_t(in[i]));
+        i += len, left -= len;
+        continue;
+      }
+      d.code(0, 5); // distance 1
+      i += len, left -= len;
+    }
+    for (; left; --left, ++i)
+      d.literal(uint8_t(in[i]));
+  }
+  d.code(0, 7); // end of block
+  if (d.n)
+    d.out.push_back(char(d.acc));
+  return d.out;
+}
+
+// A CSO of `data`.  Blocks that deflate smaller are compressed (raw
+// deflate), the rest are stored (bit 31).  `shift` aligns block offsets.
+std::string makeCso(const std::string &data, uint8_t version, uint8_t shift = 0,
+                    uint32_t blockSize = 2048) {
+  const size_t blocks = (data.size() + blockSize - 1) / blockSize;
+  std::string f = "CISO";
+  put32(f, 0x18);
+  put32(f, uint32_t(data.size()));
+  put32(f, 0);
+  put32(f, blockSize);
+  f.push_back(char(version));
+  f.push_back(char(shift));
+  f.append(2, '\0');
+  const size_t indexAt = f.size();
+  f.append((blocks + 1) * 4, '\0');
+  const uint32_t align = 1u << shift;
+  for (size_t b = 0; b <= blocks; ++b) {
+    while (f.size() % align)
+      f.push_back('\0');
+    uint32_t entry = uint32_t(f.size() >> shift);
+    if (b < blocks) {
+      std::string blk = data.substr(b * blockSize, blockSize);
+      blk.resize(blockSize, '\0');
+      const std::string c = deflateRaw(blk);
+      if (c.size() < blk.size()) {
+        f += c;
+      } else {
+        entry |= 0x80000000u;
+        f += blk;
+      }
+    }
+    for (int i = 0; i < 4; ++i)
+      f[indexAt + b * 4 + i] = char(entry >> (8 * i));
+  }
+  return f;
+}
+
+} // namespace
+
+TEST_F(DiscImageTest, CsoRawSectorsRoundTripInV1AndV2) {
+  const std::string raw = bytesOf(disc);
+  for (auto [ver, shift] : {std::pair<int, int>{1, 0}, {2, 2}, {2, 0}}) {
+    auto img = open(write("raw.cso", makeCso(raw, uint8_t(ver), uint8_t(shift))));
+    ASSERT_TRUE(img) << ver << "/" << shift;
+    EXPECT_EQ(img->format(), "CSO BIN (2352 bytes/sector)");
+    EXPECT_FALSE(img->cooked());
+    EXPECT_EQ(img->getTotalSectors(), kSectors);
+    expectSameSectors(*img);
+    EXPECT_EQ(identify(*img).serial, "SLUS-12345");
+  }
+  // Larger blocks, and the .ciso extension.
+  auto img = open(write("raw.ciso", makeCso(raw, 1, 0, 16384)));
+  ASSERT_TRUE(img);
+  expectSameSectors(*img);
+}
+
+TEST_F(DiscImageTest, CsoOfACookedIsoRebuildsSectorsAndFlagsMissingXa) {
+  std::string iso;
+  for (const auto &s : disc)
+    iso.append(reinterpret_cast<const char *>(s.data()) + 24, 2048);
+  auto img = open(write("game.cso", makeCso(iso, 1)));
+  ASSERT_TRUE(img);
+  EXPECT_TRUE(img->cooked());
+  EXPECT_FALSE(img->warnings().empty());
+  EXPECT_EQ(img->getTotalSectors(), kSectors);
+  // Data sectors come back whole and with a valid EDC.
+  auto s = img->readSector(16);
+  ASSERT_TRUE(s);
+  EXPECT_EQ(0, std::memcmp(s->raw + 24, disc[16].data() + 24, 2048));
+  EXPECT_EQ(identify(*img).serial, "SLUS-12345");
+}
+
+TEST_F(DiscImageTest, CsoWithCraftedHeaderOrIndexIsRejectedOrFailsReadsOnly) {
+  const std::string good = makeCso(bytesOf(disc), 1);
+  std::string err;
+  auto bad = [&](std::string f, const char *what) {
+    err.clear();
+    EXPECT_FALSE(DiscImage::open(write("bad.cso", f), &err)) << what;
+    EXPECT_FALSE(err.empty()) << what;
+  };
+  { std::string f = good; le32(f, 4, 0xFFFFFFFFu); bad(f, "header size"); }
+  { std::string f = good; le32(f, 0x10, 3); bad(f, "block size not a power of two"); }
+  { std::string f = good; le32(f, 0x10, 0); bad(f, "zero block size"); }
+  { std::string f = good; f[0x15] = char(200); bad(f, "shift"); }
+  { std::string f = good; f[0x14] = char(9); bad(f, "version"); }
+  { std::string f = good; le32(f, 8, 0xFFFFFFFFu); le32(f, 12, 0xFFFFFFFFu); bad(f, "huge size"); }
+  { std::string f = good; le32(f, 8, 0); le32(f, 12, 0); bad(f, "zero size"); }
+  // A huge declared size must not allocate an index that isn't in the file.
+  { std::string f = good; le32(f, 8, 1000000000u); bad(f, "index past EOF"); }
+  bad(good.substr(0, 0x20), "truncated index");
+  bad(good.substr(0, 10), "truncated header");
+  bad("CISO", "just a signature");
+  // Index offsets that run backwards or past the file.
+  { std::string f = good; le32(f, 0x18 + 4 * 3, 0x7FFFFFF0u); bad(f, "offset past EOF"); }
+  { std::string f = good; le32(f, 0x18 + 4 * 3, 0); bad(f, "offsets going backwards"); }
+  // Wrong signature with the .cso extension.
+  bad(std::string(64, 'x'), "no signature");
+  // A block that is garbage (a stored deflate block that lies) reads as
+  // failed, without a crash.
+  {
+    std::string f = good;
+    const size_t at = f.size() - 600;
+    for (size_t i = 0; i < 64; ++i)
+      f[at + i] = char(0xFF);
+    auto img = open(write("garbage.cso", f));
+    ASSERT_TRUE(img);
+    for (uint32_t lba = 0; lba < kSectors; ++lba)
+      (void)img->readSector(lba);
+  }
+}
+
+// --- CDI ----------------------------------------------------------------------
+
+namespace {
+
+struct CdiTrack {
+  uint32_t mode;      // 0 audio, 1 Mode 1, 2 Mode 2
+  uint32_t sizeCode;  // 0 = 2048, 1 = 2336, 2 = 2352
+  uint32_t pregap;
+  std::string data;   // the stored sectors, pregap included
+};
+
+uint32_t strideOf(uint32_t code) { return code == 0 ? 2048 : code == 1 ? 2336 : 2352; }
+
+void putN(std::string &s, uint32_t v, int n) {
+  for (int i = 0; i < n; ++i)
+    s.push_back(char(v >> (8 * i)));
+}
+
+// version: 0x80000004, 0x80000005 or 0x80000006.
+std::string makeCdi(const std::vector<CdiTrack> &tracks, uint32_t version) {
+  std::string f;
+  for (const auto &t : tracks)
+    f += t.data;
+  const size_t descAt = f.size();
+  const bool v2 = version == 0x80000004;
+  putN(f, 1, 2); // sessions
+  putN(f, uint32_t(tracks.size()), 2);
+  for (const auto &t : tracks) {
+    const uint32_t total = uint32_t(t.data.size() / strideOf(t.sizeCode));
+    if (!v2)
+      putN(f, 0, 4);
+    const uint8_t mark[10] = {0, 0, 1, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF};
+    f.append(reinterpret_cast<const char *>(mark), 10);
+    f.append(reinterpret_cast<const char *>(mark), 10);
+    f.append(4, '\0');
+    f.push_back(char(4));
+    f += "trk";
+    f.push_back('x');
+    f.append(19, '\0');
+    putN(f, 0, 4);
+    f.append(2, '\0');
+    putN(f, t.pregap, 4);
+    putN(f, total - t.pregap, 4);
+    f.append(6, '\0');
+    putN(f, t.mode, 4);
+    f.append(12, '\0');
+    putN(f, 0, 4);
+    putN(f, total, 4);
+    f.append(16, '\0');
+    putN(f, t.sizeCode, 4);
+    f.append(29, '\0');
+    if (!v2) {
+      f.append(5, '\0');
+      putN(f, 0, 4);
+    }
+  }
+  f.append(v2 ? 12 : 13, '\0'); // session trailer
+  const size_t descEnd = f.size();
+  putN(f, version, 4);
+  const uint32_t pos = version == 0x80000006 ? uint32_t(descEnd + 8 - descAt)
+                                             : uint32_t(descAt);
+  putN(f, pos, 4);
+  return f;
+}
+
+} // namespace
+
+TEST_F(DiscImageTest, CdiOneRawTrackInV2AndV3) {
+  for (uint32_t ver : {0x80000004u, 0x80000005u, 0x80000006u}) {
+    CdiTrack t{2, 2, 150, std::string(150 * 2352, '\0') + bytesOf(disc)};
+    auto img = open(write("a.cdi", makeCdi({t}, ver)));
+    ASSERT_TRUE(img) << std::hex << ver;
+    EXPECT_FALSE(img->cooked());
+    EXPECT_EQ(img->getTotalSectors(), kSectors);
+    ASSERT_EQ(img->tracks().size(), 1u);
+    EXPECT_EQ(img->tracks()[0].start, 0u);
+    expectSameSectors(*img);
+    EXPECT_EQ(identify(*img).serial, "SLUS-12345");
+  }
+}
+
+TEST_F(DiscImageTest, CdiRawDataTrackThenA2048ByteTrackIsRebuilt) {
+  std::string t2;
+  for (uint32_t i = 0; i < 8; ++i)
+    t2.append(reinterpret_cast<const char *>(disc[i].data()) + 24, 2048);
+  CdiTrack a{2, 2, 150, std::string(150 * 2352, '\0') + bytesOf(std::vector<Raw>(disc.begin(), disc.begin() + 24))};
+  CdiTrack b{2, 0, 0, t2};
+  auto img = open(write("b.cdi", makeCdi({a, b}, 0x80000006)));
+  ASSERT_TRUE(img);
+  EXPECT_TRUE(img->cooked());
+  EXPECT_EQ(img->getTotalSectors(), 24u + 8u);
+  ASSERT_EQ(img->tracks().size(), 2u);
+  EXPECT_EQ(img->tracks()[1].start, 24u);
+  for (uint32_t i = 0; i < 24; ++i) {
+    auto s = img->readSector(i);
+    ASSERT_TRUE(s);
+    EXPECT_EQ(0, std::memcmp(s->raw, disc[i].data(), 2352)) << i;
+  }
+  for (uint32_t i = 0; i < 8; ++i) {
+    auto s = img->readSector(24 + i);
+    ASSERT_TRUE(s);
+    EXPECT_EQ(0, std::memcmp(s->raw + 24, disc[i].data() + 24, 2048)) << i;
+  }
+}
+
+TEST_F(DiscImageTest, CdiWithCraftedDescriptorIsRejected) {
+  CdiTrack t{2, 2, 150, std::string(150 * 2352, '\0') + bytesOf(disc)};
+  for (uint32_t ver : {0x80000004u, 0x80000006u}) {
+    const std::string good = makeCdi({t}, ver);
+    std::string err;
+    auto bad = [&](std::string f, const char *what) {
+      err.clear();
+      EXPECT_FALSE(DiscImage::open(write("bad.cdi", f), &err)) << what;
+      EXPECT_FALSE(err.empty()) << what;
+    };
+    const size_t n = good.size();
+    { std::string f = good; le32(f, n - 4, 0); bad(f, "no descriptor"); }
+    { std::string f = good; le32(f, n - 4, 0xFFFFFFF0u); bad(f, "offset past the file"); }
+    { std::string f = good; le32(f, n - 8, 0x12345678u); bad(f, "unknown version"); }
+    { std::string f = good; le32(f, n - 4, uint32_t(n - 20)); bad(f, "descriptor in the middle of nothing"); }
+    bad(good.substr(0, 12), "too small");
+    bad(good.substr(good.size() - 40), "descriptor without data");
+    // Every single-byte truncation of the descriptor region, and a damaged
+    // byte at each descriptor position, must not crash.
+    const size_t descAt = ver == 0x80000004u ? t.data.size() : t.data.size();
+    for (size_t at = descAt; at + 8 < n; ++at) {
+      std::string f = good;
+      f[at] = char(f[at] ^ 0xA5);
+      DiscImage::open(write("fuzz.cdi", f), &err);
+    }
+  }
+  // Track length and sector size lies.
+  {
+    std::string f = makeCdi({t}, 0x80000004);
+    CdiTrack big = t;
+    std::string g = makeCdi({big}, 0x80000004);
+    const size_t totalAt = t.data.size() + 2 + 2 + 20 + 4 + 1 + 4 + 19 + 4 + 2 + 4 + 4 + 6 + 4 + 12 + 4;
+    le32(g, totalAt, 0x00FFFFFFu);
+    std::string e;
+    EXPECT_FALSE(DiscImage::open(write("len.cdi", g), &e));
+    EXPECT_FALSE(e.empty());
+    (void)f;
+  }
+}
 // --- verification -----------------------------------------------------------
 
 TEST_F(DiscImageTest, VerifyGoodWrongAndDamagedDiscs) {

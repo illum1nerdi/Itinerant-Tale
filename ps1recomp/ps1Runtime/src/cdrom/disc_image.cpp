@@ -141,6 +141,8 @@ std::unique_ptr<ByteSource> openByteSource(const fs::path &path, std::string *er
   char magic[4] = {};
   if (f->size() >= 4 && f->read(0, magic, 4) && std::memcmp(magic, "ECM\0", 4) == 0)
     return detail::openEcm(path, error);
+  if (f->size() >= 4 && f->read(0, magic, 4) && std::memcmp(magic, "CISO", 4) == 0)
+    return detail::openCso(path, error);
   return f;
 }
 
@@ -335,11 +337,12 @@ std::unique_ptr<DiscImage> openRaw(const fs::path &path, std::string *error) {
   if (!src)
     return nullptr;
   auto img = std::make_unique<SegmentedImage>();
-  bool ecm = false;
+  bool ecm = false, cso = false;
   {
     std::ifstream in(path, std::ios::binary);
     char m[4] = {};
     ecm = in.read(m, 4) && std::memcmp(m, "ECM\0", 4) == 0;
+    cso = !ecm && std::memcmp(m, "CISO", 4) == 0;
   }
   RawLayout layout{2352, Storage::Raw};
   if (auto l = probeRaw(*src)) {
@@ -347,7 +350,7 @@ std::unique_ptr<DiscImage> openRaw(const fs::path &path, std::string *error) {
   } else if (src->size() % 2352 != 0 && src->size() % 2048 == 0) {
     layout = {2048, Storage::Mode2Cooked};
   }
-  std::string fmtName = ecm ? "ECM" : "raw";
+  std::string fmtName = ecm ? "ECM" : cso ? "CSO" : "raw";
   if (layout.storage == Storage::Mode2Cooked) {
     fmtName += " ISO (2048 bytes/sector)";
     img->setCooked();
@@ -930,6 +933,206 @@ std::unique_ptr<DiscImage> openMds(const fs::path &mdsPath, std::string *error) 
   return img;
 }
 
+// --- DiscJuggler CDI ------------------------------------------------------------
+
+// Layout, from the public descriptions of the format (the cdirip / cdi2iso
+// write-ups; no code copied from any GPL implementation):
+//   The file is the track data, back to back, then a descriptor.  The last
+//   8 bytes are u32 version (0x80000004 = v2, 0x80000005 = v3,
+//   0x80000006 = v3.5/v4) and u32 descriptor position (absolute; for
+//   v3.5/v4 it is the distance from the end of the file).
+//   Descriptor: u16 sessions; per session u16 tracks, the tracks, then
+//   12 bytes (+1 after v2) of session trailer.  Per track: (v3+: u32, and 8
+//   more bytes if it is non-zero), two identical 10-byte start marks,
+//   4 bytes, u8 name length + name, 19 bytes, (u32 0x80000000 -> 8 more),
+//   2 bytes, u32 pregap, u32 length, 6 bytes, u32 mode (0 audio, 1 Mode 1,
+//   2 Mode 2), 12 bytes, u32 start LBA, u32 total length (pregap included),
+//   16 bytes, u32 sector size code (0 = 2048, 1 = 2336, 2 = 2352, 3 = 2368,
+//   4 = 2448), 29 bytes, then (v3+) 5 bytes and a u32 that, when it is
+//   0xFFFFFFFF, is followed by 78 more.
+// Every track's data (pregap first) follows the previous track's.  The first
+// track's pregap is stored but is the lead-in gap (LBA -150 ..), so it is
+// skipped; later pregaps stay in the disc.
+
+struct CdiReader {
+  ByteSource &src;
+  uint64_t pos;
+  uint64_t end; // end of the readable descriptor
+  bool ok = true;
+  bool skip(uint64_t n) {
+    if (!ok || n > end - pos)
+      return ok = false;
+    pos += n;
+    return true;
+  }
+  bool bytes(void *dst, size_t n) {
+    if (!ok || n > end - pos || !src.read(pos, dst, n))
+      return ok = false;
+    pos += n;
+    return true;
+  }
+  uint32_t num(size_t n) {
+    uint8_t b[4] = {};
+    if (!bytes(b, n))
+      return 0;
+    return uint32_t(b[0]) | uint32_t(b[1]) << 8 | uint32_t(b[2]) << 16 | uint32_t(b[3]) << 24;
+  }
+  uint32_t u32() { return num(4); }
+  uint32_t u16() { return num(2); }
+  uint32_t u8() { return num(1); }
+};
+
+std::unique_ptr<DiscImage> openCdi(const fs::path &path, std::string *error) {
+  const std::string name = path.filename().string();
+  auto bad = [&](const std::string &why) -> std::unique_ptr<DiscImage> {
+    if (error)
+      *error = fmt::format("{}: {}", name, why);
+    return nullptr;
+  };
+  auto srcp = detail::openFile(path, error);
+  if (!srcp)
+    return nullptr;
+  const uint64_t fsize = srcp->size();
+  uint8_t tail[8];
+  if (fsize < 16 || !srcp->read(fsize - 8, tail, 8))
+    return bad("not a CDI file (too small)");
+  auto rd32 = [](const uint8_t *p) {
+    return uint32_t(p[0]) | uint32_t(p[1]) << 8 | uint32_t(p[2]) << 16 | uint32_t(p[3]) << 24;
+  };
+  const uint32_t version = rd32(tail);
+  const uint32_t hdrPos = rd32(tail + 4);
+  if (version != 0x80000004 && version != 0x80000005 && version != 0x80000006)
+    return bad("not a DiscJuggler CDI image (unknown version code)");
+  const bool v2 = version == 0x80000004;
+  uint64_t descPos = hdrPos;
+  if (version == 0x80000006) {
+    if (hdrPos > fsize)
+      return bad("CDI descriptor offset is outside the file");
+    descPos = fsize - hdrPos;
+  }
+  if (hdrPos == 0 || descPos + 2 > fsize - 8)
+    return bad("CDI descriptor offset is outside the file");
+
+  CdiReader r{*srcp, descPos, fsize - 8};
+  struct T {
+    uint32_t pregap, total, mode, sizeCode;
+  };
+  std::vector<T> trk;
+  const uint32_t sessions = r.u16();
+  if (!r.ok || sessions == 0 || sessions > 99)
+    return bad("CDI descriptor lists no usable sessions");
+  for (uint32_t s = 0; s < sessions && r.ok; ++s) {
+    const uint32_t n = r.u16();
+    if (!r.ok || n > 99)
+      return bad("CDI session claims more than 99 tracks (damaged?)");
+    for (uint32_t i = 0; i < n && r.ok; ++i) {
+      if (!v2) {
+        if (r.u32() != 0)
+          r.skip(8);
+      }
+      uint8_t m1[10] = {}, m2[10] = {};
+      r.bytes(m1, 10);
+      r.bytes(m2, 10);
+      if (!r.ok || std::memcmp(m1, m2, 10) != 0)
+        return bad("CDI track header is damaged (start marks differ)");
+      r.skip(4);
+      r.skip(r.u8());
+      r.skip(19);
+      if (r.u32() == 0x80000000u)
+        r.skip(8);
+      r.skip(2);
+      T t{};
+      t.pregap = r.u32();
+      r.u32(); // length
+      r.skip(6);
+      t.mode = r.u32();
+      r.skip(12);
+      r.u32(); // start LBA
+      t.total = r.u32();
+      r.skip(16);
+      t.sizeCode = r.u32();
+      r.skip(29);
+      if (!v2) {
+        r.skip(5);
+        if (r.u32() == 0xFFFFFFFFu)
+          r.skip(78);
+      }
+      if (r.ok)
+        trk.push_back(t);
+    }
+    if (s + 1 < sessions)
+      r.skip(v2 ? 12 : 13);
+  }
+  if (trk.empty())
+    return bad("CDI descriptor is damaged or has no tracks");
+
+  auto img = std::make_unique<SegmentedImage>();
+  img->setFormat(fmt::format("CDI v{}", version == 0x80000004   ? "2"
+                                        : version == 0x80000005 ? "3"
+                                                                : "3.5/4"));
+  static const uint32_t strides[] = {2048, 2336, 2352, 2368, 2448};
+  uint64_t file = 0; // byte position of the next track's data
+  uint64_t lba = 0;  // disc position of the next stored sector
+  bool first = true;
+  uint8_t number = 0;
+  ByteSource *src = img->own(std::move(srcp));
+  for (const T &t : trk) {
+    if (t.sizeCode > 4 || t.mode > 2)
+      return bad(fmt::format("CDI track {} has an unknown mode or sector size", number + 1));
+    const uint32_t stride = strides[t.sizeCode];
+    if (t.total < t.pregap || t.total > kMaxDiscSectors)
+      return bad(fmt::format("CDI track {} has an impossible length", number + 1));
+    const bool audio = t.mode == 0;
+    if (audio && t.sizeCode < 2)
+      return bad(fmt::format("CDI audio track {} has a data sector size", number + 1));
+    if (file + uint64_t(t.total) * stride > fsize)
+      return bad(fmt::format("CDI track {} runs past the end of the data "
+                             "(truncated?)",
+                             number + 1));
+    DiscTrack dt;
+    dt.number = ++number;
+    dt.kind = audio ? TrackKind::Audio : t.mode == 1 ? TrackKind::Mode1 : TrackKind::Mode2;
+    dt.file = name;
+    Segment s;
+    s.src = src;
+    s.stride = stride;
+    s.audio = audio;
+    s.storage = audio || stride >= 2352 ? Storage::Raw
+                : stride == 2336        ? Storage::Mode2_2336
+                : t.mode == 1           ? Storage::Mode1Cooked
+                                        : Storage::Mode2Cooked;
+    uint64_t skipSectors = 0;
+    if (first) {
+      skipSectors = t.pregap; // lead-in gap: not part of the addressable disc
+      dt.start = 0;
+      dt.pregap = 0;
+    } else {
+      dt.start = uint32_t(std::min<uint64_t>(lba + t.pregap, kMaxDiscSectors));
+      dt.pregap = t.pregap;
+    }
+    s.lba = uint32_t(std::min<uint64_t>(lba, kMaxDiscSectors));
+    s.offset = file + skipSectors * stride;
+    s.count = uint32_t(t.total - skipSectors);
+    img->add(s);
+    if (s.storage == Storage::Mode1Cooked || s.storage == Storage::Mode2Cooked)
+      img->setCooked();
+    lba += t.total - skipSectors;
+    file += uint64_t(t.total) * stride;
+    first = false;
+    img->tracks().push_back(dt);
+  }
+  if (sessions > 1)
+    img->warn("multi-session CDI: tracks of every session are laid out one after "
+              "another");
+  img->addFile(name);
+  if (img->cooked())
+    img->warn(kCookedWarning);
+  img->finish();
+  if (img->getTotalSectors() == 0)
+    return bad("CDI image holds no sectors");
+  return img;
+}
+
 bool hasMagic(const fs::path &p, const char *magic, size_t n) {
   std::ifstream in(p, std::ios::binary);
   std::vector<char> buf(n);
@@ -960,6 +1163,13 @@ std::unique_ptr<DiscImage> DiscImage::open(const fs::path &path, std::string *er
     return detail::openChd(path, error);
   if (ext == ".pbp" || hasMagic(path, "\0PBP", 4))
     return detail::openPbp(path, error);
+  if ((ext == ".cso" || ext == ".ciso") && !hasMagic(path, "CISO", 4)) {
+    if (error)
+      *error = fmt::format("{}: not a CSO file (no CISO signature)", path.filename().string());
+    return nullptr;
+  }
+  if (ext == ".cdi")
+    return openCdi(path, error);
   if (ext == ".img")
     if (auto ccd = sibling(path, ".ccd"))
       return openCcd(*ccd, error);
@@ -967,8 +1177,7 @@ std::unique_ptr<DiscImage> DiscImage::open(const fs::path &path, std::string *er
     if (auto mds = sibling(path, ".mds"))
       return openMds(*mds, error);
   static const std::map<std::string, const char *> later = {
-      {".nrg", "Nero NRG"},        {".cdi", "DiscJuggler CDI"},
-      {".cso", "CSO"},             {".zso", "ZSO"},
+      {".nrg", "Nero NRG"},        {".zso", "ZSO"},
       {".zip", "ZIP archive"},     {".7z", "7-Zip archive"},
       {".rar", "RAR archive"},     {".m3u", "M3U playlist"},
       {".mdx", "Alcohol MDX"},     {".toc", "cdrdao TOC"},
@@ -976,7 +1185,7 @@ std::unique_ptr<DiscImage> DiscImage::open(const fs::path &path, std::string *er
   if (auto it = later.find(ext); it != later.end()) {
     if (error)
       *error = fmt::format("{}: {} images aren't supported yet; use BIN/CUE, CHD, "
-                           "CCD, MDS, ECM, PBP or ISO (extract archives first)",
+                           "CCD, MDS, ECM, PBP, CSO, CDI or ISO (extract archives first)",
                            path.filename().string(), it->second);
     return nullptr;
   }
