@@ -124,7 +124,10 @@ void composeDisplaySnapshot(const GPU &gpu, std::vector<Color16> &vram, DisplayS
 bool writeDisplayPpm(const GPU &gpu, const char *path) {
   std::vector<uint8_t> rgb;
   uint32_t w = 0, h = 0;
-  composeDisplay(gpu, gpu.getVRAM(), rgb, w, h);
+  if (gpu.composeTrueColorDisplay(rgb))
+    displaySize(gpu, w, h);
+  else
+    composeDisplay(gpu, gpu.getVRAM(), rgb, w, h);
   std::FILE *f = std::fopen(path, "wb");
   if (!f)
     return false;

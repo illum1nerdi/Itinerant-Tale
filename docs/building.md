@@ -41,6 +41,8 @@ The game starts borderless full screen with integer scaling. `--windowed` (or `P
 
 The GPU draws in the console's 15-bit colour by default, bit for bit. `--true-color` (or `PS1_TRUE_COLOR=1`, `[display] true_color = true`; <kbd>F9</kbd> in game) keeps 8 bits per channel for shading and blending, so gradients and fades don't band; VRAM still holds 15-bit words for everything the game reads back. `--dither auto|on|off` (or `PS1_DITHER`, `[display] dither`; <kbd>F2</kbd> in game) controls the PS1's 4x4 dither pattern: "auto" shows it in 15-bit colour and drops it in true colour.
 
+To check that a GPU change leaves the picture bit for bit the same, `PS1_GPU_RECORD=<path>.gpurec` records the GPU's whole input during a run (cap `PS1_GPU_RECORD_MB`, default 2048), and `tools/gpu_replay.cpp` (build line in its header) replays it through a given GPU version, printing a VRAM hash per VBlank, or writing the display at chosen VBlanks with each colour option. A recording holds the game's textures and screens, so it is game data: keep it outside the repository (the guard refuses it).
+
 Put `C:\msys64\mingw64\bin` first on your `PATH`, or run from an MSYS2 MinGW shell. `tools/smoke.py` runs the game for a fixed time and saves screenshots and a log summary under `runs/`. It's the quickest way to see how far the game currently gets.
 
 ## Repository layout

@@ -4,11 +4,15 @@
 // and shows it, while VRAM keeps real 15-bit words.
 #include "runtime/gpu/gpu.h"
 #include "runtime/gpu/vram_dump.h"
+#include "test_env.h"
 #include <gtest/gtest.h>
 
 #include <algorithm>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <string>
 #include <set>
 #include <vector>
 
@@ -303,6 +307,67 @@ TEST(GpuTrueColour, UploadsAndFillsReplaceTheTrueColour) {
   EXPECT_EQ(row[101], 255);
   EXPECT_EQ(row[20], 132) << "the fill colour (0x80 on the display's scale)";
   EXPECT_EQ(row[99], shownRow(gpu, 5)[99]) << "neighbours keep their colour";
+}
+
+// An upload or host write of the very word drawn there still replaces the
+// 8-bit colour (the tag alone can't tell).
+TEST(GpuTrueColour, RewritingTheSameWordDropsTheTrueColour) {
+  GPU gpu;
+  gpu.setTrueColor(true);
+  drawRamp(gpu, 0, 64);
+  const uint16_t w = gpu.getVRAM()[4 * GPU::VRAM_WIDTH + 13].raw; // 13/4 = 3: level 0
+  const uint16_t w2 = gpu.getVRAM()[4 * GPU::VRAM_WIDTH + 30].raw; // 7: level 0
+  ASSERT_EQ(w, w2);
+  EXPECT_NE(shownRow(gpu, 4)[13], shownRow(gpu, 4)[30]) << "two shades of one 15-bit word";
+  gpu.writeGP0(0xA0000000); // re-upload x 12..13 with their own words
+  gpu.writeGP0(xy(12, 4));
+  gpu.writeGP0(xy(2, 1));
+  gpu.writeGP0(static_cast<uint32_t>(w) << 16 | w);
+  const uint16_t words[1] = {w2};
+  gpu.writeVramWords(30, 4, 1, 1, words);
+  const auto row = shownRow(gpu, 4);
+  EXPECT_EQ(row[13], 0) << "the upload's colour (level 0)";
+  EXPECT_EQ(row[30], 0) << "the host write's colour";
+  EXPECT_EQ(row[31], shownRow(gpu, 5)[31]) << "the rest keep theirs";
+  std::vector<uint8_t> vram(GPU::VRAM_WIDTH * GPU::VRAM_HEIGHT * 2);
+  std::memcpy(vram.data(), gpu.getVRAM(), vram.size());
+  gpu.loadVram(vram.data());
+  EXPECT_EQ(distinct(shownRow(gpu, 4)), 8) << "a whole-VRAM load leaves 15-bit colours";
+}
+
+TEST(GpuTrueColour, LiveDisplayDumpShowsTheTrueColour) {
+  GPU gpu;
+  gpu.setTrueColor(true);
+  drawRamp(gpu, 0, 64);
+  std::vector<uint8_t> live;
+  ASSERT_TRUE(gpu.composeTrueColorDisplay(live));
+  gpu.snapshotDisplayBuffer();
+  std::vector<Color16> vram;
+  DisplayState ds;
+  std::vector<uint8_t> snap;
+  gpu.copyDisplaySnapshot(vram, ds, snap);
+  EXPECT_EQ(live, snap);
+  GPU plain;
+  EXPECT_FALSE(plain.composeTrueColorDisplay(live));
+}
+
+TEST(GpuTrueColour, RecordingsStartWithTheMagic) {
+  const std::string path = ::testing::TempDir() + "gpu_record_test.gpurec";
+  setenv("PS1_GPU_RECORD", path.c_str(), 1);
+  {
+    GPU gpu;
+    gpu.writeGP0(0xE1000000);
+  }
+  unsetenv("PS1_GPU_RECORD");
+  std::FILE *f = std::fopen(path.c_str(), "rb");
+  ASSERT_NE(f, nullptr);
+  char head[16] = {};
+  const size_t n = std::fread(head, 1, sizeof(head), f);
+  std::fclose(f);
+  std::remove(path.c_str());
+  ASSERT_EQ(n, sizeof(kGpuRecordMagic) - 1 + 5);
+  EXPECT_EQ(std::string(head, sizeof(kGpuRecordMagic) - 1), kGpuRecordMagic);
+  EXPECT_EQ(head[sizeof(kGpuRecordMagic) - 1], 'P');
 }
 
 TEST(GpuTrueColour, CopiesKeepTheTrueColour) {

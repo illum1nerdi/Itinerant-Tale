@@ -57,6 +57,9 @@ struct DisplayState {
   bool modeSet = false, blanked = false;
 };
 
+// The first bytes of a GPU input recording (GPU, PS1_GPU_RECORD).
+inline constexpr char kGpuRecordMagic[] = "PS1GPUREC1";
+
 // The PS1's 4x4 ordered dither (GP0 E1 bit 9) on Gouraud-shaded and
 // texture-modulated primitives, as a host option.
 enum class DitherMode : int {
@@ -161,6 +164,10 @@ public:
     vram.assign(displayVram_.begin(), displayVram_.end());
     ds = displaySnap_;
   }
+  // The live display area with the true colours (writeDisplayPpm), on the
+  // game thread: false (and nothing written) unless true colour is on and
+  // the display shows 15-bit pixels.
+  bool composeTrueColorDisplay(std::vector<uint8_t> &rgb) const;
   // The same, plus the true-colour picture of that snapshot: the display
   // area (displaySize(ds)) as RGB888 when true colour drew it, else empty
   // (15-bit colour, a 24-bit display or a blanked one: compose `vram`).
@@ -246,11 +253,16 @@ private:
   mutable uint64_t gp0HistPublished_[256]{};
   mutable uint64_t gp0WordsPublished_{0};
 
-  // Debug (PS1_GPU_RECORD=<file>): every GP0/GP1 word, GPUREAD read and host
-  // VRAM write, in order, so tools/gpu_replay.cpp can feed the game's exact
-  // GPU input to two builds of this class and compare their VRAM. Stops after
-  // PS1_GPU_RECORD_MB megabytes (default 2048).
-  std::FILE *record_ = nullptr;
+  // Debug (PS1_GPU_RECORD=<file>.gpurec): every GP0/GP1 word, GPUREAD read
+  // and host VRAM write, in order, so tools/gpu_replay.cpp can feed the
+  // game's exact GPU input to two builds of this class and compare their
+  // VRAM. Stops after PS1_GPU_RECORD_MB megabytes (default 2048). The file
+  // holds the game's textures and screens: it is game data, starts with
+  // kGpuRecordMagic, and tools/guard_game_data.py refuses to commit it.
+  // recordFile_ is read by the game and VBlank threads; it is opened in the
+  // constructor and closed under recordMutex_.
+  std::atomic<std::FILE *> recordFile_{nullptr};
+  bool recording() const { return recordFile_.load(std::memory_order_relaxed) != nullptr; }
   uint64_t recordLeft_ = 0;
   std::mutex recordMutex_;
   void record(char tag, const void *data, size_t bytes, const void *data2 = nullptr,
@@ -310,6 +322,12 @@ private:
       applyTrueColor(want);
   }
   void applyTrueColor(bool on);
+  // A 15-bit write (upload, host write): the pixel shows its VRAM word from
+  // now on, even if the word happens to equal the one drawn before.
+  void forgetTrueColor(uint32_t idx) {
+    if (trueColor_)
+      hiTag_[idx] = static_cast<uint16_t>(~vram_[idx].raw);
+  }
   // The pixel's colour at 8 bits: the true colour drawn there if still
   // current, else its 15-bit word's.
   uint32_t hiColor(uint32_t idx) const {
@@ -324,9 +342,9 @@ private:
   // honoured, as plot()).
   void plotTrue(uint32_t idx, int x, int y, int r, int g, int b, bool dither, bool blend,
                 uint16_t stp);
-  // Composes displayRgb_ from the live VRAM and the true colours (the
-  // display area of displaySnap_); called under displayMutex_.
-  void composeTrueColor();
+  // The display area of `ds` as RGB888 from the live VRAM and the true
+  // colours (displaySize(ds)).
+  void composeTrueColor(const DisplayState &ds, std::vector<uint8_t> &rgb) const;
   uint8_t blendMode_; // 0: B/2+F/2, 1: B+F, 2: B-F, 3: B+F/4
   // Current texture page from the last GP0(0xE1) draw-mode command. Sprites
   // (GP0 0x64-0x7F) carry no tpage word of their own and sample from this.

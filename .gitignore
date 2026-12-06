@@ -28,6 +28,9 @@ game_assets/
 *.vmp
 *.psv
 
+# GPU input recordings (PS1_GPU_RECORD): the game's textures and screens
+*.gpurec
+
 # Upstream reference clone (read-only)
 external/
 

@@ -1,25 +1,31 @@
-// Replays a GPU input recording (PS1_GPU_RECORD=<file>, see gpu.h) through
-// ps1::gpu::GPU and prints one VRAM hash per recorded VBlank, then the final
-// one. Build it against two versions of the GPU and diff the outputs to show
-// a change leaves the rasteriser's output bit for bit the same on the game's
-// real command stream (a game run itself never repeats a frame exactly).
+// Replays a GPU input recording (PS1_GPU_RECORD=<file>.gpurec, see gpu.h)
+// through ps1::gpu::GPU and prints one VRAM hash per recorded VBlank, then
+// the final one. Build it against two versions of the GPU and diff the
+// outputs to show a change leaves the rasteriser's output bit for bit the
+// same on the game's real command stream (a game run never repeats a frame
+// exactly). A recording holds the game's textures and screens: it is game
+// data, kept out of git by *.gpurec in .gitignore and by its magic bytes in
+// tools/guard_game_data.py. Keep it outside the repository.
 //
-// Build (MSYS2 MinGW shell, from the repository root; for an older GPU, put
-// that version's gpu.cpp and include/runtime/gpu/gpu.h in a directory and
-// pass it first with -I, compiling its gpu.cpp instead):
-//   g++ -O2 -std=c++20 -DFMT_HEADER_ONLY -Ips1recomp/ps1Runtime/include
-//       -Ips1recomp/third_party/fmt/include tools/gpu_replay.cpp
-//       ps1recomp/ps1Runtime/src/gpu/{gpu,vram_dump,osd}.cpp
-//       ps1recomp/ps1Runtime/src/metrics.cpp -o gpu_replay.exe
+// Build (MSYS2 MinGW shell, from the repository root):
+//   R=ps1recomp/ps1Runtime
+//   g++ -O2 -std=c++20 -DFMT_HEADER_ONLY -DGPU_REPLAY_OPTIONS -I$R/include
+//       -Ips1recomp/third_party/fmt/include -Ips1recomp/third_party/toml11/include
+//       tools/gpu_replay.cpp $R/src/gpu/{gpu,vram_dump,screen_filter,display_layout,osd}.cpp
+//       $R/src/metrics.cpp -o gpu_replay.exe
+// For an older GPU, put that version's gpu.cpp and include/runtime/gpu/gpu.h
+// in a directory, pass it first with -I, compile its gpu.cpp instead of the
+// $R/src/gpu files, and leave out -DGPU_REPLAY_OPTIONS.
 // Run: gpu_replay <recording> [options]   (a recording cut off mid-record is
-// fine). Options (the current GPU only; compile with -DGPU_REPLAY_OPTIONS):
+// fine). Options (the current GPU only, built with -DGPU_REPLAY_OPTIONS):
 //   --true-color, --dither auto|on|off   the colour options (gpu.h)
 //   --shot <vblank> <out.ppm>            write what the display shows then
 // Shots of one recording with different options show the very same frame.
 //
-// Record format: a tag byte, then its data: 'P' GP0 word, 'Q' GP1 word (u32
-// each), 'R' a GPUREAD read, 'W' writeVramWords (i32 x, y, w, h, then w*h
-// u16), 'L' loadVram (1 MB), 'V' a VBlank.
+// Format: the magic "PS1GPUREC1", then records of a tag byte and its data:
+// 'P' GP0 word, 'Q' GP1 word (u32 each), 'R' a GPUREAD read, 'W'
+// writeVramWords (i32 x, y, w, h, then w*h u16), 'L' loadVram (1 MB), 'V' a
+// VBlank.
 #include "runtime/gpu/gpu.h"
 #ifdef GPU_REPLAY_OPTIONS
 #include "runtime/gpu/screen_filter.h"
@@ -58,6 +64,14 @@ int main(int argc, char **argv) {
     return 2;
   }
   std::setvbuf(f, nullptr, _IOFBF, 1 << 22);
+  // gpu.h's kGpuRecordMagic (spelled out: older gpu.h versions lack it).
+  static const char kMagic[] = "PS1GPUREC1";
+  char magic[sizeof(kMagic) - 1];
+  if (std::fread(magic, 1, sizeof(magic), f) != sizeof(magic) ||
+      std::memcmp(magic, kMagic, sizeof(magic)) != 0) {
+    std::fprintf(stderr, "%s is not a GPU recording\n", argv[1]);
+    return 2;
+  }
   static GPU gpu;
   std::map<uint64_t, std::string> shots;
   for (int i = 2; i < argc; ++i) {

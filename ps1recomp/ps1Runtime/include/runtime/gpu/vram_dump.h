@@ -36,7 +36,8 @@ void composeDisplay(const DisplayState &ds, const Color16 *vram, std::vector<uin
 void composeDisplaySnapshot(const GPU &gpu, std::vector<Color16> &vram, DisplayState &ds,
                             std::vector<uint8_t> &rgb, uint32_t &w, uint32_t &h);
 
-/// Write the displayed image (composeDisplay of live VRAM) as a P6 PPM.
+/// Write the displayed image (composeDisplay of live VRAM, or its true-colour
+/// picture when true colour is on) as a P6 PPM. Game thread only.
 bool writeDisplayPpm(const GPU &gpu, const char *path);
 /// The same for the last VBlank snapshot (GPU::copyDisplaySnapshot): exactly
 /// what the window presents.

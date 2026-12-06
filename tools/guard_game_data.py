@@ -11,7 +11,8 @@ Checks (every mode except where noted):
                and generated/ (only generated/*.toml metadata is allowed)
   extensions   disc images, memory-card saves, executables, and (local only)
                every file extension that appears on the game disc
-  magic        PS-X EXE headers, CD-ROM sector sync, ISO 9660 volumes
+  magic        PS-X EXE headers, CD-ROM sector sync, ISO 9660 volumes, GPU
+               input recordings (PS1_GPU_RECORD: the game's textures)
   recomp       C/C++ emitted by ps1Recomp (the translated game code)
   fingerprint  (local only) every 2048/2352-byte sector of the disc image
                and every file under ISO/ and extracted/ is hashed into
@@ -63,6 +64,8 @@ BLOCKED_EXTS = {
     ".mcr", ".mcd", ".gme", ".vmp", ".psv", ".srm",
     # executables
     ".exe", ".dll", ".psx", ".psexe",
+    # GPU input recordings (PS1_GPU_RECORD, tools/gpu_replay.cpp)
+    ".gpurec",
 }
 # Extensions found on the disc that are also ordinary source/doc types.
 SAFE_EXTS = {".txt", ".md", ".toml", ".json", ".c", ".h", ".cpp", ".py", ".cnf"}
@@ -76,6 +79,9 @@ ASSET_ORIGINS = {
 ASSET_REQUIRED = ["path", "origin", "license", "created", "description"]
 
 CD_SYNC = b"\x00" + b"\xff" * 10 + b"\x00"
+# The start of a GPU input recording (gpu.h kGpuRecordMagic): every GP0 word
+# of a game run, uploads included, so the game's textures and screens.
+GPU_RECORD_MAGIC = b"PS1GPUREC1"
 
 
 def git(*args, check=True):
@@ -246,6 +252,8 @@ def check_file(path, data, fp):
         why.append(f"larger than {MAX_SIZE // 2**20} MB")
     if data.startswith(b"PS-X EXE"):
         why.append("is a PlayStation executable")
+    if data.startswith(GPU_RECORD_MAGIC):
+        why.append("is a GPU input recording (PS1_GPU_RECORD): it holds the game's textures")
     if data.startswith(CD_SYNC) or data[0x8001:0x8006] == b"CD001" or data[0x9319:0x931E] == b"CD001":
         why.append("is a CD-ROM / ISO 9660 image")
     if ext.lower() in RECOMP_EXTS:

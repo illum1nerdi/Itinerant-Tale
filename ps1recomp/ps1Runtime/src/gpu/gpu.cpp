@@ -66,38 +66,41 @@ GPU::GPU() {
   displayVram_.resize(VRAM_WIDTH * VRAM_HEIGHT);
   reset();
   if (const char *path = std::getenv("PS1_GPU_RECORD"); path && *path) {
-    record_ = std::fopen(path, "wb");
-    if (record_) {
-      std::setvbuf(record_, nullptr, _IOFBF, 1 << 22);
+    if (std::FILE *f = std::fopen(path, "wb")) {
+      std::setvbuf(f, nullptr, _IOFBF, 1 << 22);
+      std::fwrite(kGpuRecordMagic, 1, sizeof(kGpuRecordMagic) - 1, f);
       const char *mb = std::getenv("PS1_GPU_RECORD_MB");
       recordLeft_ = (mb ? std::strtoull(mb, nullptr, 10) : 2048) << 20;
-      fmt::print(stderr, "[GPU] recording GPU input to {}\n", path);
+      recordFile_.store(f, std::memory_order_release);
+      fmt::print(stderr, "[GPU] recording GPU input to {} (game data: never commit it)\n", path);
     }
   }
 }
 
 GPU::~GPU() {
-  if (record_)
-    std::fclose(record_);
+  std::lock_guard<std::mutex> lock(recordMutex_);
+  if (std::FILE *f = recordFile_.exchange(nullptr))
+    std::fclose(f);
 }
 
 void GPU::record(char tag, const void *data, size_t bytes, const void *data2, size_t bytes2) {
   std::lock_guard<std::mutex> lock(recordMutex_);
-  if (!record_)
+  std::FILE *f = recordFile_.load(std::memory_order_relaxed);
+  if (!f)
     return;
   const size_t total = 1 + bytes + bytes2;
   if (total > recordLeft_) {
-    std::fclose(record_);
-    record_ = nullptr;
+    recordFile_.store(nullptr, std::memory_order_relaxed);
+    std::fclose(f);
     fmt::print(stderr, "[GPU] recording stopped at its size limit\n");
     return;
   }
   recordLeft_ -= total;
-  std::fputc(tag, record_);
+  std::fputc(tag, f);
   if (bytes)
-    std::fwrite(data, 1, bytes, record_);
+    std::fwrite(data, 1, bytes, f);
   if (bytes2)
-    std::fwrite(data2, 1, bytes2, record_);
+    std::fwrite(data2, 1, bytes2, f);
 }
 
 void GPU::reset() {
@@ -187,16 +190,24 @@ void GPU::plotTrue(uint32_t idx, int x, int y, int r, int g, int b, bool dither,
   hiTag_[idx] = word;
 }
 
-void GPU::composeTrueColor() {
+bool GPU::composeTrueColorDisplay(std::vector<uint8_t> &rgb) const {
+  const DisplayState ds = liveDisplayState();
+  if (!trueColor_ || ds.blanked || (ds.modeSet && (ds.stat & (1u << 21))))
+    return false;
+  composeTrueColor(ds, rgb);
+  return true;
+}
+
+void GPU::composeTrueColor(const DisplayState &ds, std::vector<uint8_t> &rgb) const {
   uint32_t w = 0, h = 0;
-  displaySize(displaySnap_, w, h);
-  displayRgb_.resize(static_cast<size_t>(w) * h * 3);
+  displaySize(ds, w, h);
+  rgb.resize(static_cast<size_t>(w) * h * 3);
   const auto &lut = trueColorLut();
   for (uint32_t y = 0; y < h; ++y) {
-    const uint32_t line = ((displaySnap_.y0 + y) % VRAM_HEIGHT) * VRAM_WIDTH;
-    uint8_t *out = displayRgb_.data() + static_cast<size_t>(y) * w * 3;
+    const uint32_t line = ((ds.y0 + y) % VRAM_HEIGHT) * VRAM_WIDTH;
+    uint8_t *out = rgb.data() + static_cast<size_t>(y) * w * 3;
     for (uint32_t x = 0; x < w; ++x) {
-      const uint32_t c = hiColor(line + (displaySnap_.x0 + x) % VRAM_WIDTH);
+      const uint32_t c = hiColor(line + (ds.x0 + x) % VRAM_WIDTH);
       out[x * 3 + 0] = lut[c & 0xFF];
       out[x * 3 + 1] = lut[(c >> 8) & 0xFF];
       out[x * 3 + 2] = lut[(c >> 16) & 0xFF];
@@ -205,14 +216,16 @@ void GPU::composeTrueColor() {
 }
 
 void GPU::loadVram(const uint8_t *data) {
-  if (record_)
+  if (recording())
     record('L', data, VRAM_WIDTH * VRAM_HEIGHT * sizeof(Color16));
   // Reinterpret the raw bytes as 16-bit pixels (little-endian matches PS1)
   std::memcpy(vram_.data(), data, VRAM_WIDTH * VRAM_HEIGHT * sizeof(Color16));
+  if (trueColor_)
+    applyTrueColor(true); // no drawn colour survives a whole-VRAM load
 }
 
 void GPU::writeVramWords(int x, int y, int w, int h, const uint16_t *words) {
-  if (record_ && w > 0 && h > 0) {
+  if (recording() && w > 0 && h > 0) {
     const int32_t rect[4] = {x, y, w, h};
     record('W', rect, sizeof(rect), words, static_cast<size_t>(w) * h * 2);
   }
@@ -220,8 +233,11 @@ void GPU::writeVramWords(int x, int y, int w, int h, const uint16_t *words) {
     if (y + j < 0 || y + j >= static_cast<int>(VRAM_HEIGHT))
       continue;
     for (int i = 0; i < w; ++i)
-      if (x + i >= 0 && x + i < static_cast<int>(VRAM_WIDTH))
-        vram_[(y + j) * VRAM_WIDTH + x + i].raw = words[j * w + i];
+      if (x + i >= 0 && x + i < static_cast<int>(VRAM_WIDTH)) {
+        const uint32_t idx = (y + j) * VRAM_WIDTH + x + i;
+        vram_[idx].raw = words[j * w + i];
+        forgetTrueColor(idx);
+      }
   }
 }
 
@@ -242,7 +258,7 @@ void GPU::snapshotDisplayBuffer() {
   const bool rgb24 = displaySnap_.modeSet && (displaySnap_.stat & (1u << 21));
   // (This runs on the VBlank thread: trueColorShown_, not trueColor_.)
   if (trueColorShown_.load(std::memory_order_acquire) && !explicitDisplayOff_ && !rgb24)
-    composeTrueColor();
+    composeTrueColor(displaySnap_, displayRgb_);
   else
     displayRgb_.clear();
 }
@@ -261,7 +277,7 @@ uint32_t GPU::readGPUSTAT() const { return gpuStat_; }
 
 void GPU::onVBlank() {
   constexpr uint32_t kInterlace = 1u << 22, kOdd = 1u << 31, kField = 1u << 13;
-  if (record_)
+  if (recording())
     record('V', nullptr, 0); // a frame marker for the replay's checkpoints
   if (gpuStat_ & kInterlace) {
     gpuStat_ ^= kOdd;
@@ -274,7 +290,7 @@ void GPU::onVBlank() {
 }
 
 uint32_t GPU::readGPUREAD() {
-  if (record_)
+  if (recording())
     record('R', nullptr, 0);
   if (vramTransfer_.isReadingFromVRAM) {
     auto takePixel = [&]() -> uint16_t {
@@ -304,7 +320,7 @@ uint32_t GPU::readGPUREAD() {
 }
 
 void GPU::writeGP0(uint32_t val) {
-  if (record_)
+  if (recording())
     record('P', &val, 4);
   syncTrueColor();
   // `PS1_GP0_TRACE=<hex opcode>` prints a host backtrace on the first few
@@ -357,7 +373,11 @@ void GPU::writeGP0(uint32_t val) {
     auto putPixel = [&](uint16_t p) {
       uint32_t x = vramTransfer_.currX % VRAM_WIDTH;
       uint32_t y = vramTransfer_.currY % VRAM_HEIGHT;
-      plot(y * VRAM_WIDTH + x, Color16{p}); // CPU-to-VRAM obeys the mask bits
+      const uint32_t idx = y * VRAM_WIDTH + x;
+      const bool masked = maskCheck_ && (vram_[idx].raw & 0x8000);
+      plot(idx, Color16{p}); // CPU-to-VRAM obeys the mask bits
+      if (!masked)
+        forgetTrueColor(idx);
       vramTransfer_.currX++;
       if (vramTransfer_.currX >= vramTransfer_.destX + vramTransfer_.width) {
         vramTransfer_.currX = vramTransfer_.destX;
@@ -642,7 +662,7 @@ void GPU::writeGP0(uint32_t val) {
 }
 
 void GPU::writeGP1(uint32_t val) {
-  if (record_)
+  if (recording())
     record('Q', &val, 4);
   uint32_t opcode = val >> 24;
   switch (opcode) {
