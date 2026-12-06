@@ -34,12 +34,6 @@ const KeyBinding *applyKey(SDL_Keycode key, bool pressed,
 /// 0 for buttons the PS1 pad lacks.
 uint16_t controllerButton(uint8_t sdlButton);
 
-/// Controller buttons the host shares with the game. Default: R3 (right stick
-/// click) -- a tap goes to the game (Vagrant Story's first-person view), a
-/// hold is fast forward, like Tab.
-enum class HostAction : uint8_t { None, FastForward };
-HostAction controllerHostAction(uint8_t sdlButton);
-
 /// Tap-or-hold on one physical button, with caller-supplied times (ms).
 /// Released before `holdMs`: a tap, passed to the game as the button held for
 /// `pulseMs` (so a game sampling every other frame still sees it). Held

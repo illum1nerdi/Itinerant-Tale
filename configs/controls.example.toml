@@ -1,0 +1,63 @@
+# Control bindings. Copy this file next to the game's executable as
+# controls.toml (or point PS1_CONTROLS at it) and change what you like.
+# Anything you leave out keeps its built-in binding; "none" unbinds.
+#
+# PS1 pad buttons: up down left right cross circle square triangle
+#                  l1 r1 l2 r2 l3 r3 start select
+#
+# Errors are printed at start-up ("[input] controls.toml: ...") and the bad
+# line is skipped; the rest still applies.
+
+[keyboard]
+# Key names are SDL's (https://wiki.libsdl.org/SDL2/SDL_Keycode, "Key Name"
+# column): "Z", "Return", "Left Shift", "Space", "Keypad 8", ...
+Up = "up"
+Down = "down"
+Left = "left"
+Right = "right"
+Z = "cross"
+X = "circle"
+A = "square"
+S = "triangle"
+Q = "l1"
+W = "r1"
+E = "l2"
+R = "r2"
+C = "l3"
+V = "r3"
+Return = "start"
+"Right Shift" = "select"
+Backspace = "select"
+
+# Held: run faster than real time.
+fast_forward = "Tab"
+
+[controller]
+# Buttons are named by *position*, with SDL's (Xbox-style) names:
+#   a = bottom, b = right, x = left, y = top face button
+#   leftshoulder, rightshoulder, leftstick, rightstick (clicks),
+#   back, start, guide, dpup, dpdown, dpleft, dpright, misc1, paddle1-4, touchpad
+# Triggers act as L2/R2, the left stick as the d-pad, and the right stick turns
+# the camera (L1/R1; the d-pad in first person). Those aren't rebindable yet.
+a = "cross"
+b = "circle"
+x = "square"
+y = "triangle"
+leftshoulder = "l1"
+rightshoulder = "r1"
+leftstick = "l3"
+rightstick = "r3"
+back = "select"
+start = "start"
+dpup = "up"
+dpdown = "down"
+dpleft = "left"
+dpright = "right"
+
+# Held: fast forward. A quick tap still reaches the game as this button's own
+# binding (rightstick: R3, which is Vagrant Story's first-person view).
+fast_forward = "rightstick"
+
+# On Nintendo pads, trade the bottom/right (and left/top) bindings, so the
+# button labelled A (right) acts as the bottom button.
+nintendo_swap = false

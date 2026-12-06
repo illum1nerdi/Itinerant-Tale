@@ -65,11 +65,6 @@ uint16_t controllerButton(uint8_t sdlButton) {
   return 0;
 }
 
-HostAction controllerHostAction(uint8_t sdlButton) {
-  return sdlButton == SDL_CONTROLLER_BUTTON_RIGHTSTICK ? HostAction::FastForward
-                                                       : HostAction::None;
-}
-
 void TapOrHold::down(uint64_t nowMs) {
   if (down_)
     return;

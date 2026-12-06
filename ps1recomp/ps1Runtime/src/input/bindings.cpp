@@ -1,0 +1,180 @@
+// ps1Runtime -- the player's control bindings (runtime/input/bindings.h).
+
+#include <runtime/input/bindings.h>
+#include <runtime/input/host_bindings.h>
+
+#include <SDL2/SDL_keyboard.h>
+#include <fmt/format.h>
+#include <toml.hpp>
+
+#include <algorithm>
+#include <cctype>
+#include <utility>
+
+namespace ps1::input {
+
+namespace {
+
+const std::pair<const char *, uint16_t> kButtonNames[] = {
+    {"up", BTN_UP},         {"down", BTN_DOWN},     {"left", BTN_LEFT},
+    {"right", BTN_RIGHT},   {"cross", BTN_CROSS},   {"circle", BTN_CIRCLE},
+    {"square", BTN_SQUARE}, {"triangle", BTN_TRIANGLE}, {"l1", BTN_L1},
+    {"r1", BTN_R1},         {"l2", BTN_L2},         {"r2", BTN_R2},
+    {"l3", BTN_L3},         {"r3", BTN_R3},         {"start", BTN_START},
+    {"select", BTN_SELECT},
+};
+
+std::string lower(std::string_view s) {
+  std::string out(s);
+  std::transform(out.begin(), out.end(), out.begin(),
+                 [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  return out;
+}
+
+// The bottom/right and left/top face pairs of a Nintendo pad.
+uint8_t nintendoSwapped(uint8_t b) {
+  switch (b) {
+  case SDL_CONTROLLER_BUTTON_A: return SDL_CONTROLLER_BUTTON_B;
+  case SDL_CONTROLLER_BUTTON_B: return SDL_CONTROLLER_BUTTON_A;
+  case SDL_CONTROLLER_BUTTON_X: return SDL_CONTROLLER_BUTTON_Y;
+  case SDL_CONTROLLER_BUTTON_Y: return SDL_CONTROLLER_BUTTON_X;
+  default: return b;
+  }
+}
+
+} // namespace
+
+uint16_t padButtonFromName(std::string_view name) {
+  const std::string n = lower(name);
+  for (const auto &[s, b] : kButtonNames)
+    if (n == s)
+      return b;
+  return 0;
+}
+
+const char *padButtonName(uint16_t button) {
+  for (const auto &[s, b] : kButtonNames)
+    if (b == button)
+      return s;
+  return "none";
+}
+
+Bindings Bindings::defaults() {
+  Bindings b;
+  for (const auto &k : keyBindings())
+    b.keys_.push_back({k.key, k.button});
+  for (int i = 0; i < SDL_CONTROLLER_BUTTON_MAX; ++i)
+    b.pad_[i] = controllerButton(static_cast<uint8_t>(i));
+  return b;
+}
+
+uint16_t Bindings::key(SDL_Keycode key) const {
+  for (const auto &k : keys_)
+    if (k.key == key)
+      return k.button;
+  return 0;
+}
+
+uint16_t Bindings::pad(uint8_t sdlButton, PadFamily family) const {
+  if (nintendoSwap && family == PadFamily::Nintendo)
+    sdlButton = nintendoSwapped(sdlButton);
+  return sdlButton < SDL_CONTROLLER_BUTTON_MAX ? pad_[sdlButton] : 0;
+}
+
+int Bindings::applyToml(std::string_view text, std::vector<std::string> &errors) {
+  toml::value doc;
+  try {
+    doc = toml::parse_str(std::string(text));
+  } catch (const std::exception &e) {
+    errors.push_back(e.what());
+    return 0;
+  }
+  int applied = 0;
+  // `value` is a pad-button name or "none"; false (with a message) if neither.
+  auto padValue = [&](const std::string &where, const toml::value &v, uint16_t &out) {
+    if (!v.is_string()) {
+      errors.push_back(fmt::format("{}: expected a button name in quotes", where));
+      return false;
+    }
+    const std::string s = v.as_string();
+    if (lower(s) == "none") {
+      out = 0;
+      return true;
+    }
+    if (!(out = padButtonFromName(s))) {
+      errors.push_back(fmt::format("{}: unknown pad button \"{}\"", where, s));
+      return false;
+    }
+    return true;
+  };
+
+  if (doc.contains("keyboard")) {
+    for (const auto &[name, v] : doc.at("keyboard").as_table()) {
+      const std::string where = "[keyboard] " + name;
+      if (name == "fast_forward") {
+        const std::string k = v.is_string() ? v.as_string() : std::string();
+        const SDL_Keycode code = lower(k) == "none" ? SDLK_UNKNOWN : SDL_GetKeyFromName(k.c_str());
+        if (code == SDLK_UNKNOWN && lower(k) != "none") {
+          errors.push_back(fmt::format("{}: unknown key \"{}\"", where, k));
+          continue;
+        }
+        fastForwardKey = code;
+        ++applied;
+        continue;
+      }
+      const SDL_Keycode code = SDL_GetKeyFromName(name.c_str());
+      if (code == SDLK_UNKNOWN) {
+        errors.push_back(fmt::format("{}: unknown key name", where));
+        continue;
+      }
+      uint16_t btn = 0;
+      if (!padValue(where, v, btn))
+        continue;
+      std::erase_if(keys_, [&](const Key &k) { return k.key == code; });
+      if (btn)
+        keys_.push_back({code, btn});
+      ++applied;
+    }
+  }
+
+  if (doc.contains("controller")) {
+    for (const auto &[name, v] : doc.at("controller").as_table()) {
+      const std::string where = "[controller] " + name;
+      if (name == "nintendo_swap") {
+        if (!v.is_boolean()) {
+          errors.push_back(fmt::format("{}: expected true or false", where));
+          continue;
+        }
+        nintendoSwap = v.as_boolean();
+        ++applied;
+        continue;
+      }
+      if (name == "fast_forward") {
+        const std::string s = v.is_string() ? v.as_string() : std::string();
+        const auto b = SDL_GameControllerGetButtonFromString(s.c_str());
+        if (b == SDL_CONTROLLER_BUTTON_INVALID && lower(s) != "none") {
+          errors.push_back(fmt::format("{}: unknown controller button \"{}\"", where, s));
+          continue;
+        }
+        fastForwardButton = b == SDL_CONTROLLER_BUTTON_INVALID ? -1 : b;
+        ++applied;
+        continue;
+      }
+      const auto b = SDL_GameControllerGetButtonFromString(name.c_str());
+      if (b == SDL_CONTROLLER_BUTTON_INVALID) {
+        errors.push_back(fmt::format("{}: unknown controller button (SDL names: a, b, x, "
+                                     "y, back, start, leftshoulder, dpup, ...)",
+                                     where));
+        continue;
+      }
+      uint16_t btn = 0;
+      if (!padValue(where, v, btn))
+        continue;
+      pad_[b] = btn;
+      ++applied;
+    }
+  }
+  return applied;
+}
+
+} // namespace ps1::input

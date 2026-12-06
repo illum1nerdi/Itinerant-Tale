@@ -40,6 +40,7 @@
 #include <algorithm>
 #include <runtime/input/input.h>
 #include <runtime/input/active_device.h>
+#include <runtime/input/bindings.h>
 #include <runtime/input/host_bindings.h>
 #include <runtime/gpu/vram_dump.h>
 #include <runtime/mdec/mdec.h>
@@ -452,18 +453,51 @@ static void audioCallback(void * /*userdata*/, uint8_t *stream, int len) {
   g_spu->generateSamples(reinterpret_cast<int16_t *>(stream), numSamples);
 }
 
-// SDL2 Key Mapping (bindings live in runtime/input/host_bindings)
+// SDL2 Key Mapping. The player's bindings (runtime/input/bindings.h): the
+// built-in layout, overlaid by controls.toml next to the executable, or the
+// file `PS1_CONTROLS` names. Format: configs/controls.example.toml.
+static ps1::input::Bindings g_bindings = ps1::input::Bindings::defaults();
+
+static void loadControls() {
+  std::string path;
+  if (const char *p = std::getenv("PS1_CONTROLS")) {
+    path = p;
+  } else if (char *base = SDL_GetBasePath()) {
+    path = std::string(base) + "controls.toml";
+    SDL_free(base);
+  }
+  std::ifstream f(path);
+  if (path.empty() || !f) {
+    fmt::print("[input] controls: built-in layout ({} not found; see "
+               "configs/controls.example.toml)\n",
+               path.empty() ? "controls.toml" : path);
+    return;
+  }
+  const std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+  std::vector<std::string> errors;
+  const int applied = g_bindings.applyToml(text, errors);
+  fmt::print("[input] controls: {} ({} change{})\n", path, applied, applied == 1 ? "" : "s");
+  for (const auto &e : errors)
+    fmt::print(stderr, "[input] controls.toml: {}\n", e);
+}
 
 static void printControllerBindings() {
-  fmt::print("[pad] controller layout (by position, Xbox names):\n"
-             "[pad]   A / B / X / Y   -> Cross / Circle / Square / Triangle\n"
-             "[pad]   LB / RB         -> L1 / R1\n"
-             "[pad]   LT / RT         -> L2 / R2\n"
-             "[pad]   LS click        -> L3\n"
-             "[pad]   RS click        -> R3 (tap); hold = fast forward\n"
-             "[pad]   Back / Start    -> Select / Start\n"
-             "[pad]   D-pad, left stick -> D-pad\n"
-             "[pad]   right stick     -> L1 / R1 (camera); d-pad in first person\n");
+  fmt::print("[pad] controller layout (by position, SDL names){}:\n",
+             g_bindings.nintendoSwap ? ", Nintendo A/B and X/Y swapped" : "");
+  for (int b = 0; b < SDL_CONTROLLER_BUTTON_MAX; ++b) {
+    const auto button = static_cast<SDL_GameControllerButton>(b);
+    const char *name = SDL_GameControllerGetStringForButton(button);
+    const uint16_t pad = g_bindings.pad(static_cast<uint8_t>(b));
+    if (b == g_bindings.fastForwardButton)
+      fmt::print("[pad]   {:<14} -> {} (tap); hold = fast forward\n", name,
+                 ps1::input::padButtonName(pad));
+    else if (pad)
+      fmt::print("[pad]   {:<14} -> {}\n", name, ps1::input::padButtonName(pad));
+  }
+  fmt::print("[pad]   {:<14} -> l2 / r2\n"
+             "[pad]   {:<14} -> d-pad\n"
+             "[pad]   {:<14} -> l1 / r1 (camera); d-pad in first person\n",
+             "triggers", "left stick", "right stick");
 }
 
 // The presenter's window (Vulkan or OpenGL; there may be no GL context).
@@ -485,8 +519,12 @@ static void announceController(SDL_GameController *pad) {
 
 static void printPadBindings() {
   fmt::print("[pad] keyboard layout:\n");
-  for (const auto &b : ps1::input::keyBindings())
-    fmt::print("[pad]   {:<12} -> {}\n", b.keyName, b.padName);
+  for (const auto &b : g_bindings.keys())
+    fmt::print("[pad]   {:<12} -> {}\n", SDL_GetKeyName(b.key),
+               ps1::input::padButtonName(b.button));
+  if (g_bindings.fastForwardKey != SDLK_UNKNOWN)
+    fmt::print("[pad]   {:<12} -> {}\n", SDL_GetKeyName(g_bindings.fastForwardKey),
+               "fast forward (hold)");
   fmt::print("[pad]   {:<12} -> {}\n", "Esc", "quit");
   fmt::print("[pad]   {:<12} -> {}\n", "F2", "dithering on/off");
 }
@@ -623,6 +661,7 @@ int main(int argc, char *argv[]) {
     return 1;
   }
   fmt::print("ps1Runtime -- PS1 Hardware Simulation (Full Integration)\n");
+  loadControls();
   printPadBindings();
 
   // Initialize all hardware subsystems
@@ -796,6 +835,10 @@ int main(int argc, char *argv[]) {
 
   // Initialize SDL2
 
+  // Controller buttons by position: without this, SDL2 reports a Nintendo
+  // pad's buttons by their labels (A = the right button). Bindings assume
+  // positions; `nintendo_swap` in controls.toml restores the label layout.
+  SDL_SetHint(SDL_HINT_GAMECONTROLLER_USE_BUTTON_LABELS, "0");
   if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMECONTROLLER) < 0) {
     fmt::print(stderr, "SDL_Init failed: {}\n", SDL_GetError());
     return 1;
@@ -1953,6 +1996,7 @@ int main(int argc, char *argv[]) {
   // R3 is shared: a tap goes to the game (first-person view), a hold is
   // fast forward (host_bindings.h TapOrHold).
   bool ffByKey = false, ffByPad = false, r3ToGame = false;
+  uint16_t ffTapButton = 0;
   ps1::input::TapOrHold r3;
   while (running) {
     // 1. Poll SDL2 Events.  Wait at most 1 ms for one, so a key press reaches
@@ -1981,34 +2025,45 @@ int main(int argc, char *argv[]) {
           gpu.setDedither(!gpu.dedither());
           fmt::print("[display] dithering {}\n",
                      gpu.dedither() ? "off" : "on (game default)");
-        } else if (event.key.keysym.sym == SDLK_TAB) {
+        } else if (g_bindings.fastForwardKey != SDLK_UNKNOWN &&
+                   event.key.keysym.sym == g_bindings.fastForwardKey) {
           if (!event.key.repeat) {
             ffByKey = true;
             g_fastForwardHeld.store(true, std::memory_order_relaxed);
           }
-        } else {
-          ps1::input::applyKey(event.key.keysym.sym, true, padSink, held);
+        } else if (const uint16_t btn = g_bindings.key(event.key.keysym.sym)) {
+          // Printed on every press: a button that does nothing in the game is
+          // a different problem from a key that never reached the pad.
+          if (!event.key.repeat)
+            fmt::print(stderr, "[pad] {} -> {}\n", SDL_GetKeyName(event.key.keysym.sym),
+                       ps1::input::padButtonName(btn));
+          held.set(ps1::input::HeldButtons::Keyboard, btn, true, padSink);
         }
         break;
       case SDL_KEYUP:
-        if (event.key.keysym.sym == SDLK_TAB) {
+        if (g_bindings.fastForwardKey != SDLK_UNKNOWN &&
+            event.key.keysym.sym == g_bindings.fastForwardKey) {
           ffByKey = false;
           g_fastForwardHeld.store(ffByPad, std::memory_order_relaxed);
-        } else
-          ps1::input::applyKey(event.key.keysym.sym, false, padSink, held);
+        } else if (const uint16_t btn = g_bindings.key(event.key.keysym.sym))
+          held.set(ps1::input::HeldButtons::Keyboard, btn, false, padSink);
         break;
       case SDL_CONTROLLERBUTTONDOWN:
       case SDL_CONTROLLERBUTTONUP:
         if (event.type == SDL_CONTROLLERBUTTONDOWN)
           notePromptChange(
               promptDevice.onPadButton(padFamilyOf(event.cbutton.which), eventMs));
-        if (ps1::input::controllerHostAction(event.cbutton.button) ==
-            ps1::input::HostAction::FastForward) {
-          if (event.type == SDL_CONTROLLERBUTTONDOWN)
+        if (event.cbutton.button == g_bindings.fastForwardButton) {
+          if (event.type == SDL_CONTROLLERBUTTONDOWN) {
             r3.down(eventMs);
-          else
+          } else {
             r3.up(eventMs);
-        } else if (uint16_t btn = ps1::input::controllerButton(event.cbutton.button))
+            if (!r3ToGame) // what a tap sends to the game
+              ffTapButton =
+                  g_bindings.pad(event.cbutton.button, padFamilyOf(event.cbutton.which));
+          }
+        } else if (uint16_t btn = g_bindings.pad(event.cbutton.button,
+                                                 padFamilyOf(event.cbutton.which)))
           held.set(ps1::input::HeldButtons::PadButtons, btn,
                    event.type == SDL_CONTROLLERBUTTONDOWN, padSink);
         break;
@@ -2048,7 +2103,8 @@ int main(int argc, char *argv[]) {
     }
     if (r3.gameButton() != r3ToGame) {
       r3ToGame = r3.gameButton();
-      held.set(ps1::input::HeldButtons::PadButtons, ps1::input::BTN_R3, r3ToGame, padSink);
+      if (ffTapButton)
+        held.set(ps1::input::HeldButtons::PadButtons, ffTapButton, r3ToGame, padSink);
     }
 
     // The hardware tick used to run here, once per presented frame, which tied

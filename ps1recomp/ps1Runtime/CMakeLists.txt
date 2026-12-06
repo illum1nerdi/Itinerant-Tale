@@ -31,6 +31,7 @@ add_library(ps1Runtime_lib STATIC
     src/input/input.cpp
     src/input/host_bindings.cpp
     src/input/active_device.cpp
+    src/input/bindings.cpp
     src/mdec/mdec.cpp
     src/timers/timers.cpp
     src/save_state.cpp
@@ -61,6 +62,7 @@ target_include_directories(ps1Runtime_lib
 
 target_link_libraries(ps1Runtime_lib
     PUBLIC fmt::fmt SDL2::SDL2
+    PRIVATE toml11::toml11
 )
 
 # Recompiled output generation (manual; see CONTRIBUTING.md)

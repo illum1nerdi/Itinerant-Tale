@@ -330,13 +330,3 @@ TEST(HostTapOrHold, CancelDropsAPendingPress) {
   EXPECT_FALSE(r3.gameButton());
   EXPECT_FALSE(r3.holding());
 }
-
-TEST(HostControllerActions, R3IsFastForwardByDefault) {
-  EXPECT_EQ(controllerHostAction(SDL_CONTROLLER_BUTTON_RIGHTSTICK), HostAction::FastForward);
-}
-
-TEST(HostControllerActions, GameButtonsAreNotHostActions) {
-  for (uint8_t b : {SDL_CONTROLLER_BUTTON_A, SDL_CONTROLLER_BUTTON_START,
-                    SDL_CONTROLLER_BUTTON_LEFTSTICK, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER})
-    EXPECT_EQ(controllerHostAction(b), HostAction::None) << int(b);
-}
