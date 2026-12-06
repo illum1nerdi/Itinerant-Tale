@@ -188,7 +188,8 @@ def smc_immediates(data, base, inside):
             if op in (0x28, 0x29, 0x2B) and rs == rt:
                 a = (val + imm) & 0xFFFFFFFF
                 if inside(a):
-                    target = w[(a & ~3) - base >> 2] if base <= a < base + len(data) else 0
+                    k = ((a & ~3) - base) >> 2  # w drops a trailing partial word
+                    target = w[k] if base <= a and k < len(w) else 0
                     if op == 0x29 and a % 4 == 0 and target >> 26 in SMC_ALU_IMM:
                         found.add(a)
                     else:
