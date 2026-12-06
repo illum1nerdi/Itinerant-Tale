@@ -29,6 +29,12 @@ sequencer in the boot EXE) is driven, and what the runtime has to provide.
   guest time (`rootCounterEvents` in `main_host.cpp`).
 - Before this (Loop 13) the driver never ticked: sound RAM filled, but no
   voice was ever keyed on, so the game was silent.
+- Ticks delivered before the game thread drains its callbacks queue up (at
+  most 8, two frames' worth) and all run. Until 2026-12-06 they collapsed
+  into one, like a hardware IRQ latch, but the game thread drains only about
+  twice a frame: 55% of ticks were lost, the tick counter at 0x8002F54C
+  advanced ~110 a second instead of 240 (DuckStation: 240), and music and
+  sound effects played at 45% tempo with correct pitch.
 
 ## Probes
 

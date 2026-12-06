@@ -205,10 +205,19 @@ void EventSystem::triggerEvent(uint32_t classId, uint32_t specId) {
         // directly (which would be thread-unsafe when called from main thread).
         std::lock_guard<std::mutex> lk2(cbMtx_);
         const bool rootCounter = (classId & 0xFFFFFFFCu) == 0xF2000000u;
+        // Root-counter ticks queue up, as many as two frames of a 240 Hz
+        // counter, and all of them run at the next drain. The host delivers
+        // ticks by guest time but the game thread only drains a couple of
+        // times a frame, so keeping one tick (the hardware IRQ latch) lost
+        // 55% of Vagrant Story's sound-driver ticks: the driver ran at
+        // ~108 Hz instead of 240 Hz, and music and effects played at 45%
+        // tempo. Past the cap a backlog (a stall) is dropped.
+        constexpr std::ptrdiff_t kMaxQueuedTicks = 8;
         if (rootCounter &&
-            std::any_of(pendingCallbacks_.begin(), pendingCallbacks_.end(),
-                        [i](const PendingCallback &p) { return p.rcntEvent == (int)i; }))
-          continue; // already latched: unserviced ticks collapse into one
+            std::count_if(pendingCallbacks_.begin(), pendingCallbacks_.end(),
+                          [i](const PendingCallback &p) { return p.rcntEvent == (int)i; }) >=
+                kMaxQueuedTicks)
+          continue;
         pendingCallbacks_.push_back(
             {ev.handler, 0, 0, false, false, rootCounter ? static_cast<int>(i) : -1});
         // Keep the lock-free mirror in step: `Bios::drainPendingCallbacks`

@@ -214,3 +214,23 @@ TEST_F(EventCallbackTest, DispatchStatsCountEachHandlerSeparately) {
   EXPECT_EQ(stats[1].pc.load(), 0x80047200u);
   EXPECT_EQ(stats[1].calls.load(), 2u);
 }
+
+// Root-counter ticks delivered before the game thread drains must all run:
+// Vagrant Story's 240 Hz sound driver lost over half its ticks (and played
+// at 45% tempo) when undrained ticks collapsed into one. A stall's backlog
+// is still bounded.
+TEST_F(EventCallbackTest, UndrainedRootCounterTicksAllRunUpToACap) {
+  const uint32_t id = es->openEvent(0xF2000002, 2, 0x1000, 0x80019A58);
+  es->enableEvent(id);
+
+  for (int k = 0; k < 3; ++k)
+    es->triggerEvent(0xF2000002, 2);
+  es->drainPendingCallbacks();
+  EXPECT_EQ(g_evtPcs.size(), 3u);
+
+  g_evtPcs.clear();
+  for (int k = 0; k < 100; ++k)
+    es->triggerEvent(0xF2000002, 2);
+  es->drainPendingCallbacks();
+  EXPECT_EQ(g_evtPcs.size(), 8u) << "a stall's backlog is capped at two frames of ticks";
+}

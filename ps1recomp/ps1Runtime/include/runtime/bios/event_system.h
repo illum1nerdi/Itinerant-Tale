@@ -26,8 +26,8 @@ struct PendingCallback {
   bool hasArg;
   bool hasA1;
   // Root-counter events only (class 0xF2000000-0xF2000003): the event's
-  // index, so the queue holds at most one tick per counter (the hardware's
-  // IRQ latch) and a tick for an event disabled since is dropped, as the
+  // index, so the queue holds a bounded number of ticks per counter (see
+  // EventSystem::triggerEvent) and a tick for an event disabled since is dropped, as the
   // BIOS ignores deliveries to disabled events. -1 for everything else.
   int rcntEvent = -1;
 };
