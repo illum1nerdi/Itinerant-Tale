@@ -490,6 +490,7 @@ std::string InstructionEmitter::emitFunction(const RecompFunction &func) const {
                         func.name);
   if (!func.entryHook.empty())
     result += fmt::format("    psyq_entry_hook(\"{}\", ctx);\n", func.entryHook);
+  result += fmt::format("    SP_CHECK_ENTER(0x{:08X}u);\n", func.address);
 
   // $ra pointed outside the function (a shared epilogue elsewhere): when a
   // jump out comes back still holding it, continue there instead of returning.
@@ -904,11 +905,17 @@ std::string InstructionEmitter::emitFunction(const RecompFunction &func) const {
   // the target corresponds to a known function.
   for (uint32_t target : oob_set) {
     result += fmt::format("{}:\n", label(target));
-    if (raExternal.empty()) {
+    if (raExternal.empty() && raResume.empty()) {
       result += fmt::format(
           "    recomp_dispatch(rdram, ctx, 0x{:08X}); return;\n", target);
     } else {
+      // A branch or `j` out of a function that pointed $ra back into itself
+      // comes back to that point too (BATTLE 0x800E4B70 leaves for three
+      // other functions with $ra = its own epilogue at 0x800E4BAC).
       result += fmt::format("    recomp_dispatch(rdram, ctx, 0x{:08X});\n", target);
+      for (uint32_t resume : raResume)
+        result += fmt::format("    if (ctx->r31 == 0x{:08X}u) goto {};\n", resume,
+                              label(resume));
       result += externalResume();
       result += "    return;\n";
     }

@@ -1,0 +1,13 @@
+# Overlay function starts the symbol import and jal scan miss: entry points
+# reached only through function-pointer tables, mostly hand-written asm.
+# One '<OVERLAY>:<address>' per line; '#' comments. Read by tools/gen_overlays.py.
+
+# BATTLE's per-frame callback list at 0x800F16BC, walked by 0x800E511C.
+BATTLE:0x800E50C8  # starts in the delay slot of the routine before it
+BATTLE:0x800E5100  # switch $sp to the scratchpad (saved at 0x1F800378)
+BATTLE:0x800E5110  # switch $sp back
+# Per-object callback (object+104), called with jalr from 0x800DB858.
+BATTLE:0x800DBA4C
+# 0x800E48F8 ends in a branch whose delay slot opens the next start
+# (0x800E4904), so its fall-through continues at 0x800E4908.
+BATTLE:0x800E4908

@@ -25,7 +25,28 @@ import vsmap  # noqa: E402
 REPO = vsmap.REPO
 LIST = os.path.join(REPO, "configs", "overlays.txt")
 RR = os.path.join(REPO, "external", "rood-reverse")
+EXTRA = os.path.join(REPO, "configs", "overlay_functions.txt")
 CODE_TYPES = ("c", "asm", "hasm")
+
+
+def extra_functions():
+    """configs/overlay_functions.txt: {module: {address, ...}}."""
+    out = {}
+    if not os.path.exists(EXTRA):
+        return out
+    with open(EXTRA, encoding="utf-8-sig") as f:
+        for line in f:
+            line = line.split("#", 1)[0].strip()
+            if not line:
+                continue
+            mod, _, addr = line.partition(":")
+            if not addr:
+                sys.exit(f"overlay_functions: want '<OVERLAY>:<address>': {line}")
+            a = int(addr.strip(), 16)
+            if a % 4:
+                sys.exit(f"overlay_functions: misaligned address: {line}")
+            out.setdefault(mod.strip(), set()).add(a)
+    return out
 
 
 def wanted_modules():
@@ -217,6 +238,10 @@ def overlay_tables(modules):
             pass
     # Calls that leave their own module: targets in another module's range.
     external = set()
+    extra = extra_functions()
+    unknown = sorted(set(extra) - set(modules))
+    if unknown:
+        sys.exit("overlay_functions: not in configs/overlays.txt: " + ", ".join(unknown))
     for name, (data, base) in images.items():
         for t in jal_targets(data, base):
             if not (base <= t < base + len(data)):
@@ -245,6 +270,12 @@ def overlay_tables(modules):
         # zero padding), or opens a code range.
         funcs |= {t for t in external if inside(t) and
                   (any(t == lo for lo, _ in ranges) or follows_return(data, base, t))}
+        listed = extra.get(mod, set())
+        bad = [a for a in listed if not inside(a)]
+        if bad:
+            sys.exit(f"overlay_functions: {mod} " + ", ".join(f"0x{a:08X}" for a in bad)
+                     + " outside its code ranges")
+        funcs |= listed
         funcs = {a for a in funcs if a % 4 == 0}
         tails = cross_function_jumps(data, base, funcs, inside)
         smc = smc_immediates(data, base, inside)

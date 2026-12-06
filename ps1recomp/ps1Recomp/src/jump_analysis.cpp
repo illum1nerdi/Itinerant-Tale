@@ -205,12 +205,23 @@ detectInternalReturnTargets(const std::vector<uint32_t> &instrs,
       continue;
     }
 
-    if ((inst.id == InstrId::ADDIU || inst.id == InstrId::ADDI) &&
-        inst.rt == kRa && inst.rs == kRa) {
+    // `ori` builds it as well: BATTLE's callback-list walker 0x800E511C sets
+    // `lui ra, 0x800E; ori ra, ra, 0x513C` before each `jr t0`. Missing it
+    // returned after the first callback, skipping the rest and leaking the
+    // walker's 48-byte frame every game frame until the stack reached the
+    // heap and the menu's allocation spun on the overwritten free list.
+    const bool raLow =
+        (inst.id == InstrId::ADDIU || inst.id == InstrId::ADDI || inst.id == InstrId::ORI) &&
+        inst.rt == kRa && inst.rs == kRa;
+    // Any other write to $ra (jal, lw, move) ends the lui pair.
+    if (!raLow && haveHi && writesGpr(inst, kRa))
+      haveHi = false;
+    if (raLow) {
       if (!haveHi)
         continue;
       haveHi = false;
-      base = hi + static_cast<uint32_t>(inst.imm16);
+      base = inst.id == InstrId::ORI ? (hi | static_cast<uint16_t>(inst.imm16))
+                                     : hi + static_cast<uint32_t>(inst.imm16);
       haveBase = base >= funcAddr && base < funcEnd;
       add(base);
       continue;

@@ -25,6 +25,10 @@ constexpr uint32_t addiu(uint8_t rt, uint8_t rs, uint16_t imm) {
   return (0x09u << 26) | (static_cast<uint32_t>(rs) << 21) |
          (static_cast<uint32_t>(rt) << 16) | imm;
 }
+constexpr uint32_t ori(uint8_t rt, uint8_t rs, uint16_t imm) {
+  return (0x0Du << 26) | (static_cast<uint32_t>(rs) << 21) |
+         (static_cast<uint32_t>(rt) << 16) | imm;
+}
 constexpr uint32_t sltiu(uint8_t rt, uint8_t rs, uint16_t imm) {
   return (0x0Bu << 26) | (static_cast<uint32_t>(rs) << 21) |
          (static_cast<uint32_t>(rt) << 16) | imm;
@@ -221,6 +225,42 @@ TEST(HijackedReturnAddress, FunctionWithoutARaConstantReportsNothing) {
   f[0] = lui(8, 0x8003); // $t0, not $ra
   f[1] = addiu(8, 8, 0x3C28);
   EXPECT_TRUE(detectInternalReturnTargets(f, kDecompressor).empty());
+}
+
+TEST(HijackedReturnAddress, OriBuildsTheConstantToo) {
+  // BATTLE 0x800E511C: `lui ra, 0x800E; ori ra, ra, 0x513C; jr t0` walks a
+  // callback list, each callback returning to the loop head.
+  constexpr uint32_t kWalker = 0x800E511C;
+  std::vector<uint32_t> f(16, kNop);
+  f[9] = lui(31, 0x800E);
+  f[11] = ori(31, 31, 0x513C);
+  f[12] = jr(8);
+  auto targets = detectInternalReturnTargets(f, kWalker);
+  ASSERT_EQ(targets.size(), 1u);
+  EXPECT_EQ(targets.front(), 0x800E513Cu);
+}
+
+TEST(HijackedReturnAddress, ABranchOutOfTheFunctionResumesToo) {
+  // BATTLE 0x800E4B70: `lui ra; ori ra` to its own epilogue, then a `j` into
+  // another function whose `jr $ra` comes back there.
+  ps1recomp::InstructionEmitter em;
+  ps1recomp::RecompFunction f;
+  f.name = "func_800E4B70";
+  f.address = 0x800E4B70;
+  f.instructions.assign(16, kNop);
+  f.instructions[0] = lui(31, 0x800E);
+  f.instructions[1] = ori(31, 31, 0x4B90); // index 8
+  f.instructions[2] = (0x02u << 26) | ((0x800E3600u >> 2) & 0x03FFFFFFu); // j 0x800E3600
+  f.instructions[9] = jr(31);
+  f.isLabelTarget.assign(f.instructions.size(), false);
+  f.size = static_cast<uint32_t>(f.instructions.size() * 4);
+
+  const std::string out = em.emitFunction(f);
+  const size_t stub = out.find("L_800E3600:");
+  ASSERT_NE(stub, std::string::npos) << out;
+  EXPECT_NE(out.find("if (ctx->r31 == 0x800E4B90u) goto L_800E4B90;", stub),
+            std::string::npos)
+      << out;
 }
 
 TEST(HijackedReturnAddress, IndirectJumpResumesInsteadOfReturning) {

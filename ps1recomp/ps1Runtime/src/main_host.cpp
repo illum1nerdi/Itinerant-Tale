@@ -1519,6 +1519,40 @@ int main(int argc, char *argv[]) {
         dump("ram", memory.ramPtr(), 2 * 1024 * 1024);
         dump("scratch", memory.scratchpadPtr(), 1024);
       }
+      // PS1_SP_EVERY=<n>: the guest $sp at this yield point, and the lowest
+      // seen so far, every n VBlanks (finds a stack that drifts down).
+      {
+        static const uint32_t spEvery = [] {
+          const char *e = std::getenv("PS1_SP_EVERY");
+          return e ? static_cast<uint32_t>(std::strtoul(e, nullptr, 10)) : 0u;
+        }();
+        static uint32_t spMin = 0xFFFFFFFFu;
+        if (spEvery) {
+          const uint32_t sp = static_cast<uint32_t>(ctx.r[29]);
+          if (sp >= 0x80000000u && sp < spMin)
+            spMin = sp;
+          if (v % spEvery == 0) {
+            // The host stack too, outermost frames last: if it deepens with
+            // $sp, guest code is recursing where the game meant to jump.
+            void *fr[62];
+            const int d = backtrace(fr, 62);
+#if defined(_WIN32)
+            const uintptr_t base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+#else
+            const uintptr_t base = 0;
+#endif
+            std::string line;
+            for (int i = 0; i < d; ++i) {
+              const uintptr_t a = reinterpret_cast<uintptr_t>(fr[i]);
+              line += (base && a >= base && a - base < 0x40000000u)
+                          ? fmt::format(" +{:X}", a - base)
+                          : fmt::format(" ?{:X}", a);
+            }
+            fmt::print(stderr, "[sp] vsync={} sp=0x{:08X} min=0x{:08X} depth={}{}\n", v, sp,
+                       spMin, d, line);
+          }
+        }
+      }
       // Prompt icons: every 10 VBlanks, repaint the game's button icons for
       // the device in use (cheap when nothing changed: a CRC per slot).
       if (!iconSwap.empty() && v % 10 == 0) {

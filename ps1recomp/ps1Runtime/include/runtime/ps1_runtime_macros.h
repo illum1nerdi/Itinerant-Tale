@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
 #include <iostream>
 #include <runtime/cpu_context.h>
 #include <runtime/gte.h>
@@ -199,6 +200,53 @@ inline uint32_t indirect_trace_ra_filter() {
       }                                                                        \
     }                                                                          \
   } while (0)
+
+// Stack balance check (build with -DPS1_SP_CHECK_BUILD, run with
+// PS1_SP_CHECK=1). Every emitted function notes $sp on entry and compares it
+// on exit. A function that returns with a different $sp leaks (or eats) its
+// caller's stack; enough of that and the stack grows into the heap. The first
+// few returns of each such function are logged. Some are legitimate: the
+// interrupt handler's own stack, BATTLE's scratchpad-stack switches, and
+// epilogue fragments entered as functions.
+inline void ps1SpUnbalanced(uint32_t func, uint32_t in, uint32_t out) {
+  static const bool on = std::getenv("PS1_SP_CHECK") != nullptr;
+  if (!on)
+    return;
+  static uint32_t seen[256][2] = {}; // {func, count}; game thread only
+  for (auto &e : seen) {
+    if (e[0] != func && e[0] != 0)
+      continue;
+    e[0] = func;
+    if (++e[1] <= 3)
+      std::fprintf(stderr, "[spcheck] func 0x%08X returned with sp 0x%08X, entered 0x%08X (%+d)\n",
+                   func, out, in, static_cast<int>(out - in));
+    return;
+  }
+}
+// Checked when the host function exits by any path: `jr $ra`, a tail jump
+// through the dispatcher, or a `j` into another function. Built only with
+// -DPS1_SP_CHECK_BUILD: a destructor in every function stops the compiler
+// turning tail calls ("falls through" chains) into jumps, so the host stack
+// would deepen with them.
+#if defined(PS1_SP_CHECK_BUILD)
+struct Ps1SpGuard {
+  recomp_context *ctx;
+  uint32_t func;
+  uint32_t in;
+  ~Ps1SpGuard() {
+    // ReturnFromException / BREAK unwind through recompiled frames before
+    // the BIOS restores $sp: not a leak.
+    if (std::uncaught_exceptions())
+      return;
+    if (static_cast<uint32_t>(ctx->r29) != in) [[unlikely]]
+      ps1SpUnbalanced(func, in, static_cast<uint32_t>(ctx->r29));
+  }
+};
+#define SP_CHECK_ENTER(func)                                                   \
+  Ps1SpGuard _sp_guard { ctx, func, static_cast<uint32_t>(ctx->r29) }
+#else
+#define SP_CHECK_ENTER(func) ((void)0)
+#endif
 
 // Guest address of the most recent indirect jump or call site.
 //
