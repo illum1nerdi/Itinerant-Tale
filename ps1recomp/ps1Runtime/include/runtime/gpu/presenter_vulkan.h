@@ -63,7 +63,6 @@ private:
   std::vector<Color16> snapVram_; // VRAM of the snapshot being presented
   std::vector<uint8_t> capRgb_;    // composed picture for capture()
   bool filterWarned_ = false;      // logged that filters are unavailable
-  uint32_t frames_ = 0; // presented frames (the video signal's subcarrier phase)
 };
 
 } // namespace ps1::gpu

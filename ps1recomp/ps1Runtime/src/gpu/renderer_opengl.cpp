@@ -2,6 +2,7 @@
 #include <fmt/format.h>
 #include "runtime/gpu/vram_dump.h"
 #include "runtime/gpu/osd.h"
+#include "runtime/psyq/psyq_state.h"
 #include "screen_filters_glsl.h" // generated: kScreenFiltersGlsl
 #include <algorithm>
 #include <iostream>
@@ -254,6 +255,13 @@ void RendererOpenGL::setupTexture() {
   glGenFramebuffers(1, &sigFbo_);
   glBindFramebuffer(GL_FRAMEBUFFER, sigFbo_);
   glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, sigTex_, 0);
+  if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+    // Without it, signals other than rgb show (and capture) nothing.
+    fmt::print(stderr, "[OpenGL] video-signal framebuffer incomplete; signals unavailable\n");
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glDeleteFramebuffers(1, &sigFbo_);
+    sigFbo_ = 0;
+  }
   glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
 
@@ -369,7 +377,9 @@ void RendererOpenGL::renderFrame() {
   SDL_GL_GetDrawableSize(window_, &w, &h); // pixels, not points (HiDPI)
   const Source src = uploadSnapshot();
   FilterParams params = filterSettings().params();
-  params.frame = frames_++;
+  // The subcarrier phase flips every emulated VBlank (field), so dot crawl
+  // follows the game's frame rate, not the host's.
+  params.frame = ps1::psyq::psyq_state().vsyncCounter.load(std::memory_order_relaxed);
   drawPicture(src, w, h, params);
   SDL_GL_SwapWindow(window_);
 }
@@ -396,6 +406,10 @@ bool RendererOpenGL::capture(const std::vector<FilterParams> &filters, uint32_t 
   const size_t row = static_cast<size_t>(w) * 3;
   glPixelStorei(GL_PACK_ALIGNMENT, 1);
   for (size_t i = 0; i < filters.size(); ++i) {
+    // Without the signal pass, a signal shot would be the plain picture
+    // saved under the signal's name: leave it empty (failed).
+    if (filters[i].signal != VideoSignal::Rgb && !sigFbo_)
+      continue;
     drawPicture(src, static_cast<int>(w), static_cast<int>(h), filters[i]);
     // GL rows run bottom-up.
     glReadPixels(0, 0, static_cast<GLsizei>(w), static_cast<GLsizei>(h), GL_RGB,

@@ -260,10 +260,17 @@ vec2 signalCrosstalk(int s) {
 
 float gaussW(float d, float sigma) { return exp(-0.5 * d * d / (sigma * sigma)); }
 
-float hash13(vec3 p) {
-  p = fract(p * 0.1031);
-  p += dot(p, p.zyx + 31.32);
-  return fract((p.x + p.y) * p.z);
+// RF noise: a 0..1 value per pixel, frame and channel. Integer maths, so
+// both presenters get the same bits. The finaliser is Chris Wellons'
+// public-domain "lowbias32" mixer (see THIRD_PARTY.md).
+float noise01(ivec2 p, uint frame, uint channel) {
+  uint h = uint(p.x) + 1024u * (uint(p.y) + 512u * (frame + 64u * channel));
+  h ^= h >> 16;
+  h *= 0x7feb352du;
+  h ^= h >> 15;
+  h *= 0x846ca68bu;
+  h ^= h >> 16;
+  return float(h >> 8) * (1.0 / 16777216.0);
 }
 
 vec3 signalPixel(ivec2 p) {
@@ -340,9 +347,9 @@ vec3 signalPixel(ivec2 p) {
     if (rf) {
       o.x = (o.x + 0.12 * gS / gW) / 1.12;
       o.yz *= 0.9;
-      vec3 seed = vec3(vec2(p), mod(uFrame, 64.0));
-      o.x += (hash13(seed) - 0.5) * 0.035;
-      o.yz += (vec2(hash13(seed + 17.0), hash13(seed + 43.0)) - 0.5) * 0.02;
+      uint f = uint(mod(uFrame, 64.0));
+      o.x += (noise01(p, f, 0u) - 0.5) * 0.035;
+      o.yz += (vec2(noise01(p, f, 1u), noise01(p, f, 2u)) - 0.5) * 0.02;
     }
   }
   return clamp(kYiqToRgb * o, 0.0, 1.0);

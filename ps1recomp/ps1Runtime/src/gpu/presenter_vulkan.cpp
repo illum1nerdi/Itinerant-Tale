@@ -1,6 +1,7 @@
 #include "runtime/gpu/presenter_vulkan.h"
 #include "runtime/gpu/vram_dump.h"
 #include "runtime/gpu/osd.h"
+#include "runtime/psyq/psyq_state.h"
 
 // Headers only (Khronos Vulkan-Headers submodule); every entry point is
 // fetched at runtime through SDL's loader, so a machine without Vulkan
@@ -1185,6 +1186,10 @@ bool PresenterVulkan::capture(const std::vector<FilterParams> &filters, uint32_t
 bool PresenterVulkan::captureOne(const FilterParams &filter, uint32_t outW, uint32_t outH, uint32_t w,
                                  uint32_t h, std::vector<uint8_t> &out) {
   VulkanState &v = *vk_;
+  // A signal shot without the signal pass would be the plain picture saved
+  // under the signal's name.
+  if (filter.signal != VideoSignal::Rgb && !signalReady(v))
+    return false;
   // "none" with a video signal takes the shader path too (its sharp mode).
   const bool shaded = filter.filter != ScreenFilter::None || wantsSignal(v, filter);
   if (shaded && !v.pipeline)
@@ -1295,7 +1300,9 @@ void PresenterVulkan::renderFrame() {
   // video signal but rgb, draw with the fragment shader (when its pipeline
   // exists).
   FilterParams filter = filterSettings().params();
-  filter.frame = frames_++;
+  // The subcarrier phase flips every emulated VBlank (field), so dot crawl
+  // follows the game's frame rate, not the host's.
+  filter.frame = ps1::psyq::psyq_state().vsyncCounter.load(std::memory_order_relaxed);
   const bool shaded =
       (filter.filter != ScreenFilter::None || wantsSignal(v, filter)) && filtersReady();
   if (!shaded && !preparePrescale(vp, w, h))

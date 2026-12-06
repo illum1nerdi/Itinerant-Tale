@@ -76,8 +76,9 @@ target_link_libraries(ps1Runtime_lib
 #  - Vulkan needs SPIR-V: present.vert/present.frag (which #include it) are
 #    compiled at build time with glslangValidator (msys2:
 #    mingw-w64-x86_64-glslang; Linux: glslang-tools), for Vulkan 1.0.
-#    Without it, or if it fails, the build uses the pre-built copies in
-#    shaders/spv/; after changing a shader, run
+#    Without it, or if it cannot run or is too old, the build uses the
+#    pre-built copies in shaders/spv/ (a shader error stops the build);
+#    after changing a shader, run
 #    `cmake --build <dir> --target update_spirv` to refresh them.
 # ---------------------------------------------------------------------------
 set(PS1_SHADER_DIR ${CMAKE_CURRENT_SOURCE_DIR}/shaders)
@@ -106,7 +107,8 @@ if(PS1_GLSLANG)
         else()
             set(var kPresentFragSpv)
         endif()
-        # Falls back to the pre-built header if glslangValidator fails.
+        # Falls back to the pre-built header only if glslangValidator cannot
+        # run (or is too old); shader errors fail the build.
         add_custom_command(
             OUTPUT ${out}
             COMMAND ${CMAKE_COMMAND} -DGLSLANG=${PS1_GLSLANG}

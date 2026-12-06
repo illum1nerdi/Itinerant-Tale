@@ -43,7 +43,8 @@
   X(PFNGLGENFRAMEBUFFERSPROC, glGenFramebuffers)                               \
   X(PFNGLBINDFRAMEBUFFERPROC, glBindFramebuffer)                               \
   X(PFNGLFRAMEBUFFERTEXTURE2DPROC, glFramebufferTexture2D)                     \
-  X(PFNGLDELETEFRAMEBUFFERSPROC, glDeleteFramebuffers)
+  X(PFNGLDELETEFRAMEBUFFERSPROC, glDeleteFramebuffers)                         \
+  X(PFNGLCHECKFRAMEBUFFERSTATUSPROC, glCheckFramebufferStatus)
 
 namespace ps1::gpu::gl {
 #define PS1_GL_DECLARE(type, name) extern type name;
@@ -84,6 +85,7 @@ PS1_GL_FUNCTIONS(PS1_GL_DECLARE)
 #define glBindFramebuffer ps1::gpu::gl::glBindFramebuffer
 #define glFramebufferTexture2D ps1::gpu::gl::glFramebufferTexture2D
 #define glDeleteFramebuffers ps1::gpu::gl::glDeleteFramebuffers
+#define glCheckFramebufferStatus ps1::gpu::gl::glCheckFramebufferStatus
 
 namespace ps1::gpu {
 /// Resolve GL entry points for the current context.  Returns false (and

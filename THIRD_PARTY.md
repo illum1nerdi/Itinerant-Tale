@@ -22,6 +22,10 @@ This file lists all code in this repository that came from other projects, and t
 - **Credit (courtesy):** Timothy Lottes' public-domain CRT shader. Our CRT mode is our own code, written from his published description of the technique: a Gaussian beam per scanline, Gaussian horizontal reconstruction, bloom, a shadow mask and a barrel warp. The warp formula and its default constants (1/32, 1/24) follow his shader.
 - **License:** public domain (the original); no code copied.
 
+### Video-signal noise hash (`ps1recomp/ps1Runtime/shaders/screen_filters.glsl`, `noise01`)
+- **Source:** the "lowbias32" integer hash finaliser by Chris Wellons (https://github.com/skeeto/hash-prospector), whose shifts and multipliers it uses.
+- **License:** public domain (Unlicense). The rest of the video-signal emulation (NTSC YIQ encoding, band-limiting, subcarrier crosstalk) is our own code, written from the NTSC signal's physics. No NTSC shader or filter library was used, including blargg's nes_ntsc/snes_ntsc.
+
 ### Libraries used by ps1-recomp (`ps1recomp/third_party/`, git submodules)
 
 | Library | Source | License |
