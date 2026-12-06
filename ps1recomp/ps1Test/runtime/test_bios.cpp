@@ -1,3 +1,4 @@
+#include "test_env.h"
 #include <vector>
 #include "runtime/bios/bios.h"
 #include "runtime/cdrom/cdrom_controller.h"

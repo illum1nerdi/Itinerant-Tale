@@ -1,3 +1,4 @@
+#include "test_env.h"
 #include "runtime/metrics.h"
 
 #include "runtime/gpu/gpu.h"

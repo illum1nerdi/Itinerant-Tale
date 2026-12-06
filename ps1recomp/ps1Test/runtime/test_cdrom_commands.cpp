@@ -289,6 +289,10 @@ TEST_F(CdromCommandTest, ReadsWaitsForTheAckBeforeTheNextSector) {
   cd.tick(10000000);
   EXPECT_EQ(fs.lastLba, first) << "read on while INT1 was unacknowledged";
   ack();
+  // The game takes the sector (index 0, request register: BFRD); the drive
+  // holds the next one until then.
+  cd.writeRegister(kAddr, 0);
+  cd.writeRegister(kFlag, 0x80);
   cd.tick(cd.getCyclesPerSector());
   EXPECT_EQ(fs.lastLba, first + 1);
 }

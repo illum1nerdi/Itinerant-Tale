@@ -140,8 +140,9 @@ TEST_F(CdromControllerTest, TakeSectorPayloadCopiesUserDataAndConsumesTheSector)
   std::array<uint8_t, ps1::cdrom::SECTOR_SIZE_RAW> payload{};
   const uint32_t got = cdrom.takeSectorPayload(payload.data(), payload.size());
 
-  // Default mode is 2048-byte sectors: user data starts 24 bytes in.
-  EXPECT_EQ(got, ps1::cdrom::SECTOR_SIZE_RAW - 24u);
+  // Default mode is 2048-byte sectors: the 2048 bytes of user data, which
+  // start 24 bytes into the raw sector.
+  EXPECT_EQ(got, 2048u);
   for (uint32_t i = 0; i < got; ++i)
     ASSERT_EQ(payload[i], payload[0]) << "byte " << i << " came from elsewhere";
 
@@ -158,5 +159,9 @@ TEST_F(CdromControllerTest, TakeSectorPayloadHonoursTheDestinationSize) {
   uint8_t small[64];
   std::memset(small, 0, sizeof small);
   EXPECT_EQ(cdrom.takeSectorPayload(small, sizeof small), sizeof small);
+  // The rest stays in the data FIFO for the next read, as on hardware.
+  EXPECT_TRUE(cdrom.hasSectorReady());
+  std::array<uint8_t, 2048> rest{};
+  EXPECT_EQ(cdrom.takeSectorPayload(rest.data(), rest.size()), 2048u - sizeof small);
   EXPECT_FALSE(cdrom.hasSectorReady());
 }

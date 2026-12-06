@@ -658,10 +658,18 @@ namespace {
 uint32_t g_lastDispatch = 0;
 uint32_t g_lastA0 = 0;
 int g_dispatchCount = 0;
+// When set, each dispatched callback takes the announced sector into the data
+// FIFO, as a game's data callback does (BFRD + DMA3). The drive holds the next
+// sector until the game has taken the current one.
+cdrom::CdromController *g_readingCd = nullptr;
 void recordDispatch(recomp_context *c, uint32_t addr) {
   g_lastDispatch = addr;
   g_lastA0 = c->r[A0];
   ++g_dispatchCount;
+  if (g_readingCd) { // index 0, request register: BFRD
+    g_readingCd->writeRegister(0x1F801800, 0);
+    g_readingCd->writeRegister(0x1F801803, 0x80);
+  }
 }
 struct ScopedHook {
   ScopedHook() {
@@ -670,7 +678,10 @@ struct ScopedHook {
     g_dispatchCount = 0;
     g_testRecompDispatchHook = &recordDispatch;
   }
-  ~ScopedHook() { g_testRecompDispatchHook = nullptr; }
+  ~ScopedHook() {
+    g_testRecompDispatchHook = nullptr;
+    g_readingCd = nullptr;
+  }
 };
 
 TEST_F(BiosSyscallTest, VBlankQueuesTheDisplaySwapCallbackWithSwapDone) {
@@ -696,6 +707,7 @@ TEST_F(BiosSyscallTest, StreamingReadPumpsTheNextSectorAfterTheDataCallback) {
   auto &st = ps1::psyq::psyq_state();
   st.cdDataCb = 0x80047300;
   st.cdRemaining = 3;
+  g_readingCd = &cd;
   bios->queueCdromEvent(1);
   bios->drainPendingCallbacksSlow();
   bios->setCdromController(nullptr);

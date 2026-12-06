@@ -702,7 +702,7 @@ TEST_F(GpuPrimitivesTest, CensusDumpCountsDrawnDegenerateAndClipped) {
 
   const auto path = std::filesystem::temp_directory_path() /
                     ("ps1_gpu_census_" + std::to_string(::getpid()) + ".txt");
-  gpu.censusDump(path.c_str());
+  gpu.censusDump(path.string().c_str());
   std::ifstream in(path);
   std::string header;
   std::getline(in, header);

@@ -132,6 +132,12 @@ target_link_libraries(ps1Runtime_tests
         fmt::fmt
 )
 
+# Several tests keep a ps1::Memory (2 MB of RAM and more) on the stack; Windows'
+# default 1 MB main-thread stack overflows on them.
+if(WIN32)
+    target_link_options(ps1Runtime_tests PRIVATE -Wl,--stack,33554432)
+endif()
+
 gtest_discover_tests(ps1Runtime_tests)
 
 # Phase 5 E2E Tests
