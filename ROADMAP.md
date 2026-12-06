@@ -315,7 +315,7 @@ Order matters here. Reach gameplay first, then do controller support **before an
   - *Done when:* on a dual-screen device the map and status appear on the bottom screen and are gone from the top, the layout can be switched off in settings, and single-screen devices are unaffected.
 - [ ] **Faster loads.** Make CD reads instant (no seek/read timing), with an optional turbo during load screens.
 - [ ] **Settings menu on the title screen (user request, 2026-12-05).** A port-settings menu reached from the game's own title menu (NEW GAME / CONTINUE / SOUND), with every port feature in it.
-  - **Nested categories:** Audio, Video (presenter, scaling, filters, widescreen, frame generation, brightness/gamma, HDR), Gameplay (fast forward, faster loads, controls) and Modern/Classic features (clean or original geometry, widescreen UI layout, 60 fps, button prompts). Every later feature gets its entry here as it lands.
+  - **Nested categories:** Audio, Video (presenter, scaling, filters, widescreen, frame generation, brightness/gamma, HDR), Gameplay (fast forward, faster loads, controls, swap confirm/cancel) and Modern/Classic features (clean or original geometry, widescreen UI layout, 60 fps, button prompts). Every later feature gets its entry here as it lands.
   - **Fully controller-navigable:** D-pad or stick moves, Cross/Circle (or the device's confirm/back) enter and leave, L1/R1 switch category. Keyboard and mouse work too. It uses the button icons from the controller item.
   - **How:**
     - add the entry by patching TITLE's menu (guarded `configs/patches.txt` / entry hooks) and draw our own menu over the paused title. Don't build the menu out of the game's code.
@@ -336,10 +336,23 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - widescreen on/off, once widescreen exists;
     - brightness/gamma: a calibration screen ("adjust until the symbol is barely visible"), also added to Video settings;
     - controller check: a button prompt style preview;
+    - **confirm/cancel layout:** modern (Cross confirms) or the game's original (Circle confirms). Modern is preselected. Show the two layouts side by side with the real icons. See the confirm/cancel item below;
     - audio volume.
   - **Controller-first:** every step works with a pad alone, as the Settings menu does. Keyboard and mouse also work.
+  - **On-screen button prompts (user request, 2026-12-06):**
+    - A prompt bar along the bottom of the screen shows what each button does on the current step ("✕ Select  ○ Back  L1/R1 Page"), drawn with the button icons for the active device (controller item: icon families, follow the last-used device).
+    - It reflects the confirm/cancel choice the moment it changes.
   - **Shared code:** shares its widgets and storage with the Settings menu (item below). Build the shared menu toolkit once.
   - *Done when:* deleting the settings file and starting the game shows the menu before the first logo; choices made there are applied and survive a restart; and it is never shown again until reset.
+- [ ] **Swap confirm/cancel (user request, 2026-12-06).** A setting in Settings → Controls that flips the confirm and cancel buttons. It is also asked in the First Boot menu.
+  - **Default: modern.** Cross (bottom face button) confirms and Circle (right face button) cancels. That is flipped from the game's native layout, where Circle confirms.
+  - **Original:** the game's own layout, for purists.
+  - **Scope:**
+    - Applies to the game's menus and to our own (Settings, First Boot).
+    - It must not break combat and field controls that use those buttons for other things. Find where the game reads confirm/cancel (mips-analyst) and swap only there. If that isn't separable, swap the physical buttons and record the effect on field controls.
+    - **Possible user question:** what happens to field/battle actions on those buttons? Ask under "Questions for the user" if a choice is needed.
+  - **Prompts follow it:** the game's own on-screen prompts (icon swap item) draw the swapped icons, so the screen never says "○ OK" when ✕ is OK. The same goes for the First Boot prompt bar. This sits alongside the existing per-position mapping and the Nintendo swap in controls.toml.
+  - *Done when:* with the default, ✕ confirms and ○ backs out of every game menu and our menus, the prompts show the matching icons, and "Original" restores the stock behaviour.
 - [ ] **Brightness and gamma (user request, 2026-12-06).** A brightness/gamma adjustment applied in the presenter, after the filters and before output, in both Vulkan and OpenGL. It appears in the First Boot menu and in Video settings. The default is neutral, bit-identical to today.
 - [ ] **HDR output (user request, 2026-12-06; for a future agent).** Render and present in HDR on HDR displays, with a toggle in Video settings (off by default).
   - **Vulkan:** an HDR10 swapchain (`VK_COLOR_SPACE_HDR10_ST2084_EXT` with A2B10G10R10, or scRGB FP16 where supported).
