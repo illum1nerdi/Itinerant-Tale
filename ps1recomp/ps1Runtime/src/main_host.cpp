@@ -24,6 +24,7 @@
 #include <exception>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <memory>
 #include <fmt/format.h>
 #include <iostream>
@@ -1769,7 +1770,16 @@ int main(int argc, char *argv[]) {
   ps1::input::InputScript inputScript;
   if (const char *scriptEnv = std::getenv("PS1_INPUT_SCRIPT")) {
     std::vector<std::string> errors;
-    inputScript = ps1::input::InputScript::parse(scriptEnv, &errors);
+    // `@path`: read the script from a file (an environment variable is capped
+    // at 32767 characters on Windows, too little for a long repeated pattern).
+    std::string scriptText = scriptEnv;
+    if (scriptText.size() > 1 && scriptText[0] == '@') {
+      std::ifstream sf(scriptText.substr(1), std::ios::binary);
+      scriptText.assign(std::istreambuf_iterator<char>(sf), {});
+      while (!scriptText.empty() && (scriptText.back() == 10 || scriptText.back() == 13))
+        scriptText.pop_back();
+    }
+    inputScript = ps1::input::InputScript::parse(scriptText, &errors);
     for (const auto &e : errors)
       fmt::print(stderr, "[script] ignored {}\n", e);
     for (const auto &st : inputScript.steps())

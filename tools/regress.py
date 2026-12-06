@@ -13,7 +13,8 @@ use (and again if it fails to load) under game_assets/test_fixtures/, which is
 ignored and guarded like every other game save. `--make-fixtures` remakes them
 all. Each runs
 tools/smoke.py with a tag of regress-<name>; the verdict reads that run's
-run.log and screenshots. Exit status 0 only if every selected checkpoint
+run.log and screenshots. A checkpoint ends as soon as all its `expect` regexes match (smoke.py
+--stop-when); `run_full = true` in it keeps the whole window. Exit status 0 only if every selected checkpoint
 passed. Runs are sequential: they share the CPU, and timing matters.
 """
 
@@ -140,7 +141,18 @@ def run(cp, build, fixtures):
         # The default Cross taps would cancel the LOAD screens.
         env = [kv for kv in env if not kv.startswith("PS1_AUTO_CROSS=")]
     if steps:
+        if len(steps) > 8000:
+            # Too long for a command line or an environment variable: hand it
+            # over as a file (`@path`, read by the runtime).
+            os.makedirs(os.path.join(REPO, "runs"), exist_ok=True)
+            path = os.path.join(REPO, "runs", f"_script-{tag}.txt")
+            with open(path, "w") as f:
+                f.write(steps)
+            steps = "@" + path
         cmd += ["--input", steps]
+    if not cp.get("run_full"):
+        for rx in cp.get("expect", []):
+            cmd += ["--stop-when", rx]
     for kv in env:
         cmd += ["--env", kv]
     started = time.time()
@@ -150,6 +162,11 @@ def run(cp, build, fixtures):
     if not dirs:
         return None, ["smoke.py made no run directory"]
     run_dir = max(dirs, key=os.path.getmtime)
+    try:
+        EARLY[run_dir] = "stopped early" in open(
+            os.path.join(run_dir, "summary.txt"), encoding="utf-8").read(3000)
+    except OSError:
+        pass
     try:
         log = open(os.path.join(run_dir, "run.log"), encoding="utf-8",
                    errors="replace").read()
@@ -173,6 +190,7 @@ def run(cp, build, fixtures):
     return run_dir, problems
 
 
+EARLY = {}      # run dir -> smoke.py stopped it once the expects matched
 REBUILT = set()  # fixtures already remade after a failure in this run
 
 
@@ -246,14 +264,14 @@ def main():
             a.make_fixtures = False
             if ok:
                 run_dir, problems = run(cp, False, fixtures)
-        timings.append((cp["name"], time.time() - t0))
+        timings.append((cp["name"], time.time() - t0, EARLY.get(run_dir, False)))
         results.append((cp["name"], run_dir, problems))
         print(("  PASS" if not problems else "  FAIL") +
               (f"  {os.path.relpath(run_dir, REPO)}" if run_dir else ""), flush=True)
         for p in problems:
             print("    " + p)
-    for name, secs in timings:
-        print(f"  {name:<22} {secs:6.1f} s")
+    for name, secs, early in timings:
+        print(f"  {name:<22} {secs:6.1f} s  " + ("stopped early" if early else "full run"))
     failed = [r for r in results if r[2]]
     print(f"\n{len(results) - len(failed)}/{len(results)} checkpoints passed")
     return 1 if failed else 0

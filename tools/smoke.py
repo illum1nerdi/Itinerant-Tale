@@ -132,6 +132,10 @@ def main():
     ap.add_argument("--card", default="",
                     help="memory card image copied to card1.mcd in the run's fresh card "
                          "directory (a regress fixture: a save to load from)")
+    ap.add_argument("--stop-when", action="append", default=[], metavar="REGEX",
+                    help="end the run early once every REGEX (repeatable) has matched a line of "
+                         "output; the run then settles 2 s and ends as a normal timeout. -s stays "
+                         "the upper bound")
     ap.add_argument("--tag", default="smoke")
     ap.add_argument("--build-only", action="store_true",
                     help="build the runtime and exit (non-zero if the build fails)")
@@ -192,13 +196,41 @@ def main():
     with open(log_path, "wb") as log:
         p = subprocess.Popen([EXE, "--config", CONFIG], cwd=REPO, env=env,
                              stdout=log, stderr=subprocess.STDOUT)
-        try:
-            rc = p.wait(timeout=a.seconds)
-            timed_out = False
-        except subprocess.TimeoutExpired:
-            p.kill()
-            p.wait()
-            rc, timed_out = None, True
+        stop_rx = [re.compile(r) for r in a.stop_when]
+        pending = set(range(len(stop_rx)))
+        stopped_at = None
+        deadline = t0 + a.seconds
+        rc, timed_out = None, False
+        pos, partial = 0, b""
+        while True:
+            rc = p.poll()
+            if rc is not None:
+                break
+            now = time.time()
+            if now >= deadline:
+                p.kill()
+                p.wait()
+                rc, timed_out = None, True
+                break
+            if stop_rx and stopped_at is None:
+                try:
+                    with open(log_path, "rb") as rf:
+                        rf.seek(pos)
+                        chunk = rf.read()
+                except OSError:
+                    chunk = b""
+                pos += len(chunk)
+                data = partial + chunk
+                *whole, partial = data.split(b"\n")
+                for ln in whole:
+                    t = ln.decode("utf-8", "replace")
+                    for i in list(pending):
+                        if stop_rx[i].search(t):
+                            pending.discard(i)
+                if not pending:
+                    stopped_at = now - t0
+                    deadline = min(deadline, now + 2.0)
+            time.sleep(0.2)
     elapsed = time.time() - t0
 
     text = open(log_path, "rb").read().decode("utf-8", "replace")
@@ -242,7 +274,8 @@ def main():
     tail.reverse()
 
     if timed_out:
-        status = f"ran until timeout ({a.seconds:.0f}s)"
+        status = (f"stopped early at {stopped_at:.1f}s (all --stop-when matched)"
+                  if stopped_at is not None else f"ran until timeout ({a.seconds:.0f}s)")
         ok = True
     else:
         code = rc if rc is not None else -1

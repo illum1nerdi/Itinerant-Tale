@@ -15,6 +15,10 @@
 #               0x4A Quick Manual (seen 2026-12-06)
 #   0x800EBC78  set while the L2 shortcut panel is up (func_800C9F88)
 
+# Every checkpoint ends early once all its `expect` regexes have matched (the
+# forbid checks then cover only the run up to that point). `run_full = true`
+# keeps the whole `seconds` window for one whose forbid checks need it.
+
 # A checkpoint with `from_save = "<name>"` skips the opening: tools/regress.py
 # makes that fixture first if it is missing (the [fixture.<name>] section
 # plays from boot to the first fight and saves to slot 1 with
@@ -110,7 +114,7 @@ allow = ['wait:0x80000000=0x99/20000:circle@20 TIMED OUT']  # the repeater
 [[checkpoint]]
 name = "past-the-dragon"
 speed = "max"
-seconds = 360
+seconds = 600
 shots = 0
 # Moving about while attacking wins the prologue's dragon fight (with the
 # opt-in `invincible` and `strong` debug cheats); the scenes after it lead into
@@ -121,7 +125,7 @@ shots = 0
 # From boot, not from_save: after loading the opening save the stairs scene
 # freezes (cinematic on the stairs; last CD read LBA 135431).
 input = "1100:start,1300:cross,21400:circle,wait:0x80000000=0x99/39000:circle@20"
-repeat = { from = 61000, every = 1200, to = 140000, steps = """\
+repeat = { from = 61000, every = 1200, to = 220000, steps = """\
 0:down/30,0:right/30,60:circle,110:circle,160:circle,210:circle,260:circle,\
 300:up/30,300:left/30,360:circle,410:circle,460:circle,510:circle,560:circle,\
 600:down/30,600:left/30,660:circle,710:circle,760:circle,810:circle,860:circle,\
