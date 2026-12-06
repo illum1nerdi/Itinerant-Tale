@@ -10,6 +10,7 @@
 #include <functional>
 #include <map>
 #include <set>
+#include <ps1recomp/code_pointers.h>
 #include <ps1recomp/dispatch_emitter.h>
 #include <ps1recomp/elf_parser.h>
 #include <ps1recomp/hle_emitter.h>
@@ -633,6 +634,14 @@ int main(int argc, char *argv[]) {
       if (od.contains("verify_resident"))
         ovlVerify = toml::find<bool>(od, "verify_resident");
     }
+    // [code_pointer_scan] enabled = false turns off finding overlay functions
+    // through code pointers in the overlay's data (code_pointers.h).
+    bool codePointerScan = true;
+    if (config.contains("code_pointer_scan")) {
+      const auto &cs = toml::find(config, "code_pointer_scan");
+      if (cs.contains("enabled"))
+        codePointerScan = toml::find<bool>(cs, "enabled");
+    }
     struct OverlayCandidate {
       uint32_t addr = 0;
       std::string name, overlay;
@@ -767,6 +776,50 @@ int main(int argc, char *argv[]) {
                                                 a >= ovl_ramBase + ovl_codeSize;
                                        }),
                         ovl_funcs.end());
+
+        // Functions reached only through pointers in the overlay's data
+        // (callback / jalr tables): see code_pointers.h. Needs code_ranges
+        // to tell the data apart from the code.
+        if (codePointerScan && !codeRanges.empty() && !ovl_data.empty() &&
+            ovl_codeOffset + ovl_codeSize <= ovl_data.size()) {
+          CodePointerScanInput cps;
+          cps.imageLo = ovl_ramBase;
+          cps.imageHi = ovl_ramBase + ovl_codeSize;
+          cps.codeRanges = codeRanges;
+          cps.readWord = [&](uint32_t a, uint32_t &w) {
+            if (a < ovl_ramBase || ovl_codeSize < 4 || a - ovl_ramBase > ovl_codeSize - 4)
+              return false;
+            const uint8_t *p = ovl_data.data() + ovl_codeOffset + (a - ovl_ramBase);
+            w = p[0] | (p[1] << 8) | (p[2] << 16) | (static_cast<uint32_t>(p[3]) << 24);
+            return true;
+          };
+          for (const auto &l : localJumps)
+            if (l.module == ovl_name) {
+              auto nx = std::upper_bound(ovl_funcs.begin(), ovl_funcs.end(), l.entry);
+              cps.noSplit.emplace_back(std::min(l.bodyStart, l.entry),
+                                       nx != ovl_funcs.end() ? *nx : rangeEnd(l.entry));
+            }
+          const auto cp = findCodePointerEntries(cps, ovl_funcs);
+          for (uint32_t a : cp.entries)
+            fmt::print("  [{}] code pointer entry 0x{:08X}\n", ovl_name, a);
+          for (uint32_t a : cp.tails)
+            fmt::print("  [{}] code pointer shared block 0x{:08X}\n", ovl_name, a);
+          // Switch tables are the bulk of the code pointers in data: count them.
+          size_t caseLabels = 0;
+          for (const auto &[a, why] : cp.rejected)
+            if (why == kCodePointerSwitchCase)
+              ++caseLabels;
+            else
+              fmt::print("  [{}] code pointer 0x{:08X} rejected: {}\n", ovl_name, a, why);
+          fmt::print("  [{}] code pointers: {} data words, {} new entries (+{} shared "
+                     "blocks), {} rejected ({} switch case labels)\n",
+                     ovl_name, cp.pointerWords, cp.entries.size(), cp.tails.size(),
+                     cp.rejected.size(), caseLabels);
+          ovl_funcs.insert(ovl_funcs.end(), cp.entries.begin(), cp.entries.end());
+          ovl_funcs.insert(ovl_funcs.end(), cp.tails.begin(), cp.tails.end());
+          std::sort(ovl_funcs.begin(), ovl_funcs.end());
+          ovl_funcs.erase(std::unique(ovl_funcs.begin(), ovl_funcs.end()), ovl_funcs.end());
+        }
 
         // This overlay's own names. They stay out of addr_to_name: several
         // overlays share addresses, and the main dispatch table must not

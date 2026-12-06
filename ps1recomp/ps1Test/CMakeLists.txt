@@ -41,6 +41,7 @@ add_executable(ps1Recomp_tests
     recompiler/test_dispatch_emitter.cpp
     recompiler/test_forward_branch.cpp
     recompiler/test_jump_analysis.cpp
+    recompiler/test_code_pointers.cpp
     recompiler/test_instruction_semantics.cpp
 )
 

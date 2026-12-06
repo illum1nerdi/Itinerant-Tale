@@ -9,6 +9,7 @@ add_library(ps1Recomp_lib
     src/hle_emitter.cpp
     src/dispatch_emitter.cpp
     src/jump_analysis.cpp
+    src/code_pointers.cpp
 )
 
 target_include_directories(ps1Recomp_lib
