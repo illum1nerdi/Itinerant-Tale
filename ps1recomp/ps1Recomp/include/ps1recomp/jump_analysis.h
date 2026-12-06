@@ -6,6 +6,7 @@
 // gotos instead of a runtime dispatch.
 
 #include <cstdint>
+#include <ps1recomp/mips_decoder.h>
 #include <vector>
 
 namespace ps1recomp {
@@ -70,6 +71,26 @@ detectComputedCodeJump(const std::vector<uint32_t> &instrs, size_t jr_idx,
 ///          empty when the function never hijacks `$ra`.
 std::vector<uint32_t>
 detectInternalReturnTargets(const std::vector<uint32_t> &instrs,
+                            uint32_t funcAddr);
+
+/// The out-of-function counterpart: `lui $ra` + `ori`/`addiu $ra, $ra` that
+/// point $ra outside the function, before a jump out of it.
+///
+///   LUI   $ra, 0x800D
+///   B     0x800DC638            ; another function
+///   ORI   $ra, $ra, 0xB888      ; it "returns" into a shared epilogue
+///
+/// The callee's `jr $ra` lands on the constant, not on our caller. The emitter
+/// therefore continues at the constant (by dispatch) when a jump out of this
+/// function comes back with $ra still holding it; otherwise the epilogue that
+/// restores $s0-$s7 and $sp never runs (BATTLE 0x800E6F9C).
+///
+/// \returns the out-of-function `$ra` constants, in program order, deduplicated.
+/// True if `inst` writes general-purpose register `reg` ($zero never).
+bool writesGpr(const Instruction &inst, uint8_t reg);
+
+std::vector<uint32_t>
+detectExternalReturnTargets(const std::vector<uint32_t> &instrs,
                             uint32_t funcAddr);
 
 } // namespace ps1recomp

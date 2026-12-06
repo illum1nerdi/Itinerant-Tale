@@ -491,6 +491,15 @@ std::string InstructionEmitter::emitFunction(const RecompFunction &func) const {
   if (!func.entryHook.empty())
     result += fmt::format("    psyq_entry_hook(\"{}\", ctx);\n", func.entryHook);
 
+  // $ra pointed outside the function (a shared epilogue elsewhere): when a
+  // jump out comes back still holding it, continue there instead of returning.
+  // Not when this function was entered with that $ra: then our host caller
+  // continues there itself, and dispatching it too would run it twice.
+  const std::vector<uint32_t> raExternal =
+      detectExternalReturnTargets(func.instructions, func.address);
+  if (!raExternal.empty())
+    result += "    const uint32_t _ra_in = ctx->r31;\n";
+
   uint32_t pc = func.address;
   size_t numInstr = func.instructions.size();
 
@@ -564,8 +573,17 @@ std::string InstructionEmitter::emitFunction(const RecompFunction &func) const {
   // it entered ends in `jr $ra`, which is a resume, not a return. Returning
   // anyway unwinds past this function's epilogue, so whatever it stashed on
   // entry -- $sp included -- is never restored.
+  auto externalResume = [&]() {
+    std::string code;
+    for (uint32_t target : raExternal)
+      code += fmt::format(
+          "    if (ctx->r31 == 0x{0:08X}u && _ra_in != 0x{0:08X}u) {{ recomp_dispatch(rdram, ctx, 0x{0:08X}u); return; }}\n",
+          target);
+    return code;
+  };
+
   auto indirectJump = [&](uint8_t rs, uint32_t site) {
-    if (raResume.empty())
+    if (raResume.empty() && raExternal.empty())
       return fmt::format("JUMP_INDIRECT_AT(ctx, {}, 0x{:08X}u);", reg(rs), site);
     std::string code =
         fmt::format("JUMP_INDIRECT_RESUME_AT(ctx, {}, 0x{:08X}u);\n", reg(rs), site);
@@ -573,6 +591,7 @@ std::string InstructionEmitter::emitFunction(const RecompFunction &func) const {
       code += fmt::format("    if (ctx->r31 == 0x{:08X}u) goto {};\n", target,
                           label(target));
     }
+    code += externalResume();
     code += "    return;";
     return code;
   };
@@ -865,8 +884,14 @@ std::string InstructionEmitter::emitFunction(const RecompFunction &func) const {
   // the target corresponds to a known function.
   for (uint32_t target : oob_set) {
     result += fmt::format("{}:\n", label(target));
-    result += fmt::format(
-        "    recomp_dispatch(rdram, ctx, 0x{:08X}); return;\n", target);
+    if (raExternal.empty()) {
+      result += fmt::format(
+          "    recomp_dispatch(rdram, ctx, 0x{:08X}); return;\n", target);
+    } else {
+      result += fmt::format("    recomp_dispatch(rdram, ctx, 0x{:08X});\n", target);
+      result += externalResume();
+      result += "    return;\n";
+    }
   }
 
   // Post-pass: catch-all for undefined labels

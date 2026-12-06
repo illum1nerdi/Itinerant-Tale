@@ -231,4 +231,62 @@ detectInternalReturnTargets(const std::vector<uint32_t> &instrs,
   return targets;
 }
 
+// True if `inst` writes general-purpose register `reg`.
+bool writesGpr(const Instruction &inst, uint8_t reg) {
+  if (reg == 0)
+    return false;
+  const uint32_t op = inst.raw >> 26;
+  if (op == 0x00) // SPECIAL: rd (0 for JR, MULT/DIV, MTHI/MTLO, SYSCALL...)
+    return inst.rd == reg;
+  if (op == 0x03) // JAL
+    return reg == 31;
+  if (op == 0x01) // REGIMM: BLTZAL / BGEZAL link
+    return reg == 31 && (inst.rt & 0x10);
+  if (op >= 0x08 && op <= 0x0F) // ADDI .. LUI
+    return inst.rt == reg;
+  if (op >= 0x20 && op <= 0x26) // loads
+    return inst.rt == reg;
+  if (op == 0x10 || op == 0x12) // MFC0 / MFC2 / CFC2 (rs = 0 or 2)
+    return (((inst.raw >> 21) & 0x1F) == 0 || ((inst.raw >> 21) & 0x1F) == 2) &&
+           inst.rt == reg;
+  return false;
+}
+
+std::vector<uint32_t>
+detectExternalReturnTargets(const std::vector<uint32_t> &instrs,
+                            uint32_t funcAddr) {
+  constexpr uint8_t kRa = 31;
+  const uint32_t funcEnd = funcAddr + static_cast<uint32_t>(instrs.size() * 4);
+
+  std::vector<uint32_t> targets;
+  uint32_t hi = 0;
+  bool haveHi = false;
+  for (uint32_t word : instrs) {
+    Instruction inst = MipsDecoder::decode(word);
+    if (inst.id == InstrId::LUI && inst.rt == kRa) {
+      hi = static_cast<uint32_t>(static_cast<uint16_t>(inst.imm16)) << 16;
+      haveHi = true;
+      continue;
+    }
+    if (!haveHi || inst.rt != kRa || inst.rs != kRa) {
+      // Any other write to $ra (jal, lw, move) ends the lui/ori pair.
+      if (haveHi && writesGpr(inst, kRa))
+        haveHi = false;
+      continue;
+    }
+    uint32_t addr;
+    if (inst.id == InstrId::ORI)
+      addr = hi | static_cast<uint16_t>(inst.imm16);
+    else if (inst.id == InstrId::ADDIU || inst.id == InstrId::ADDI)
+      addr = hi + static_cast<uint32_t>(static_cast<int32_t>(inst.imm16));
+    else
+      continue;
+    haveHi = false;
+    if ((addr < funcAddr || addr >= funcEnd) && (addr & 3u) == 0 &&
+        std::find(targets.begin(), targets.end(), addr) == targets.end())
+      targets.push_back(addr);
+  }
+  return targets;
+}
+
 } // namespace ps1recomp

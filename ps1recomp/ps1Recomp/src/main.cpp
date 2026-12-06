@@ -45,26 +45,6 @@ using namespace ps1recomp;
 //
 // Returns a vector of target addresses (empty if pattern not found).
 
-// True if `inst` writes general-purpose register `reg`.
-static bool writesGpr(const Instruction &inst, uint8_t reg) {
-  if (reg == 0)
-    return false;
-  const uint32_t op = inst.raw >> 26;
-  if (op == 0x00) // SPECIAL: rd (0 for JR, MULT/DIV, MTHI/MTLO, SYSCALL...)
-    return inst.rd == reg;
-  if (op == 0x03) // JAL
-    return reg == 31;
-  if (op == 0x01) // REGIMM: BLTZAL / BGEZAL link
-    return reg == 31 && (inst.rt & 0x10);
-  if (op >= 0x08 && op <= 0x0F) // ADDI .. LUI
-    return inst.rt == reg;
-  if (op >= 0x20 && op <= 0x26) // loads
-    return inst.rt == reg;
-  if (op == 0x10 || op == 0x12) // MFC0 / MFC2 / CFC2 (rs = 0 or 2)
-    return (((inst.raw >> 21) & 0x1F) == 0 || ((inst.raw >> 21) & 0x1F) == 2) &&
-           inst.rt == reg;
-  return false;
-}
 
 // Reads one 32-bit word of the image the table lives in; false if `addr` is
 // outside it. The main binary reads its ELF sections, an overlay its own file.
@@ -72,7 +52,7 @@ using WordReader = std::function<bool(uint32_t addr, uint32_t &word)>;
 
 static std::vector<uint32_t>
 detectJumpTable(const std::vector<uint32_t> &instrs, size_t jr_idx,
-                const WordReader &readWord) {
+                const WordReader &readWord, uint32_t funcAddr) {
   if (jr_idx == 0)
     return {};
 
@@ -116,18 +96,34 @@ detectJumpTable(const std::vector<uint32_t> &instrs, size_t jr_idx,
   // one is the scaled index.
   uint32_t lui_val = 0;
   int16_t addiu_imm = 0;
+  // Set when the base came from one of the wider searches (far back, through
+  // a second register, or a saved register's single write): such a table must
+  // at least start inside the function, or it is not trusted.
+  bool novel = false;
   auto traceToLui = [&](uint8_t reg) {
+    novel = false;
     lui_val = 0;
     addiu_imm = 0;
-    for (int j = addu_idx - 1; j >= 0 && j >= (int)jr_idx - 20; j--) {
+    bool haveAdd = false;
+    // The base can be set well before a loop that reuses it (BATTLE's event
+    // interpreter sets `addiu s3, v0, lo` once, 24 instructions before its
+    // `jr`), so look further back; any other write still ends the trace.
+    for (int j = addu_idx - 1; j >= 0 && j >= (int)jr_idx - 40; j--) {
       Instruction inst = MipsDecoder::decode(instrs[j]);
       if (inst.id == InstrId::LUI && inst.rt == reg) {
         lui_val = static_cast<uint32_t>(static_cast<uint16_t>(inst.imm16)) << 16;
+        if (j < (int)jr_idx - 20)
+          novel = true;
         return true;
       }
       if ((inst.id == InstrId::ADDIU || inst.id == InstrId::ADDI) &&
-          inst.rt == reg && inst.rs == reg) {
+          inst.rt == reg && !haveAdd && inst.rs != 0) {
+        // `addiu reg, reg, lo`, or `addiu reg, rx, lo` with the LUI in rx.
         addiu_imm = inst.imm16;
+        haveAdd = true;
+        if (inst.rs != reg)
+          novel = true;
+        reg = inst.rs;
         continue;
       }
       // Any other write ends the trace: an earlier LUI to the same register
@@ -138,10 +134,62 @@ detectJumpTable(const std::vector<uint32_t> &instrs, size_t jr_idx,
     return false;
   };
 
+  // A callee-saved register written once in the whole function (besides the
+  // epilogue's `lw sN, off(sp)` restore) holds the same value everywhere after
+  // that write: calls preserve it. BATTLE's text-box drawer 0x800CB83C sets
+  // `addiu s6, v0, lo` in its prologue and indexes the table 137 instructions
+  // later.
+  auto constantSavedReg = [&](uint8_t reg) {
+    if (!((reg >= 16 && reg <= 23) || reg == 30))
+      return false;
+    // The prologue's save slot: `sw reg, off(sp)` before any other write.
+    int saveOff = -1;
+    int def = -1;
+    for (size_t j = 0; j < instrs.size(); j++) {
+      Instruction inst = MipsDecoder::decode(instrs[j]);
+      if (inst.id == InstrId::SW && inst.rt == reg && inst.rs == 29 && def < 0 &&
+          saveOff < 0)
+        saveOff = inst.imm16;
+      if (!writesGpr(inst, reg))
+        continue;
+      // Only a reload from that save slot is a restore; any other load
+      // (a stack argument, a spilled local) is a real write.
+      if (inst.id == InstrId::LW && inst.rs == 29 && saveOff >= 0 &&
+          inst.imm16 == saveOff)
+        continue;
+      if (def >= 0)
+        return false; // written twice
+      def = static_cast<int>(j);
+    }
+    if (def < 0 || def >= addu_idx || saveOff < 0)
+      return false;
+    Instruction d = MipsDecoder::decode(instrs[def]);
+    novel = true;
+    if (d.id == InstrId::LUI) {
+      lui_val = static_cast<uint32_t>(static_cast<uint16_t>(d.imm16)) << 16;
+      addiu_imm = 0;
+      return true;
+    }
+    if (!((d.id == InstrId::ADDIU || d.id == InstrId::ADDI) && d.rs != 0 &&
+          d.rs != reg))
+      return false;
+    for (int j = def - 1; j >= 0 && j >= def - 4; j--) {
+      Instruction inst = MipsDecoder::decode(instrs[j]);
+      if (inst.id == InstrId::LUI && inst.rt == d.rs) {
+        lui_val = static_cast<uint32_t>(static_cast<uint16_t>(inst.imm16)) << 16;
+        addiu_imm = d.imm16;
+        return true;
+      }
+      if (writesGpr(inst, d.rs))
+        return false;
+    }
+    return false;
+  };
+
   uint8_t scaled_reg = addu_rt;
-  if (!traceToLui(addu_rs)) {
+  if (!traceToLui(addu_rs) && !constantSavedReg(addu_rs)) {
     scaled_reg = addu_rs;
-    if (!traceToLui(addu_rt))
+    if (!traceToLui(addu_rt) && !constantSavedReg(addu_rt))
       return {};
   }
 
@@ -186,6 +234,9 @@ detectJumpTable(const std::vector<uint32_t> &instrs, size_t jr_idx,
       break;
     targets.push_back(entry);
   }
+  const uint32_t funcEnd = funcAddr + static_cast<uint32_t>(instrs.size() * 4);
+  if (novel && (targets.empty() || targets[0] < funcAddr || targets[0] >= funcEnd))
+    return {};
   return targets;
 }
 
@@ -592,7 +643,7 @@ int main(int argc, char *argv[]) {
           // Jump table auto-detection
           // Try to detect the LUI+ADDIU+ADDU+LW+JR pattern and resolve
           // the table entries from the ELF binary.
-          auto targets = detectJumpTable(rfunc.instructions, i, elfReader);
+          auto targets = detectJumpTable(rfunc.instructions, i, elfReader, rfunc.address);
           const char *how = "table entries detected";
           if (targets.empty()) {
             // No table in memory: the target may be computed from a code
@@ -1037,7 +1088,7 @@ int main(int argc, char *argv[]) {
               Instruction inst = MipsDecoder::decode(rfunc.instructions[ii]);
               if (inst.id != InstrId::JR || inst.rs == 31)
                 continue;
-              auto targets = detectJumpTable(rfunc.instructions, ii, ovlReader);
+              auto targets = detectJumpTable(rfunc.instructions, ii, ovlReader, bStart);
               if (targets.empty())
                 targets = ps1recomp::detectComputedCodeJump(rfunc.instructions, ii, bStart);
               if (targets.empty())
