@@ -120,3 +120,38 @@ TEST(Bindings, ButtonNamesRoundTrip) {
     EXPECT_EQ(padButtonFromName(padButtonName(bit)), bit) << bit;
   EXPECT_EQ(padButtonFromName("Cross"), BTN_CROSS) << "case-insensitive";
 }
+
+TEST(PromptIcons, DefaultPadIconsFollowPosition) {
+  const Bindings b = Bindings::defaults();
+  EXPECT_EQ(promptIconName(b, BTN_CROSS, false), "face_bottom");
+  EXPECT_EQ(promptIconName(b, BTN_TRIANGLE, false), "face_top");
+  EXPECT_EQ(promptIconName(b, BTN_L1, false), "l1");
+  EXPECT_EQ(promptIconName(b, BTN_R2, false), "r2") << "trigger";
+  EXPECT_EQ(promptIconName(b, BTN_START, false), "start");
+  EXPECT_EQ(promptIconName(b, BTN_UP, false), "dpad_up");
+}
+
+TEST(PromptIcons, RebindingMovesThePadIcon) {
+  const Bindings b = load("[controller]\na = \"circle\"\nb = \"cross\"\n");
+  EXPECT_EQ(promptIconName(b, BTN_CROSS, false), "face_right");
+  EXPECT_EQ(promptIconName(b, BTN_CIRCLE, false), "face_bottom");
+}
+
+TEST(PromptIcons, NintendoSwapShowsTheSwappedButton) {
+  const Bindings b = load("[controller]\nnintendo_swap = true\n");
+  EXPECT_EQ(promptIconName(b, BTN_CROSS, false, PadFamily::Nintendo), "face_right");
+  EXPECT_EQ(promptIconName(b, BTN_CROSS, false, PadFamily::Xbox), "face_bottom");
+}
+
+TEST(PromptIcons, KeyboardIconsNameTheBoundKey) {
+  const Bindings b = Bindings::defaults();
+  EXPECT_EQ(promptIconName(b, BTN_CROSS, true), "key_z");
+  EXPECT_EQ(promptIconName(b, BTN_START, true), "key_enter");
+  EXPECT_EQ(promptIconName(b, BTN_SELECT, true), "key_shift");
+  EXPECT_EQ(promptIconName(b, BTN_UP, true), "key_up");
+}
+
+TEST(PromptIcons, AKeyWithoutAnIconGivesNothing) {
+  const Bindings b = load("[keyboard]\nZ = \"none\"\nF5 = \"cross\"\n");
+  EXPECT_EQ(promptIconName(b, BTN_CROSS, true), "");
+}

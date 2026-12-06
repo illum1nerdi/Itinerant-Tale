@@ -42,6 +42,7 @@
 #include <runtime/input/active_device.h>
 #include <runtime/input/bindings.h>
 #include <runtime/input/host_bindings.h>
+#include <runtime/gpu/icon_swap.h>
 #include <runtime/gpu/vram_dump.h>
 #include <runtime/mdec/mdec.h>
 #include <runtime/memory.h>
@@ -429,6 +430,9 @@ static double parseSpeed(const char *s, double fallback) {
 static double g_baseSpeed = 1.0;
 static double g_ffSpeed = 4.0;
 static std::atomic<bool> g_fastForwardHeld{false};
+// Which button icons the game thread paints into VRAM: -1 the game's own,
+// 0 keyboard, 1 + PadFamily for a pad. Written by the event loop.
+static std::atomic<int> g_promptIcons{0};
 // Load turbo (`PS1_LOAD_SPEED=<x>`, default 1 = off): while the CD drive
 // reads file data (ReadN, not a movie or XA stream), and for a short tail
 // after it, so the gaps between a load's files don't drop out of it.
@@ -778,10 +782,59 @@ int main(int argc, char *argv[]) {
   // the game is in its first-person view; the right stick then drives the
   // d-pad instead of the camera shoulders (host_bindings.h).
   uint32_t firstPersonFlag = 0;
+  // `[prompt_icons]`: where the game keeps its button icons in VRAM; our own
+  // (assets/icons) are painted over them (runtime/gpu/icon_swap.h).
+  ps1::gpu::IconSwap iconSwap;
   // Game-specific runtime options: `[runtime]` in the --config TOML.
   if (!config_path.empty()) {
     try {
       auto cfg = toml::parse(config_path);
+      if (cfg.contains("prompt_icons") && !(std::getenv("PS1_PROMPTS") &&
+                                            std::string(std::getenv("PS1_PROMPTS")) == "off")) {
+        const auto &pi = toml::find(cfg, "prompt_icons");
+        const auto &page = toml::find(pi, "page");
+        const auto &clut = toml::find(pi, "clut");
+        iconSwap.setPage(static_cast<int>(page.at(0).as_integer()),
+                         static_cast<int>(page.at(1).as_integer()),
+                         static_cast<int>(clut.at(0).as_integer()),
+                         static_cast<int>(clut.at(1).as_integer()));
+        for (const auto &s : toml::find(pi, "slots").as_array()) {
+          ps1::gpu::IconSlot slot;
+          slot.tx = static_cast<int>(s.at("at").at(0).as_integer());
+          slot.ty = static_cast<int>(s.at("at").at(1).as_integer());
+          slot.w = static_cast<int>(s.at("size").at(0).as_integer());
+          slot.h = static_cast<int>(s.at("size").at(1).as_integer());
+          slot.button = ps1::input::padButtonFromName(s.at("button").as_string());
+          slot.inlineStyle = s.contains("inline") && s.at("inline").as_boolean();
+          slot.stockCrc = static_cast<uint32_t>(s.at("stock_crc").as_integer());
+          iconSwap.addSlot(slot);
+        }
+        // assets/icons beside the executable (a shipped build), or in the
+        // working directory or a few levels up (a build tree).
+        std::vector<std::string> dirs;
+        if (const char *e = std::getenv("PS1_ICONS_DIR"))
+          dirs.push_back(e);
+        std::string base;
+        if (char *b = SDL_GetBasePath()) {
+          base = b;
+          SDL_free(b);
+        }
+        for (const char *up : {"", "../", "../../", "../../../", "../../../../"})
+          dirs.push_back(base + up + "assets/icons");
+        dirs.push_back("assets/icons");
+        std::string err = "no assets/icons directory found";
+        bool loaded = false;
+        for (const auto &d : dirs)
+          if (std::filesystem::exists(d + "/icons.toml")) {
+            loaded = iconSwap.load(d, err);
+            fmt::print("[Config] prompt icons: {} ({} slots){}\n", d,
+                       toml::find(pi, "slots").as_array().size(),
+                       loaded ? "" : " -- " + err);
+            break;
+          }
+        if (!loaded)
+          fmt::print(stderr, "[Config] prompt icons off: {}\n", err);
+      }
       if (cfg.contains("input")) {
         const auto &in = toml::find(cfg, "input");
         if (in.contains("first_person_flag")) {
@@ -1466,6 +1519,22 @@ int main(int argc, char *argv[]) {
         dump("ram", memory.ramPtr(), 2 * 1024 * 1024);
         dump("scratch", memory.scratchpadPtr(), 1024);
       }
+      // Prompt icons: every 10 VBlanks, repaint the game's button icons for
+      // the device in use (cheap when nothing changed: a CRC per slot).
+      if (!iconSwap.empty() && v % 10 == 0) {
+        const int sel = g_promptIcons.load(std::memory_order_relaxed);
+        const bool keyboard = sel == 0;
+        const auto family = static_cast<ps1::input::PadFamily>(sel > 0 ? sel - 1 : 0);
+        const int n = iconSwap.apply(gpu, [&](uint16_t button) -> std::pair<std::string, std::string> {
+          if (sel < 0)
+            return {};
+          return {keyboard ? "keyboard" : ps1::input::iconFamily(family),
+                  ps1::input::promptIconName(g_bindings, button, keyboard, family)};
+        });
+        if (n)
+          fmt::print("[icons] repainted {} slot{} ({})\n", n, n == 1 ? "" : "s",
+                     sel < 0 ? "game's own" : keyboard ? "keyboard" : ps1::input::iconFamily(family));
+      }
       // PS1_VRAM_EVERY=<n>: raw VRAM (1024x512 16-bit words, little-endian) as
       // vram_<vblank>.bin. Unlike the PPM dumps it keeps bit 15, which 4-bit
       // and 8-bit texture pages need. Read without a lock: a frame being drawn
@@ -1998,6 +2067,28 @@ int main(int argc, char *argv[]) {
     return ps1::input::padFamilyFromSdlType(c ? SDL_GameControllerGetType(c)
                                               : SDL_CONTROLLER_TYPE_UNKNOWN);
   };
+  // The icons the game thread paints (g_promptIcons): the tracker's choice,
+  // unless `PS1_PROMPTS` fixes one (keyboard, xbox, playstation, nintendo,
+  // generic, or off for the game's own icons).
+  const std::string promptsEnv = std::getenv("PS1_PROMPTS") ? std::getenv("PS1_PROMPTS") : "";
+  auto publishPrompts = [&] {
+    int v = promptDevice.device() == ps1::input::PromptDevice::Gamepad
+                ? 1 + static_cast<int>(promptDevice.padFamily())
+                : 0;
+    if (promptsEnv == "off")
+      v = -1;
+    else if (promptsEnv == "keyboard")
+      v = 0;
+    else
+      for (auto f : {ps1::input::PadFamily::Generic, ps1::input::PadFamily::Xbox,
+                     ps1::input::PadFamily::PlayStation, ps1::input::PadFamily::Nintendo})
+        if (promptsEnv == ps1::input::iconFamily(f))
+          v = 1 + static_cast<int>(f);
+    g_promptIcons.store(v, std::memory_order_relaxed);
+  };
+  if (gamepad) // glyphs for the pad that is already plugged in
+    promptDevice.onPadButton(ps1::input::padFamilyFromSdlType(SDL_GameControllerGetType(gamepad)), 0);
+  publishPrompts();
   auto notePromptChange = [&](bool changed) {
     if (!changed)
       return;
@@ -2006,6 +2097,7 @@ int main(int argc, char *argv[]) {
                  ps1::input::padFamilyName(promptDevice.padFamily()));
     else
       fmt::print("[input] prompts: keyboard\n");
+    publishPrompts();
   };
   // Fast forward is held by Tab or the controller's R3; either one keeps it on.
   // R3 is shared: a tap goes to the game (first-person view), a hold is

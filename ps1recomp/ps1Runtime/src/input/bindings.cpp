@@ -59,6 +59,65 @@ const char *padButtonName(uint16_t button) {
   return "none";
 }
 
+const char *iconFamily(PadFamily family) {
+  switch (family) {
+  case PadFamily::Xbox: return "xbox";
+  case PadFamily::PlayStation: return "playstation";
+  case PadFamily::Nintendo: return "nintendo";
+  default: return "generic";
+  }
+}
+
+std::string promptIconName(const Bindings &bindings, uint16_t button, bool keyboard,
+                           PadFamily family) {
+  if (!button)
+    return {};
+  if (keyboard) {
+    for (const auto &k : bindings.keys()) {
+      if (k.button != button)
+        continue;
+      std::string n = lower(SDL_GetKeyName(k.key));
+      static const std::pair<const char *, const char *> kRename[] = {
+          {"return", "enter"}, {"left shift", "shift"}, {"right shift", "shift"},
+          {"escape", "esc"},   {"keypad enter", "enter"}};
+      for (const auto &[from, to] : kRename)
+        if (n == from)
+          n = to;
+      static const char *kKnown[] = {"up", "down", "left", "right", "enter", "shift",
+                                     "backspace", "tab", "space", "esc"};
+      const bool known = (n.size() == 1 && std::isalnum(static_cast<unsigned char>(n[0]))) ||
+                         std::find_if(std::begin(kKnown), std::end(kKnown),
+                                      [&](const char *s) { return n == s; }) != std::end(kKnown);
+      return known ? "key_" + n : std::string();
+    }
+    return {};
+  }
+  static const std::pair<int, const char *> kPadIcon[] = {
+      {SDL_CONTROLLER_BUTTON_A, "face_bottom"},
+      {SDL_CONTROLLER_BUTTON_B, "face_right"},
+      {SDL_CONTROLLER_BUTTON_X, "face_left"},
+      {SDL_CONTROLLER_BUTTON_Y, "face_top"},
+      {SDL_CONTROLLER_BUTTON_LEFTSHOULDER, "l1"},
+      {SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, "r1"},
+      {SDL_CONTROLLER_BUTTON_LEFTSTICK, "l3"},
+      {SDL_CONTROLLER_BUTTON_RIGHTSTICK, "r3"},
+      {SDL_CONTROLLER_BUTTON_START, "start"},
+      {SDL_CONTROLLER_BUTTON_BACK, "select"},
+      {SDL_CONTROLLER_BUTTON_DPAD_UP, "dpad_up"},
+      {SDL_CONTROLLER_BUTTON_DPAD_DOWN, "dpad_down"},
+      {SDL_CONTROLLER_BUTTON_DPAD_LEFT, "dpad_left"},
+      {SDL_CONTROLLER_BUTTON_DPAD_RIGHT, "dpad_right"},
+  };
+  for (const auto &[sdl, icon] : kPadIcon)
+    if (bindings.pad(static_cast<uint8_t>(sdl), family) == button)
+      return icon;
+  if (button == BTN_L2) // the triggers, which aren't rebindable
+    return "l2";
+  if (button == BTN_R2)
+    return "r2";
+  return {};
+}
+
 Bindings Bindings::defaults() {
   Bindings b;
   for (const auto &k : keyBindings())

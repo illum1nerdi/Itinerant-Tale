@@ -1,0 +1,259 @@
+// ps1Runtime -- swap a game's button-prompt icons in VRAM for our own.
+// See runtime/gpu/icon_swap.h.
+
+#include <runtime/gpu/gpu.h>
+#include <runtime/gpu/icon_swap.h>
+
+#include <fmt/format.h>
+#include <toml.hpp>
+
+#include <algorithm>
+#include <fstream>
+#include <iterator>
+
+namespace ps1::gpu {
+
+namespace {
+
+// Below this max-min channel spread a colour counts as grey (quantize4).
+constexpr int kGreyChroma = 48;
+
+uint32_t be32(const uint8_t *p) {
+  return uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3];
+}
+
+std::vector<uint8_t> readFile(const std::string &path) {
+  std::ifstream f(path, std::ios::binary);
+  return {std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>()};
+}
+
+} // namespace
+
+bool decodeStoredPng(std::span<const uint8_t> file, Image &out, std::string &err) {
+  static const uint8_t sig[8] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
+  if (file.size() < 8 || !std::equal(sig, sig + 8, file.begin())) {
+    err = "not a PNG";
+    return false;
+  }
+  std::vector<uint8_t> z;
+  int w = 0, h = 0;
+  for (size_t p = 8; p + 12 <= file.size();) {
+    const uint32_t len = be32(&file[p]);
+    if (p + 12 + len > file.size()) {
+      err = "truncated chunk";
+      return false;
+    }
+    const std::string type(reinterpret_cast<const char *>(&file[p + 4]), 4);
+    const uint8_t *d = &file[p + 8];
+    if (type == "IHDR") {
+      w = static_cast<int>(be32(d));
+      h = static_cast<int>(be32(d + 4));
+      if (d[8] != 8 || d[9] != 6 || d[12] != 0) {
+        err = "not 8-bit RGBA, non-interlaced";
+        return false;
+      }
+    } else if (type == "IDAT") {
+      z.insert(z.end(), d, d + len);
+    } else if (type == "IEND") {
+      break;
+    }
+    p += 12 + len;
+  }
+  if (w <= 0 || h <= 0 || z.size() < 2) {
+    err = "no image data";
+    return false;
+  }
+  std::vector<uint8_t> raw;
+  size_t p = 2; // zlib header
+  for (bool last = false; !last;) {
+    if (p + 5 > z.size()) {
+      err = "truncated deflate stream";
+      return false;
+    }
+    const uint8_t hdr = z[p];
+    last = hdr & 1;
+    if ((hdr >> 1) & 3) {
+      err = "compressed deflate block (regenerate with tools/make_button_icons.py)";
+      return false;
+    }
+    const size_t n = z[p + 1] | z[p + 2] << 8;
+    p += 5;
+    if (p + n > z.size()) {
+      err = "truncated stored block";
+      return false;
+    }
+    raw.insert(raw.end(), z.begin() + p, z.begin() + p + n);
+    p += n;
+  }
+  const size_t stride = size_t(w) * 4 + 1;
+  if (raw.size() < stride * h) {
+    err = "short image data";
+    return false;
+  }
+  out.w = w;
+  out.h = h;
+  out.rgba.resize(size_t(w) * h * 4);
+  for (int y = 0; y < h; ++y) {
+    if (raw[y * stride] != 0) {
+      err = "filtered row";
+      return false;
+    }
+    std::copy_n(&raw[y * stride + 1], size_t(w) * 4, &out.rgba[size_t(y) * w * 4]);
+  }
+  return true;
+}
+
+std::vector<uint16_t> quantize4(const Image &img, int x, int y, int w, int h,
+                                const std::array<uint16_t, 16> &clut) {
+  int pal[16][3];
+  for (int i = 0; i < 16; ++i) {
+    pal[i][0] = (clut[i] & 31) << 3;
+    pal[i][1] = ((clut[i] >> 5) & 31) << 3;
+    pal[i][2] = ((clut[i] >> 10) & 31) << 3;
+  }
+  std::vector<uint16_t> words(size_t(w / 4) * h, 0);
+  for (int j = 0; j < h; ++j)
+    for (int i = 0; i < w; ++i) {
+      const int sx = x + i, sy = y + j;
+      int index = 0;
+      if (sx >= 0 && sy >= 0 && sx < img.w && sy < img.h) {
+        const uint8_t *px = &img.rgba[(size_t(sy) * img.w + sx) * 4];
+        if (px[3] >= 128) {
+          // Near-grey pixels only take near-grey entries: a sparse palette
+          // (Vagrant Story's has no grey between 128 and 200) otherwise
+          // turns light grey anti-aliasing pale blue.
+          auto chroma = [](int r, int g, int b) {
+            return std::max({r, g, b}) - std::min({r, g, b});
+          };
+          const bool grey = chroma(px[0], px[1], px[2]) < kGreyChroma;
+          long best = -1;
+          for (int k = 1; k < 16; ++k) {
+            if (clut[k] == 0) // transparent black: not a colour we can use
+              continue;
+            if (grey && chroma(pal[k][0], pal[k][1], pal[k][2]) >= kGreyChroma)
+              continue;
+            const long dr = px[0] - pal[k][0], dg = px[1] - pal[k][1], db = px[2] - pal[k][2];
+            const long d = 3 * dr * dr + 4 * dg * dg + 2 * db * db;
+            if (best < 0 || d < best) {
+              best = d;
+              index = k;
+            }
+          }
+        }
+      }
+      words[size_t(j) * (w / 4) + i / 4] |= static_cast<uint16_t>(index << (4 * (i % 4)));
+    }
+  return words;
+}
+
+uint32_t crc32Words(const uint16_t *words, size_t n) {
+  uint32_t c = 0xFFFFFFFFu;
+  for (size_t i = 0; i < n; ++i)
+    for (int b = 0; b < 2; ++b) {
+      c ^= (words[i] >> (8 * b)) & 0xFF;
+      for (int k = 0; k < 8; ++k)
+        c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1)));
+    }
+  return ~c;
+}
+
+bool IconSwap::load(const std::string &dir, std::string &err) {
+  toml::value index;
+  try {
+    index = toml::parse(dir + "/icons.toml");
+  } catch (const std::exception &e) {
+    err = e.what();
+    return false;
+  }
+  auto rect = [](const toml::value &v) {
+    std::array<int, 4> r{};
+    for (int i = 0; i < 4; ++i)
+      r[i] = static_cast<int>(v.at(i).as_integer());
+    return r;
+  };
+  for (const auto &[family, icons] : index.as_table()) {
+    Image img;
+    const auto bytes = readFile(dir + "/" + family + ".png");
+    if (!decodeStoredPng(bytes, img, err)) {
+      err = family + ".png: " + err;
+      return false;
+    }
+    std::map<std::string, std::array<int, 4>> native, inl;
+    for (const auto &[name, v] : icons.as_table()) {
+      native[name] = rect(v.at("native"));
+      inl[name] = rect(v.at("inline"));
+    }
+    addFamily(family, std::move(img), std::move(native), std::move(inl));
+  }
+  return true;
+}
+
+void IconSwap::addFamily(const std::string &family, Image atlas,
+                         std::map<std::string, std::array<int, 4>> native,
+                         std::map<std::string, std::array<int, 4>> inl) {
+  families_[family] = Family{std::move(atlas), std::move(native), std::move(inl)};
+}
+
+void IconSwap::setPage(int wordX, int wordY, int clutX, int clutY) {
+  pageX_ = wordX;
+  pageY_ = wordY;
+  clutX_ = clutX;
+  clutY_ = clutY;
+}
+
+void IconSwap::addSlot(const IconSlot &slot) { slots_.push_back(SlotState{slot, {}, 0, {}}); }
+
+int IconSwap::apply(GPU &gpu, const Chooser &choose) {
+  const Color16 *vram = gpu.getVRAM();
+  std::array<uint16_t, 16> clut{};
+  for (int i = 0; i < 16; ++i)
+    clut[i] = vram[clutY_ * GPU::VRAM_WIDTH + clutX_ + i].raw;
+  const uint32_t clutCrc = crc32Words(clut.data(), clut.size());
+  int written = 0;
+  for (auto &s : slots_) {
+    const IconSlot &sl = s.slot;
+    const int wx = pageX_ + sl.tx / 4, wy = pageY_ + sl.ty, ww = sl.w / 4;
+    std::vector<uint16_t> cur(size_t(ww) * sl.h);
+    for (int j = 0; j < sl.h; ++j)
+      for (int i = 0; i < ww; ++i)
+        cur[size_t(j) * ww + i] = vram[(wy + j) * GPU::VRAM_WIDTH + wx + i].raw;
+    const uint32_t crc = crc32Words(cur.data(), cur.size());
+    if (crc == sl.stockCrc) {
+      s.stock = cur; // the game (re)uploaded its own icon
+      s.ours = 0;
+      s.key.clear();
+    } else if (!s.ours || crc != s.ours) {
+      continue; // not the stock icon and not ours: leave it alone
+    }
+
+    auto [family, name] = choose(sl.button);
+    const Family *fam = nullptr;
+    const std::array<int, 4> *r = nullptr;
+    if (!family.empty()) {
+      auto f = families_.find(family);
+      if (f != families_.end()) {
+        auto &rects = sl.inlineStyle ? f->second.inl : f->second.native;
+        auto it = rects.find(name);
+        if (it != rects.end() && it->second[2] == sl.w && it->second[3] == sl.h) {
+          fam = &f->second;
+          r = &it->second;
+        }
+      }
+    }
+    const std::string key =
+        r ? fmt::format("{}/{}/{:08x}", family, name, clutCrc) : std::string();
+    if (key == s.key)
+      continue;
+    std::vector<uint16_t> words =
+        r ? quantize4(fam->atlas, (*r)[0], (*r)[1], sl.w, sl.h, clut) : s.stock;
+    if (words.size() != cur.size())
+      continue;
+    gpu.writeVramWords(wx, wy, ww, sl.h, words.data());
+    s.ours = r ? crc32Words(words.data(), words.size()) : 0;
+    s.key = key;
+    ++written;
+  }
+  return written;
+}
+
+} // namespace ps1::gpu

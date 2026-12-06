@@ -110,6 +110,11 @@ public:
   // Load 1024x512x2 bytes of VRAM from a save-state buffer.
   void loadVram(const uint8_t *data);
 
+  /// Host-side write of a w x h rect of raw 16-bit words at (x, y), clipped
+  /// to VRAM. Call on the game thread, between frames (the rasterizer reads
+  /// VRAM directly; there is no texture cache to invalidate).
+  void writeVramWords(int x, int y, int w, int h, const uint16_t *words);
+
   // Get the display-safe snapshot (captured at VBlank)
   const Color16 *getDisplayVRAM() const { return displayVram_.data(); }
   // The display state now, and as of the last snapshotDisplayBuffer().

@@ -67,6 +67,16 @@ void GPU::loadVram(const uint8_t *data) {
   std::memcpy(vram_.data(), data, VRAM_WIDTH * VRAM_HEIGHT * sizeof(Color16));
 }
 
+void GPU::writeVramWords(int x, int y, int w, int h, const uint16_t *words) {
+  for (int j = 0; j < h; ++j) {
+    if (y + j < 0 || y + j >= static_cast<int>(VRAM_HEIGHT))
+      continue;
+    for (int i = 0; i < w; ++i)
+      if (x + i >= 0 && x + i < static_cast<int>(VRAM_WIDTH))
+        vram_[(y + j) * VRAM_WIDTH + x + i].raw = words[j * w + i];
+  }
+}
+
 void GPU::snapshotDisplayBuffer() {
   std::lock_guard<std::mutex> lock(displayMutex_);
   // Copy the full VRAM to the display buffer.

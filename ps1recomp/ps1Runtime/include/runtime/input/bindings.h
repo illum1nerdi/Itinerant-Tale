@@ -53,6 +53,18 @@ private:
   uint16_t pad_[SDL_CONTROLLER_BUTTON_MAX] = {};
 };
 
+/// The prompt icon (assets/icons/icons.toml name) for what the player
+/// presses to get PS1 `button`: on the keyboard, the first key bound to it
+/// ("key_z", "key_enter"); on a pad, the first controller button bound to it,
+/// by position ("face_bottom", "l1", "dpad_up"), or the trigger for L2/R2.
+/// Empty when nothing is bound or no icon exists.
+std::string promptIconName(const Bindings &bindings, uint16_t button, bool keyboard,
+                           PadFamily family = PadFamily::Generic);
+
+/// The icon family for a pad family: "xbox", "playstation", "nintendo",
+/// "generic".
+const char *iconFamily(PadFamily family);
+
 /// A PS1 pad button by name ("cross", "l1", "start", ...), or 0.
 uint16_t padButtonFromName(std::string_view name);
 const char *padButtonName(uint16_t button);

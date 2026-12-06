@@ -153,6 +153,8 @@ Order matters here. Reach gameplay first, then do controller support **before an
     3. Re-apply after the game reloads the font page.
     4. Never touch guest RAM.
 
+    - **Done (Loop 18, first version):** `runtime/gpu/icon_swap.h` (`IconSwap`) + `[prompt_icons]` in configs/vagrant_story.toml (page, CLUT, 12 slots with stock CRC-32s). Every 10 VBlanks on the game thread, slots holding the stock icon (or ours) get the icon for the device in use, chosen through the player's bindings (`promptIconName`: rebinding moves the icon). Quantised to the page CLUT, grey pixels limited to grey entries. `PS1_PROMPTS=xbox|playstation|nintendo|generic|keyboard|off` forces a set. Verified by decoding VRAM: `runs/*-icons-xbox2`, all 12 slots repainted. 13 tests. Open: (a) not yet seen on screen; opening the menu stops the game (below); (b) the inline glyphs may be drawn with other CLUTs in text, unchecked; (c) the palette has no yellow, so Xbox Y comes out beige with red edges; (d) the d-pad and Start/Select pills on the page aren't mapped.
+
     Later, the hardware renderer can substitute high-res icons by detecting draws from those texture coordinates.
   - **Prompts everywhere.** Menus, tutorials ("Press ○ to …"), the HUD, and the save/load screens all draw from the same font page. Verify each screen.
   - *Done when:*

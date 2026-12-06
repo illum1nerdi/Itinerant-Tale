@@ -380,7 +380,9 @@ def render(icon, out_w, out_h):
     return px
 
 
-def write_png(path, pixels):
+def write_png(path, pixels, level=9):
+    """RGBA PNG. level=0 writes stored (uncompressed) zlib blocks: still a
+    normal PNG, and the runtime's icon swap reads it without a zlib."""
     h, w = len(pixels), len(pixels[0])
     raw = b"".join(b"\0" + bytes(c for p in row for c in p) for row in pixels)
 
@@ -388,7 +390,7 @@ def write_png(path, pixels):
         return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
 
     png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0))
-           + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))
+           + chunk(b"IDAT", zlib.compress(raw, level)) + chunk(b"IEND", b""))
     path.write_bytes(png)
 
 
@@ -475,7 +477,7 @@ def main(argv=None):
     previews = []
     for fam, icons in fams.items():
         sheet, rects = build(fam, icons, 1)
-        write_png(OUT / f"{fam}.png", sheet)
+        write_png(OUT / f"{fam}.png", sheet, level=0)  # the runtime reads this one
         hi, _ = build(fam, icons, HIRES)
         write_png(OUT / f"{fam}@{HIRES}x.png", hi)
         previews.append(hi)

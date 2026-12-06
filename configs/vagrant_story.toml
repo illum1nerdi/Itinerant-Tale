@@ -22,3 +22,25 @@ native_irq = true
 # Non-zero while Ashley is in first-person view: the right stick then drives
 # the d-pad (looking around) instead of L1/R1 (camera rotation).
 first_person_flag = "0x800F186C"
+
+[prompt_icons]
+# Vagrant Story's button icons: the 4-bit font page (VRAM words) and its CLUT.
+# Verified layout in docs/notes/button-icons.md. Each slot is one icon, at
+# texel x, y within the page; stock_crc is the CRC-32 of the game's own icon
+# (a fingerprint, not the image) so only that is ever painted over.
+page = [768, 0]
+clut = [944, 223]
+slots = [
+  { at = [0, 128],  size = [16, 16], button = "triangle", stock_crc = 0x202DB6B2 },
+  { at = [16, 128], size = [16, 16], button = "square",   stock_crc = 0x1B7386C3 },
+  { at = [32, 128], size = [16, 16], button = "circle",   stock_crc = 0xB4CE31F0 },
+  { at = [48, 128], size = [16, 16], button = "cross",    stock_crc = 0xEF48856B },
+  { at = [0, 145],  size = [16, 12], button = "l1", stock_crc = 0xEC11B9E3 },
+  { at = [16, 145], size = [16, 12], button = "r1", stock_crc = 0x5C976AFD },
+  { at = [32, 145], size = [16, 12], button = "l2", stock_crc = 0xD4782E70 },
+  { at = [48, 145], size = [16, 12], button = "r2", stock_crc = 0x64FEFD6E },
+  { at = [328, 98], size = [12, 9], button = "triangle", inline = true, stock_crc = 0x69FC2C55 },
+  { at = [340, 98], size = [12, 9], button = "square",   inline = true, stock_crc = 0xACB9AAA5 },
+  { at = [352, 98], size = [12, 9], button = "circle",   inline = true, stock_crc = 0xC85332C9 },
+  { at = [364, 98], size = [12, 9], button = "cross",    inline = true, stock_crc = 0xC1418A4C },
+]
