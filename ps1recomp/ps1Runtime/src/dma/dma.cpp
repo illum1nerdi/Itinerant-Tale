@@ -7,6 +7,7 @@
 #include "runtime/spu/spu.h"
 #include <algorithm>
 #include <cstdlib>
+#include "runtime/debug/log_level.h"
 #include <fmt/format.h>
 #include <atomic>
 
@@ -190,8 +191,10 @@ void DMA::executeChannel(uint32_t ch) {
     return;
   }
 
-  fmt::print("[DMA] Ch{} transfer: sync={}, fromRam={}, addr=0x{:08X}\n", ch,
-             static_cast<int>(sync), isFromRam(ch), channels_[ch].baseAddr);
+  // One line per transfer was 94% of all log output: TRACE, so it is not even
+  // formatted unless PS1_LOG_LEVEL=...,dma=trace asks for it.
+  PS1_LOG(ps1::log::Trace, "dma", "[DMA] Ch{} transfer: sync={}, fromRam={}, addr=0x{:08X}", ch,
+          static_cast<int>(sync), isFromRam(ch), channels_[ch].baseAddr);
 
   switch (sync) {
   case BURST:

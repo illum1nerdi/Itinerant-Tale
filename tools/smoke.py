@@ -168,6 +168,12 @@ def main():
     # whoever runs them, whatever their shell exports; only an explicit
     # --env PS1_DISPLAY_MODE=fullscreen (applied below) can.
     env["PS1_DISPLAY_MODE"] = "windowed"
+    # run.log feeds the census, regress.py's regexes and the [Frame N] progress
+    # counter: DEBUG (script steps, CD-TRACE, EVT) plus the per-frame counters
+    # that the player's default (INFO) hides. The per-transfer [DMA] lines stay
+    # off; --env PS1_LOG_LEVEL=debug,frame=trace,dma=trace brings them back
+    # (a bare "info" would hide the script/CD-TRACE lines regress.py expects).
+    env.setdefault("PS1_LOG_LEVEL", "debug,frame=trace")
     if not a.no_permissive:
         env["PS1_HLE_PERMISSIVE"] = "1"
         env["PS1_DISPATCH_PERMISSIVE"] = "1"

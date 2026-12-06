@@ -50,6 +50,8 @@
 #include <runtime/gpu/vram_dump.h>
 #include <runtime/input/input_script.h>
 #include <runtime/debug/bug_report.h>
+#include <runtime/debug/log_level.h>
+#include <runtime/debug/log_ring.h>
 #include <runtime/debug/cheats.h>
 #include <runtime/gpu/osd.h>
 #include <runtime/gpu/screen_filter.h>
@@ -802,7 +804,15 @@ int main(int argc, char *argv[]) {
   // left in a stdio buffer is lost.  Unbuffered output keeps logs complete.
   std::setvbuf(stdout, nullptr, _IONBF, 0);
   std::setvbuf(stderr, nullptr, _IONBF, 0);
+#else
+  // stdout feeds the log pipe: unbuffered keeps it in order with stderr and
+  // complete in a crash dump.
+  std::setvbuf(stdout, nullptr, _IONBF, 0);
+  std::setvbuf(stderr, nullptr, _IONBF, 0);
 #endif
+  // Everything printed from here on goes to the in-RAM log too; last_played.log
+  // is written once, at exit or crash (runtime/debug/log_ring.h).
+  ps1::debug::startLogCapture({});
   if (argc < 2) {
     std::cerr << "Usage: ps1Runtime <ps1_elf_or_iso> [disc_image] [--config "
                  "game.toml]\n"
@@ -841,6 +851,13 @@ int main(int argc, char *argv[]) {
   for (int i = 1; i < argc; i++) {
     if (std::string(argv[i]) == "--config" && i + 1 < argc) {
       config_path = argv[++i];
+    } else if (std::string(argv[i]) == "--log-level" && i + 1 < argc) {
+      // "info" or "info,dma=trace,cd=debug" (runtime/debug/log_level.h)
+      ps1::log::Filter f = ps1::log::filter();
+      std::string err;
+      if (!f.parse(argv[++i], &err))
+        fmt::print(stderr, "[log] --log-level: {}\n", err);
+      ps1::log::setFilter(f);
     } else if (std::string(argv[i]) == "--renderer" && i + 1 < argc) {
       renderer_name = argv[++i];
     } else if (std::string(argv[i]) == "--filter" && i + 1 < argc) {
@@ -1083,6 +1100,11 @@ int main(int argc, char *argv[]) {
     std::filesystem::create_directories(cardDir, ec);
     // Bug reports go beside the memory-card folder (bug_reports/), or where
     // PS1_BUG_REPORT_DIR says.
+    // last_played.log goes there too (PS1_LOG_DIR overrides).
+    if (const char *e = std::getenv("PS1_LOG_DIR"); e && *e)
+      ps1::debug::setLastPlayedDir(e);
+    else
+      ps1::debug::setLastPlayedDir(cardDir.parent_path().string());
     if (const char *e = std::getenv("PS1_BUG_REPORT_DIR"); e && *e)
       g_bugReports.setRoot(e);
     else
@@ -2293,6 +2315,25 @@ int main(int argc, char *argv[]) {
           fmt::print(stderr, "[auto] START release @vsync={}\n", newCount);
         }
       }
+      // Test hook for the crash log: PS1_TEST_CRASH=<vblank>[:segv|terminate|abort|thread]
+      {
+        static const char *tc = std::getenv("PS1_TEST_CRASH");
+        static const uint32_t tcAt = tc ? static_cast<uint32_t>(std::strtoul(tc, nullptr, 10)) : 0;
+        if (tc && newCount >= tcAt) {
+          const char *colon = std::strchr(tc, ':');
+          const char *kind = colon ? colon + 1 : "segv";
+          if (std::strcmp(kind, "quit") == 0) { // graceful quit, to test last_played.log
+            static bool asked = false;
+            if (!asked) {
+              asked = true;
+              fmt::print("[test] PS1_TEST_CRASH: quitting gracefully at vsync {}\n", newCount);
+              g_shutdown_requested = 1;
+            }
+          } else {
+            ps1::debug::crashForTest(kind);
+          }
+        }
+      }
       if (!inputScript.empty()) {
         const auto events = inputScript.step(
             newCount, [&memory](uint32_t addr) { return memory.read8(addr); },
@@ -3383,6 +3424,7 @@ int main(int argc, char *argv[]) {
       // doubling the ones already reported.
       gpu.publishMetrics();
       ps1::metrics::dumpJson();
+      ps1::debug::finishLogCapture("game quit (forced exit)");
       std::_Exit(0);
     }
   }

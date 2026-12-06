@@ -108,9 +108,10 @@ std::string jsonEscape(std::string_view s);
 /// An RGB888 image as a PNG file (miniz deflate). Empty on failure.
 std::vector<uint8_t> encodePng(const uint8_t *rgb, uint32_t w, uint32_t h);
 
-/// The end of the process's log: its stdout file when that is a file (smoke
-/// runs, `> play.log`), or the console's scrollback on Windows. At most
-/// `maxBytes`; empty (and `where` says why) when neither is readable.
+/// The end of the process's log, at most `maxBytes`: taken from the in-RAM
+/// log ring (log_ring.h) when it is running; otherwise (unit tests) from the
+/// stdout file or the Windows console scrollback. Empty (and `where` says why)
+/// when none is readable.
 std::string readLogTail(std::size_t maxBytes, std::string &where);
 
 /// A picture of the displayed frame, as the window shows it (no OSD).

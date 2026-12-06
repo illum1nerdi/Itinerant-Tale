@@ -30,6 +30,8 @@ game_assets/
 
 # Gameplay bug reports (F12 / L3+R3): RAM, VRAM, screenshots and saves
 bug_reports/
+last_played.log
+last_played.prev.log
 bugreports/
 
 # GPU input recordings (PS1_GPU_RECORD): the game's textures and screens

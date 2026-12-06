@@ -1,0 +1,702 @@
+// In-RAM log, stdio capture and crash dump. See runtime/debug/log_ring.h.
+//
+// Why a pipe and not a wrapper around fmt::print: ~380 call sites print to
+// stdout/stderr, plus printf in helpers and messages from SDL, Mesa or the C++
+// runtime. Pointing file descriptors 1 and 2 at a pipe catches all of them,
+// including whatever gets added later, with no per-call cost beyond the write
+// the program already did. One pipe serves both streams so the ring keeps the
+// real order of lines (the console and smoke.py already merge them).
+
+#include <runtime/debug/log_ring.h>
+#include <runtime/debug/log_level.h>
+
+#include <algorithm>
+#include <chrono>
+#include <csignal>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <ctime>
+#include <exception>
+#include <filesystem>
+#include <stdexcept>
+#include <thread>
+
+#if defined(_WIN32)
+#include <fcntl.h>
+#include <io.h>
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#else
+#include <fcntl.h>
+#include <pthread.h>
+#include <unistd.h>
+#endif
+
+namespace ps1::debug {
+
+// --- LogRing ---------------------------------------------------------------
+
+LogRing::LogRing(std::size_t capacity)
+    : buf_(new char[std::max<std::size_t>(capacity, 1)]), cap_(std::max<std::size_t>(capacity, 1)) {
+  lock_.clear();
+}
+
+void LogRing::lock() const {
+  for (unsigned spins = 0; lock_.test_and_set(std::memory_order_acquire); ++spins) {
+    if (spins > 64)
+      std::this_thread::yield();
+  }
+}
+
+void LogRing::append(const char *data, std::size_t len) {
+  if (len == 0)
+    return;
+  lock();
+  total_.fetch_add(len, std::memory_order_relaxed);
+  if (len >= cap_) {
+    std::memcpy(buf_.get(), data + (len - cap_), cap_);
+    head_ = 0;
+    filled_ = cap_;
+  } else {
+    const std::size_t first = std::min(len, cap_ - head_);
+    std::memcpy(buf_.get() + head_, data, first);
+    if (first < len)
+      std::memcpy(buf_.get(), data + first, len - first);
+    head_ = (head_ + len) % cap_;
+    filled_ = std::min(cap_, filled_ + len);
+  }
+  unlock();
+}
+
+std::string LogRing::snapshot(std::size_t maxBytes) const {
+  // Allocate outside the lock: a throwing resize must not leave it held.
+  std::size_t want;
+  lock();
+  want = std::min(filled_, maxBytes);
+  unlock();
+  std::string out(want, '\0');
+  lock();
+  const std::size_t n = std::min(want, filled_);
+  out.resize(n);
+  const std::size_t start = (head_ + cap_ - n) % cap_;
+  const std::size_t first = std::min(n, cap_ - start);
+  std::memcpy(out.data(), buf_.get() + start, first);
+  if (first < n)
+    std::memcpy(out.data() + first, buf_.get(), n - first);
+  // Something precedes the first byte (older or dropped); it starts a whole
+  // line only if that preceding byte was a newline.
+  bool cut = false;
+  if (n < filled_)
+    cut = buf_[(start + cap_ - 1) % cap_] != '\n';
+  else
+    cut = total_.load(std::memory_order_relaxed) > filled_;
+  unlock();
+  if (cut) // started mid-line: drop the partial first line
+    if (const auto nl = out.find('\n'); nl != std::string::npos)
+      out.erase(0, nl + 1);
+  return out;
+}
+
+LogRing::Segments LogRing::segments() const {
+  // No lock: this runs from a crash handler, where the lock holder may be the
+  // thread that died. The content can be a few bytes torn; that is acceptable.
+  Segments s;
+  const std::size_t filled = filled_, head = head_;
+  const std::size_t start = (head + cap_ - filled) % cap_;
+  s.a = buf_.get() + start;
+  s.na = std::min(filled, cap_ - start);
+  s.b = buf_.get();
+  s.nb = filled - s.na;
+  const uint64_t total = total_.load(std::memory_order_relaxed);
+  s.dropped = total > filled ? total - filled : 0;
+  return s;
+}
+
+// --- capture state ---------------------------------------------------------
+
+namespace {
+
+LogRing *g_ring = nullptr;
+
+struct Capture {
+  int readFd = -1;
+  int writeFd = -1;   // the pipe's write end, also installed as fds 1 and 2
+  int origOut = -1;   // dup of the original stdout (-1: none)
+  int origErr = -1;
+  int forwardFd = -1; // where the pump copies to (-1: nowhere)
+  std::thread *pump = nullptr;
+  std::atomic<bool> pumpDone{false};
+  std::atomic<bool> dumped{false};
+  std::chrono::steady_clock::time_point started;
+#if defined(_WIN32)
+  wchar_t pathW[1024] = {};
+  wchar_t prevW[1024] = {};
+#endif
+  char path[1024] = {};
+  char prev[1024] = {};
+};
+Capture *g_cap = nullptr;
+
+#if defined(_WIN32)
+bool fdUsable(int fd) {
+  if (fd < 0)
+    return false;
+  const intptr_t h = _get_osfhandle(fd);
+  if (h == -1 || h == -2 || h == 0)
+    return false;
+  return GetFileType(reinterpret_cast<HANDLE>(h)) != FILE_TYPE_UNKNOWN;
+}
+#else
+bool fdUsable(int fd) { return fd >= 0 && fcntl(fd, F_GETFD) != -1; }
+#endif
+
+int sysDup(int fd) {
+#if defined(_WIN32)
+  return _dup(fd);
+#else
+  return dup(fd);
+#endif
+}
+int sysDup2(int from, int to) {
+#if defined(_WIN32)
+  return _dup2(from, to);
+#else
+  return dup2(from, to);
+#endif
+}
+void sysClose(int fd) {
+#if defined(_WIN32)
+  _close(fd);
+#else
+  close(fd);
+#endif
+}
+long sysRead(int fd, void *b, unsigned n) {
+#if defined(_WIN32)
+  return _read(fd, b, n);
+#else
+  return static_cast<long>(read(fd, b, n));
+#endif
+}
+long sysWrite(int fd, const void *b, unsigned n) {
+#if defined(_WIN32)
+  return _write(fd, b, n);
+#else
+  return static_cast<long>(write(fd, b, n));
+#endif
+}
+
+std::atomic<bool> g_capturing{false};
+
+void forwardBytes(const std::string &s) {
+  if (g_cap->forwardFd < 0 || s.empty())
+    return;
+  const char *p = s.data();
+  long left = static_cast<long>(s.size());
+  while (left > 0) {
+    const long w = sysWrite(g_cap->forwardFd, p, static_cast<unsigned>(std::min<long>(left, 1 << 20)));
+    if (w <= 0) { // the reader went away: stop forwarding, keep logging
+      g_cap->forwardFd = -1;
+      return;
+    }
+    p += w;
+    left -= w;
+  }
+}
+
+// One whole line (no '\n'): its level comes from the marker PS1_LOG puts in
+// front, or from classifyLine for the older plain prints. The ring and the
+// console each keep it or not by their own threshold.
+void routeLine(std::string_view line, const ps1::log::Filter &f, std::string &ringOut,
+               std::string &conOut) {
+  ps1::log::Level lv = ps1::log::Info;
+  std::string clean;
+  // A marker normally opens the line; another thread's write can split a line
+  // so one lands mid-line. Strip every marker, level from the first.
+  bool marked = false;
+  if (line.find(ps1::log::kMarker) != std::string_view::npos) {
+    for (std::size_t i = 0; i < line.size(); ++i) {
+      if (line[i] == ps1::log::kMarker && i + 1 < line.size() && line[i + 1] >= '0' &&
+          line[i + 1] <= '4') {
+        if (!marked)
+          lv = static_cast<ps1::log::Level>(line[i + 1] - '0');
+        marked = true;
+        ++i;
+      } else {
+        clean.push_back(line[i]);
+      }
+    }
+    line = clean;
+  }
+  if (!marked)
+    lv = ps1::log::classifyLine(line);
+  const std::string tag = ps1::log::tagOf(line);
+  if (f.allowsRing(lv, tag)) {
+    ringOut.append(line);
+    ringOut.push_back('\n');
+  }
+  if (f.allowsConsole(lv, tag)) {
+    conOut.append(line);
+    conOut.push_back('\n');
+  }
+}
+
+void pumpMain() {
+  static char buf[1 << 16];
+  std::string carry, ringOut, conOut;
+  for (;;) {
+    const long n = sysRead(g_cap->readFd, buf, sizeof buf);
+    if (n <= 0)
+      break;
+    carry.append(buf, static_cast<std::size_t>(n));
+    const ps1::log::Filter &f = ps1::log::filter();
+    ringOut.clear();
+    conOut.clear();
+    std::size_t pos = 0;
+    for (std::size_t nl; (nl = carry.find('\n', pos)) != std::string::npos; pos = nl + 1)
+      routeLine(std::string_view(carry).substr(pos, nl - pos), f, ringOut, conOut);
+    carry.erase(0, pos);
+    if (carry.size() > (1u << 20)) { // no newline for ages: treat as one line
+      routeLine(carry, f, ringOut, conOut);
+      carry.clear();
+    }
+    g_ring->append(ringOut);
+    forwardBytes(conOut);
+  }
+  if (!carry.empty()) { // last line without a newline
+    ringOut.clear();
+    conOut.clear();
+    routeLine(carry, ps1::log::filter(), ringOut, conOut);
+    if (!ringOut.empty() && ringOut.back() == '\n')
+      ringOut.pop_back();
+    if (!conOut.empty() && conOut.back() == '\n')
+      conOut.pop_back();
+    g_ring->append(ringOut);
+    forwardBytes(conOut);
+  }
+  g_cap->pumpDone.store(true, std::memory_order_release);
+}
+
+// --- the dump (no allocation, no locks: also runs from crash handlers) -----
+
+#if defined(_WIN32)
+struct OutFile {
+  HANDLE h = INVALID_HANDLE_VALUE;
+  bool open() {
+    MoveFileExW(g_cap->pathW, g_cap->prevW, MOVEFILE_REPLACE_EXISTING);
+    h = CreateFileW(g_cap->pathW, GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS,
+                    FILE_ATTRIBUTE_NORMAL, nullptr);
+    return h != INVALID_HANDLE_VALUE;
+  }
+  void write(const char *p, std::size_t n) {
+    while (n > 0) {
+      DWORD got = 0;
+      const DWORD chunk = static_cast<DWORD>(std::min<std::size_t>(n, 1u << 20));
+      if (!WriteFile(h, p, chunk, &got, nullptr) || got == 0)
+        return;
+      p += got;
+      n -= got;
+    }
+  }
+  void close() {
+    if (h != INVALID_HANDLE_VALUE)
+      CloseHandle(h);
+  }
+};
+#else
+struct OutFile {
+  int fd = -1;
+  bool open() {
+    rename(g_cap->path, g_cap->prev);
+    fd = ::open(g_cap->path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    return fd >= 0;
+  }
+  void write(const char *p, std::size_t n) {
+    while (n > 0) {
+      const ssize_t w = ::write(fd, p, n);
+      if (w <= 0)
+        return;
+      p += w;
+      n -= static_cast<std::size_t>(w);
+    }
+  }
+  void close() {
+    if (fd >= 0)
+      ::close(fd);
+  }
+};
+#endif
+
+/// Writes the ring, then `tail` (a crash line), to last_played.log.
+bool writeDump(const char *reason, const char *tail) {
+  if (!g_cap || !g_ring || !g_cap->path[0])
+    return false;
+  OutFile f;
+  if (!f.open())
+    return false;
+  const auto up = std::chrono::duration_cast<std::chrono::seconds>(
+                      std::chrono::steady_clock::now() - g_cap->started)
+                      .count();
+  const LogRing::Segments s = g_ring->segments();
+  char head[256];
+  const int hn = std::snprintf(head, sizeof head,
+                               "=== last played log | %s | unix_time=%lld uptime=%llds | logged=%llu "
+                               "bytes, %llu older bytes dropped ===\n",
+                               reason, static_cast<long long>(std::time(nullptr)),
+                               static_cast<long long>(up),
+                               static_cast<unsigned long long>(g_ring->totalBytes()),
+                               static_cast<unsigned long long>(s.dropped));
+  f.write(head, hn > 0 ? static_cast<std::size_t>(std::min<int>(hn, sizeof head - 1)) : 0);
+  const char *a = s.a;
+  std::size_t na = s.na;
+  const char *b = s.b;
+  std::size_t nb = s.nb;
+  if (s.dropped > 0) { // skip the partial first line
+    const void *nl = std::memchr(a, '\n', na);
+    if (nl) {
+      const std::size_t skip = static_cast<std::size_t>(static_cast<const char *>(nl) - a) + 1;
+      a += skip;
+      na -= skip;
+    } else {
+      const void *nl2 = std::memchr(b, '\n', nb);
+      const std::size_t skip =
+          nl2 ? static_cast<std::size_t>(static_cast<const char *>(nl2) - b) + 1 : nb;
+      a = b + skip;
+      na = nb - skip;
+      nb = 0;
+    }
+  }
+  f.write(a, na);
+  f.write(b, nb);
+  if (tail && *tail)
+    f.write(tail, std::strlen(tail));
+  f.close();
+  return true;
+}
+
+void echoToConsole(const char *line) {
+  if (!g_cap)
+    return;
+  const int fd = g_cap->origErr >= 0 ? g_cap->origErr : g_cap->origOut;
+  if (fd >= 0)
+    sysWrite(fd, line, static_cast<unsigned>(std::strlen(line)));
+}
+
+void drainPause() {
+  // Lets the pump move what is still in the pipe into the ring.
+#if defined(_WIN32)
+  Sleep(120);
+#else
+  struct timespec ts = {0, 120 * 1000 * 1000};
+  nanosleep(&ts, nullptr);
+#endif
+}
+
+unsigned long threadId() {
+#if defined(_WIN32)
+  return GetCurrentThreadId();
+#else
+  return static_cast<unsigned long>(reinterpret_cast<uintptr_t>(pthread_self()));
+#endif
+}
+
+/// Common crash exit: dump once, then the process dies the way it was going to.
+void crashDump(const char *reason, const char *line) {
+  if (!g_cap || g_cap->dumped.exchange(true))
+    return;
+  drainPause();
+  echoToConsole(line);
+  const bool ok = writeDump(reason, line);
+  if (ok) {
+    char msg[1200];
+    std::snprintf(msg, sizeof msg, "[log] crash log written to %s\n", g_cap->path);
+    echoToConsole(msg);
+  }
+}
+
+[[noreturn]] void dieNow(int code) {
+#if defined(_WIN32)
+  TerminateProcess(GetCurrentProcess(), static_cast<UINT>(code));
+#endif
+  std::_Exit(code);
+}
+
+#if defined(_WIN32)
+LONG WINAPI unhandledFilter(EXCEPTION_POINTERS *ep) {
+  char line[256];
+  const EXCEPTION_RECORD *r = ep ? ep->ExceptionRecord : nullptr;
+  const unsigned long code = r ? r->ExceptionCode : 0;
+  void *at = r ? r->ExceptionAddress : nullptr;
+  unsigned long long info1 = 0;
+  if (r && r->NumberParameters >= 2)
+    info1 = r->ExceptionInformation[1]; // access violation: the address touched
+  const char *what = code == 0xC0000005 ? " (access violation)"
+                     : (code == 0xE06D7363 || code == 0x20474343) ? " (uncaught C++ exception)"
+                                                                  : "";
+  std::snprintf(line, sizeof line,
+                "[CRASH] unhandled exception 0x%08lX%s at %p (address touched %p) on thread %lu\n",
+                code, what, at, reinterpret_cast<void *>(static_cast<uintptr_t>(info1)), threadId());
+  crashDump("crash: unhandled exception", line);
+  dieNow(static_cast<int>(code ? code : 3));
+}
+
+BOOL WINAPI consoleCtrl(DWORD type) {
+  if (type == CTRL_CLOSE_EVENT || type == CTRL_LOGOFF_EVENT || type == CTRL_SHUTDOWN_EVENT) {
+    char line[96];
+    std::snprintf(line, sizeof line, "[CRASH] console closed (event %lu)\n",
+                  static_cast<unsigned long>(type));
+    if (g_cap && !g_cap->dumped.exchange(true)) {
+      drainPause();
+      writeDump("console closed", line);
+    }
+  }
+  return FALSE; // default handling: the process ends
+}
+#else
+void fatalSignal(int sig) {
+  char line[128];
+  std::snprintf(line, sizeof line, "[CRASH] fatal signal %d on thread %lu\n", sig, threadId());
+  crashDump("crash: signal", line);
+  std::signal(sig, SIG_DFL);
+  std::raise(sig);
+}
+#endif
+
+void terminateHandler() {
+  char line[512];
+  const char *what = "(no active exception)";
+  std::string held;
+  try {
+    if (auto ep = std::current_exception())
+      std::rethrow_exception(ep);
+  } catch (const std::exception &e) {
+    held = e.what();
+    what = held.c_str();
+  } catch (...) {
+    what = "(non-standard exception)";
+  }
+  std::snprintf(line, sizeof line, "[CRASH] std::terminate: %s (thread %lu)\n", what, threadId());
+  crashDump("crash: std::terminate", line);
+#if defined(_WIN32)
+  dieNow(3);
+#else
+  std::signal(SIGABRT, SIG_DFL);
+  std::abort();
+#endif
+}
+
+void abortSignal(int) {
+  char line[96];
+  std::snprintf(line, sizeof line, "[CRASH] abort() on thread %lu\n", threadId());
+  crashDump("crash: abort", line);
+  dieNow(3);
+}
+
+void setPaths(const std::string &dir) {
+  if (!g_cap)
+    return;
+  namespace fs = std::filesystem;
+  fs::path d = dir.empty() ? fs::path(".") : fs::path(dir);
+  std::error_code ec;
+  fs::path abs = fs::absolute(d, ec);
+  if (ec)
+    abs = d;
+  const fs::path cur = abs / "last_played.log";
+  const fs::path prev = abs / "last_played.prev.log";
+  const std::string c = cur.string(), p = prev.string();
+  if (c.size() >= sizeof g_cap->path || p.size() >= sizeof g_cap->prev)
+    return; // absurdly long: keep the old path
+#if defined(_WIN32)
+  const std::wstring cw = cur.wstring(), pw = prev.wstring();
+  if (cw.size() >= 1024 || pw.size() >= 1024)
+    return;
+  std::wmemcpy(g_cap->pathW, cw.c_str(), cw.size() + 1);
+  std::wmemcpy(g_cap->prevW, pw.c_str(), pw.size() + 1);
+#endif
+  std::memcpy(g_cap->path, c.c_str(), c.size() + 1);
+  std::memcpy(g_cap->prev, p.c_str(), p.size() + 1);
+}
+
+void atExitHook() { finishLogCapture("game quit"); }
+
+} // namespace
+
+LogRing *logRing() { return g_ring; }
+
+std::string lastPlayedPath() { return g_cap ? std::string(g_cap->path) : std::string(); }
+
+void setLastPlayedDir(const std::string &dir) { setPaths(dir); }
+
+bool startLogCapture(const LogCaptureOptions &opts) {
+  if (g_cap)
+    return true;
+  std::size_t bytes = opts.ringBytes;
+  if (const char *e = std::getenv("PS1_LOG_RAM_MB"); e && *e) {
+    const long mb = std::strtol(e, nullptr, 10);
+    if (mb >= 1 && mb <= 1024)
+      bytes = static_cast<std::size_t>(mb) << 20;
+  }
+
+  int fds[2];
+#if defined(_WIN32)
+  if (_pipe(fds, 1 << 18, _O_BINARY | _O_NOINHERIT) != 0)
+    return false;
+#else
+  if (pipe(fds) != 0)
+    return false;
+  fcntl(fds[0], F_SETFD, FD_CLOEXEC);
+  fcntl(fds[1], F_SETFD, FD_CLOEXEC);
+  std::signal(SIGPIPE, SIG_IGN);
+#endif
+
+  auto *cap = new Capture;
+  cap->readFd = fds[0];
+  cap->writeFd = fds[1];
+  cap->started = std::chrono::steady_clock::now();
+  // Nothing stdio holds back: lines reach the pipe as they are printed.
+  std::fflush(stdout);
+  std::fflush(stderr);
+  if (fdUsable(1))
+    cap->origOut = sysDup(1);
+  if (fdUsable(2))
+    cap->origErr = sysDup(2);
+  if (opts.forward)
+    cap->forwardFd = cap->origOut >= 0 ? cap->origOut : cap->origErr;
+
+  // A GUI-subsystem process on Windows has no stdout: give the FILEs a sink so
+  // the dup2 below has a descriptor to replace.
+#if defined(_WIN32)
+  if (!fdUsable(1))
+    (void)std::freopen("NUL", "w", stdout);
+  if (!fdUsable(2))
+    (void)std::freopen("NUL", "w", stderr);
+#endif
+  g_ring = new LogRing(bytes);
+  g_cap = cap;
+  setPaths(opts.dir);
+  if (sysDup2(cap->writeFd, 1) < 0 || sysDup2(cap->writeFd, 2) < 0) {
+    // Could not take over: leave things as they were.
+    if (cap->origOut >= 0)
+      sysDup2(cap->origOut, 1);
+    if (cap->origErr >= 0)
+      sysDup2(cap->origErr, 2);
+    g_cap = nullptr;
+    g_ring = nullptr; // so readLogTail falls back to the file/console
+    sysClose(cap->readFd);
+    sysClose(cap->writeFd);
+    return false;
+  }
+  {
+    std::string err;
+    if (!ps1::log::configureFromEnv(&err))
+      std::fprintf(stderr, "[log] PS1_LOG_LEVEL: %s (using what parsed)\n", err.c_str());
+  }
+  g_capturing.store(true, std::memory_order_release);
+  cap->pump = new std::thread(pumpMain);
+
+  std::set_terminate(terminateHandler);
+#if defined(_WIN32)
+  SetUnhandledExceptionFilter(unhandledFilter);
+  SetConsoleCtrlHandler(consoleCtrl, TRUE);
+  std::signal(SIGABRT, abortSignal);
+#else
+  for (int sig : {SIGSEGV, SIGBUS, SIGFPE, SIGILL})
+    std::signal(sig, fatalSignal);
+  std::signal(SIGABRT, abortSignal);
+#endif
+  std::atexit(atExitHook);
+  return true;
+}
+
+void finishLogCapture(const char *reason) {
+  if (!g_cap || g_cap->dumped.exchange(true))
+    return;
+  g_capturing.store(false, std::memory_order_release);
+  std::fflush(stdout);
+  std::fflush(stderr);
+  // Put the real stdout/stderr back (or a null sink), close the pipe's write
+  // end so the pump sees end-of-file after the last byte.
+#if defined(_WIN32)
+  const char *nullDev = "NUL";
+#else
+  const char *nullDev = "/dev/null";
+#endif
+  auto restore = [&](int orig, int target) {
+    if (orig >= 0) {
+      sysDup2(orig, target);
+    } else if (std::FILE *f = std::fopen(nullDev, "w")) {
+      sysDup2(
+#if defined(_WIN32)
+          _fileno(f),
+#else
+          fileno(f),
+#endif
+          target);
+    }
+  };
+  restore(g_cap->origOut, 1);
+  restore(g_cap->origErr, 2);
+  sysClose(g_cap->writeFd);
+  g_cap->writeFd = -1;
+  for (int i = 0; i < 300 && !g_cap->pumpDone.load(std::memory_order_acquire); ++i)
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  if (g_cap->pumpDone.load(std::memory_order_acquire) && g_cap->pump->joinable())
+    g_cap->pump->join();
+  else if (g_cap->pump->joinable())
+    g_cap->pump->detach(); // stuck writing to a stalled console: leave it
+  const bool ok = writeDump(reason ? reason : "quit", nullptr);
+  std::fprintf(stdout, "[log] %llu bytes logged this run; %s %s\n",
+               static_cast<unsigned long long>(g_ring->totalBytes()),
+               ok ? "last played log written to" : "could not write", g_cap->path);
+  std::fflush(stdout);
+}
+
+void crashForTest(const char *kind) {
+  const std::string k = kind ? kind : "segv";
+  std::fprintf(stderr, "[test] PS1_TEST_CRASH: crashing on purpose (%s)\n", k.c_str());
+  std::fflush(stderr);
+  if (k == "terminate")
+    std::terminate();
+  if (k == "abort")
+    std::abort();
+  if (k == "thread") {
+    std::thread([] { throw std::runtime_error("test crash on a worker thread"); }).join();
+  }
+  volatile int *p = nullptr;
+  *p = 1;
+  std::abort();
+}
+
+} // namespace ps1::debug
+
+namespace ps1::log {
+void emit(Level level, std::string_view line) {
+  if (debug::g_capturing.load(std::memory_order_acquire)) {
+    // One write, so lines from other threads don't split it.
+    std::string s;
+    s.reserve(line.size() + 3);
+    s.push_back(kMarker);
+    s.push_back(static_cast<char>('0' + level));
+    s.append(line);
+    s.push_back('\n');
+    std::fflush(stderr);
+    debug::sysWrite(2, s.data(), static_cast<unsigned>(s.size())); // one write: not split
+    return;
+  }
+  if (filter().allowsConsole(level, tagOf(line))) {
+    std::fwrite(line.data(), 1, line.size(), stderr);
+    std::fputc('\n', stderr);
+  }
+}
+} // namespace ps1::log
+
+namespace ps1::debug {
+bool logEnvEnabled(const char *name) {
+  const char *e = std::getenv(name);
+  return e && *e && std::strcmp(e, "0") != 0;
+}
+
+} // namespace ps1::debug

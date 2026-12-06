@@ -1,6 +1,7 @@
 // ps1Runtime -- gameplay bug reports (runtime/debug/bug_report.h).
 
 #include <runtime/debug/bug_report.h>
+#include <runtime/debug/log_ring.h>
 #include <runtime/input/bindings.h>
 #include <runtime/input/input.h>
 
@@ -165,6 +166,10 @@ std::string tailOfFile(const fs::path &path, std::size_t maxBytes) {
 } // namespace
 
 std::string readLogTail(std::size_t maxBytes, std::string &where) {
+  if (LogRing *ring = logRing()) { // the in-RAM log (log_ring.h)
+    where = "in-memory log";
+    return ring->snapshot(maxBytes);
+  }
 #if defined(_WIN32)
   HANDLE h = GetStdHandle(STD_OUTPUT_HANDLE);
   if (h == nullptr || h == INVALID_HANDLE_VALUE) {

@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fmt/format.h>
+#include "runtime/debug/log_level.h"
 
 // Set PS1_BIOS_DEBUG=1 to enable verbose CDROM controller logging.
 static const bool s_cdVerbose = (std::getenv("PS1_BIOS_DEBUG") != nullptr);
@@ -647,8 +648,8 @@ void CdromController::executeCommand(uint8_t cmd) {
       const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                           std::chrono::steady_clock::now() - s_cdTraceStart)
                           .count();
-      fmt::print(stderr, "[CD-TRACE] #{} t={} cmd 0x{:02X} params[{}] head={}{}\n", traced, ms,
-                 cmd, ps, currentLba_, target);
+      PS1_LOG(ps1::log::Debug, "cd-trace", "[CD-TRACE] #{} t={} cmd 0x{:02X} params[{}] head={}{}",
+              traced, ms, cmd, ps, currentLba_, target);
     }
   }
 

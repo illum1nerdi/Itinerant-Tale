@@ -3,6 +3,7 @@
 #include "runtime/cpu_context.h"
 #include "runtime/memory.h"
 #include "runtime/psyq/psyq_state.h"
+#include "runtime/debug/log_level.h"
 #include <chrono>
 #include <cstdlib>
 #include <fmt/core.h>
@@ -162,8 +163,8 @@ uint32_t EventSystem::disableEvent(uint32_t eventId) {
   if (eventId >= events_.size())
     return 0;
   events_[eventId].enabled = false;
-  fmt::print(stderr, "[EVT-DISABLE] id={} classe=0x{:08X}\n", eventId,
-             events_[eventId].classId);
+  PS1_LOG(ps1::log::Debug, "evt-disable", "[EVT-DISABLE] id={} classe=0x{:08X}", eventId,
+          events_[eventId].classId);
   EVT_LOG("[BIOS] DisableEvent({})\n", eventId);
   return 1;
 }
