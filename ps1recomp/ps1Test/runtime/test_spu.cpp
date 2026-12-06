@@ -3,6 +3,8 @@
 #include <cstring>
 #include <vector>
 #include <gtest/gtest.h>
+#include <chrono>
+#include <thread>
 
 using namespace ps1::spu;
 
@@ -493,33 +495,78 @@ TEST(SpuTransferAddress, DataWritesAdvanceTheAddress) {
 
 // Key On / Key Off Latch Tests
 
-TEST(SpuKeyLatch, KeyOnWinsWhenBothLatchesAreSetForTheSameVoice) {
-  // The latches are drained once per audio callback, which covers ~23 ms of
-  // guest register writes, so a voice keyed on and off inside that window
-  // arrives with both bits set. Applying both retires the voice before it
-  // ever plays, which measured as total silence in Crash. Key-on wins.
+TEST(SpuKeyLatch, KeyOnThenKeyOffApplyInOrder) {
+  // Writes replay in the order they were made: a key-off after the key-on
+  // releases the voice -- but not before one 240 Hz driver tick (183
+  // samples) has passed, since writes from consecutive ticks can reach the
+  // mixer bunched together and a one-tick note must still sound.
   SPU spu;
   spu.reset();
-
   spu.writeRegister(0x1F801D88, 0x0001); // key on voice 0
   spu.writeRegister(0x1F801D8C, 0x0001); // key off voice 0
-
-  // Zero samples: drain the latches without letting the envelope advance,
-  // so the phase read back is the one the latches set.
-  int16_t buffer[2] = {};
+  static int16_t buffer[2 * 256] = {};
   spu.generateSamples(buffer, 0);
+  EXPECT_EQ(spu.debugVoiceState(0).adsrPhase, AdsrPhase::Attack) << "release held back";
+  spu.generateSamples(buffer, 100);
+  EXPECT_NE(spu.debugVoiceState(0).adsrPhase, AdsrPhase::Release);
+  spu.generateSamples(buffer, 100);
+  const AdsrPhase ph = spu.debugVoiceState(0).adsrPhase; // instant release may be done
+  EXPECT_TRUE(ph == AdsrPhase::Release || ph == AdsrPhase::Off) << "released a tick later";
 
+  spu.writeRegister(0x1F801D8C, 0x0001); // and a key-on after a key-off
+  spu.writeRegister(0x1F801D88, 0x0001); // restarts it
+  spu.generateSamples(buffer, 0);
   EXPECT_EQ(spu.debugVoiceState(0).adsrPhase, AdsrPhase::Attack);
+}
+
+TEST(SpuKeyLatch, RealtimeModeKeepsAShortNotesLength) {
+  // A note keyed on and off between two mixes used to be lost (both bits
+  // drained at once). In real-time mode each write lands at its share of
+  // the time since the last mix, so the note sounds for part of the buffer.
+  SPU spu;
+  spu.reset();
+  spu.setRealtimeScheduling(true);
+  uint8_t *ram = spu.soundRamPtr();
+  ram[0x1000] = 0x00;
+  ram[0x1001] = 0x07; // loop start + end + repeat: loops on itself
+  std::memset(ram + 0x1002, 0x77, 14);
+  spu.writeRegister(0x1F801D80, 0x3FFF);
+  spu.writeRegister(0x1F801D82, 0x3FFF);
+  spu.writeRegister(0x1F801C00, 0x3FFF);
+  spu.writeRegister(0x1F801C02, 0x3FFF);
+  spu.writeRegister(0x1F801C04, 0x1000);
+  spu.writeRegister(0x1F801C06, 0x1000 / 8);
+  spu.writeRegister(0x1F801C08, 0x00FF); // instant attack, no decay
+  spu.writeRegister(0x1F801C0A, 0x0000); // instant release
+  static int16_t out[2 * 2048];
+  spu.generateSamples(out, 1); // starts the mix clock
+  std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  spu.writeRegister(0x1F801D88, 0x0001);
+  std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  spu.writeRegister(0x1F801D8C, 0x0001);
+  std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  spu.generateSamples(out, 2048);
+  int loud = 0, firstLoud = -1, lastLoud = -1;
+  for (int i = 0; i < 2048; ++i)
+    if (out[2 * i] != 0) {
+      ++loud;
+      if (firstLoud < 0)
+        firstLoud = i;
+      lastLoud = i;
+    }
+  EXPECT_GT(loud, 200);
+  EXPECT_GT(firstLoud, 100) << "the key-on lands after the start of the buffer";
+  EXPECT_LT(lastLoud, 2000) << "and the key-off before its end";
 }
 
 TEST(SpuKeyLatch, KeyOffAloneStillReleasesTheVoice) {
   SPU spu;
   spu.reset();
 
-  int16_t buffer[2] = {};
+  static int16_t buffer[2 * 256] = {}; // a key-off needs a 240 Hz tick after its key-on
   spu.writeRegister(0x1F801D88, 0x0001); // key on voice 0
-  spu.generateSamples(buffer, 0);
-  ASSERT_EQ(spu.debugVoiceState(0).adsrPhase, AdsrPhase::Attack);
+  spu.generateSamples(buffer, 200);
+  ASSERT_LT(spu.debugVoiceState(0).adsrPhase, AdsrPhase::Release); // still sounding
 
   spu.writeRegister(0x1F801D8C, 0x0001); // key off voice 0
   spu.generateSamples(buffer, 0);
@@ -550,9 +597,9 @@ TEST(SpuKeyLatch, KeyOffBitsAccumulateAcrossWrites) {
   SPU spu;
   spu.reset();
 
-  int16_t buffer[2] = {};
+  static int16_t buffer[2 * 256] = {}; // a key-off needs a 240 Hz tick after its key-on
   spu.writeRegister(0x1F801D88, 0x0003); // key on voices 0 and 1
-  spu.generateSamples(buffer, 0);
+  spu.generateSamples(buffer, 200);
 
   spu.writeRegister(0x1F801D8C, 0x0001); // key off voice 0
   spu.writeRegister(0x1F801D8C, 0x0002); // key off voice 1
@@ -583,7 +630,12 @@ protected:
   SPU spu;
   int16_t out[2 * 512] = {};
 
-  void SetUp() override { spu.reset(); }
+  void SetUp() override {
+    spu.reset();
+    // These tests check the envelope sample by sample, keying off a few
+    // samples after the key-on: no minimum note length.
+    spu.setMinNoteSamples(0);
+  }
 
   // A silent block that loops onto itself (flags 3 = End+Repeat), so a voice
   // keyed on it plays for as long as the test needs.
@@ -1190,4 +1242,35 @@ TEST_F(SpuVoiceTest, NoiseSwingsBothWaysAndFollowsTheShift) {
   const int fast = sweep(0xC000 | (0xF << 10)); // highest frequency
   const int slow = sweep(0xC000 | (0x6 << 10));
   EXPECT_GT(fast, slow * 4);
+}
+
+TEST(SpuKeyLatch, AKeyOnSupersedesAHeldBackKeyOff) {
+  SPU spu;
+  spu.reset();
+  spu.writeRegister(0x1F801D88, 0x0001);
+  spu.writeRegister(0x1F801D8C, 0x0001); // held back
+  spu.writeRegister(0x1F801D88, 0x0001); // new note before it fires
+  static int16_t buffer[2 * 512] = {};
+  spu.generateSamples(buffer, 400);
+  EXPECT_NE(spu.debugVoiceState(0).adsrPhase, AdsrPhase::Release);
+}
+
+TEST(SpuKeyLatch, EndxStaysClearWhileAKeyOnIsQueued) {
+  // A voice looping an old sound sets ENDX at every loop end. Once the game
+  // has written KON for it, ENDX must read clear until the new sound ends,
+  // even before the queued key-on is replayed.
+  SPU spu;
+  spu.reset();
+  uint8_t *ram = spu.soundRamPtr();
+  ram[0x1000] = 0x00;
+  ram[0x1001] = 0x07; // loops on itself, setting ENDX each pass
+  spu.writeRegister(0x1F801C04, 0x1000);
+  spu.writeRegister(0x1F801C06, 0x1000 / 8);
+  spu.writeRegister(0x1F801C08, 0x00FF);
+  spu.writeRegister(0x1F801D88, 0x0001);
+  static int16_t buffer[2 * 256] = {};
+  spu.generateSamples(buffer, 100);
+  ASSERT_EQ(spu.readRegister(0x1F801D9C) & 1, 1) << "the old sound has looped";
+  spu.writeRegister(0x1F801D88, 0x0001); // the game re-keys the voice
+  EXPECT_EQ(spu.readRegister(0x1F801D9C) & 1, 0);
 }

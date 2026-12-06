@@ -80,6 +80,14 @@ struct ReverbConfig {
 // SPU Class
 class SPU {
 public:
+  /// Spread queued register writes over each mixed buffer by the wall-clock
+  /// time they were made (the host's audio callback). Off: every write since
+  /// the last mix applies, in order, before the first sample.
+  void setRealtimeScheduling(bool on);
+  /// The shortest a note may sound before a key-off releases it, in samples
+  /// (default: one tick of a 240 Hz sound driver). 0 releases at once.
+  void setMinNoteSamples(uint32_t samples);
+
   /// One 44.1 kHz step of the SPU's envelope generator (ADSR phases and
   /// volume sweeps share it; psx-spx "SPU Envelope Operation"). `shift`
   /// 0..31 and `step` 0..3 are the register fields; level stays 0..0x7FFF.
@@ -178,9 +186,6 @@ private:
   uint16_t irqAddr_ = 0; // IRQ trigger address (in 8-byte units)
   bool irqPending_ = false;
 
-  // Key on/off latches
-  uint32_t keyOnLatch_ = 0;
-  uint32_t keyOffLatch_ = 0;
 
   // Noise / Pitch Mod / Reverb on flags
   uint32_t noiseOn_ = 0;
@@ -208,6 +213,40 @@ private:
 
   // Thread safety
   mutable std::mutex mutex_;
+
+  // Register writes that change what the mixer plays (voice registers,
+  // KON/KOFF, PMON/NON/EON) are queued with the time they were made and
+  // replayed in order inside generateSamples, so a voice's new pitch or loop
+  // address can't reach the old sound before its key-on does. In real-time
+  // mode each write lands at its share of the time since the last mix;
+  // otherwise all of them land at the first sample.
+  struct PendingWrite {
+    int64_t timeNs;
+    uint16_t offset;
+    uint16_t value;
+  };
+  std::vector<PendingWrite> pending_;
+  bool realtime_ = false;
+  int64_t lastMixTimeNs_ = 0;
+  uint16_t voiceRegShadow_[0xC0] = {}; // what the game last wrote (readback)
+  uint64_t sampleClock_ = 0;
+  uint64_t lastKeyOnClock_[24] = {};
+  // Key-offs held back because they arrived within one sequencer tick of the
+  // voice's key-on (writes from several ticks can reach one mix together):
+  // the voice releases at keyOffDueClock_ instead of at birth.
+  uint32_t deferredKeyOffMask_ = 0;
+  uint64_t minNoteSamples_ = 44100 / 240;
+  uint64_t keyOffDueClock_[24] = {};
+  // Voices with a key-on queued but not yet replayed: ENDX reads 0 for them,
+  // as it would on hardware right after the KON write.
+  uint32_t keyOnPendingMask_ = 0;
+  // 0x0C/0x0E readback while the game's own write is still queued: how many
+  // writes are queued per register, and the latest value.
+  uint16_t queuedCount_[48] = {};
+  uint16_t queuedLatest_[48] = {};
+  void applyRegister(uint32_t offset, uint16_t val);
+  void applyPending(size_t count);
+  void replayWrite(const PendingWrite &w);
 
   // Reverb unit state (psx-spx "SPU Reverb Formula").
   uint32_t reverbBufferAddr_ = 0; // byte address, steps by 2 at 22.05 kHz

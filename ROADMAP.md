@@ -226,8 +226,16 @@ Order matters here. Reach gameplay first, then do controller support **before an
   - [x] ADSR and volume sweeps per psx-spx (Loop 24): sustain level and release-rate fields were misread, and slow rates had no counter.
   - [x] Gaussian interpolation (Loop 24).
   - [x] Reverb (Loop 24), and the noise generator rewritten to spec.
-  - [ ] Key-on/off retired at sample time rather than once per audio callback (measured as rare; low priority).
+  - [x] Register writes replayed in order at their sample position (Loop 24): voice settings no longer reach the old sound before its key-on, and short notes keep their length.
   - [ ] User listening test.
+- [ ] **Framebuffer effects as the original showed them (user request, 2026-12-06: next after sound).** Make the game's own screen effects look as they did on a PS1.
+  - **Already known:**
+    - the missing fade between the publisher and developer logos (Phase 1 parking lot);
+    - the speech balloons' transparency.
+  - **Survey:** the semi-transparency modes (B/2+F/2, B+F, B−F, B+F/4) on every primitive type; the mask bit; fills; VRAM-to-VRAM copies, and effects that texture from the framebuffer (screen blurs, transitions, menu backdrops); the 4×4 dither on shaded and blended primitives; the display area and offsets.
+  - **Method:** find each effect in a scene (`PS1_TEX_WATCH`, GP0 packet dumps), compare against a DuckStation frame of the same moment (`tools/ds_ref.py`), and fix the software GPU.
+  - Post-process looks (CRT, scanlines) are the separate "Screen filters" item in Phase 3.
+  - *Done when:* the known cases match a reference frame, and a pass through the opening, the first fight and the menus shows no effect that differs from the reference.
 
 ## Phase 3: Enhancements
 - [ ] **Hardware renderer.** Replace the VRAM-upload presenter with a GPU renderer that consumes GP0 primitives directly. This is required for widescreen and internal resolution scaling. Vulkan first, OpenGL as the fallback (see the Vulkan presenter item in Phase 1).

@@ -1024,6 +1024,9 @@ int main(int argc, char *argv[]) {
 
   // SDL2 Audio
   g_spu = &spu;
+  // The SDL callback mixes ~23 ms at a time: place each register write at its
+  // moment within that window, so key-ons keep their spacing.
+  spu.setRealtimeScheduling(true);
   SDL_AudioSpec desired{}, obtained{};
   desired.freq = 44100;
   desired.format = AUDIO_S16SYS;
@@ -1393,6 +1396,7 @@ int main(int argc, char *argv[]) {
             [&held] { return held.mask(); }},
         spin ? std::strtoul(spin, nullptr, 10) : 1024);
     g_spuOnGameThread = true; // shortcut: silent; queue the samples if audio is wanted
+    spu.setRealtimeScheduling(false); // lockstep mixes once a frame, deterministically
     fmt::print(stderr, "[step] lockstep control on {}\n", dir);
   }
 

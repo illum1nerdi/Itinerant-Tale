@@ -1,5 +1,6 @@
 #include "runtime/spu/spu.h"
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -21,6 +22,7 @@ SPU::SPU() { reset(); }
 SPU::~SPU() = default;
 
 void SPU::reset() {
+  std::lock_guard<std::mutex> lock(mutex_);
   for (auto &v : voices_) {
     v = Voice{};
   }
@@ -31,8 +33,16 @@ void SPU::reset() {
   mainVolR_ = 0;
   irqAddr_ = 0;
   irqPending_ = false;
-  keyOnLatch_ = 0;
-  keyOffLatch_ = 0;
+  pending_.clear();
+  deferredKeyOffMask_ = 0;
+  keyOnPendingMask_ = 0;
+  std::fill(std::begin(keyOffDueClock_), std::end(keyOffDueClock_), uint64_t{0});
+  std::fill(std::begin(queuedCount_), std::end(queuedCount_), uint16_t{0});
+  std::fill(std::begin(queuedLatest_), std::end(queuedLatest_), uint16_t{0});
+  lastMixTimeNs_ = 0;
+  sampleClock_ = 0;
+  std::fill(std::begin(lastKeyOnClock_), std::end(lastKeyOnClock_), uint64_t{0});
+  std::fill(std::begin(voiceRegShadow_), std::end(voiceRegShadow_), uint16_t{0});
   noiseOn_ = 0;
   pitchModOn_ = 0;
   reverbOn_ = 0;
@@ -84,16 +94,90 @@ const std::string &voiceKeyOnMetric(uint32_t voice) {
 }
 } // namespace
 
-// PS1_SPU_STATS: writes that the once-per-callback latch drain mishandles,
-// counted per stats period (see generateSamples).
-static uint32_t s_lostKeyOns = 0;      // KON for a voice whose KON is still latched
-static uint32_t s_addrAfterKeyOn = 0;  // start address rewritten under a latched KON
-static uint32_t s_keyOnOffClash = 0;   // KOFF for a voice whose KON is still latched
+// PS1_SPU_STATS, per stats period (see generateSamples).
+static uint32_t s_keyOnsForStats = 0;
+static uint32_t s_maxPending = 0;     // most queued writes at one mix
+static uint32_t s_keyOffAtBirth = 0;  // KOFF within 64 samples of the voice's KON
+
+namespace {
+int64_t steadyNowNs() {
+  return std::chrono::duration_cast<std::chrono::nanoseconds>(
+             std::chrono::steady_clock::now().time_since_epoch())
+      .count();
+}
+// Writes the mixer replays in order (see SPU::PendingWrite).
+bool queuedRegister(uint32_t offset) {
+  return offset < 0x180 || (offset >= 0x188 && offset <= 0x19A);
+}
+constexpr size_t kMaxPending = 16384; // no mixer running: stop queueing
+// Index into queuedCount_/queuedLatest_ for a voice's 0x0C or 0x0E, or -1.
+int liveRegSlot(uint32_t offset) {
+  if (offset >= 0x180)
+    return -1;
+  const uint32_t reg = offset % 0x10;
+  return reg == 0x0C ? static_cast<int>(offset / 0x10) * 2
+         : reg == 0x0E ? static_cast<int>(offset / 0x10) * 2 + 1
+                       : -1;
+}
+} // namespace
+
+// The default minimum note is one tick of VS's 240 Hz sound driver: the
+// shortest note it plays, so a key-off closer than that to its key-on comes
+// from ticks that reached the mixer bunched together (a catch-up after a
+// stall, fast forward, or lockstep's once-a-frame mix).
+void SPU::setMinNoteSamples(uint32_t samples) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  minNoteSamples_ = samples;
+}
+
+void SPU::setRealtimeScheduling(bool on) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  realtime_ = on;
+}
 
 void SPU::writeRegister(uint32_t addr, uint16_t val) {
   std::lock_guard<std::mutex> lock(mutex_);
-  uint32_t offset = addr - 0x1F801C00;
+  const uint32_t offset = addr - 0x1F801C00;
+  if (!queuedRegister(offset)) {
+    applyRegister(offset, val);
+    return;
+  }
+  if (offset < 0x180) {
+    voiceRegShadow_[offset / 2] = val;
+    // Per-voice census: which voices ever get programmed (counted at write
+    // time, before the write is replayed).
+    if (offset % 0x10 == 0x06 && ps1::metrics::enabled())
+      ps1::metrics::count(voiceStartMetric(offset / 0x10));
+  }
+  // A key-on clears the voice's ENDX bit for anyone reading it right away,
+  // and keeps it clear until the key-on is replayed.
+  if (offset == 0x188 || offset == 0x18A) {
+    const uint32_t bits = offset == 0x188 ? val : static_cast<uint32_t>(val) << 16;
+    endxFlags_ &= ~bits;
+    keyOnPendingMask_ |= bits;
+  }
+  if (const int slot = liveRegSlot(offset); slot >= 0) {
+    ++queuedCount_[slot];
+    queuedLatest_[slot] = val;
+  }
+  pending_.push_back(PendingWrite{steadyNowNs(), static_cast<uint16_t>(offset), val});
+  if (pending_.size() > kMaxPending)
+    applyPending(pending_.size());
+}
 
+void SPU::applyPending(size_t count) {
+  for (size_t i = 0; i < count; ++i)
+    replayWrite(pending_[i]);
+  pending_.erase(pending_.begin(), pending_.begin() + static_cast<std::ptrdiff_t>(count));
+}
+
+void SPU::replayWrite(const PendingWrite &w) {
+  if (const int slot = liveRegSlot(w.offset); slot >= 0 && queuedCount_[slot] > 0)
+    --queuedCount_[slot];
+  applyRegister(w.offset, w.value);
+}
+
+void SPU::applyRegister(uint32_t offset, uint16_t val) {
   // Per-voice registers: 0x00-0x17F (24 voices x 0x10 each)
   if (offset < 0x180) {
     uint32_t voiceIdx = offset / 0x10;
@@ -115,15 +199,7 @@ void SPU::writeRegister(uint32_t addr, uint16_t val) {
       v.pitch = val;
       break;
     case 0x06:
-      if ((keyOnLatch_ >> voiceIdx) & 1)
-        ++s_addrAfterKeyOn;
       v.startAddr = val;
-      // Per-voice census.  Sound effects and music use disjoint voice ranges
-      // in Crash, so "which voices ever get programmed, and which ever get
-      // keyed on" is the one measurement that separates a silent music driver
-      // from a music driver that never runs at all.
-      if (ps1::metrics::enabled())
-        ps1::metrics::count(voiceStartMetric(voiceIdx));
       break;
     case 0x08:
       v.adsrLo = val;
@@ -161,26 +237,40 @@ void SPU::writeRegister(uint32_t addr, uint16_t val) {
     break;
 
   // Key On / Key Off (Lo/Hi) -- trigger registers: a 1 bit keys the voice,
-  // a 0 bit does nothing.  The latches accumulate until the mixer retires
-  // them, because SpuSetKey writes both halves on every note: overwriting
-  // made the music sequencer's `0x18A = 0` erase a sound effect keyed on a
-  // high voice moments earlier in the same audio window.
+  // a 0 bit does nothing (SpuSetKey writes both halves on every note, so a
+  // `0x18A = 0` must not touch the high voices). Writes reach here in order,
+  // from the queue, at the sample they were scheduled for.
   case 0x188:
-    s_lostKeyOns += __builtin_popcount(keyOnLatch_ & val);
-    keyOnLatch_ |= val;
+  case 0x18A: {
+    const uint32_t bits = offset == 0x188 ? val : static_cast<uint32_t>(val) << 16;
+    keyOnPendingMask_ &= ~bits;
+    deferredKeyOffMask_ &= ~bits; // a new note supersedes a held-back release
+    for (uint32_t i = 0; i < NUM_VOICES; i++)
+      if ((bits >> i) & 1) {
+        keyOnVoice(i);
+        lastKeyOnClock_[i] = sampleClock_ + 1;
+        ++s_keyOnsForStats;
+        if (ps1::metrics::enabled())
+          ps1::metrics::count(voiceKeyOnMetric(i));
+      }
     break;
-  case 0x18A:
-    s_lostKeyOns += __builtin_popcount(keyOnLatch_ & (static_cast<uint32_t>(val) << 16));
-    keyOnLatch_ |= static_cast<uint32_t>(val) << 16;
-    break;
+  }
   case 0x18C:
-    s_keyOnOffClash += __builtin_popcount(keyOnLatch_ & val);
-    keyOffLatch_ |= val;
+  case 0x18E: {
+    const uint32_t bits = offset == 0x18C ? val : static_cast<uint32_t>(val) << 16;
+    for (uint32_t i = 0; i < NUM_VOICES; i++)
+      if ((bits >> i) & 1) {
+        const uint64_t age = lastKeyOnClock_[i] ? sampleClock_ + 1 - lastKeyOnClock_[i] : ~0ull;
+        if (age < minNoteSamples_) {
+          ++s_keyOffAtBirth;
+          deferredKeyOffMask_ |= 1u << i;
+          keyOffDueClock_[i] = lastKeyOnClock_[i] + minNoteSamples_;
+        } else {
+          keyOffVoice(i);
+        }
+      }
     break;
-  case 0x18E:
-    s_keyOnOffClash += __builtin_popcount(keyOnLatch_ & (static_cast<uint32_t>(val) << 16));
-    keyOffLatch_ |= static_cast<uint32_t>(val) << 16;
-    break;
+  }
 
   // Pitch Mod Enable
   case 0x190:
@@ -199,7 +289,7 @@ void SPU::writeRegister(uint32_t addr, uint16_t val) {
     noiseOn_ = (noiseOn_ & 0x0000FFFF) | (static_cast<uint32_t>(val) << 16);
     break;
 
-  // Reverb On
+  // Reverb On (read by the mixer each sample)
   case 0x198:
     reverbOn_ = (reverbOn_ & 0xFFFF0000) | val;
     break;
@@ -298,22 +388,18 @@ uint16_t SPU::readRegister(uint32_t addr) const {
     const Voice &v = voices_[voiceIdx];
 
     switch (reg) {
-    case 0x00:
-      return static_cast<uint16_t>(v.volumeLeft);
+    case 0x00: // as written, even while the write is still queued
     case 0x02:
-      return static_cast<uint16_t>(v.volumeRight);
     case 0x04:
-      return v.pitch;
     case 0x06:
-      return v.startAddr;
     case 0x08:
-      return v.adsrLo;
     case 0x0A:
-      return v.adsrHi;
-    case 0x0C:
-      return v.currentVolume;
+      return voiceRegShadow_[offset / 2];
+    case 0x0C: // live, unless the game's own write is still queued
     case 0x0E:
-      return v.repeatAddr;
+      if (const int slot = liveRegSlot(offset); queuedCount_[slot] > 0)
+        return queuedLatest_[slot];
+      return reg == 0x0C ? v.currentVolume : v.repeatAddr;
     }
     return 0;
   }
@@ -323,10 +409,10 @@ uint16_t SPU::readRegister(uint32_t addr) const {
     return static_cast<uint16_t>(mainVolL_);
   case 0x182:
     return static_cast<uint16_t>(mainVolR_);
-  case 0x19C:
-    return endxFlags_ & 0xFFFF;
+  case 0x19C: // a voice with a key-on still queued hasn't ended
+    return (endxFlags_ & ~keyOnPendingMask_) & 0xFFFF;
   case 0x19E:
-    return (endxFlags_ >> 16) & 0xFFFF;
+    return ((endxFlags_ & ~keyOnPendingMask_) >> 16) & 0xFFFF;
   // Transfer address, in 8-byte units -- the same encoding the write takes.
   //
   // Crash's SPU driver writes this register and then polls it back until the
@@ -941,43 +1027,52 @@ void SPU::processVoice(uint32_t voiceIdx, int32_t &outL, int32_t &outR,
 
 // Main Sample Generation
 
-static uint32_t s_keyOnsForStats = 0; // PS1_SPU_STATS
 
 void SPU::generateSamples(int16_t *outputBuffer, uint32_t numSamples) {
   std::lock_guard<std::mutex> lock(mutex_);
 
-  // Process key on/off latches.
-  //
-  // Hardware retires KON/KOFF at the 44.1 kHz sample clock; we only drain them
-  // once per audio callback (~23 ms of guest writes), so both bits are often
-  // set for the same voice.  Applying both killed the voice at birth -- total
-  // silence, measured.  Key-on wins, and the release is dropped.
-  //
-  // This is not faithful: notes sustain longer than they should, which is
-  // audible as overlap.  Deferring the release by one callback instead was
-  // worse (the voice lived 23 ms), and applying both at write time also came
-  // out silent.  The real fix is per-sample retirement inside the mixer; until
-  // then this is the variant that actually produces sound.
-  for (uint32_t i = 0; i < NUM_VOICES; i++) {
-    if (keyOnLatch_ & (1u << i)) {
-      keyOnVoice(i);
-      ++s_keyOnsForStats;
-      if (ps1::metrics::enabled())
-        ps1::metrics::count(voiceKeyOnMetric(i));
+  // Replay the queued register writes in order. In real-time mode each one
+  // lands at its share of the wall time since the last mix, so key-ons keep
+  // their spacing; the whole buffer plays one mix period later than the
+  // writes were made.
+  const int64_t now = steadyNowNs();
+  const int64_t windowStart = lastMixTimeNs_ ? lastMixTimeNs_ : now;
+  const int64_t window = std::max<int64_t>(1, now - windowStart);
+  lastMixTimeNs_ = now;
+  s_maxPending = std::max<uint32_t>(s_maxPending, static_cast<uint32_t>(pending_.size()));
+  size_t nextWrite = 0;
+  if (numSamples == 0) { // nothing to place the writes in: apply them all
+    applyPending(pending_.size());
+  }
+  auto writeSample = [&](const PendingWrite &w) -> uint32_t {
+    if (!realtime_ || numSamples == 0)
+      return 0;
+    const int64_t at = std::clamp<int64_t>(w.timeNs - windowStart, 0, window);
+    return static_cast<uint32_t>(std::min<int64_t>(at * numSamples / window, numSamples - 1));
+  };
+  auto refreshVoiceFlags = [this] {
+    for (uint32_t i = 0; i < NUM_VOICES; i++) {
+      voices_[i].noiseMode = (noiseOn_ >> i) & 1;
+      voices_[i].pitchMod = (i > 0) && ((pitchModOn_ >> i) & 1);
     }
-    else if (keyOffLatch_ & (1u << i))
-      keyOffVoice(i);
-  }
-  keyOnLatch_ = 0;
-  keyOffLatch_ = 0;
-
-  // Update noise/pitch-mod flags
-  for (uint32_t i = 0; i < NUM_VOICES; i++) {
-    voices_[i].noiseMode = (noiseOn_ >> i) & 1;
-    voices_[i].pitchMod = (i > 0) && ((pitchModOn_ >> i) & 1);
-  }
+  };
+  refreshVoiceFlags();
 
   for (uint32_t s = 0; s < numSamples; s++) {
+    if (nextWrite < pending_.size() && writeSample(pending_[nextWrite]) <= s) {
+      while (nextWrite < pending_.size() && writeSample(pending_[nextWrite]) <= s) {
+        replayWrite(pending_[nextWrite]);
+        ++nextWrite;
+      }
+      refreshVoiceFlags();
+    }
+    ++sampleClock_;
+    if (deferredKeyOffMask_)
+      for (uint32_t i = 0; i < NUM_VOICES; i++)
+        if (((deferredKeyOffMask_ >> i) & 1) && sampleClock_ >= keyOffDueClock_[i]) {
+          deferredKeyOffMask_ &= ~(1u << i);
+          keyOffVoice(i);
+        }
     int32_t mixL = 0, mixR = 0;
     int16_t prevOutput = 0;
 
@@ -1038,6 +1133,10 @@ void SPU::generateSamples(int16_t *outputBuffer, uint32_t numSamples) {
         static_cast<int16_t>(std::clamp(mixR, -32768, 32767));
   }
 
+  // Every write was stamped under the lock, at or before `now`, so the loop
+  // has replayed them all; this clears the queue.
+  pending_.erase(pending_.begin(), pending_.begin() + static_cast<std::ptrdiff_t>(nextWrite));
+
   // Clean up consumed XA/CD-DA buffers
   if (xaReadPos_ > 0 && xaReadPos_ <= xaBuffer_.size()) {
     xaBuffer_.erase(xaBuffer_.begin(), xaBuffer_.begin() + xaReadPos_);
@@ -1069,15 +1168,15 @@ void SPU::generateSamples(int16_t *outputBuffer, uint32_t numSamples) {
       for (uint32_t i = 0x1000; i < SOUND_RAM_SIZE; i += 16)
         nonzero += soundRam_[i] != 0 || soundRam_[i + 2] != 0;
       fmt::print(stderr,
-                 "[spu-stats] peak={} active={} keyOnsSeen={} lostKeyOns={} addrAfterKeyOn={} "
-                 "keyOnOffClash={} SPUCNT=0x{:04X} mainVol={}/{} EVOL={}/{} ESA=0x{:04X} EON=0x{:06X} vIIR=0x{:04X} "
+                 "[spu-stats] peak={} active={} keyOnsSeen={} maxQueued={} keyOffAtBirth={} "
+                 "SPUCNT=0x{:04X} mainVol={}/{} EVOL={}/{} ESA=0x{:04X} EON=0x{:06X} vIIR=0x{:04X} "
                  "xaQueued={} ramBlocksUsed={}\n",
-                 peak, active, s_keyOnsForStats, s_lostKeyOns, s_addrAfterKeyOn, s_keyOnOffClash,
+                 peak, active, s_keyOnsForStats, s_maxPending, s_keyOffAtBirth,
                  spuCtrl_, mainVolL_, mainVolR_, reverb_.volumeLeft, reverb_.volumeRight,
                  reverb_.workAreaStart, reverbOn_, reverb_.regs[2], xaBuffer_.size(), nonzero);
       samples = 0;
       s_keyOnsForStats = 0;
-      s_lostKeyOns = s_addrAfterKeyOn = s_keyOnOffClash = 0;
+      s_maxPending = s_keyOffAtBirth = 0;
       peak = 0;
     }
   }

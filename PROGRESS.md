@@ -36,6 +36,13 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - In game the level stays stable (RMS 3086 vs 3259 without reverb), and near-silent samples drop from 5.0% to 4.1% as the tails fill the gaps (`runs/20261206-101904-sfx-reverb`).
 - **Noise generator** rewritten to the documented algorithm. The old one was a 15-bit right-shift register that never went negative and ignored the noise-frequency shift.
 - Tests: 1315 pass; new ones cover reverb wiring and gating, and noise sign and frequency. `PS1_SPU_STATS` also prints EVOL, ESA, EON and vIIR.
+- **Register writes replay in order, in time:**
+  - **Before:** voice settings applied at write time on the game thread, while KON/KOFF were latched until the next ~23 ms audio callback, so a reused voice briefly played its old sound with the new pitch or loop point. Short notes were lost, because both bits were drained at once and "key-on wins" was the workaround.
+  - **Now:** voice registers, KON/KOFF and PMON/NON/EON are queued with a timestamp. The SDL mixer replays them in order, each at its share of the time since the last mix. Lockstep and the tests replay them before sample 0.
+  - Readback comes from what the game wrote. A queued KON clears ENDX and hides it until replayed.
+  - A KOFF within one 240 Hz driver tick (183 samples) of its KON is held back to that tick. Writes from several ticks can reach one mix together (a catch-up after a stall, fast forward, lockstep), and a one-tick note must still sound. A new KON cancels the held-back KOFF.
+  - Reviewer pass: two should-fix findings (bunched ticks silencing notes; ENDX re-set before a queued KON lands), both fixed with tests. Nits fixed as well: O(1) readback of 0Ch/0Eh, the dead latches removed, `reset()` now locks.
+  - **Evidence:** queue depth at most ~550 writes per mix. Notes keyed off within 64 samples happen only under fast forward and at boot (all voices keyed off for initialisation), never at 1× (`runs/20261206-104105-sfx-queue`). Tests 1318 pass; `regress.py` 5/5 including past-the-wyvern.
 - Analysis venv with numpy: `$LOCALAPPDATA/Temp/claude/.../scratchpad/venv` (the msys Python is PEP 668-managed).
 
 ## 2026-12-06: Loop 23, past the wyvern (two recompiler return bugs)
