@@ -71,6 +71,21 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - The window is too small, and the volume is too loud.
 - **Display scaling decided (user):** the default is pure integer scaling, with non-integer scaling as a Video-menu option (ROADMAP "Display modes for every device").
 - **Regression check made robust:** `boot-to-new-game` failed once because its very last shot landed on a cutscene fade to black (`runs/20261206-113240-...`). The passing run fades at VBlanks 1206, 6601 and 9900 too. `regress.py` now accepts a lit frame among the last three.
+- **Memory card save and load work in game** (parallel agent, `worktree-agent-a74182a3d780b80f9`, merged):
+  - **Why saves failed:** VS's own firstfile looks up the "bu" device in the kernel device table (RAM 0x150/0x154), which our HLE BIOS never built, so the game saw no saves.
+    - Its async open (8001h/8002h) waits for a card "done" event that was never fired.
+    - B(44h) rename was missing; the save renames VAG1 → VAGA → VAG1.
+  - **Reviewer fixes:**
+    - failed async transfers report "no card" (100h) or an error (8000h);
+    - card files are written to `.tmp` and then renamed;
+    - a short or unusable file is kept as `.bak`, not half-loaded.
+  - **Test-only patch:** `PS1_FLAGS=saveanywhere`.
+  - **Smoke cards:** each smoke run gets fresh cards (`PS1_MEMCARD_DIR`). Once a save exists, the title highlights CONTINUE, as the original does.
+  - **Evidence:**
+    - Save in the first fight: `runs/20261206-121110-mc-save3`. `card1.mcd` holds BASLUS-01040VAG1 in 3 blocks.
+    - Load after a fresh boot: `runs/20261206-121256-mc-load3`. disp_01653 shows "Game loaded.", and disp_03000 is back in the fight.
+  - **On main:** regen + 1333 tests + regress 5/5 (`runs/20261206-123403-...`).
+  - **Untested:** a real save point, slot 2, overwriting a save.
 - **Fast loading merged** (parallel agent, `worktree-agent-aa5c0bffcbd38d36c`, 7109069 + 9eedd0a): see the ROADMAP fast-loading item. At 1×, boot load 0.64 → 0.33 s and New Game 2.98 → 2.16 s. The reviewer's fixes are in. On main: 1326 tests and regress 5/5 (`runs/20261206-1219..-122352`). `regress.py` now accepts a lit frame among the last five shots: the opening's dim "Background Supervisors" credit card also reads as black.
 - **Window and volume:**
   - `PS1_WINDOW_SCALE` defaults to 2× the 800×600 window (1600×1200; user asked for 2× after first trying 3×), clamped to 90% of the desktop at 4:3. `smoke.py` (and so `regress.py`) keeps 1×.
