@@ -46,6 +46,7 @@ uint32_t EventSystem::openEvent(uint32_t classId, uint32_t specId,
   ev.enabled = false;
   ev.triggered = false;
   ev.pendingTrigger = false;
+  ev.heldTicks = 0;
 
   events_.push_back(ev);
 
@@ -63,6 +64,7 @@ uint32_t EventSystem::closeEvent(uint32_t eventId) {
 
   events_[eventId].enabled = false;
   events_[eventId].pendingTrigger = false;
+  events_[eventId].heldTicks = 0;
   fmt::print(stderr, "[EVT-CLOSE] id={} classe=0x{:08X}\n", eventId,
              events_[eventId].classId);
   events_[eventId].classId = 0xFFFFFFFF; // Mark inactive
@@ -142,6 +144,15 @@ uint32_t EventSystem::enableEvent(uint32_t eventId) {
     triggeredBits_.fetch_or(1u << eventId, std::memory_order_release);
     EVT_LOG("[BIOS] EnableEvent({}): applied pending trigger\n", eventId);
   }
+  // Root-counter ticks held while the event was disabled run at the next
+  // drain (same lock order as triggerEvent: events, then callbacks).
+  if (ev.heldTicks) {
+    std::lock_guard<std::mutex> lk2(cbMtx_);
+    for (; ev.heldTicks; --ev.heldTicks)
+      pendingCallbacks_.push_back(
+          {ev.handler, 0, 0, false, false, static_cast<int>(eventId)});
+    pendingCount_.store(pendingCallbacks_.size(), std::memory_order_release);
+  }
   EVT_LOG("[BIOS] EnableEvent({})\n", eventId);
   return 1;
 }
@@ -156,6 +167,10 @@ uint32_t EventSystem::disableEvent(uint32_t eventId) {
   EVT_LOG("[BIOS] DisableEvent({})\n", eventId);
   return 1;
 }
+
+// Root-counter ticks one event may have waiting: two frames of a 240 Hz
+// counter (see triggerEvent).
+constexpr std::ptrdiff_t kMaxQueuedRcntTicks = 8;
 
 void EventSystem::triggerEvent(uint32_t classId, uint32_t specId) {
   std::lock_guard<std::mutex> lk(eventsMtx_);
@@ -206,17 +221,19 @@ void EventSystem::triggerEvent(uint32_t classId, uint32_t specId) {
         std::lock_guard<std::mutex> lk2(cbMtx_);
         const bool rootCounter = (classId & 0xFFFFFFFCu) == 0xF2000000u;
         // Root-counter ticks queue up, as many as two frames of a 240 Hz
-        // counter, and all of them run at the next drain. The host delivers
-        // ticks by guest time but the game thread only drains a couple of
-        // times a frame, so keeping one tick (the hardware IRQ latch) lost
-        // 55% of Vagrant Story's sound-driver ticks: the driver ran at
-        // ~108 Hz instead of 240 Hz, and music and effects played at 45%
-        // tempo. Past the cap a backlog (a stall) is dropped.
-        constexpr std::ptrdiff_t kMaxQueuedTicks = 8;
+        // counter, and all of them run at the next drain. The game-thread
+        // pump (every 1024 yield points, plus the frame-end call) fires every
+        // tick that has come due in one loop, about two at a time; keeping
+        // one (the hardware IRQ latch) coalesced them and lost 55% of
+        // Vagrant Story's sound-driver ticks: the driver ran at ~108 Hz
+        // instead of 240 Hz, and music and effects played at 45% tempo.
+        // Ticks still arrive in bursts, so pump cadence sets the remaining
+        // jitter. Past the cap, a stretch with no dispatch (decompression, a
+        // load) drops ticks: a known tempo dip there.
         if (rootCounter &&
             std::count_if(pendingCallbacks_.begin(), pendingCallbacks_.end(),
                           [i](const PendingCallback &p) { return p.rcntEvent == (int)i; }) >=
-                kMaxQueuedTicks)
+                kMaxQueuedRcntTicks)
           continue;
         pendingCallbacks_.push_back(
             {ev.handler, 0, 0, false, false, rootCounter ? static_cast<int>(i) : -1});
@@ -295,9 +312,20 @@ void EventSystem::drainPendingCallbacks() {
       continue; // Guard: skip null callbacks
     if (cb.rcntEvent >= 0) {
       std::lock_guard<std::mutex> lk(eventsMtx_);
-      if (static_cast<size_t>(cb.rcntEvent) >= events_.size() ||
-          !events_[cb.rcntEvent].enabled)
-        continue; // disabled since it was latched
+      if (static_cast<size_t>(cb.rcntEvent) >= events_.size())
+        continue;
+      Event &ev = events_[cb.rcntEvent];
+      if (ev.classId == 0xFFFFFFFFu)
+        continue; // closed since it was latched: the tick is gone
+      if (!ev.enabled) {
+        // Disabled since it was latched (the driver's critical section, e.g.
+        // a sound command): hold the tick for EnableEvent rather than lose
+        // it or run the handler inside the window. Held on the event, not
+        // re-queued, so yield points keep their fast path meanwhile.
+        if (ev.heldTicks < kMaxQueuedRcntTicks)
+          ++ev.heldTicks;
+        continue;
+      }
     }
 
     // Save and restore registers around EACH callback individually.

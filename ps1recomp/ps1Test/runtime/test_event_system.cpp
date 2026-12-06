@@ -234,3 +234,34 @@ TEST_F(EventCallbackTest, UndrainedRootCounterTicksAllRunUpToACap) {
   es->drainPendingCallbacks();
   EXPECT_EQ(g_evtPcs.size(), 8u) << "a stall's backlog is capped at two frames of ticks";
 }
+
+// The driver disables its tick event around each sound command. Ticks latched
+// before that must neither run inside the window nor be lost: they run once
+// the event is enabled again.
+TEST_F(EventCallbackTest, RootCounterTicksLatchedBeforeADisableRunAfterEnable) {
+  const uint32_t id = es->openEvent(0xF2000002, 2, 0x1000, 0x80019A58);
+  es->enableEvent(id);
+  for (int k = 0; k < 3; ++k)
+    es->triggerEvent(0xF2000002, 2);
+
+  es->disableEvent(id);
+  es->drainPendingCallbacks();
+  EXPECT_TRUE(g_evtPcs.empty()) << "a handler ran inside the disabled window";
+
+  es->enableEvent(id);
+  es->drainPendingCallbacks();
+  EXPECT_EQ(g_evtPcs.size(), 3u);
+}
+
+TEST_F(EventCallbackTest, RootCounterTicksOfAClosedEventAreDropped) {
+  const uint32_t id = es->openEvent(0xF2000002, 2, 0x1000, 0x80019A58);
+  es->enableEvent(id);
+  es->triggerEvent(0xF2000002, 2);
+  es->triggerEvent(0xF2000002, 2);
+
+  es->closeEvent(id);
+  es->drainPendingCallbacks();
+  es->enableEvent(id);
+  es->drainPendingCallbacks();
+  EXPECT_TRUE(g_evtPcs.empty());
+}

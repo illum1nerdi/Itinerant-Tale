@@ -29,12 +29,22 @@ sequencer in the boot EXE) is driven, and what the runtime has to provide.
   guest time (`rootCounterEvents` in `main_host.cpp`).
 - Before this (Loop 13) the driver never ticked: sound RAM filled, but no
   voice was ever keyed on, so the game was silent.
-- Ticks delivered before the game thread drains its callbacks queue up (at
-  most 8, two frames' worth) and all run. Until 2026-12-06 they collapsed
-  into one, like a hardware IRQ latch, but the game thread drains only about
-  twice a frame: 55% of ticks were lost, the tick counter at 0x8002F54C
-  advanced ~110 a second instead of 240 (DuckStation: 240), and music and
-  sound effects played at 45% tempo with correct pitch.
+- Ticks queue up (at most 8, two frames' worth) and all run at the next
+  drain. The game-thread pump (every 1024 yield points, plus the frame-end
+  call) fires every tick that has come due in one loop, about two at a time.
+  Until 2026-12-06 those coalesced into one, like a hardware IRQ latch: 55%
+  of ticks were lost, the tick counter at 0x8002F54C advanced ~110 a second
+  instead of 240 (DuckStation: 240), and music and sound effects played at
+  45% tempo with correct pitch.
+- Ticks still arrive in bursts of about two per pump, so the remaining
+  rhythm jitter comes from pump cadence. A long stretch with no dispatch
+  (decompression, a load) fills the cap and drops ticks: a known tempo dip.
+- A tick latched before the driver disables its event (it does around every
+  sound command) is held and runs after EnableEvent, never inside the
+  disabled window; a closed event's ticks are dropped.
+- The queue applies to every root-counter event (counters 0 and 1 too, and
+  the 0xF2000003 class) in every `native_irq` game: their handlers can now
+  run up to 8 times per pump, closer to hardware than one.
 
 ## Probes
 

@@ -17,6 +17,11 @@ struct Event {
   bool enabled;
   bool triggered;
   bool pendingTrigger; // trigger fired while disabled; applied on EnableEvent
+  // Root-counter ticks latched while enabled that reached a drain after a
+  // DisableEvent: held here (never dispatched inside the disabled window, the
+  // driver's critical section) and queued again by EnableEvent. CloseEvent
+  // discards them.
+  uint8_t heldTicks = 0;
 };
 
 struct PendingCallback {
@@ -27,8 +32,9 @@ struct PendingCallback {
   bool hasA1;
   // Root-counter events only (class 0xF2000000-0xF2000003): the event's
   // index, so the queue holds a bounded number of ticks per counter (see
-  // EventSystem::triggerEvent) and a tick for an event disabled since is dropped, as the
-  // BIOS ignores deliveries to disabled events. -1 for everything else.
+  // EventSystem::triggerEvent). A tick whose event was disabled since it was
+  // latched waits for EnableEvent (Event::heldTicks); one whose event was
+  // closed is dropped. -1 for everything else.
   int rcntEvent = -1;
 };
 
