@@ -27,7 +27,7 @@ CONFIG = os.path.join(REPO, "configs", "regress.toml")
 # Failures in any checkpoint.
 GLOBAL_FORBID = [
     r"TIMED OUT",                                   # a script wait never met
-    r"\[DISPATCH\] Unknown target: (?!0x800E7540)",  # 0x800E7540: known, ROADMAP
+    r"\[DISPATCH\] Unknown target",
     r"FATAL",
     r"\[Game\] (?:Exception|Unknown exception)",
     r"Assertion",
@@ -88,10 +88,15 @@ def run(cp, build):
     for rx in cp.get("expect", []):
         if not re.search(rx, log):
             problems.append(f"missing: {rx}")
+    # `allow`: lines that look like a failure but are intended (a wait used
+    # only to repeat a press until it times out).
+    allowed = [re.compile(rx) for rx in cp.get("allow", [])]
+    lines = [l for l in log.splitlines() if not any(a.search(l) for a in allowed)]
     for rx in GLOBAL_FORBID + list(cp.get("forbid", [])):
-        m = re.search(rx + r".*", log)
-        if m:
-            problems.append(f"found: {m.group(0)[:120]}")
+        r = re.compile(rx)
+        hit = next((l for l in lines if r.search(l)), None)
+        if hit:
+            problems.append(f"found: {hit[:120]}")
     if cp.get("lit") and not display_lit(run_dir):
         problems.append("last display frame is black")
     return run_dir, problems

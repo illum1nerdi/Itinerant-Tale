@@ -2,9 +2,10 @@
 #
 # Each [[checkpoint]] is one tools/smoke.py run. It passes when every
 # `expect` regex matches run.log, no `forbid` regex does (plus the global
-# ones in regress.py: a timed-out script wait, a dispatch miss other than the
-# known ones, a census hit), and, if `lit` is set, the last display
-# screenshot isn't black.
+# ones in regress.py: a timed-out script wait, a dispatch miss, FATAL, an
+# exception, an assertion), and, if `lit` is set, the last display
+# screenshot isn't black. Lines matching an `allow` regex are exempt from the
+# forbid checks.
 #
 # Scripts use runtime/input/input_script.h: `wait:` steps make them
 # independent of timing drift, and a wait that is met is itself the check.
@@ -59,6 +60,18 @@ expect = [
 name = "l2-shortcut-panel"
 seconds = 75
 shots = 0
-input = "1100:start,1300:cross,22400:l2/200,wait:0x800EBC78!=0/150"
-expect = ['wait:0x800EBC78!=0/150 met', '\[icons\] repainted 12 slots']
+input = "1100:start,1300:cross,22000:l2,wait:0x800EBC78!=0/1500:l2@45"
+expect = ['wait:0x800EBC78!=0/1500:l2@45 met', '\[icons\] repainted 12 slots']
 env = ["PS1_PROMPTS=xbox"]
+
+[[checkpoint]]
+name = "past-the-wyvern"
+seconds = 170
+shots = 0
+# ○ readies the weapon and attacks; repeated it wins the first fight. The
+# room after the credit card is MAP005.MPD (LBA 2382). Before 2026-12-06 two
+# recompiler bugs left this stuck on the "Visual Effects" card.
+input = "1100:start,1300:cross,21400:circle,wait:0x80000000=0x99/40000:circle@20"
+env = ["PS1_CD_TRACE=1"]
+expect = ['\[CD-TRACE\].*target=2382\b']
+allow = ['wait:0x80000000=0x99/40000:circle@20 TIMED OUT']  # the repeater

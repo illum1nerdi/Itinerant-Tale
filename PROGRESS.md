@@ -12,6 +12,25 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 - **Dual-screen layout (asked 2026-12-05).** Which elements should move to the bottom screen by default? My proposal: the area map and HP/MP/RISK always; menus (equipment, inventory, workshop) open on the bottom screen while the game keeps running on top; the Chain/Defense gauges and target info stay on the top screen, because you watch them during combat timing. Not blocking: this needs the Android build, the hardware renderer and the HUD/UI work first.
 - **DLSS Frame Generation and the GPL (asked 2026-12-05).** NVIDIA's Streamline/DLSS SDK is proprietary. This project is GPL-3.0 (from ps1-recomp), and shipping a GPL program linked to a proprietary SDK is a licence problem; the GPL's system-library exception probably doesn't cover it. Options: (a) FSR 3 only (MIT, works on every vendor's GPU); (b) DLSS loaded as an optional plugin the user installs separately; (c) get ps1-recomp's authors to agree to a licence exception. Nothing is blocked yet: frame generation needs the hardware renderer first. Recommendation: (a) now, revisit (b) later.
 
+## 2026-12-06: Loop 23, past the wyvern (two recompiler return bugs)
+- **Winning the first fight** with ○ repeated every 20 VBlanks works. But the game then sat on the "Visual Effects Supervisor" credit card forever (`runs/20261206-075258-fight-win2`). The game loop was alive, VRAM never changed again, and the last CD read was ZONE004.ZND. The same happens at 4x (`runs/20261206-080320-credits-4x`), so it isn't the 8x sound-driver issue.
+- **Bug 1, dispatch miss 0x800E7540.** BATTLE `func_800E678C` copies `$ra` into `$t8` and returns with `jr $t8`. That was emitted as a dispatch to a mid-caller address.
+  - Fix: in a function that copies `$ra` into a register (`addu/or rx, ra, zero`), `jr rx` equal to the entry `$ra` is a return. Narrowed to those registers after review, so other odd jumps still fail loudly: 2 sites in VS.
+- **Bug 2, the real hang** (found by mips-analyst). `func_800E7454` sets `$ra` = 0x800DB890 (a shared epilogue) and runs into the split-off `jr $ra` at 0x800E75CC.
+  - The fall-through call just returned, so the epilogue never ran: 48 bytes of stack leaked and `s0/s1/s2/s5` were left wrong.
+  - `func_8008A364`'s actor-teardown loop (`for i=2..15`, counter in `s0`) then ran about 2^31 times.
+  - Fix: the fall-through gets the same `$ra` resume checks the out-of-range labels already had (156 sites).
+- **Evidence:** `runs/20261206-081719-after-wyvern`. After the card the game reads STAFF006.GIM, ZONE005.ZND, MAP005.MPD, models and sound effects, and plays the next cutscene (Sydney/Hardin, "Does the damned thing even exist?" at disp_35701). It waits there for a button. 0 dispatch misses.
+- **Regression suite:**
+  - New checkpoint past-the-wyvern (MAP005.MPD must be read; ○ repeats for the whole run).
+  - Per-checkpoint `allow` regexes, for the repeater's intended timeout.
+  - The 0x800E7540 exemption is gone.
+  - L2 checkpoint now retries the press (a fixed-time press missed once).
+  - 5/5 pass (`runs/20261206-0827..0840-regress-*`).
+- **Tests:** 4 new recompiler tests. `HijackedReturnAddress.OrdinaryIndirectJumpStillReturns` had been failing on main. It predated `detectExternalReturnTargets`: `$ra = X; jr $s4` must resume at X. It is rewritten as `RaPointingElsewhereResumesThereAfterTheJump`. ps1Recomp_tests: 194/194.
+- **Reviews:** two reviewer passes, both "ship". The first narrowed the `$ra`-copy check. The second found that only 0x800E7454 has a live fall-through among the 9 functions with the new form.
+- **Rooms of the zone are new territory now.** Next: script through the Sydney/Hardin dialogue to player control in the next room.
+
 ## 2026-12-05: Loop 17, black cutscene rooms fixed (recompiler delay-slot bug)
 - **Ground truth from DuckStation:** `tools/ds_ref.py` (new) runs the user's DuckStation on the user's disc, enables its GDB server for the run only (settings.ini backed up and restored), and either dumps main RAM + scratchpad every N seconds once a condition holds, or records register/GTE state at breakpoints (`--trace-at`). Our runtime gets the matching dump, `PS1_RAM_EVERY=<n>` (RAM + scratchpad every n VBlanks into the shot dir). Dumps are game data and stay in `runs/`.
 - **What the comparison showed** (`runs/ds-cutscene` vs `runs/20261205-215105-ours-cutscene`): same location (0x14), same geometry section, identical object matrices, view matrices and camera on every matching shot, and for the same polygons identical GTE inputs and screen positions (`PS1_ROOM_TRACE`, new). But DuckStation wrote ~227 textured room polygons a frame and we wrote 40. A per-stage count (`runs/ds-trace2`, `PS1_ROOM_OBJTRACE`, new) found it: DuckStation runs all 40 room objects through the emitter, we ran 20, with the remaining-objects counter `s2` falling by 2 per object.

@@ -377,6 +377,33 @@ TEST(InstructionSemantics, JrTargetIsReadBeforeDelaySlotLoadsIt) {
   EXPECT_TRUE(has(code, "JUMP_INDIRECT_AT(ctx, _ds_r25, 0x80010000u)")) << code;
 }
 
+TEST(InstructionSemantics, JrThroughACopyOfRaReturnsWhenItHoldsTheEntryRa) {
+  // addu $t8, $ra, $zero ; ... ; jr $t8 ; addu $ra, $t8, $zero (VS 0x800E678C)
+  auto f = makeFunc({encR(0, 31, 0, 24, 0, 0x21), kNop,
+                     encR(0, 24, 0, 0, 0, 0x08), encR(0, 24, 0, 31, 0, 0x21)});
+  auto code = emitFn(f);
+  EXPECT_TRUE(has(code, "const uint32_t _ra_in = ctx->r31;")) << code;
+  const auto ret = code.find("if (static_cast<uint32_t>(ctx->r24) == _ra_in) return;");
+  const auto jump = code.find("JUMP_INDIRECT_AT(ctx, ctx->r24, 0x80010008u)");
+  ASSERT_NE(ret, std::string::npos) << code;
+  ASSERT_NE(jump, std::string::npos) << code;
+  EXPECT_LT(ret, jump) << code;
+}
+
+TEST(InstructionSemantics, JrThroughARaCopyComparesThePreDelaySlotValue) {
+  // addu $t8, $ra, $zero ; jr $t8 ; lw $t8, 0($sp) -- the slot reloads $t8.
+  auto f = makeFunc({encR(0, 31, 0, 24, 0, 0x21), encR(0, 24, 0, 0, 0, 0x08),
+                     encI(0x23, 29, 24, 0)});
+  auto code = emitFn(f);
+  EXPECT_TRUE(has(code, "if (static_cast<uint32_t>(_ds_r24) == _ra_in) return;")) << code;
+}
+
+TEST(InstructionSemantics, JrThroughAnOrdinaryRegisterHasNoReturnCheck) {
+  auto f = makeFunc({encR(0, 25, 0, 0, 0, 0x08), kNop}); // jr $t9, never a $ra copy
+  auto code = emitFn(f);
+  EXPECT_FALSE(has(code, "_ra_in) return;")) << code;
+}
+
 TEST(InstructionSemantics, BackwardBranchYieldsForPendingCallbacks) {
   auto f = makeFunc({kNop, encI(0x05, 4, 0, 0xFFFE), kNop, kJrRa, kNop});
   auto code = emitFn(f);

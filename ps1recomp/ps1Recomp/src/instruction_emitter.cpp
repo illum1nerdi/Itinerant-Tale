@@ -498,7 +498,20 @@ std::string InstructionEmitter::emitFunction(const RecompFunction &func) const {
   // continues there itself, and dispatching it too would run it twice.
   const std::vector<uint32_t> raExternal =
       detectExternalReturnTargets(func.instructions, func.address);
-  if (!raExternal.empty())
+  // A function that copies $ra into another register (`addu/or $rx, $ra,
+  // $zero`) may leave with `jr $rx`: VS's func_800E678C keeps it in $t8.
+  // Such a jump to exactly the entry $ra is a return; the address is
+  // mid-caller, where no function starts, so dispatch can't take it. Only for
+  // those registers, so any other odd jump still fails loudly. It does not
+  // help when the analyzer split the function between the copy and the jump.
+  std::set<uint8_t> raCopies;
+  for (uint32_t w : func.instructions) {
+    const Instruction c = MipsDecoder::decode(w);
+    if ((c.id == InstrId::ADDU || c.id == InstrId::OR) && c.rd != 0 && c.rd != 31 &&
+        ((c.rs == 31 && c.rt == 0) || (c.rs == 0 && c.rt == 31)))
+      raCopies.insert(c.rd);
+  }
+  if (!raExternal.empty() || !raCopies.empty())
     result += "    const uint32_t _ra_in = ctx->r31;\n";
 
   uint32_t pc = func.address;
@@ -584,9 +597,15 @@ std::string InstructionEmitter::emitFunction(const RecompFunction &func) const {
   };
 
   auto indirectJump = [&](uint8_t rs, uint32_t site) {
+    const std::string toCaller =
+        raCopies.count(rs)
+            ? fmt::format("if (static_cast<uint32_t>({}) == _ra_in) return;\n    ", reg(rs))
+            : std::string();
     if (raResume.empty() && raExternal.empty())
-      return fmt::format("JUMP_INDIRECT_AT(ctx, {}, 0x{:08X}u);", reg(rs), site);
+      return toCaller +
+             fmt::format("JUMP_INDIRECT_AT(ctx, {}, 0x{:08X}u);", reg(rs), site);
     std::string code =
+        toCaller +
         fmt::format("JUMP_INDIRECT_RESUME_AT(ctx, {}, 0x{:08X}u);\n", reg(rs), site);
     for (uint32_t target : raResume) {
       code += fmt::format("    if (ctx->r31 == 0x{:08X}u) goto {};\n", target,
@@ -894,10 +913,26 @@ std::string InstructionEmitter::emitFunction(const RecompFunction &func) const {
 
   // End of the body: running off it continues in the next function (a tail
   // call) or returns. Without this, control fell into the first OOB stub below.
-  if (func.fallThrough)
-    result += fmt::format("    {}(rdram, ctx); return; // falls through\n",
-                          defaultFuncName(func.fallThrough));
-  else if (!oob_set.empty())
+  // If this function pointed $ra back into itself or at a shared epilogue,
+  // the next one's `jr $ra` comes back there, as for the OOB labels below:
+  // BATTLE 0x800E7454 sets $ra = 0x800DB890 (its epilogue) and runs into the
+  // split-off `jr $ra` at 0x800E75CC. Returning instead skipped the epilogue,
+  // leaked 48 bytes of stack and left the caller's loop counter in $s0 as a
+  // pointer (the post-wyvern credit card "hang").
+  if (func.fallThrough) {
+    if (raExternal.empty() && raResume.empty()) {
+      result += fmt::format("    {}(rdram, ctx); return; // falls through\n",
+                            defaultFuncName(func.fallThrough));
+    } else {
+      result += fmt::format("    {}(rdram, ctx); // falls through\n",
+                            defaultFuncName(func.fallThrough));
+      for (uint32_t resume : raResume)
+        result += fmt::format("    if (ctx->r31 == 0x{:08X}u) goto {};\n", resume,
+                              label(resume));
+      result += externalResume();
+      result += "    return;\n";
+    }
+  } else if (!oob_set.empty())
     result += "    return;\n";
 
   // Emit OOB target labels

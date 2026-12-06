@@ -287,7 +287,11 @@ TEST(HijackedReturnAddress, IndirectJumpResumesInsteadOfReturning) {
       << out;
 }
 
-TEST(HijackedReturnAddress, OrdinaryIndirectJumpStillReturns) {
+TEST(HijackedReturnAddress, RaPointingElsewhereResumesThereAfterTheJump) {
+  // `$ra = X; jr $s4`, X outside the function: when $s4's code returns, the
+  // hardware runs X. So the jump resumes and dispatches X -- unless this
+  // function was entered with $ra == X, when the host caller continues there.
+  // (Until detectExternalReturnTargets this test expected a plain return.)
   ps1recomp::InstructionEmitter em;
   ps1recomp::RecompFunction f;
   f.name = "plain";
@@ -298,13 +302,14 @@ TEST(HijackedReturnAddress, OrdinaryIndirectJumpStillReturns) {
 
   const std::string out = em.emitFunction(f);
 
-  // The plain form, which returns.  Every indirect site also carries its own
-  // guest address so the dispatcher can name it when a target does not
-  // resolve, hence the _AT suffix and the trailing argument.
-  EXPECT_NE(out.find("JUMP_INDIRECT_AT(ctx, ctx->r20, 0x"), std::string::npos)
+  // Every indirect site carries its own guest address so the dispatcher can
+  // name it when a target does not resolve (the _AT suffix).
+  EXPECT_NE(out.find("JUMP_INDIRECT_RESUME_AT(ctx, ctx->r20, 0x"), std::string::npos)
       << out;
-  EXPECT_EQ(out.find("JUMP_INDIRECT_RESUME"), std::string::npos) << out;
-  EXPECT_EQ(out.find("ctx->r31 =="), std::string::npos) << out;
+  EXPECT_NE(out.find("if (ctx->r31 == 0x80041000u && _ra_in != 0x80041000u) "
+                     "{ recomp_dispatch(rdram, ctx, 0x80041000u); return; }"),
+            std::string::npos)
+      << out;
 }
 
 // An indirect call carries its own guest address too, not just the return
@@ -560,4 +565,33 @@ TEST(RaComputedJump, AdduIntoRaWithoutRaOperandIsIgnored) {
   auto targets = detectInternalReturnTargets(f, kFn);
 
   EXPECT_EQ(targets, (std::vector<uint32_t>{kFn + 0x40}));
+}
+
+TEST(HijackedReturnAddress, FallThroughComesBackToTheSharedEpilogue) {
+  // BATTLE 0x800E7454: `lui/ori $ra` = its shared epilogue (elsewhere), then
+  // it runs off its end into the split-off `jr $ra` at 0x800E75CC. That jump
+  // must land on the epilogue, not return past it.
+  constexpr uint32_t kHelper = 0x800E7454, kEpilogue = 0x800DB890,
+                     kNext = 0x800E75CC;
+  std::vector<uint32_t> body(8, kNop);
+  body[0] = lui(31, kEpilogue >> 16);
+  body[1] = ori(31, 31, static_cast<uint16_t>(kEpilogue & 0xFFFFu));
+  ps1recomp::InstructionEmitter em;
+  ps1recomp::RecompFunction f;
+  f.name = "helper";
+  f.address = kHelper;
+  f.instructions = body;
+  f.isLabelTarget.assign(f.instructions.size(), false);
+  f.size = static_cast<uint32_t>(f.instructions.size() * 4);
+  f.fallThrough = kNext;
+
+  const std::string out = em.emitFunction(f);
+  const auto call = out.find("(rdram, ctx); // falls through");
+  const auto resume = out.find(
+      "if (ctx->r31 == 0x800DB890u && _ra_in != 0x800DB890u) { recomp_dispatch(rdram, ctx, 0x800DB890u); return; }");
+  ASSERT_NE(call, std::string::npos) << out;
+  ASSERT_NE(resume, std::string::npos) << out;
+  EXPECT_LT(call, resume) << out;
+  EXPECT_EQ(out.find("return; // falls through"), std::string::npos) << out;
+  EXPECT_NE(out.find("\n    return;\n", resume), std::string::npos) << out;
 }
