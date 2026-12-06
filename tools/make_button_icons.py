@@ -1,20 +1,30 @@
 #!/usr/bin/env python3
-"""Generate the button-prompt icon set: original vector shapes, no input art.
+"""Generate the button-prompt icon set: hand-authored pixel art, no input art.
 
-Every icon is a stack of signed-distance shapes (circles, rounded boxes,
-polygons, stroked lines and a small stroke font defined below), rendered with
-analytic anti-aliasing. Nothing is traced or sampled from any game or vendor
-artwork, so the output is our own work (GPL-3.0-or-later, like the repo).
+Every icon is drawn pixel by pixel at the game's native size, on the grids
+below: 16x16 face buttons, 16x12 shoulder caps and 12x9 inline text glyphs,
+the cell sizes of Vagrant Story's own icons on its font page
+(docs/notes/button-icons.md). Nothing is drawn larger and scaled down, and
+there is no anti-aliasing. The bases (disc, cap, keycap, pill, d-pad) and the
+two pixel fonts (5x7, 3x5) are our own drawings; nothing is traced from the
+game or from any console maker's artwork. The output is GPL-3.0-or-later,
+like the repo.
 
-Each icon has a design box in "units" (16x16 face buttons, 16x12 shoulders).
-It is rendered four ways:
-    native   1 px per unit             (the game's 16x16 / 16x12 icon size)
-    inline   fitted into 12x9          (the game's inline text glyph size)
-    and both again at 4x for the hardware renderer and the UI.
+Colours: each pixel is a palette index, written as a character.
+  - Native icons use the roles of the game's 4-bit icon CLUT (16 entries at
+    VRAM (944,223)): '1'..'8' greys from near black up, 'a' light grey, 'c'
+    cream, 'd' pale blue, 'e' pink, 'f' green, '9'/'b' reds. The PNG gets
+    exactly those colours, so the runtime's quantiser maps them back 1:1.
+    The Xbox family's 'e' is yellow: the runtime recolours that CLUT entry
+    (configs/vagrant_story.toml `clut_colours`) while it shows Xbox icons.
+  - Inline glyphs are text characters to the game, printed through its text
+    palettes (grey ramps), so they are monochrome like its own: 'f' bright,
+    'a' mid, '6' dim, the entries the game's glyphs use in the white ramp
+    at (896,222).
 
 Output (assets/icons/):
-    <family>.png      native + inline icons
-    <family>@4x.png   the same layout at 4x (every rect times 4)
+    <family>.png      native + inline icons (stored zlib: the runtime reads it)
+    <family>@4x.png   the same, each pixel 4x4 (for the UI; no new detail)
     icons.toml        name -> rects in <family>.png
 and the generated block in assets/MANIFEST.toml.
 
@@ -28,7 +38,6 @@ nintendo, generic (position dots), keyboard (keycaps).
 from __future__ import annotations
 
 import argparse
-import math
 import struct
 import sys
 import zlib
@@ -45,262 +54,457 @@ INLINE = (12, 9)
 HIRES = 4
 
 # --------------------------------------------------------------------------
-# Signed distance functions (negative inside), in design units.
+# Palettes: index character -> RGB.
 
 
-def sd_circle(cx, cy, r):
-    return lambda x, y: math.hypot(x - cx, y - cy) - r
+def _bgr555(v):
+    return ((v & 31) << 3, ((v >> 5) & 31) << 3, ((v >> 10) & 31) << 3)
 
 
-def sd_box(cx, cy, hw, hh, r=0.0):
-    def f(x, y):
-        qx = abs(x - cx) - hw + r
-        qy = abs(y - cy) - hh + r
-        return math.hypot(max(qx, 0.0), max(qy, 0.0)) + min(max(qx, qy), 0.0) - r
-    return f
-
-
-def sd_segment(ax, ay, bx, by, r):
-    dx, dy = bx - ax, by - ay
-    ll = dx * dx + dy * dy or 1e-9
-
-    def f(x, y):
-        t = max(0.0, min(1.0, ((x - ax) * dx + (y - ay) * dy) / ll))
-        return math.hypot(x - ax - t * dx, y - ay - t * dy) - r
-    return f
-
-
-def sd_polygon(pts):
-    n = len(pts)
-
-    def f(x, y):
-        d = float("inf")
-        inside = False
-        for i in range(n):
-            ax, ay = pts[i]
-            bx, by = pts[(i + 1) % n]
-            ex, ey = bx - ax, by - ay
-            wx, wy = x - ax, y - ay
-            t = max(0.0, min(1.0, (wx * ex + wy * ey) / (ex * ex + ey * ey)))
-            d = min(d, math.hypot(wx - t * ex, wy - t * ey))
-            if (ay > y) != (by > y) and x < ax + (y - ay) * ex / ey:
-                inside = not inside
-        return -d if inside else d
-    return f
-
-
-def union(*fs):
-    return lambda x, y: min(f(x, y) for f in fs)
-
-
-def ring(f, t):
-    """The outline of shape `f`, `t` units thick, centred on its edge."""
-    return lambda x, y: abs(f(x, y)) - t / 2
-
-
-def polyline(pts, r):
-    return union(*(sd_segment(*pts[i], *pts[i + 1], r) for i in range(len(pts) - 1)))
-
+# The roles of the icon CLUT's 15 opaque entries (15-bit BGR).
+NATIVE = {k: _bgr555(v) for k, v in zip("123456789abcdef", (
+    0x0842, 0x1084, 0x18C6, 0x2108, 0x2529, 0x294A, 0x2D6C, 0x318C,
+    0x2D1B, 0x420F, 0x299F, 0x5B39, 0x6AB2, 0x765B, 0x374E))}
+XBOX_YELLOW = 0x1EFC  # what `clut_colours` puts in entry 14 ('e') for Xbox
+# The white text ramp's entries 6, 10 and 15.
+INLINE_RAMP = {"6": (0x50,) * 3, "a": (0x98,) * 3, "f": (0xF8,) * 3}
 
 # --------------------------------------------------------------------------
-# Stroke font: glyphs on a 4 x 6 grid (y down), as polylines.
+# Bases, drawn by hand. '.' is transparent.
 
-O = [(1, 0), (3, 0), (4, 1), (4, 5), (3, 6), (1, 6), (0, 5), (0, 1), (1, 0)]
-P = [(0, 6), (0, 0), (3, 0), (4, 1), (4, 2), (3, 3), (0, 3)]
-GLYPHS = {
-    "A": [[(0, 6), (0, 2), (2, 0), (4, 2), (4, 6)], [(0, 4), (4, 4)]],
-    "B": [[(0, 3), (0, 0), (3, 0), (4, 1), (4, 2), (3, 3), (0, 3), (0, 6), (3, 6), (4, 5), (4, 4), (3, 3)]],
-    "C": [[(4, 1), (3, 0), (1, 0), (0, 1), (0, 5), (1, 6), (3, 6), (4, 5)]],
-    "D": [[(0, 0), (0, 6), (2, 6), (4, 4), (4, 2), (2, 0), (0, 0)]],
-    "E": [[(4, 0), (0, 0), (0, 6), (4, 6)], [(0, 3), (3, 3)]],
-    "F": [[(4, 0), (0, 0), (0, 6)], [(0, 3), (3, 3)]],
-    "G": [[(4, 1), (3, 0), (1, 0), (0, 1), (0, 5), (1, 6), (3, 6), (4, 5), (4, 3), (2, 3)]],
-    "H": [[(0, 0), (0, 6)], [(4, 0), (4, 6)], [(0, 3), (4, 3)]],
-    "I": [[(1, 0), (3, 0)], [(2, 0), (2, 6)], [(1, 6), (3, 6)]],
-    "J": [[(4, 0), (4, 5), (3, 6), (1, 6), (0, 5)]],
-    "K": [[(0, 0), (0, 6)], [(4, 0), (0, 4)], [(1, 3), (4, 6)]],
-    "L": [[(0, 0), (0, 6), (4, 6)]],
-    "M": [[(0, 6), (0, 0), (2, 3), (4, 0), (4, 6)]],
-    "N": [[(0, 6), (0, 0), (4, 6), (4, 0)]],
-    "O": [O],
-    "P": [P],
-    "Q": [O, [(2, 4), (4, 6)]],
-    "R": [P, [(2, 3), (4, 6)]],
-    "S": [[(4, 1), (3, 0), (1, 0), (0, 1), (0, 2), (1, 3), (3, 3), (4, 4), (4, 5), (3, 6), (1, 6), (0, 5)]],
-    "T": [[(0, 0), (4, 0)], [(2, 0), (2, 6)]],
-    "U": [[(0, 0), (0, 5), (1, 6), (3, 6), (4, 5), (4, 0)]],
-    "V": [[(0, 0), (2, 6), (4, 0)]],
-    "W": [[(0, 0), (1, 6), (2, 3), (3, 6), (4, 0)]],
-    "X": [[(0, 0), (4, 6)], [(4, 0), (0, 6)]],
-    "Y": [[(0, 0), (2, 3), (4, 0)], [(2, 3), (2, 6)]],
-    "Z": [[(0, 0), (4, 0), (0, 6), (4, 6)]],
-    "0": [O, [(4, 1), (0, 5)]],
-    "1": [[(1, 1), (2, 0), (2, 6)], [(1, 6), (3, 6)]],
-    "2": [[(0, 1), (1, 0), (3, 0), (4, 1), (4, 2), (0, 6), (4, 6)]],
-    "3": [[(0, 0), (4, 0), (2, 2), (3, 2), (4, 3), (4, 5), (3, 6), (1, 6), (0, 5)]],
-    "4": [[(3, 6), (3, 0), (0, 4), (4, 4)]],
-    "5": [[(4, 0), (0, 0), (0, 3), (3, 3), (4, 4), (4, 5), (3, 6), (0, 6)]],
-    "6": [[(3, 0), (1, 0), (0, 1), (0, 5), (1, 6), (3, 6), (4, 5), (4, 4), (3, 3), (0, 3)]],
-    "7": [[(0, 0), (4, 0), (1, 6)]],
-    "8": [[(1, 3), (0, 2), (0, 1), (1, 0), (3, 0), (4, 1), (4, 2), (3, 3), (1, 3), (0, 4), (0, 5), (1, 6), (3, 6), (4, 5), (4, 4), (3, 3)]],
-    "9": [[(4, 3), (1, 3), (0, 2), (0, 1), (1, 0), (3, 0), (4, 1), (4, 5), (3, 6), (1, 6)]],
-    "+": [[(0, 3), (4, 3)], [(2, 1), (2, 5)]],
-    "-": [[(0, 3), (4, 3)]],
-    # Symbols, named in braces inside a label: "{up}".
-    "up": [[(2, 6), (2, 0)], [(0, 2), (2, 0), (4, 2)]],
-    "down": [[(2, 0), (2, 6)], [(0, 4), (2, 6), (4, 4)]],
-    "left": [[(4, 3), (0, 3)], [(2, 1), (0, 3), (2, 5)]],
-    "right": [[(0, 3), (4, 3)], [(2, 1), (4, 3), (2, 5)]],
-    "enter": [[(4, 0), (4, 4), (0, 4)], [(1.5, 2.5), (0, 4), (1.5, 5.5)]],
-    "shift": [[(2, 0), (4, 3), (3, 3), (3, 6), (1, 6), (1, 3), (0, 3), (2, 0)]],
-    "backspace": [[(4, 3), (0, 3)], [(2, 1), (0, 3), (2, 5)], [(4, 1), (4, 5)]],
-    "tab": [[(0, 3), (3.4, 3)], [(1.6, 1.2), (3.4, 3), (1.6, 4.8)], [(4, 0.5), (4, 5.5)]],
-    "space": [[(0, 3.5), (0, 5.5), (4, 5.5), (4, 3.5)]],
+DISC = [  # 16x16 face button: a shaded disc, light from the top left
+    "................",
+    ".....11111......",
+    "...118886611....",
+    "..1a888666661...",
+    "..188866666511..",
+    ".1888666665551..",
+    ".18866666555411.",
+    ".18666665554411.",
+    ".16666655544411.",
+    ".16666555444311.",
+    "..1665554443111.",
+    "..165554443311..",
+    "...11544431111..",
+    "....111111111...",
+    "......11111.....",
+    "................",
+]
+
+STICK = [  # 16x16 stick click: the disc with a concave cap
+    "................",
+    ".....11111......",
+    "...118886611....",
+    "..1a882226661...",
+    "..182244422511..",
+    ".1882444448551..",
+    ".18244444448411.",
+    ".18244444448411.",
+    ".16244444448411.",
+    ".16624444484311.",
+    "..1628444883111.",
+    "..165588843311..",
+    "...11544431111..",
+    "....111111111...",
+    "......11111.....",
+    "................",
+]
+
+DPAD = [  # 16x16 d-pad; one arm is lit by `dpad()`
+    "................",
+    ".....11111......",
+    ".....188611.....",
+    ".....186611.....",
+    ".....166611.....",
+    ".1111666661111..",
+    ".18866666555411.",
+    ".18666665554411.",
+    ".16666655544411.",
+    ".11116555411111.",
+    "..1111554111111.",
+    ".....154411.....",
+    ".....144411.....",
+    ".....111111.....",
+    "......11111.....",
+    "................",
+]
+DPAD_ARMS = {"up": (6, 2), "down": (6, 10), "left": (2, 6), "right": (10, 6)}  # 3x3 lit
+
+CAP = [  # 16x12 shoulder / trigger cap
+    ".2222222222222..",
+    "2aaaaaaaaaaaa821",
+    "2a88888888888621",
+    "2a66666666666421",
+    "2a66666666666421",
+    "2866666666666421",
+    "2855555555555421",
+    "2655555555555321",
+    "2644444444444321",
+    "2444444444444321",
+    ".222222222222211",
+    "..1111111111111.",
+]
+
+PILL = [  # 16x12 Start / Select
+    "................",
+    "................",
+    "...222222222....",
+    ".22aaaaaaaaa22..",
+    "2a8888888888862.",
+    "2866666666666421",
+    "2655555555555421",
+    "2644444444444321",
+    ".22444444443221.",
+    "...222222222111.",
+    "....111111111...",
+    "................",
+]
+
+KEY = [  # 16x16 keycap
+    ".1111111111111..",
+    "13aaaaaaaaaaa31.",
+    "1386666666665311",
+    "1386666666665311",
+    "1386666666665311",
+    "1386666666665311",
+    "1386666666665311",
+    "1386666666665311",
+    "1385555555554311",
+    "1385555555554311",
+    "1385555555554311",
+    "1385555555554311",
+    "1333333333333311",
+    "1222222222222211",
+    ".111111111111111",
+    "................",
+]
+
+KEY_SHORT = [  # 16x12 keycap, for the game's 16x12 shoulder slots
+    ".1111111111111..",
+    "13aaaaaaaaaaa31.",
+    "1386666666665311",
+    "1386666666665311",
+    "1386666666665311",
+    "1386666666665311",
+    "1385555555554311",
+    "1385555555554311",
+    "1385555555554311",
+    "1222222222222211",
+    ".111111111111111",
+    "................",
+]
+
+# Inline (12x9) bases, text-ramp roles.
+I_RING = [
+    "...6aaa6....",
+    "..a6...6a...",
+    ".a6.....6a..",
+    ".a.......a..",
+    ".a.......a..",
+    ".a.......a..",
+    ".a6.....6a..",
+    "..a6...6a...",
+    "...6aaa6....",
+]
+# 11 wide with a clear column on the right, like the game's own glyphs, so
+# a glyph never touches the next character.
+I_CAP = [
+    ".aaaaaaaaa..",
+    "a.........a.",
+    "a.........a.",
+    "a.........a.",
+    "a.........a.",
+    "a.........a.",
+    "a.........a.",
+    "a.........a.",
+    ".aaaaaaaaa..",
+]
+I_KEY = [
+    "aaaaaaaaaaa.",
+    "a.........a.",
+    "a.........a.",
+    "a.........a.",
+    "a.........a.",
+    "a.........a.",
+    "a.........a.",
+    "a666666666a.",
+    "aaaaaaaaaaa.",
+]
+I_PILL = [
+    "..aaaaaaa...",
+    ".a.......a..",
+    "a.........a.",
+    "a.........a.",
+    "a.........a.",
+    "a.........a.",
+    "a.........a.",
+    ".a.......a..",
+    "..aaaaaaa...",
+]
+I_DPAD = [
+    "....aaa.....",
+    "....a.a.....",
+    "....a.a.....",
+    ".aaa...aaa..",
+    ".a.......a..",
+    ".aaa...aaa..",
+    "....a.a.....",
+    "....a.a.....",
+    "....aaa.....",
+]
+I_DPAD_ARMS = {"up": (4, 0), "down": (4, 6), "left": (1, 3), "right": (7, 3)}  # 3x3 lit
+
+# PlayStation symbols, our own drawings: 7x7 on the disc, 9x9 inline.
+PS_NATIVE = {
+    "triangle": ["...#...", "..#.#..", "..#.#..", ".#...#.", ".#...#.", "#.....#", "#######"],
+    "square": ["#######", "#.....#", "#.....#", "#.....#", "#.....#", "#.....#", "#######"],
+    "circle": ["..###..", ".#...#.", "#.....#", "#.....#", "#.....#", ".#...#.", "..###.."],
+    "cross": ["#.....#", ".#...#.", "..#.#..", "...#...", "..#.#..", ".#...#.", "#.....#"],
+}
+PS_COLOUR = {"triangle": "f", "square": "e", "circle": "b", "cross": "d"}
+PS_INLINE = {
+    "triangle": [".....f......", "....afa.....", "....f.f.....", "...af.fa....", "...f...f....",
+                 "..af...fa...", "..f.....f...", ".af.....fa..", ".fffffffff.."],
+    "square": [".fffffffff..", ".f.......f..", ".f.......f..", ".f.......f..", ".f.......f..",
+               ".f.......f..", ".f.......f..", ".f.......f..", ".fffffffff.."],
+    "circle": ["...afffa....", "..fa...af...", ".fa.....af..", ".f.......f..", ".f.......f..",
+               ".f.......f..", ".fa.....af..", "..fa...af...", "...afffa...."],
+    "cross": [".fa.....af..", "..fa...af...", "...fa.af....", "....faf.....", ".....f......",
+              "....faf.....", "...fa.af....", "..fa...af...", ".fa.....af.."],
 }
 
+# --------------------------------------------------------------------------
+# Pixel fonts, our own: 5x7 for face letters and keycaps, 3x5 for labels.
 
-def tokens(label):
-    out, i = [], 0
-    while i < len(label):
-        if label[i] == "{":
-            j = label.index("}", i)
-            out.append(label[i + 1:j])
-            i = j + 1
-        else:
-            out.append(label[i].upper())
-            i += 1
-    return out
+F5 = {
+    "A": [".###.", "#...#", "#...#", "#####", "#...#", "#...#", "#...#"],
+    "B": ["####.", "#...#", "#...#", "####.", "#...#", "#...#", "####."],
+    "C": [".###.", "#...#", "#....", "#....", "#....", "#...#", ".###."],
+    "D": ["####.", "#...#", "#...#", "#...#", "#...#", "#...#", "####."],
+    "E": ["#####", "#....", "#....", "####.", "#....", "#....", "#####"],
+    "F": ["#####", "#....", "#....", "####.", "#....", "#....", "#...."],
+    "G": [".###.", "#...#", "#....", "#.###", "#...#", "#...#", ".####"],
+    "H": ["#...#", "#...#", "#...#", "#####", "#...#", "#...#", "#...#"],
+    "I": [".###.", "..#..", "..#..", "..#..", "..#..", "..#..", ".###."],
+    "J": ["..###", "...#.", "...#.", "...#.", "#..#.", "#..#.", ".##.."],
+    "K": ["#...#", "#..#.", "#.#..", "##...", "#.#..", "#..#.", "#...#"],
+    "L": ["#....", "#....", "#....", "#....", "#....", "#....", "#####"],
+    "M": ["#...#", "##.##", "#.#.#", "#.#.#", "#...#", "#...#", "#...#"],
+    "N": ["#...#", "##..#", "#.#.#", "#..##", "#...#", "#...#", "#...#"],
+    "O": [".###.", "#...#", "#...#", "#...#", "#...#", "#...#", ".###."],
+    "P": ["####.", "#...#", "#...#", "####.", "#....", "#....", "#...."],
+    "Q": [".###.", "#...#", "#...#", "#...#", "#.#.#", "#..#.", ".##.#"],
+    "R": ["####.", "#...#", "#...#", "####.", "#.#..", "#..#.", "#...#"],
+    "S": [".####", "#....", "#....", ".###.", "....#", "....#", "####."],
+    "T": ["#####", "..#..", "..#..", "..#..", "..#..", "..#..", "..#.."],
+    "U": ["#...#", "#...#", "#...#", "#...#", "#...#", "#...#", ".###."],
+    "V": ["#...#", "#...#", "#...#", "#...#", "#...#", ".#.#.", "..#.."],
+    "W": ["#...#", "#...#", "#...#", "#.#.#", "#.#.#", "##.##", "#...#"],
+    "X": ["#...#", "#...#", ".#.#.", "..#..", ".#.#.", "#...#", "#...#"],
+    "Y": ["#...#", "#...#", ".#.#.", "..#..", "..#..", "..#..", "..#.."],
+    "Z": ["#####", "....#", "...#.", "..#..", ".#...", "#....", "#####"],
+    "0": [".###.", "#...#", "#..##", "#.#.#", "##..#", "#...#", ".###."],
+    "1": ["..#..", ".##..", "..#..", "..#..", "..#..", "..#..", ".###."],
+    "2": [".###.", "#...#", "....#", "...#.", "..#..", ".#...", "#####"],
+    "3": ["####.", "....#", "....#", ".###.", "....#", "....#", "####."],
+    "4": ["...#.", "..##.", ".#.#.", "#..#.", "#####", "...#.", "...#."],
+    "5": ["#####", "#....", "####.", "....#", "....#", "#...#", ".###."],
+    "6": [".###.", "#....", "#....", "####.", "#...#", "#...#", ".###."],
+    "7": ["#####", "....#", "...#.", "..#..", "..#..", "..#..", "..#.."],
+    "8": [".###.", "#...#", "#...#", ".###.", "#...#", "#...#", ".###."],
+    "9": [".###.", "#...#", "#...#", ".####", "....#", "....#", ".###."],
+    "up": ["..#..", ".###.", "#.#.#", "..#..", "..#..", "..#..", "..#.."],
+    "down": ["..#..", "..#..", "..#..", "..#..", "#.#.#", ".###.", "..#.."],
+    "left": [".....", "..#..", ".#...", "#####", ".#...", "..#..", "....."],
+    "right": [".....", "..#..", "...#.", "#####", "...#.", "..#..", "....."],
+    "enter": ["....#", "....#", "..#.#", ".#..#", "#####", ".#...", "..#.."],
+    "shift": ["..#..", ".#.#.", "#...#", "##.##", ".#.#.", ".#.#.", ".###."],
+    "backspace": [".....", "..###", ".#..#", "#...#", ".#..#", "..###", "....."],
+    "tab": [".....", "#.#..", "#..#.", "#####", "#..#.", "#.#..", "....."],
+    "space": [".....", ".....", ".....", ".....", "#...#", "#####", "....."],
+}
 
+F3 = {
+    "A": [".#.", "#.#", "###", "#.#", "#.#"],
+    "B": ["##.", "#.#", "##.", "#.#", "##."],
+    "C": [".##", "#..", "#..", "#..", ".##"],
+    "D": ["##.", "#.#", "#.#", "#.#", "##."],
+    "E": ["###", "#..", "##.", "#..", "###"],
+    "F": ["###", "#..", "##.", "#..", "#.."],
+    "G": [".##", "#..", "#.#", "#.#", ".##"],
+    "H": ["#.#", "#.#", "###", "#.#", "#.#"],
+    "I": ["###", ".#.", ".#.", ".#.", "###"],
+    "J": ["..#", "..#", "..#", "#.#", ".#."],
+    "K": ["#.#", "#.#", "##.", "#.#", "#.#"],
+    "L": ["#..", "#..", "#..", "#..", "###"],
+    "M": ["#.#", "###", "###", "#.#", "#.#"],
+    "N": ["##.", "#.#", "#.#", "#.#", "#.#"],
+    "O": [".#.", "#.#", "#.#", "#.#", ".#."],
+    "P": ["##.", "#.#", "##.", "#..", "#.."],
+    "Q": [".#.", "#.#", "#.#", "##.", ".##"],
+    "R": ["##.", "#.#", "##.", "#.#", "#.#"],
+    "S": [".##", "#..", ".#.", "..#", "##."],
+    "T": ["###", ".#.", ".#.", ".#.", ".#."],
+    "U": ["#.#", "#.#", "#.#", "#.#", "###"],
+    "V": ["#.#", "#.#", "#.#", "#.#", ".#."],
+    "W": ["#.#", "#.#", "###", "###", "#.#"],
+    "X": ["#.#", "#.#", ".#.", "#.#", "#.#"],
+    "Y": ["#.#", "#.#", ".#.", ".#.", ".#."],
+    "Z": ["###", "..#", ".#.", "#..", "###"],
+    "0": ["###", "#.#", "#.#", "#.#", "###"],
+    "1": [".#.", "##.", ".#.", ".#.", "###"],
+    "2": ["##.", "..#", ".#.", "#..", "###"],
+    "3": ["##.", "..#", ".#.", "..#", "##."],
+    "4": ["#.#", "#.#", "###", "..#", "..#"],
+    "5": ["###", "#..", "##.", "..#", "##."],
+    "6": [".##", "#..", "###", "#.#", "###"],
+    "7": ["###", "..#", ".#.", ".#.", ".#."],
+    "8": ["###", "#.#", "###", "#.#", "###"],
+    "9": ["###", "#.#", "###", "..#", "##."],
+    "+": ["...", ".#.", "###", ".#.", "..."],
+    "-": ["...", "...", "###", "...", "..."],
+    # 5x5 symbols for inline keycaps.
+    "up": ["..#..", ".###.", "#.#.#", "..#..", "..#.."],
+    "down": ["..#..", "..#..", "#.#.#", ".###.", "..#.."],
+    "left": ["..#..", ".#...", "#####", ".#...", "..#.."],
+    "right": ["..#..", "...#.", "#####", "...#.", "..#.."],
+    "enter": ["....#", "..#.#", ".#..#", "#####", ".#..."],
+    "shift": ["..#..", ".#.#.", "##.##", ".#.#.", ".###."],
+    "backspace": ["..###", ".#..#", "#...#", ".#..#", "..###"],
+    "tab": ["#.#..", "#..#.", "#####", "#..#.", "#.#.."],
+    "space": [".....", ".....", "#...#", "#####", "....."],
+}
 
-def text(label, cx, cy, h, t):
-    """`label` centred on (cx, cy), cap height `h`, stroke `t` thick."""
-    toks = tokens(label)
-    s = h / 6
-    gap = 1.4
-    width = (len(toks) * 4 + (len(toks) - 1) * gap) * s
-    x0, y0 = cx - width / 2, cy - h / 2
-    parts = []
-    for k, tok in enumerate(toks):
-        ox = x0 + k * (4 + gap) * s
-        for line in GLYPHS[tok]:
-            parts.append(polyline([(ox + px * s, y0 + py * s) for px, py in line], t / 2))
-    return union(*parts)
-
+# Start / Select symbols (drawn on the pill; '#' is the symbol).
+SYM = {
+    "lines": ["#####", ".....", "#####", ".....", "#####"],
+    "view": ["####...", "#..####", "#..#..#", "####..#", "...####"],
+    "spark": ["..#..", "#.#.#", ".###.", "#.#.#", "..#.."],
+    "play": ["#...", "##..", "###.", "##..", "#..."],
+    "block": ["#####", "#####", "#####"],
+}
 
 # --------------------------------------------------------------------------
-# Palette: muted, close to the game's dark UI.
+# Composition: every step places whole pixels.
 
-BODY = (0x26, 0x25, 0x2B, 255)
-EDGE = (0x9A, 0x96, 0x8C, 255)
-INK = (0xEE, 0xEA, 0xDE, 255)
-DIM = (0x60, 0x5E, 0x5A, 255)
-CAP = (0x3C, 0x3A, 0x40, 255)
-CAP_LIP = (0x1A, 0x19, 0x1E, 255)
 
-PS = {"cross": (0x86, 0xA8, 0xE7, 255), "circle": (0xE5, 0x6B, 0x6B, 255),
-      "square": (0xD9, 0x8E, 0xC6, 255), "triangle": (0x5F, 0xC9, 0xA4, 255)}
-XB = {"A": (0x7C, 0xC1, 0x4E, 255), "B": (0xE0, 0x55, 0x4E, 255),
-      "X": (0x4C, 0x8F, 0xE0, 255), "Y": (0xE6, 0xBF, 0x3C, 255)}
+def grid(rows):
+    return [list(r) for r in rows]
+
+
+def stamp(g, glyph, x, y, colour, shadow=None):
+    """Glyph '#' pixels in `colour`; with `shadow`, a drop shadow one pixel
+    down-right wherever that lands on the base and not on the glyph."""
+    on = {(x + i, y + j) for j, row in enumerate(glyph) for i, c in enumerate(row) if c != "."}
+    if shadow:
+        for px, py in on:
+            sx, sy = px + 1, py + 1
+            if (sx, sy) not in on and 0 <= sy < len(g) and 0 <= sx < len(g[0]) and g[sy][sx] != ".":
+                g[sy][sx] = shadow
+    for j, row in enumerate(glyph):
+        for i, c in enumerate(row):
+            if c != ".":
+                g[y + j][x + i] = colour if c == "#" else c
+    return g
+
+
+def label(font, text_, gap=1):
+    """Glyphs side by side as one glyph."""
+    tokens = [text_] if text_ in font else list(text_)
+    h = len(font[tokens[0]])
+    rows = [""] * h
+    for k, t in enumerate(tokens):
+        for j in range(h):
+            rows[j] += ("." * gap if k else "") + font[t][j]
+    return rows
+
+
+def centred(g, glyph, cx, cy):
+    """Top-left for `glyph` centred on pixel centre (cx, cy) (halves round down)."""
+    return cx - len(glyph[0]) // 2, cy - len(glyph) // 2
+
+
+def put(g, glyph, cx, cy, colour, shadow=None):
+    x, y = centred(g, glyph, cx, cy)
+    return stamp(g, glyph, x, y, colour, shadow)
 
 
 class Icon:
-    def __init__(self, w, h, layers, short=None):
-        self.w, self.h, self.layers = w, h, layers  # layers: [(sdf, rgba)], bottom first
-        # Optional 16x12 variant, for slots of that size (the game's L1/R1/L2/R2
-        # caps) when this icon stands in for one -- keyboard keys bound to them.
-        self.short = short
-
-
-def face(symbol_layers):
-    base = sd_circle(8, 8, 7.0)
-    return Icon(16, 16, [(base, BODY), (ring(base, 1.0), EDGE)] + symbol_layers)
+    def __init__(self, native, inline, short=None, palette=None):
+        self.native = native    # rows of index chars (16x16 or 16x12)
+        self.inline = inline    # 12x9 rows of text-ramp chars
+        self.short = short      # optional 16x12 variant (keycaps in L1/R1 slots)
+        self.palette = palette or NATIVE
+        self.w, self.h = len(native[0]), len(native)
 
 
 def face_ps(kind):
-    c, t = PS[kind], 1.3
-    if kind == "cross":
-        f = union(sd_segment(5.4, 5.4, 10.6, 10.6, t / 2), sd_segment(10.6, 5.4, 5.4, 10.6, t / 2))
-    elif kind == "circle":
-        f = ring(sd_circle(8, 8, 3.0), t)
-    elif kind == "square":
-        f = ring(sd_box(8, 8, 2.7, 2.7), t)
-    else:
-        f = ring(sd_polygon([(8, 4.6), (11.3, 10.3), (4.7, 10.3)]), t)
-    return face([(f, c)])
+    g = put(grid(DISC), PS_NATIVE[kind], 7, 7, PS_COLOUR[kind], "1")
+    return Icon(g, grid(PS_INLINE[kind]))
 
 
-def face_letter(letter, colour):
-    return face([(text(letter, 8, 8, 7.0, 1.5), colour)])
+def face_letter(letter, colour, palette=None):
+    g = put(grid(DISC), F5[letter], 7, 7, colour, "1")
+    i = put(grid(I_RING), F3[letter], 5, 4, "f")
+    return Icon(g, i, palette=palette)
 
 
 def face_dots(which):
-    """Generic pad: four dots in a diamond, the button's own one filled."""
-    pos = {"bottom": (8, 11.2), "right": (11.2, 8), "left": (4.8, 8), "top": (8, 4.8)}
-    layers = []
+    """Generic pad: four dots in a diamond, the button's own one lit."""
+    pos = {"top": (7, 4), "bottom": (7, 10), "left": (4, 7), "right": (10, 7)}
+    ipos = {"top": (5, 2), "bottom": (5, 6), "left": (3, 4), "right": (7, 4)}
+    g, i = grid(DISC), grid(I_RING)
     for name, (x, y) in pos.items():
-        dot = sd_circle(x, y, 1.6)
-        layers.append((dot, INK) if name == which else (ring(dot, 0.9), DIM))
-    return face(layers)
+        if name == which:
+            stamp(g, [".#.", "###", ".#."], x - 1, y - 1, "c", "1")
+        else:
+            stamp(g, ["#"], x, y, "2")
+    for name, (x, y) in ipos.items():
+        i[y][x] = "f" if name == which else "6"
+    return Icon(g, i)
 
 
-def shoulder(label, trigger):
-    r = 5.0 if trigger else 2.5
-    base = sd_box(8, 6, 7.5, 5.5, r)
-    return Icon(16, 12, [(base, BODY), (ring(base, 1.0), EDGE), (text(label, 8, 6.2, 5.6, 1.3), INK)])
+def shoulder(text_):
+    g = put(grid(CAP), label(F3, text_), 7, 5, "c", "3")
+    i = put(grid(I_CAP), label(F3, text_), 5, 4, "f")
+    return Icon(g, i)
 
 
-def stick(label):
-    outer = sd_circle(8, 8, 7.0)
-    inner = sd_circle(8, 8, 5.6)
-    return Icon(16, 16, [(outer, BODY), (ring(outer, 1.0), EDGE), (inner, CAP),
-                         (text(label, 8, 8, 5.4, 1.25), INK)])
+def stick(text_):
+    g = put(grid(STICK), label(F3, text_), 7, 7, "c", "2")
+    i = put(grid(I_PILL), label(F3, text_), 5, 4, "f")
+    return Icon(g, i)
 
 
-def pill_base():
-    base = sd_box(8, 6, 7.5, 4.5, 4.5)
-    return [(base, BODY), (ring(base, 1.0), EDGE)]
-
-
-def pill(symbol, colour=INK):
-    return Icon(16, 12, pill_base() + [(symbol, colour)])
-
-
-def lines3(t=1.0):
-    # On pixel rows (centres at .5) with a clear row between, so the native
-    # 16x12 icon stays three lines instead of a grey block.
-    return union(*(sd_box(8, y, 2.5, t / 2) for y in (3.5, 5.5, 7.5)))
-
-
-def view_glyph():
-    back = ring(sd_box(7.0, 5.2, 2.4, 1.8, 0.4), 0.9)
-    front = sd_box(9.0, 6.9, 2.4, 1.8, 0.4)
-    return [(back, INK), (front, BODY), (ring(front, 0.9), INK)]
-
-
-def create_glyph():
-    """Three separate rays, a spark (PS5 Create / PS4 Share stand-in)."""
-    return union(sd_segment(8, 7.4, 8, 3.2, 0.55), sd_segment(6.6, 8.0, 4.6, 5.4, 0.55),
-                 sd_segment(9.4, 8.0, 11.4, 5.4, 0.55))
+def pill(sym, isym=None):
+    g = put(grid(PILL), sym, 7, 6, "c", "3")
+    i = put(grid(I_PILL), isym or sym, 5, 4, "f")
+    return Icon(g, i)
 
 
 def dpad(arm):
-    v = sd_box(8, 8, 2.6, 7.0, 1.0)
-    h = sd_box(8, 8, 7.0, 2.6, 1.0)
-    cross = union(v, h)
-    arms = {"up": sd_box(8, 3.4, 2.6, 2.4, 1.0), "down": sd_box(8, 12.6, 2.6, 2.4, 1.0),
-            "left": sd_box(3.4, 8, 2.4, 2.6, 1.0), "right": sd_box(12.6, 8, 2.4, 2.6, 1.0)}
-    return Icon(16, 16, [(cross, BODY), (ring(cross, 1.0), EDGE), (arms[arm], INK)])
+    g, i = grid(DPAD), grid(I_DPAD)
+    ax, ay = DPAD_ARMS[arm]
+    for y in range(ay, ay + 3):
+        for x in range(ax, ax + 3):
+            g[y][x] = "c"
+    ax, ay = I_DPAD_ARMS[arm]  # the whole arm, outline and inside, lit
+    for y in range(ay, ay + 3):
+        for x in range(ax, ax + 3):
+            i[y][x] = "f"
+    return Icon(g, i)
 
 
-def keycap(label, h=7.0, t=1.4):
-    base = sd_box(8, 8, 7.2, 7.2, 2.2)
-    top = sd_box(8, 7.2, 6.0, 5.8, 1.6)
-    sbase = sd_box(8, 6, 7.2, 5.4, 2.0)
-    stop = sd_box(8, 5.4, 6.0, 4.2, 1.4)
-    short = Icon(16, 12, [(sbase, CAP_LIP), (stop, CAP), (ring(sbase, 0.9), EDGE),
-                          (text(label, 8, 5.6, h * 0.95, t * 0.8), INK)])
-    return Icon(16, 16, [(base, CAP_LIP), (top, CAP), (ring(base, 0.9), EDGE),
-                         (text(label, 8, 7.2, h, t), INK)], short)
+def keycap(key):
+    big = F5.get(key)
+    small = F3.get(key)
+    if key == "esc":
+        big = label(F3, "ESC")
+        small = label(F3, "ESC", gap=0)
+    g = put(grid(KEY), big, 7, 6, "c", "3")
+    s = put(grid(KEY_SHORT), big, 7, 5, "c", "3")
+    i = put(grid(I_KEY), small, 5, 3, "f")
+    return Icon(g, i, s)
 
 
 def pad_common(family_icons):
@@ -314,44 +518,41 @@ def families():
     fam["playstation"] = pad_common({
         "face_bottom": face_ps("cross"), "face_right": face_ps("circle"),
         "face_left": face_ps("square"), "face_top": face_ps("triangle"),
-        "l1": shoulder("L1", False), "r1": shoulder("R1", False),
-        "l2": shoulder("L2", True), "r2": shoulder("R2", True),
+        "l1": shoulder("L1"), "r1": shoulder("R1"), "l2": shoulder("L2"), "r2": shoulder("R2"),
         "l3": stick("L3"), "r3": stick("R3"),
-        "start": pill(lines3()), "select": pill(create_glyph()),
-        "start_ps3": pill(sd_polygon([(6.3, 3.3), (10.8, 6), (6.3, 8.7)])),
-        "select_ps3": pill(sd_box(8, 6, 2.6, 1.6, 0.3)),
+        "start": pill(SYM["lines"]), "select": pill(SYM["spark"]),
+        "start_ps3": pill(SYM["play"]), "select_ps3": pill(SYM["block"]),
     })
+    xpal = dict(NATIVE, e=_bgr555(XBOX_YELLOW))
     fam["xbox"] = pad_common({
-        "face_bottom": face_letter("A", XB["A"]), "face_right": face_letter("B", XB["B"]),
-        "face_left": face_letter("X", XB["X"]), "face_top": face_letter("Y", XB["Y"]),
-        "l1": shoulder("LB", False), "r1": shoulder("RB", False),
-        "l2": shoulder("LT", True), "r2": shoulder("RT", True),
+        "face_bottom": face_letter("A", "f", xpal), "face_right": face_letter("B", "b", xpal),
+        "face_left": face_letter("X", "d", xpal), "face_top": face_letter("Y", "e", xpal),
+        "l1": shoulder("LB"), "r1": shoulder("RB"), "l2": shoulder("LT"), "r2": shoulder("RT"),
         "l3": stick("LS"), "r3": stick("RS"),
-        "start": pill(lines3()), "select": Icon(16, 12, pill_base() + view_glyph()),
+        "start": pill(SYM["lines"]), "select": pill(SYM["view"]),
     })
+    for icon in fam["xbox"].values():
+        icon.palette = xpal
     # Nintendo layout by position: B bottom, A right, Y left, X top.
     fam["nintendo"] = pad_common({
-        "face_bottom": face_letter("B", INK), "face_right": face_letter("A", INK),
-        "face_left": face_letter("Y", INK), "face_top": face_letter("X", INK),
-        "l1": shoulder("L", False), "r1": shoulder("R", False),
-        "l2": shoulder("ZL", True), "r2": shoulder("ZR", True),
+        "face_bottom": face_letter("B", "c"), "face_right": face_letter("A", "c"),
+        "face_left": face_letter("Y", "c"), "face_top": face_letter("X", "c"),
+        "l1": shoulder("L"), "r1": shoulder("R"), "l2": shoulder("ZL"), "r2": shoulder("ZR"),
         "l3": stick("L"), "r3": stick("R"),
-        "start": pill(text("+", 8, 6, 5.0, 1.3)), "select": pill(text("-", 8, 6, 5.0, 1.3)),
+        "start": pill(F3["+"]), "select": pill(F3["-"]),
     })
     fam["generic"] = pad_common({
         "face_bottom": face_dots("bottom"), "face_right": face_dots("right"),
         "face_left": face_dots("left"), "face_top": face_dots("top"),
-        "l1": shoulder("L1", False), "r1": shoulder("R1", False),
-        "l2": shoulder("L2", True), "r2": shoulder("R2", True),
+        "l1": shoulder("L1"), "r1": shoulder("R1"), "l2": shoulder("L2"), "r2": shoulder("R2"),
         "l3": stick("L3"), "r3": stick("R3"),
-        "start": pill(lines3()), "select": pill(sd_box(8, 6, 2.6, 1.6, 0.3)),
+        "start": pill(SYM["lines"]), "select": pill(SYM["block"]),
     })
     keys = {}
     for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789":
         keys["key_" + c.lower()] = keycap(c)
-    for sym in ("up", "down", "left", "right", "enter", "shift", "backspace", "tab", "space"):
-        keys["key_" + sym] = keycap("{" + sym + "}")
-    keys["key_esc"] = keycap("ESC", 3.6, 0.95)
+    for sym in ("up", "down", "left", "right", "enter", "shift", "backspace", "tab", "space", "esc"):
+        keys["key_" + sym] = keycap(sym)
     fam["keyboard"] = keys
     return fam
 
@@ -360,31 +561,12 @@ def families():
 # Rendering and PNG output.
 
 
-def render(icon, out_w, out_h):
-    """RGBA rows for `icon` scaled uniformly into out_w x out_h, centred."""
-    s = min(out_w / icon.w, out_h / icon.h)
-    ox = (out_w - icon.w * s) / 2
-    oy = (out_h - icon.h * s) / 2
-    px = []
-    for j in range(out_h):
-        row = []
-        for i in range(out_w):
-            x = (i + 0.5 - ox) / s
-            y = (j + 0.5 - oy) / s
-            r = g = b = a = 0.0  # premultiplied
-            for f, (cr, cg, cb, ca) in icon.layers:
-                cov = max(0.0, min(1.0, 0.5 - f(x, y) * s)) * ca / 255
-                if cov:
-                    r = cr * cov + r * (1 - cov)
-                    g = cg * cov + g * (1 - cov)
-                    b = cb * cov + b * (1 - cov)
-                    a = cov + a * (1 - cov)
-            if a > 0:
-                row.append((round(r / a), round(g / a), round(b / a), round(a * 255)))
-            else:
-                row.append((0, 0, 0, 0))
-        px.append(row)
-    return px
+def to_rgba(rows, palette):
+    return [[(0, 0, 0, 0) if c == "." else (*palette[c], 255) for c in row] for row in rows]
+
+
+def check(name, rows, w, h):
+    assert len(rows) == h and all(len(r) == w for r in rows), f"{name}: not {w}x{h}"
 
 
 def write_png(path, pixels, level=9):
@@ -406,6 +588,10 @@ def blit(dst, src, x, y):
         dst[y + j][x:x + len(row)] = row
 
 
+def upscale(px, k):
+    return [[p for p in row for _ in range(k)] for row in px for _ in range(k)]
+
+
 def layout(icons, cols=8):
     """Native cells (16x16 grid) first, then inline cells (12x9 grid), then
     the 16x12 short variants of the icons that have one."""
@@ -424,17 +610,20 @@ def layout(icons, cols=8):
     return rects, size
 
 
-def build(fam_name, icons, scale):
+def build(fam_name, icons):
     rects, (w, h) = layout(icons)
-    sheet = [[(0, 0, 0, 0)] * (w * scale) for _ in range(h * scale)]
+    sheet = [[(0, 0, 0, 0)] * w for _ in range(h)]
     for n, ic in icons.items():
         x, y, iw, ih = rects[n]["native"]
-        blit(sheet, render(ic, iw * scale, ih * scale), x * scale, y * scale)
+        check(f"{fam_name}/{n}", ic.native, iw, ih)
+        blit(sheet, to_rgba(ic.native, ic.palette), x, y)
         x, y, iw, ih = rects[n]["inline"]
-        blit(sheet, render(ic, iw * scale, ih * scale), x * scale, y * scale)
+        check(f"{fam_name}/{n} inline", ic.inline, iw, ih)
+        blit(sheet, to_rgba(ic.inline, INLINE_RAMP), x, y)
         if "short" in rects[n]:
             x, y, iw, ih = rects[n]["short"]
-            blit(sheet, render(ic.short, iw * scale, ih * scale), x * scale, y * scale)
+            check(f"{fam_name}/{n} short", ic.short, iw, ih)
+            blit(sheet, to_rgba(ic.short, ic.palette), x, y)
     return sheet, rects
 
 
@@ -455,7 +644,7 @@ def manifest_block(files):
     out = [BEGIN]
     for path, desc in files:
         out += ["", "[[asset]]", f'path = "{path}"', 'origin = "original"',
-                'author = "Itinerant-Tale project (generated by tools/make_button_icons.py)"',
+                'author = "Itinerant-Tale project (hand-authored pixel art in tools/make_button_icons.py)"',
                 'license = "GPL-3.0-or-later"', f"created = {dates.get(path, today)}",
                 f'description = "{desc}"']
     out.append(END)
@@ -491,13 +680,15 @@ def main(argv=None):
     files = []
     previews = []
     for fam, icons in fams.items():
-        sheet, rects = build(fam, icons, 1)
+        sheet, rects = build(fam, icons)
         write_png(OUT / f"{fam}.png", sheet, level=0)  # the runtime reads this one
-        hi, _ = build(fam, icons, HIRES)
+        hi = upscale(sheet, HIRES)
         write_png(OUT / f"{fam}@{HIRES}x.png", hi)
         previews.append(hi)
-        files += [(f"icons/{fam}.png", f"Button-prompt icons, {fam} family, native 16 px and 12x9 inline"),
-                  (f"icons/{fam}@{HIRES}x.png", f"Button-prompt icons, {fam} family, {HIRES}x")]
+        files += [(f"icons/{fam}.png",
+                   f"Button-prompt icons, {fam} family: native 16x16 / 16x12 and 12x9 inline pixel art"),
+                  (f"icons/{fam}@{HIRES}x.png",
+                   f"Button-prompt icons, {fam} family, each pixel shown 4x4 (no new detail)")]
         index.append(f"[{fam}]")
         for n, r in rects.items():
             short = f", short = {list(r['short'])}" if "short" in r else ""
@@ -513,8 +704,8 @@ def main(argv=None):
         sheet = []
         for p in previews:
             for row in p:
-                sheet.append([(40, 40, 44, 255) if a == 0 else (r, g, b, 255)
-                              for r, g, b, a in row] + [(40, 40, 44, 255)] * (w - len(row)))
+                sheet.append([(24, 28, 60, 255) if a == 0 else (r, g, b, 255)
+                              for r, g, b, a in row] + [(24, 28, 60, 255)] * (w - len(row)))
             sheet += [[(90, 90, 96, 255)] * w for _ in range(4)]
         write_png(args.preview, sheet)
     return 0

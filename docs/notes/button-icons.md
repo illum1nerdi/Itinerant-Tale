@@ -26,6 +26,31 @@ red, green, pale blue and pink for the PlayStation symbols. There is no yellow
 or saturated blue, so repainted icons must be quantised to these 16 colours,
 or use a CLUT of our own if one fits somewhere unused.
 
+**Yellow (2026-12-06):** while Xbox icons are shown, the runtime recolours
+entry 14 (pink) to yellow `0x1EFC`, and puts the stock entry back for any
+other family (`clut_colours`, guarded by the stock CLUT's CRC `clut_crc`).
+Every GP0 dump from boot through the first fight, the COMMAND menu and the
+Quick Manual draws with CLUT (944,223) only from the icon cells, and the
+other art near them (d-pad, pills, the MENU8 "OK" plate) uses no entry 14.
+
+## The inline glyphs are text characters (2026-12-06, mips-analyst)
+
+- They are characters **0xAE △, 0xAF □, 0xB0 ○, 0xB1 ✕** of the
+  variable-width dialogue font (font table 0), not escape codes. A known
+  string: MENU2's ability help "…to the ○, △, and □ buttons."
+- BATTLE 0x800C70F8 `vs_battle_printVariableWidthFontChar(id, x, y, ot)`
+  draws each character as a 12x12 sprite, draw mode 0xE100002D (texture page
+  x=832, 4-bit), u = (id%21)*12, v = (id/21)*12, id = byte + `fontTable`*189.
+  Ids 174..177 are the cells at u = 72..108, v = 96; the art is the 12x9 at
+  v=98 above.
+- **CLUT = (832 + 16*c, 222)**, c = the text colour byte at 0x800F4CB8
+  (box style, control code `FB n`, `vs_battle_setFontStyle` 0x800C7210). The
+  row-222 CLUTs are grey (or tinted) ramps, so the glyphs follow the text
+  colour and can't carry colour. The stock glyphs use entries 6, 10 and 15
+  of the white ramp (896,222): 0x50, 0x98, 0xF8.
+- So the inline slots are quantised against (896,222), and our inline art is
+  monochrome in those three entries.
+
 **Stable:** the face, shoulder and inline rects and the CLUT hash the same in
 every dump from VBlank 1500 (boot) to 34500 (in the first area,
 `runs/20261206-011937-vram-icons`). The font page is uploaded once at boot.
