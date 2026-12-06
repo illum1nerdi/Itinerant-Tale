@@ -4,6 +4,7 @@
 // PS1 hardware FMV decoder: RLE -> iDCT -> YCbCr -> RGB
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <vector>
 
@@ -31,8 +32,13 @@ public:
   // Status
   bool isBusy() const { return busy_; }
   // Decode commands seen so far (a movie is playing while this advances).
-  uint32_t decodeCount() const { return decodeCount_; }
-  bool dataInFull() const { return inputBuffer_.size() >= 0xFFFF; }
+  // Read by the VBlank thread (movie stats, --skipintro), so atomic.
+  uint32_t decodeCount() const { return decodeCount_.load(std::memory_order_relaxed); }
+  // Never full: every parameter word is taken as soon as it is written and
+  // the whole command decodes once the last one arrives, so there is no
+  // input FIFO to fill (psx-spx gives no size for it). Status bit 30's other
+  // meaning ("or Last word received") is not modelled.
+  bool dataInFull() const { return false; }
   bool dataOutEmpty() const { return outputPos_ >= outputBuffer_.size(); }
 
   // Zigzag scan order (public for testing)
@@ -48,7 +54,7 @@ private:
 
   // Current command
   uint32_t currentCommand_ = 0;
-  uint32_t decodeCount_ = 0;
+  std::atomic<uint32_t> decodeCount_{0};
   uint8_t outputDepth_ = 0;  // command bits 28-27: 0=4bit 1=8bit 2=24bit 3=15bit
   bool outputSigned_ = false; // command bit 26
   bool outputBit15_ = false;  // command bit 25: set bit 15 of 15-bit pixels

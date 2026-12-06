@@ -450,8 +450,8 @@ TEST_F(MdecTest, QScaleZeroIsUnquantisedRasterOrder) {
   EXPECT_EQ(green(px, 8, 0), 144); // Y2: DC only
 }
 
-// 15bpp packs the top five bits of each 8-bit channel, R low, plus bit 15
-// from command bit 25: (139, 122, 128) -> 17 | 15 << 5 | 16 << 10.
+// 15bpp packs each 8-bit channel as (c + 4) >> 3, R low, plus bit 15 from
+// command bit 25: (139, 122, 128) -> 17 | 15 << 5 | 16 << 10.
 TEST_F(MdecTest, Depth15PacksTopFiveBits) {
   uploadQuant(mdec);
   const auto words = toWords(macroblock(32, 0, 0));
@@ -466,6 +466,79 @@ TEST_F(MdecTest, Depth15PacksTopFiveBits) {
     for (uint32_t w : out)
       ASSERT_EQ(w, pix | pix << 16);
   }
+}
+
+// 15bpp rounds to nearest: the Cb tint (128, 125, 142) gives 16, 16, 18
+// (truncating would give 16, 15, 17). Y DC 511 -> F = 1022 -> 128.2 -> 128,
+// saturated to 127 -> 255, and (255 + 4) >> 3 = 32 saturates at 31.
+TEST_F(MdecTest, Depth15RoundsAndSaturates) {
+  uploadQuant(mdec);
+  auto decode15 = [&](const std::vector<uint16_t> &hw) {
+    const auto words = toWords(hw);
+    mdec.writeCommand(decodeCmd(3, static_cast<uint32_t>(words.size())));
+    mdec.dmaIn(words.data(), static_cast<uint32_t>(words.size()));
+    std::vector<uint32_t> out;
+    while (!mdec.dataOutEmpty())
+      out.push_back(mdec.readData());
+    return out;
+  };
+  auto tint = decode15(macroblock(0, 32, 0));
+  ASSERT_EQ(tint.size(), 128u);
+  EXPECT_EQ(tint[0] & 0xFFFF, 16u | 16u << 5 | 18u << 10);
+  auto white = decode15(macroblock(0, 0, 511));
+  ASSERT_EQ(white.size(), 128u);
+  EXPECT_EQ(white[0], 0x7FFF7FFFu);
+}
+
+// An IDCT result outside the signed 9-bit range wraps (psx-spx y_to_mono:
+// AND 1FFh) before saturating, in the colour path too. Y1 = DC 511 (F =
+// 1022) plus a raster (0, 1) term of F = 1023 (level 511 * 16 * q_scale 2
+// >> 3 = 2044, clamped): pixel 0 = (1022 * 2896^2 + 1023 * 2896 * 4017) /
+// 2^26 = 305.6 -> 305, wraps to -207 -> -128 -> 0 (plain saturation would
+// give 255); pixel 7 = (1022 * 2896^2 - 1023 * 2896 * 4018) / 2^26 = -49.7
+// -> -50 -> 78.
+TEST_F(MdecTest, IdctOverflowWrapsToNineBits) {
+  uploadQuant(mdec);
+  std::vector<uint16_t> hw;
+  appendBlock(hw, 0, {});
+  appendBlock(hw, 0, {});
+  hw.push_back((2u << 10) | 511); // Y1: q_scale 2, DC 511
+  hw.push_back(511);              // run 0, level 511
+  hw.push_back(0xFE00);
+  for (int b = 0; b < 3; b++)
+    appendBlock(hw, 0, {});
+  const auto px = decodeRgb24(mdec, hw);
+  ASSERT_EQ(px.size(), 768u);
+  EXPECT_EQ(green(px, 0, 0), 0);
+  EXPECT_EQ(green(px, 7, 0), 78);
+}
+
+// A block whose data ends before its end code is incomplete: the macroblock
+// it belongs to produces no pixels, like a missing block.
+TEST_F(MdecTest, BlockWithoutEndCodeProducesNoOutput) {
+  uploadQuant(mdec);
+  auto hw = macroblock(0, 0, 64);
+  ASSERT_EQ(hw.back(), 0xFE00);
+  hw.back() = 5; // Y4's end code becomes an AC entry; the data then ends
+  const auto words = toWords(hw);
+  // toWords pads an odd count with FE00, which would end the block again.
+  ASSERT_EQ(hw.size() % 2, 0u);
+  mdec.writeCommand(decodeCmd(2, static_cast<uint32_t>(words.size())));
+  mdec.dmaIn(words.data(), static_cast<uint32_t>(words.size()));
+  EXPECT_TRUE(mdec.dataOutEmpty());
+  EXPECT_FALSE(mdec.isBusy());
+}
+
+// psx-spx gives the data-in FIFO no size and our MDEC takes every parameter
+// word at once, so the status never reports it full: a CPU feeding a long
+// command word by word while polling bit 30 must not stall.
+TEST_F(MdecTest, LongCommandNeverReportsInputFull) {
+  mdec.writeCommand(decodeCmd(2, 0)); // 0 = 10000h words
+  for (int i = 0; i < 0x10000; i++) {
+    ASSERT_EQ(mdec.readStatus() & (1u << 30), 0u) << "word " << i;
+    mdec.writeCommand(0xFE00FE00);
+  }
+  EXPECT_FALSE(mdec.isBusy());
 }
 
 // Monochrome (depth 0/1): one 8x8 Y block per macroblock with the luma

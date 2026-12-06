@@ -52,6 +52,14 @@ inline int32_t signed10(uint16_t n) {
   return static_cast<int32_t>(static_cast<int16_t>(n << 6) >> 6);
 }
 
+// psx-spx y_to_mono: "clip to signed 9bit range" (AND 1FFh, i.e. wrap), then
+// saturate to signed 8 bits. Used for the colour path's IDCT outputs too, so
+// both paths treat an out-of-range IDCT result the same way.
+inline int32_t wrap9sat8(int32_t v) {
+  const int32_t v9 = static_cast<int32_t>(static_cast<uint32_t>(v) << 23) >> 23;
+  return std::clamp(v9, -128, 127);
+}
+
 } // namespace
 
 // Constructor / Reset
@@ -233,7 +241,7 @@ bool MDEC::rleDecode(const uint16_t *&src, const uint16_t *end, int32_t *block,
     val = std::clamp(val, -0x400, 0x3FF);
     block[qScale > 0 ? ZAGZIG[k] : k] = val;
     if (src >= end)
-      break;
+      return false; // cut off before its end code: no block
     n = *src++;
     k += ((n >> 10) & 0x3F) + 1; // FE00h (run 63) ends the block
     if (k > 63)
@@ -316,10 +324,12 @@ void MDEC::emitColor(const uint8_t (*rgb)[3]) {
                               static_cast<uint32_t>(bytes[i + 3]) << 24);
     return;
   }
-  // 15bpp: 5 bits per channel (the top bits of the 8-bit value), 2 px/word.
-  const uint16_t stp = outputBit15_ ? 0x8000 : 0;
+  // 15bpp: 5 bits per channel, the 8-bit value rounded to nearest and
+  // saturated at 31, 2 px/word.
+  const uint32_t stp = outputBit15_ ? 0x8000 : 0;
+  auto to5 = [](uint8_t c) { return std::min<uint32_t>((c + 4u) >> 3, 31u); };
   auto pix15 = [&](const uint8_t *p) {
-    return static_cast<uint32_t>((p[0] >> 3) | (p[1] >> 3) << 5 | (p[2] >> 3) << 10 | stp);
+    return to5(p[0]) | to5(p[1]) << 5 | to5(p[2]) << 10 | stp;
   };
   for (int i = 0; i < 256; i += 2)
     outputBuffer_.push_back(pix15(rgb[i]) | pix15(rgb[i + 1]) << 16);
@@ -331,10 +341,8 @@ void MDEC::emitMono(const int32_t *y) {
   // 8 px/word, first pixel in the low nibble.
   uint8_t px[64];
   const uint8_t flip = outputSigned_ ? 0x00 : 0x80;
-  for (int i = 0; i < 64; ++i) {
-    const int32_t v9 = static_cast<int32_t>(static_cast<uint32_t>(y[i]) << 23) >> 23;
-    px[i] = static_cast<uint8_t>(std::clamp(v9, -128, 127)) ^ flip;
-  }
+  for (int i = 0; i < 64; ++i)
+    px[i] = static_cast<uint8_t>(wrap9sat8(y[i])) ^ flip;
   if (outputDepth_ == 1) {
     for (int i = 0; i < 64; i += 4)
       outputBuffer_.push_back(px[i] | px[i + 1] << 8 | px[i + 2] << 16 |
@@ -421,7 +429,8 @@ void MDEC::decodeSlice() {
     }
   } else {
     // Colored: Cr, Cb, Y1..Y4 (psx-spx decode_colored_macroblock). A
-    // macroblock cut short by the end of the data produces no pixels.
+    // macroblock cut short by the end of the data (a missing block, or a
+    // block without its end code) produces no pixels.
     uint8_t rgb[256][3];
     for (;;) {
       bool ok = true;
@@ -431,12 +440,14 @@ void MDEC::decodeSlice() {
         if (!ok)
           break;
         idct(blocks[b]);
-        // Saturate to signed 8 bits before the colour conversion. psx-spx
-        // only clamps the Y + chroma sums, but clamping the IDCT outputs
-        // first (chroma too) removes the largest differences against
-        // DuckStation (max error 8 -> 4).
+        // Wrap to 9 bits and saturate to signed 8 bits before the colour
+        // conversion, as y_to_mono does. psx-spx only clamps the Y + chroma
+        // sums, but saturating the IDCT outputs first (chroma too) removes
+        // the largest differences against DuckStation (max error 8 -> 4).
+        // The wrap never fires in the intro movie: 0 of 50M IDCT outputs
+        // fall outside 9 bits.
         for (int32_t &v : blocks[b])
-          v = std::clamp(v, -128, 127);
+          v = wrap9sat8(v);
       }
       if (!ok)
         break;
