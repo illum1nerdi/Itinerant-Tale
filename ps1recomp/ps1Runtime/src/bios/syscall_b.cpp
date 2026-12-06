@@ -359,6 +359,21 @@ int32_t Bios::cardTransfer(int32_t fd, uint32_t addr, int32_t len, bool write) {
     return -1;
   CardFile &f = *file;
   input::MemoryCard &card = input_->getMemoryCard(f.slot);
+  // FASYNC: the call returns at once and the kernel reports the end of the
+  // transfer on the SwCARD event (and HwCARD, as each sector completes):
+  // 4 done, 100h no card, 8000h error.  The data is moved here and now, so
+  // the outcome is reported straight away.  Vagrant Story clears its SwCARD
+  // events, starts the transfer, then polls them.
+  auto report = [this, &f](uint32_t spec) {
+    if (f.async) {
+      eventSystem_.triggerEvent(0xF4000001, spec);
+      eventSystem_.triggerEvent(0xF0000011, spec);
+    }
+  };
+  if (!card.isPresent()) {
+    report(0x0100);
+    return -1;
+  }
   constexpr uint32_t kSector = input::MemoryCard::SECTOR_SIZE;
   uint8_t buf[kSector];
   int32_t done = 0;
@@ -382,14 +397,8 @@ int32_t Bios::cardTransfer(int32_t fd, uint32_t addr, int32_t len, bool write) {
   }
   if (write)
     card.flush();
-  // FASYNC: the call returns at once and the kernel reports the end of the
-  // transfer on the SwCARD event (and HwCARD, as each sector completes).
-  // The data is already moved, so it is reported done straight away.
-  // Vagrant Story clears its SwCARD events, starts the transfer, then polls.
-  if (f.async) {
-    eventSystem_.triggerEvent(0xF4000001, 0x0004);
-    eventSystem_.triggerEvent(0xF0000011, 0x0004);
-  }
+  // Short (end of file, broken block chain): the transfer failed.
+  report(done == len ? 0x0004 : 0x8000);
   return done;
 }
 

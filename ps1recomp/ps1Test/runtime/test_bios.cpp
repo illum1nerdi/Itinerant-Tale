@@ -467,6 +467,45 @@ TEST_F(BiosCardTest, AsyncFileTransfersReportDoneOnSwCard) {
   EXPECT_FALSE(fired(0));
 }
 
+// A failed FASYNC transfer must not report done: 8000h for a short one (past
+// the end of the file), 100h with no card -- and nothing is written then.
+TEST_F(BiosCardTest, FailedAsyncTransfersReportErrorOrNoCard) {
+  writeString(0x80030000, "bu00:BASLUS-01040VAG0");
+  ctx.r[A0] = 0x80030000; ctx.r[A1] = 0x200 | (1u << 16);
+  b0(0x32);
+  ctx.r[A0] = ctx.r[V0];
+  b0(0x36);
+
+  ctx.r[A0] = 0x80030000; ctx.r[A1] = 0x8001;
+  b0(0x32);
+  const int32_t fd = static_cast<int32_t>(ctx.r[V0]);
+  ASSERT_GE(fd, 0);
+  for (uint32_t id = 0; id < 8; ++id)
+    fired(id); // clear
+  ctx.r[A0] = fd; ctx.r[A1] = 0x80040000; ctx.r[A2] = 0x3000; // file is 0x2000
+  b0(0x34);
+  EXPECT_EQ(ctx.r[V0], 0x2000u);
+  EXPECT_FALSE(fired(0)) << "short read reported done";
+  EXPECT_TRUE(fired(1)) << "SwCARD 8000h";
+  ctx.r[A0] = fd;
+  b0(0x36);
+
+  ctx.r[A0] = 0x80030000; ctx.r[A1] = 0x8002;
+  b0(0x32);
+  const int32_t wfd = static_cast<int32_t>(ctx.r[V0]);
+  ASSERT_GE(wfd, 0);
+  const auto before = input.getMemoryCard(0).image();
+  input.getMemoryCard(0).setPresent(false);
+  for (uint32_t i = 0; i < 0x80; ++i)
+    mem.write8(0x80040000 + i, 0xEE);
+  ctx.r[A0] = wfd; ctx.r[A1] = 0x80040000; ctx.r[A2] = 0x80;
+  b0(0x35);
+  EXPECT_EQ(static_cast<int32_t>(ctx.r[V0]), -1);
+  EXPECT_FALSE(fired(0));
+  EXPECT_TRUE(fired(2)) << "SwCARD 100h";
+  EXPECT_EQ(input.getMemoryCard(0).image(), before) << "wrote to a missing card";
+}
+
 // B(44h) rename: Vagrant Story renames its save to a temporary name, writes
 // and verifies it, then renames it back.
 TEST_F(BiosCardTest, RenameKeepsTheFileUnderItsNewName) {

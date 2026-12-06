@@ -1,6 +1,8 @@
 #include "runtime/input/input.h"
 #include "runtime/metrics.h"
 #include <cstdlib>
+#include <filesystem>
+#include <memory>
 #include <fmt/format.h>
 
 namespace {
@@ -85,22 +87,64 @@ bool MemoryCard::loadFromFile(const std::string &path) {
   std::ifstream file(path, std::ios::binary);
   if (!file)
     return false;
-  file.read(reinterpret_cast<char *>(data_.data()), CARD_SIZE);
-  return file.good() || file.eof();
+  // Read into a scratch image: a short or unreadable file must not leave a
+  // half-loaded card behind.
+  auto buf = std::make_unique<std::array<uint8_t, CARD_SIZE>>();
+  file.read(reinterpret_cast<char *>(buf->data()), CARD_SIZE);
+  const std::streamsize got = file.gcount();
+  if (got != static_cast<std::streamsize>(CARD_SIZE)) {
+    fmt::print(stderr, "[MemCard] {}: read {} of {} bytes; not a card image\n", path,
+               got, CARD_SIZE);
+    return false;
+  }
+  data_ = *buf;
+  return true;
 }
 
+// Writes `<path>.tmp` and renames it over `path`, so a crash or a full disk
+// mid-write leaves the previous image intact.
 bool MemoryCard::saveToFile(const std::string &path) const {
-  std::ofstream file(path, std::ios::binary);
-  if (!file)
+  const std::string tmp = path + ".tmp";
+  {
+    std::ofstream file(tmp, std::ios::binary | std::ios::trunc);
+    if (!file)
+      return false;
+    file.write(reinterpret_cast<const char *>(data_.data()), CARD_SIZE);
+    file.flush();
+    if (!file.good()) {
+      file.close();
+      std::error_code ec;
+      std::filesystem::remove(tmp, ec);
+      return false;
+    }
+  }
+  std::error_code ec;
+  std::filesystem::rename(tmp, path, ec);
+  if (ec) {
+    fmt::print(stderr, "[MemCard] could not replace {}: {}\n", path, ec.message());
+    std::filesystem::remove(tmp, ec);
     return false;
-  file.write(reinterpret_cast<const char *>(data_.data()), CARD_SIZE);
-  return file.good();
+  }
+  return true;
 }
 
 bool MemoryCard::attachFile(const std::string &path) {
   backingPath_ = path;
   if (loadFromFile(path))
     return true;
+  std::error_code ec;
+  if (std::filesystem::exists(path, ec)) {
+    // There is a file, but not a card image we can use.  Keep a copy and
+    // run on a formatted card; the file itself is only replaced once the
+    // game writes to the card.
+    const std::string bak = path + ".bak";
+    std::filesystem::copy_file(path, bak,
+                               std::filesystem::copy_options::overwrite_existing, ec);
+    fmt::print(stderr, "[MemCard] {} is unusable; using a formatted card{}\n", path,
+               ec ? fmt::format(" (could not back it up: {})", ec.message())
+                  : fmt::format(", original kept as {}", bak));
+    return true;
+  }
   // No file yet: keep the formatted image and write it out, so the card the
   // game sees on this run is the one it will see on the next.
   return saveToFile(path);

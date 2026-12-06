@@ -618,6 +618,60 @@ TEST(MemoryCardFile, LoadingAMissingFileFails) {
   EXPECT_FALSE(card.loadFromFile(uniqueCardPath("missing")));
 }
 
+TEST(MemoryCardFile, AShortFileIsNotLoaded) {
+  const std::string path = uniqueCardPath("short");
+  {
+    std::ofstream f(path, std::ios::binary);
+    std::string half(MemoryCard::CARD_SIZE / 2, '\x5A');
+    f.write(half.data(), static_cast<std::streamsize>(half.size()));
+  }
+  MemoryCard card;
+  const auto formatted = card.image();
+
+  EXPECT_FALSE(card.loadFromFile(path));
+  EXPECT_EQ(card.image(), formatted) << "half-loaded image kept";
+  std::filesystem::remove(path);
+}
+
+// An unusable file is backed up and left alone until the game writes.
+TEST(MemoryCardFile, AttachingAnUnusableFileKeepsItUntilTheFirstWrite) {
+  const std::string path = uniqueCardPath("bad");
+  const std::string junk(1000, '\x5A');
+  {
+    std::ofstream f(path, std::ios::binary);
+    f.write(junk.data(), static_cast<std::streamsize>(junk.size()));
+  }
+  MemoryCard card;
+
+  ASSERT_TRUE(card.attachFile(path));
+
+  EXPECT_EQ(card.image()[0], 'M') << "runs on a formatted card";
+  EXPECT_EQ(std::filesystem::file_size(path), junk.size()) << "overwritten at attach";
+  ASSERT_TRUE(std::filesystem::exists(path + ".bak"));
+  EXPECT_EQ(std::filesystem::file_size(path + ".bak"), junk.size());
+
+  ASSERT_EQ(writeSectorViaSio(card, 0x40, 0x5E), 0x47);
+  EXPECT_EQ(std::filesystem::file_size(path), MemoryCard::CARD_SIZE);
+  std::filesystem::remove(path);
+  std::filesystem::remove(path + ".bak");
+}
+
+// Saving replaces an existing file through `<path>.tmp` and a rename.
+TEST(MemoryCardFile, SavingReplacesTheFileAndLeavesNoTemporary) {
+  const std::string path = uniqueCardPath("replace");
+  MemoryCard card;
+  ASSERT_TRUE(card.saveToFile(path));
+  card.image()[0x2000] = 0xCD;
+
+  ASSERT_TRUE(card.saveToFile(path));
+
+  MemoryCard reloaded;
+  ASSERT_TRUE(reloaded.loadFromFile(path));
+  EXPECT_EQ(reloaded.image()[0x2000], 0xCD);
+  EXPECT_FALSE(std::filesystem::exists(path + ".tmp"));
+  std::filesystem::remove(path);
+}
+
 TEST(MemoryCardFile, SavingIntoAMissingDirectoryFails) {
   MemoryCard card;
 

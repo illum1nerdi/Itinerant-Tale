@@ -95,6 +95,11 @@ void Bios::installDeviceTable(Memory &mem) {
     str = (str + 3) & ~3u;
     return at;
   };
+  // Only name, flags, sector size and description are filled in.  The
+  // function pointers (10h..4Ch: init, open, ..., firstfile at 34h, ...)
+  // stay 0: the HLE BIOS serves those calls itself and never calls through
+  // the table.  libapi's firstfile() does write its own hook into 34h,
+  // which is harmless for the same reason.
   uint32_t entry = kTable;
   for (const Device &d : kDevices) {
     mem.write32(entry + 0x00, putString(d.name));
