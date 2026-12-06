@@ -57,6 +57,13 @@ Newest entry first. One entry per work session or loop iteration. State what cha
       - The last pad leaving switches prompts to the keyboard.
       - Tests: `ReleaseSourceLetsGoOfThatSourceOnly`, `UnpluggingTheLastPadGoesBackToTheKeyboard`.
       - Regression run is clean (`runs/20261206-034317-hotplug`). No real pad to test with here.
+    - **Prompt settings (Loop 21).** New `[prompts]` section in controls.toml:
+      - `follow` = last / controller / keyboard.
+      - `style` = auto / xbox / playstation / nintendo / generic / game: the icons a pad shows; keyboard use keeps keycaps.
+      - Thresholds: `mouse_distance`, `mouse_window_ms`, `mouse_events`, `stick_deadzone`, `hold_off_ms`.
+      - Documented in configs/controls.example.toml. A test checks the example file loads with no errors.
+      - `PS1_PROMPTS` still forces one set for test runs.
+      - Verified: `follow="controller"` + `style="playstation"` with only a keyboard paints the PlayStation set (`runs/20261206-040617-prompt-cfg`).
   - Known test failure, pre-existing and not from this change: `HijackedReturnAddress.OrdinaryIndirectJumpStillReturns` still expects the plain return from before external-`$ra` resumes.
 
 ## 2026-12-05: Loop 16, movie data rate and dropped frames; display blanking

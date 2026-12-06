@@ -5,6 +5,8 @@
 #include <runtime/input/bindings.h>
 #include <runtime/input/input.h>
 
+#include <fstream>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -154,4 +156,45 @@ TEST(PromptIcons, KeyboardIconsNameTheBoundKey) {
 TEST(PromptIcons, AKeyWithoutAnIconGivesNothing) {
   const Bindings b = load("[keyboard]\nZ = \"none\"\nF5 = \"cross\"\n");
   EXPECT_EQ(promptIconName(b, BTN_CROSS, true), "");
+}
+
+TEST(Bindings, PromptSettingsParse) {
+  const Bindings b = load(R"([prompts]
+follow = "controller"
+style = "PlayStation"
+mouse_distance = 300
+stick_deadzone = 0.4
+hold_off_ms = 2000
+)");
+  EXPECT_EQ(b.prompts.mode, PromptMode::AlwaysGamepad);
+  EXPECT_EQ(b.promptStyle, "playstation");
+  EXPECT_DOUBLE_EQ(b.prompts.mouseDistancePx, 300.0);
+  EXPECT_DOUBLE_EQ(b.prompts.stickDeadzone, 0.4);
+  EXPECT_EQ(b.prompts.holdOffMs, 2000u);
+}
+
+TEST(Bindings, BadPromptSettingsAreReported) {
+  std::vector<std::string> errors;
+  const Bindings b = load(R"([prompts]
+follow = "mouse"
+style = "sega"
+stick_deadzone = 2
+colour = "red"
+)",
+                          &errors);
+  EXPECT_EQ(errors.size(), 4u);
+  EXPECT_EQ(b.prompts.mode, PromptMode::FollowLast);
+  EXPECT_EQ(b.promptStyle, "auto");
+}
+
+TEST(Bindings, TheExampleFileLoadsCleanly) {
+  // This file is ps1recomp/ps1Test/runtime/; the example is in configs/.
+  std::string path = __FILE__;
+  for (int i = 0; i < 4; ++i)
+    path = path.substr(0, path.find_last_of("/\\"));
+  std::ifstream f(path + "/configs/controls.example.toml");
+  if (!f)
+    GTEST_SKIP() << "configs/controls.example.toml not found";
+  std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+  load(text); // asserts no errors
 }

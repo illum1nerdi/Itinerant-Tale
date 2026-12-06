@@ -233,6 +233,68 @@ int Bindings::applyToml(std::string_view text, std::vector<std::string> &errors)
       ++applied;
     }
   }
+  if (doc.contains("prompts")) {
+    for (const auto &[name, v] : doc.at("prompts").as_table()) {
+      const std::string where = "[prompts] " + name;
+      const std::string s = v.is_string() ? lower(v.as_string()) : std::string();
+      auto number = [&](double lo, double hi, double &out) {
+        const double d = v.is_floating() ? v.as_floating()
+                         : v.is_integer() ? static_cast<double>(v.as_integer())
+                                          : -1e300;
+        if (d < lo || d > hi) {
+          errors.push_back(fmt::format("{}: expected a number from {} to {}", where, lo, hi));
+          return false;
+        }
+        out = d;
+        return true;
+      };
+      double d = 0;
+      if (name == "follow") {
+        if (s == "last")
+          prompts.mode = PromptMode::FollowLast;
+        else if (s == "controller")
+          prompts.mode = PromptMode::AlwaysGamepad;
+        else if (s == "keyboard")
+          prompts.mode = PromptMode::AlwaysKeyboard;
+        else {
+          errors.push_back(fmt::format("{}: expected \"last\", \"controller\" or \"keyboard\"", where));
+          continue;
+        }
+      } else if (name == "style") {
+        if (s != "auto" && s != "xbox" && s != "playstation" && s != "nintendo" &&
+            s != "generic" && s != "game") {
+          errors.push_back(fmt::format(
+              "{}: expected auto, xbox, playstation, nintendo, generic or game", where));
+          continue;
+        }
+        promptStyle = s;
+      } else if (name == "mouse_distance") {
+        if (!number(1, 10000, d))
+          continue;
+        prompts.mouseDistancePx = d;
+      } else if (name == "mouse_window_ms") {
+        if (!number(1, 60000, d))
+          continue;
+        prompts.mouseWindowMs = static_cast<uint32_t>(d);
+      } else if (name == "mouse_events") {
+        if (!number(1, 1000, d))
+          continue;
+        prompts.mouseMinEvents = static_cast<int>(d);
+      } else if (name == "stick_deadzone") {
+        if (!number(0, 0.95, d))
+          continue;
+        prompts.stickDeadzone = d;
+      } else if (name == "hold_off_ms") {
+        if (!number(0, 60000, d))
+          continue;
+        prompts.holdOffMs = static_cast<uint32_t>(d);
+      } else {
+        errors.push_back(fmt::format("{}: unknown setting", where));
+        continue;
+      }
+      ++applied;
+    }
+  }
   return applied;
 }
 

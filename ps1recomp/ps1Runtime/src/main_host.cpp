@@ -2115,7 +2115,7 @@ int main(int argc, char *argv[]) {
   // Which device the button prompts follow (sticky; runtime/input/active_device.h).
   // No on-screen prompts yet: changes are logged for now.
   ps1::input::ActiveDeviceTracker promptDevice(
-      {}, !gamepads.empty() ? ps1::input::PromptDevice::Gamepad : ps1::input::PromptDevice::Keyboard);
+      g_bindings.prompts, !gamepads.empty() ? ps1::input::PromptDevice::Gamepad : ps1::input::PromptDevice::Keyboard);
   auto padFamilyOf = [](SDL_JoystickID which) {
     SDL_GameController *c = SDL_GameControllerFromInstanceID(which);
     return ps1::input::padFamilyFromSdlType(c ? SDL_GameControllerGetType(c)
@@ -2129,6 +2129,16 @@ int main(int argc, char *argv[]) {
     int v = promptDevice.device() == ps1::input::PromptDevice::Gamepad
                 ? 1 + static_cast<int>(promptDevice.padFamily())
                 : 0;
+    // controls.toml [prompts] style: which icons a pad shows.
+    const std::string &style = g_bindings.promptStyle;
+    if (style == "game")
+      v = -1;
+    else if (v > 0)
+      for (auto f : {ps1::input::PadFamily::Generic, ps1::input::PadFamily::Xbox,
+                     ps1::input::PadFamily::PlayStation, ps1::input::PadFamily::Nintendo})
+        if (style == ps1::input::iconFamily(f))
+          v = 1 + static_cast<int>(f);
+    // PS1_PROMPTS (test runs) forces one set for every device.
     if (promptsEnv == "off")
       v = -1;
     else if (promptsEnv == "keyboard")

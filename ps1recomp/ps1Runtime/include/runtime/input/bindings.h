@@ -48,6 +48,15 @@ public:
   int fastForwardButton = SDL_CONTROLLER_BUTTON_RIGHTSTICK; // -1: none
   bool nintendoSwap = false;
 
+  /// [prompts]: which device the button icons follow, and the thresholds
+  /// for switching (`follow`, `mouse_distance`, `mouse_window_ms`,
+  /// `mouse_events`, `stick_deadzone`, `hold_off_ms`).
+  ActiveDeviceConfig prompts;
+  /// [prompts] style: the icons shown for a pad. "auto" (the pad's own
+  /// kind), "xbox", "playstation", "nintendo", "generic", or "game" for the
+  /// game's own icons everywhere. Keyboard use still shows keycaps.
+  std::string promptStyle = "auto";
+
 private:
   std::vector<Key> keys_;
   uint16_t pad_[SDL_CONTROLLER_BUTTON_MAX] = {};

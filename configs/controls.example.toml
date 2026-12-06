@@ -61,3 +61,22 @@ fast_forward = "rightstick"
 # On Nintendo pads, trade the bottom/right (and left/top) bindings, so the
 # button labelled A (right) acts as the bottom button.
 nintendo_swap = false
+
+[prompts]
+# Which device the on-screen button icons follow: "last" (the device used
+# last), "controller" or "keyboard".
+follow = "last"
+# The icons a pad shows: "auto" (its own kind), "xbox", "playstation",
+# "nintendo", "generic", or "game" for the game's own icons everywhere.
+style = "auto"
+# Switching is sticky, so an accidental nudge never flips the icons. The
+# mouse switches only after a deliberate drag: mouse_distance pixels within
+# mouse_window_ms, over at least mouse_events motions. A stick or trigger
+# counts only past stick_deadzone (0..0.95 of full tilt). After a switch, soft
+# signals wait hold_off_ms before switching back; key and button presses
+# always switch.
+mouse_distance = 150
+mouse_window_ms = 500
+mouse_events = 3
+stick_deadzone = 0.25
+hold_off_ms = 1000
