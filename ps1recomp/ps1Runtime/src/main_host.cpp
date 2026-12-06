@@ -1270,15 +1270,31 @@ int main(int argc, char *argv[]) {
         scale = std::max(0.25, v);
     }
     int ww = static_cast<int>(800 * scale), wh = static_cast<int>(600 * scale);
+    // `PS1_WINDOW_PLACE=left-third` (the test tools' default): fit the window
+    // in the left third of the desktop and put it there, so test runs stay
+    // out of the way of whoever is using the machine.
+    const char *place = std::getenv("PS1_WINDOW_PLACE");
+    const bool leftThird = place && std::strcmp(place, "left-third") == 0;
     SDL_Rect usable{};
-    if (SDL_GetDisplayUsableBounds(std::max(0, SDL_GetWindowDisplayIndex(w)), &usable) == 0 &&
-        usable.w > 0 && usable.h > 0) {
-      const double fit = std::min({1.0, 0.9 * usable.w / ww, 0.9 * usable.h / wh});
+    const bool haveUsable =
+        SDL_GetDisplayUsableBounds(std::max(0, SDL_GetWindowDisplayIndex(w)), &usable) == 0 &&
+        usable.w > 0 && usable.h > 0;
+    if (haveUsable) {
+      const double areaW = leftThird ? usable.w / 3.0 : 0.9 * usable.w;
+      const double areaH = leftThird ? usable.h : 0.9 * usable.h;
+      const double fit = std::min({1.0, areaW / ww, areaH / wh});
       ww = static_cast<int>(ww * fit);
       wh = static_cast<int>(wh * fit);
     }
     SDL_SetWindowSize(w, ww, wh);
-    SDL_SetWindowPosition(w, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+    if (leftThird && haveUsable) {
+      // Below the title bar, which SDL's position excludes.
+      int top = 0;
+      SDL_GetWindowBordersSize(w, &top, nullptr, nullptr, nullptr);
+      SDL_SetWindowPosition(w, usable.x, usable.y + std::max(top, 0));
+    } else {
+      SDL_SetWindowPosition(w, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+    }
     // The presenters create the window hidden, so full screen starts full
     // screen with no windowed flash. The windowed size above is what
     // F11 / Alt+Enter returns to.

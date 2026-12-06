@@ -77,10 +77,29 @@ def ppm_to_png(ppm, png):
     return sum(sample) / max(1, len(sample))
 
 
+def _cmake_build():
+    return subprocess.run(["cmake", "--build", os.path.join(REPO, "build", "game"),
+                           "-j", str(os.cpu_count() or 8), "--target", "ps1Runtime"],
+                          cwd=REPO, capture_output=True, text=True)
+
+
 def build():
-    r = subprocess.run(["cmake", "--build", os.path.join(REPO, "build", "game"),
-                        "-j", str(os.cpu_count() or 8), "--target", "ps1Runtime"],
-                       cwd=REPO, capture_output=True, text=True)
+    # Executables moved aside by an earlier build; deletable once their game exits.
+    for old in glob.glob(EXE + ".old-*"):
+        try:
+            os.remove(old)
+        except OSError:
+            pass
+    r = _cmake_build()
+    if r.returncode != 0 and os.name == "nt" and os.path.exists(EXE) and             os.path.basename(EXE) in (r.stdout + r.stderr):
+        # Windows can't overwrite an exe another game instance is running, but
+        # it can rename it: move it aside and link again.
+        try:
+            os.replace(EXE, f"{EXE}.old-{int(time.time())}")
+            print("build: exe was in use; moved it aside and relinking")
+            r = _cmake_build()
+        except OSError:
+            pass
     if r.returncode != 0:
         errs = [l for l in (r.stdout + r.stderr).splitlines() if "error" in l or "FAILED" in l]
         print("BUILD FAILED\n" + "\n".join(errs[:30]))
@@ -134,6 +153,9 @@ def main():
     env["PATH"] = MINGW_BIN + os.pathsep + env.get("PATH", "")
     # Tests keep the presenters' original 800x600 window (players get 3x).
     env.setdefault("PS1_WINDOW_SCALE", "1")
+    # ...placed in the left third of the screen, out of the user's way
+    # (user request); --env PS1_WINDOW_PLACE=center restores centring.
+    env.setdefault("PS1_WINDOW_PLACE", "left-third")
     # ...and never go full screen (the player default) on the desktop of
     # whoever runs them, whatever their shell exports; only an explicit
     # --env PS1_DISPLAY_MODE=fullscreen (applied below) can.
