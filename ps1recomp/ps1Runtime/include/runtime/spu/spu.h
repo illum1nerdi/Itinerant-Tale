@@ -58,6 +58,9 @@ struct Voice {
   // Decoded sample buffer (28 samples from current ADPCM block)
   int16_t decodedSamples[ADPCM_SAMPLES_PER_BLOCK] = {};
   uint32_t decodedIndex = 0; // current position in decoded buffer
+  // The previous block's last three samples, oldest first: the Gaussian
+  // interpolation reads up to three samples back across a block boundary.
+  int16_t previousTail[3] = {};
 
   // Noise mode
   bool noiseMode = false;
@@ -86,6 +89,10 @@ public:
   /// mode (bit 15 clear) is bits 0-14 as volume/2; sweep mode runs the
   /// envelope from the current level.
   static int32_t volumeTick(uint16_t reg, int32_t &level, uint32_t &counter);
+  /// The SPU's 4-tap Gaussian interpolation (psx-spx "Pitch Counter"):
+  /// `i` is bits 4-11 of the pitch counter, the samples are oldest..newest.
+  static int32_t gaussianInterpolate(uint8_t i, int16_t oldest, int16_t older, int16_t old,
+                                     int16_t newest);
 
   SPU();
   ~SPU();

@@ -1070,3 +1070,23 @@ TEST(SpuEnvelope, SweepModeRampsFromTheCurrentLevel) {
   uint32_t counter = 0;
   EXPECT_EQ(ps1::spu::SPU::volumeTick(0x8000, level, counter), 0x1000 + (7 << 11));
 }
+
+// Gaussian interpolation (psx-spx "Pitch Counter").
+TEST(SpuGauss, AConstantSignalPassesAtUnityGain) {
+  // The four taps sum to 7F7Fh..7F81h, so a steady level comes out within a
+  // couple of LSBs at every interpolation index.
+  for (int i = 0; i < 256; ++i) {
+    const int32_t out = ps1::spu::SPU::gaussianInterpolate(static_cast<uint8_t>(i), 10000, 10000,
+                                                           10000, 10000);
+    EXPECT_NEAR(out, 10000 * 0x7F80 / 0x8000, 3) << "i=" << i;
+  }
+}
+
+TEST(SpuGauss, IndexZeroLeansOnTheOlderSample) {
+  // i = 0: the biggest tap, gauss[1FFh] = 59B3h, weighs `older`; `new` gets
+  // gauss[0] = -1. The hardware's output trails the newest sample.
+  const int32_t onOlder = ps1::spu::SPU::gaussianInterpolate(0, 0, 20000, 0, 0);
+  const int32_t onNew = ps1::spu::SPU::gaussianInterpolate(0, 0, 0, 0, 20000);
+  EXPECT_EQ(onOlder, (0x59B3 * 20000) >> 15);
+  EXPECT_LE(onNew, 0);
+}

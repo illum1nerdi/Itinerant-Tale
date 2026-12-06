@@ -24,7 +24,12 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - `PS1_SPU_STATS` now also counts key-ons re-latched before the mixer drained them, start-address writes under a latched key-on, and key-offs under a latched key-on. In the first fight they are 0 in almost every second, 1–3 in a few. The once-per-callback key-on drain is not the main problem.
   - `PS1_WAV=<path>` records the mixer output to a WAV file.
   - Runs: `runs/20261206-094618-sfx-measure`, `runs/20261206-095604-sfx-env`.
-- Next: Gaussian interpolation (the mixer steps between samples) and reverb (not produced at all).
+- **Gaussian interpolation:**
+  - Voices go through the hardware's 4-tap filter, using the 512-entry table from psx-spx (each set of four taps sums to 7F7Fh–7F81h, checked on import). Before, they stepped from sample to sample.
+  - The history carries across ADPCM blocks. A key-on starts from silence.
+  - Pitch is capped at 4000h, as on hardware.
+  - Measured on the fight scene: the high-frequency share (difference energy / energy) falls from 0.295 to 0.168 at the same RMS (`runs/20261206-100857-sfx-gauss`). That is the stepping noise gone.
+- Next: reverb (not produced at all).
 
 ## 2026-12-06: Loop 23, past the wyvern (two recompiler return bugs)
 - **Winning the first fight** with ○ repeated every 20 VBlanks works. But the game then sat on the "Visual Effects Supervisor" credit card forever (`runs/20261206-075258-fight-win2`). The game loop was alive, VRAM never changed again, and the last CD read was ZONE004.ZND. The same happens at 4x (`runs/20261206-080320-credits-4x`), so it isn't the 8x sound-driver issue.
