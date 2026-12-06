@@ -32,6 +32,7 @@ game_assets/
 bug_reports/
 last_played.log
 last_played.prev.log
+crashes/
 bugreports/
 
 # GPU input recordings (PS1_GPU_RECORD): the game's textures and screens

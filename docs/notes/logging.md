@@ -28,7 +28,7 @@ to disk during play.
 
 `last_played.log` sits beside the memory-card folder (the same place as
 `bug_reports/`): `<memcards parent>/last_played.log`. The previous run is kept
-as `last_played.prev.log`. `PS1_LOG_DIR` overrides the folder. Both names are
+as `last_played.prev.log`. A crash also keeps its own copy, `crashes/crash_YYYYMMDD-HHMMSS.log` (local time) in the same folder, so every crash stays on record for comparison (user request, 2026-12-06); these are never deleted automatically. `PS1_LOG_DIR` overrides the folder. Both names are
 in `.gitignore` and refused by `tools/guard_game_data.py`.
 
 The first line of the file says why it was written (`game quit`, `crash:

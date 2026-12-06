@@ -55,6 +55,7 @@ BLOCKED_PATHS = [
     (r"^memcards/", "memory-card saves"),
     (r"(^|/)bug_?reports/", "gameplay bug reports (RAM, VRAM, screenshots, saves)"),
     (r"(^|/)last_played(\.prev)?\.log$", "last-played runtime logs (local paths, game state)"),
+    (r"(^|/)crashes/crash_[^/]*\.log$", "crash logs (local paths, game state)"),
     (r"^game_assets/", "UI assets built from the user's disc at runtime"),
     (r"^build[^/]*/", "build output"),
     (r"^generated/(?!.*\.toml$)", "recompiler output (only generated/*.toml metadata may be committed)"),

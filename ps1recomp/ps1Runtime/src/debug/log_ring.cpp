@@ -32,6 +32,7 @@
 #else
 #include <fcntl.h>
 #include <pthread.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
@@ -134,9 +135,11 @@ struct Capture {
 #if defined(_WIN32)
   wchar_t pathW[1024] = {};
   wchar_t prevW[1024] = {};
+  wchar_t crashDirW[1024] = {};
 #endif
   char path[1024] = {};
   char prev[1024] = {};
+  char crashDir[1024] = {};
 };
 Capture *g_cap = nullptr;
 
@@ -403,6 +406,63 @@ unsigned long threadId() {
 #endif
 }
 
+/// Keeps every crash: copies the just-written last_played.log to
+/// crashes/crash_YYYYMMDD-HHMMSS.log beside it (no allocation).
+void keepCrashCopy() {
+  if (!g_cap || !g_cap->crashDir[0])
+    return;
+#if defined(_WIN32)
+  SYSTEMTIME t;
+  GetLocalTime(&t);
+  CreateDirectoryW(g_cap->crashDirW, nullptr);
+  wchar_t dst[1100];
+  const int n = _snwprintf(dst, 1100, L"%ls\\crash_%04u%02u%02u-%02u%02u%02u.log",
+                           g_cap->crashDirW, t.wYear, t.wMonth, t.wDay, t.wHour,
+                           t.wMinute, t.wSecond);
+  if (n <= 0 || n >= 1100)
+    return;
+  dst[1099] = 0;
+  if (CopyFileW(g_cap->pathW, dst, TRUE)) {
+    char msg[1300];
+    std::snprintf(msg, sizeof msg, "[log] crash log kept as %ls\n", dst);
+    echoToConsole(msg);
+  }
+#else
+  const std::time_t now = std::time(nullptr);
+  struct tm tmv;
+  localtime_r(&now, &tmv);
+  ::mkdir(g_cap->crashDir, 0755);
+  char dst[1100];
+  const int n = std::snprintf(dst, sizeof dst, "%s/crash_%04d%02d%02d-%02d%02d%02d.log",
+                              g_cap->crashDir, tmv.tm_year + 1900, tmv.tm_mon + 1,
+                              tmv.tm_mday, tmv.tm_hour, tmv.tm_min, tmv.tm_sec);
+  if (n <= 0 || n >= static_cast<int>(sizeof dst))
+    return;
+  const int in = ::open(g_cap->path, O_RDONLY);
+  if (in < 0)
+    return;
+  const int out = ::open(dst, O_WRONLY | O_CREAT | O_EXCL, 0644);
+  if (out >= 0) {
+    char buf[65536];
+    ssize_t r;
+    while ((r = ::read(in, buf, sizeof buf)) > 0) {
+      const char *q = buf;
+      while (r > 0) {
+        const ssize_t w = ::write(out, q, static_cast<std::size_t>(r));
+        if (w <= 0) {
+          r = 0;
+          break;
+        }
+        q += w;
+        r -= w;
+      }
+    }
+    ::close(out);
+  }
+  ::close(in);
+#endif
+}
+
 /// Common crash exit: dump once, then the process dies the way it was going to.
 void crashDump(const char *reason, const char *line) {
   if (!g_cap || g_cap->dumped.exchange(true))
@@ -414,6 +474,7 @@ void crashDump(const char *reason, const char *line) {
     char msg[1200];
     std::snprintf(msg, sizeof msg, "[log] crash log written to %s\n", g_cap->path);
     echoToConsole(msg);
+    keepCrashCopy();
   }
 }
 
@@ -506,6 +567,7 @@ void setPaths(const std::string &dir) {
     abs = d;
   const fs::path cur = abs / "last_played.log";
   const fs::path prev = abs / "last_played.prev.log";
+  const fs::path crashes = abs / "crashes";
   const std::string c = cur.string(), p = prev.string();
   if (c.size() >= sizeof g_cap->path || p.size() >= sizeof g_cap->prev)
     return; // absurdly long: keep the old path
@@ -515,9 +577,13 @@ void setPaths(const std::string &dir) {
     return;
   std::wmemcpy(g_cap->pathW, cw.c_str(), cw.size() + 1);
   std::wmemcpy(g_cap->prevW, pw.c_str(), pw.size() + 1);
+  if (const std::wstring xw = crashes.wstring(); xw.size() < 1024)
+    std::wmemcpy(g_cap->crashDirW, xw.c_str(), xw.size() + 1);
 #endif
   std::memcpy(g_cap->path, c.c_str(), c.size() + 1);
   std::memcpy(g_cap->prev, p.c_str(), p.size() + 1);
+  if (const std::string x = crashes.string(); x.size() < sizeof g_cap->crashDir)
+    std::memcpy(g_cap->crashDir, x.c_str(), x.size() + 1);
 }
 
 void atExitHook() { finishLogCapture("game quit"); }
