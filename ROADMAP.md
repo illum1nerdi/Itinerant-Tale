@@ -478,12 +478,21 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - the list scrolls across all 50 slots and shows the S# labels;
     - the toggle hides the labels;
     - Classic works.
+- [ ] **Map shortcut (user decision, 2026-12-06).** Open the map screen directly from the field, skipping the menu.
+  - **Hold Triangle (the menu button) on by default.** It works on every controller and is a must for Xbox and Switch pads.
+    - A tap opens the menu as before.
+    - A hold past a short threshold (about 0.25 s, tunable) opens the map.
+    - Implement it the way fast forward handles its tap/hold, so the menu still opens on release of a short tap.
+  - **Also a dedicated button:** the PS4/PS5 touchpad click by default (controls.toml `map = "touchpad"`), and `M` on the keyboard; both rebindable.
+  - **Opening the map:** drive the game's own menu path to the map screen (`0x800F51C0 = 0x46`). Closing returns to the field.
+  - **Setting:** Settings → Gameplay "Hold menu for map" on/off.
+  - *Done when:* holding △ or clicking the touchpad opens the map from the field and a tap still opens the menu; both are covered by regress.
 - [ ] **Snowfly Forest map (user request, 2026-12-06; on by default).** The Snowfly Forest is a maze of look-alike rooms, and the original map screen only shows the room you are in.
   - **Modern:** the map screen shows every forest room visited so far, laid out together.
   - Each exit is linked to the entrance it leads to, by either a line between them or matching small-font letter labels (A↔A, B↔B…) at both ends, whichever reads better. Letters are likely cleaner where rooms don't sit next to each other. Use the game's small map/menu font.
   - **Visited rooms:** read from the game's own visited/map-flag data where possible, so the map stays consistent with saves. If the game keeps no per-room flags for the forest, keep a port-side record tied to the save.
   - **Links:** the exit→entrance connections come from the zone/room door data on the disc (read at runtime, never shipped). **User decision (2026-12-06):** an exit's destination is shown only once the player has actually taken that exit (no spoilers). Exits not yet taken are marked with a "?" in the same small font.
-  - **Minimap in the forest (user goal, 2026-12-06; design open):** make the in-field minimap useful in the forest too, so the player doesn't keep opening the map screen. For example, show the "?"/letter exit markers on the minimap's room outline, plus small arrows at taken exits naming the destination room. Mock it up from a real forest screenshot before building.
+  - **Minimap in the forest (user decision, 2026-12-06):** the in-field minimap shows the same exit markers on the current room's outline: the letter for exits already taken and "?" for exits not yet taken, in the small font. The player can see at a glance which exits of this room are unexplored. Size and placement must stay legible at the minimap's scale; mock it up from a real forest screenshot.
   - **Classic** keeps the original behaviour.
   - **First:** mips-analyst work on how the map screen (MENU map overlay, `0x800F51C0 = 0x46`) chooses which rooms to draw, and on how the forest differs from other areas.
   - *Done when:*
