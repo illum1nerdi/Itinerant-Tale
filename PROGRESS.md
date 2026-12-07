@@ -10,11 +10,6 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - Is the LCD look right? It has about 15% grid gaps and is slightly dimmer than the original.
   - Should F3–F6 be rebindable in controls.toml?
   - The CRT mask, glow and brightness boost (1.25, which slightly clips highlights) are fixed for now: should they be settings like curvature?
-- **Loading time (2026-12-06):** New Game now loads in about 2.2 s at normal speed (it was 3.0 s). Disc reading takes only 0.7 s of that. The other ~1.4 s is the game itself: it starts one file per frame and works 1–3 frames between files. To get well under a second, choose one:
-  - (a) Run the game faster only while a load is reading; music tempo stays right if the sound driver keeps real time, which is more work.
-  - (b) Patch the loader to start several files per frame.
-  - (c) Leave it at about 2 s.
-
 - **Dual-screen layout (asked 2026-12-05).** Which elements should move to the bottom screen by default? My proposal: the area map and HP/MP/RISK always; menus (equipment, inventory, workshop) open on the bottom screen while the game keeps running on top; the Chain/Defense gauges and target info stay on the top screen, because you watch them during combat timing. Not blocking: this needs the Android build, the hardware renderer and the HUD/UI work first.
 - **DLSS Frame Generation and the GPL (asked 2026-12-05).** NVIDIA's Streamline/DLSS SDK is proprietary. This project is GPL-3.0 (from ps1-recomp), and shipping a GPL program linked to a proprietary SDK is a licence problem; the GPL's system-library exception probably doesn't cover it. Options: (a) FSR 3 only (MIT, works on every vendor's GPU); (b) DLSS loaded as an optional plugin the user installs separately; (c) get ps1-recomp's authors to agree to a licence exception. Nothing is blocked yet: frame generation needs the hardware renderer first. Recommendation: (a) now, revisit (b) later.
 

@@ -359,6 +359,12 @@ Order matters here. Reach gameplay first, then do controller support **before an
   - Which elements move by default is a design question for the user; see PROGRESS.md.
   - *Done when:* on a dual-screen device the map and status appear on the bottom screen and are gone from the top, the layout can be switched off in settings, and single-screen devices are unaffected.
 - [ ] **Faster loads.** Make CD reads instant (no seek/read timing), with an optional turbo during load screens.
+  - **Decision (user, 2026-12-06): option (a), a load turbo.**
+    - While the game is loading (CD reads pending or a loader busy), run the guest faster than real time so New Game, area transitions and so on finish well under 1 s. Today it is about 2.2 s, of which the game's own one-file-per-frame pacing is about 1.4 s.
+    - **Music must stay at normal speed and in sync.** The SPU, sequencer tick and XA/CD audio keep running on real time, not guest frames, during the turbo, with no tempo jump, pitch change or skip when it starts or stops.
+    - "More work is fine": decouple the sound driver's tick from VSync if needed. Visible screen effects (fades) should look the same.
+    - **Detect "loading"** from the game's file-load state (mips-analyst: the libds/loader queue), not a timer. Never turbo during gameplay or input-driven screens.
+    - *Done when:* New Game and two area transitions load in under 1 s; a recording shows the music continuous at the right tempo across loads; and regress passes.
 - [ ] **Settings menu on the title screen (user request, 2026-12-05).** A port-settings menu reached from the game's own title menu (NEW GAME / CONTINUE / SOUND), with every port feature in it.
   - **Nested categories:** Audio, Video (presenter, scaling, filters, widescreen, frame generation, brightness/gamma, HDR), Gameplay (fast forward, faster loads, controls, swap confirm/cancel) and Modern/Classic features (clean or original geometry, widescreen UI layout, 60 fps, button prompts). Every later feature gets its entry here as it lands.
   - **Fully controller-navigable:** D-pad or stick moves, Cross/Circle (or the device's confirm/back) enter and leave, L1/R1 switch category. Keyboard and mouse work too. It uses the button icons from the controller item.
