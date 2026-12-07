@@ -23,6 +23,11 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - The CRT mask, glow and brightness boost (1.25, which slightly clips highlights) are fixed for now: should they be settings like curvature?
 - **Dual-screen layout (asked 2026-12-05).** Which elements should move to the bottom screen by default? My proposal: the area map and HP/MP/RISK always; menus (equipment, inventory, workshop) open on the bottom screen while the game keeps running on top; the Chain/Defense gauges and target info stay on the top screen, because you watch them during combat timing. Not blocking: this needs the Android build, the hardware renderer and the HUD/UI work first.
 
+## Merges, 2026-12-07 (9): framebuffer effects audit
+- **Play-test reports:** both were already fixed on screen. A new pixel-count checkpoint guards them; it fails with the E6 fix reverted.
+- **GPU audit:** all 4 blend modes, E6 set-only, dither, rare aligned fills, small VRAM copies and one texture window; three framebuffer-sourced effects. No mismatch with psx-spx.
+- **Evidence:** `C:\tmp\fb_effects.png`; 1589 unit tests; regress 45/45.
+
 ## Merges, 2026-12-07 (8): debug fill inventory / max level
 - **Fill inventory and max level** (debug Actions page, `PS1_DEBUG_ACTIONS`): the bag ends full and all arts, abilities and spells are learned. A save/reload keeps everything.
 - **Quirks:**
