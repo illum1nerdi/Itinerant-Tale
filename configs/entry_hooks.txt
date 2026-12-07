@@ -29,3 +29,9 @@ MENU7:0x8010787C  vs_savelist_lfiles_m7  # showLoadFilesMenu
 TITLE:0x8006C15C  vs_savelist_lfiles_ti
 MENU7:0x801047A8  vs_savelist_int_m7     # drawInteger
 TITLE:0x8006A860  vs_savelist_int_ti
+# Modern chest limits (vs_chest.cpp, [game] storage_chest_limits = "modern"):
+# the transfer screen swaps in a second chest half; totals count both; every
+# save carries the second half to a sidecar file beside the card.
+MENUD:0x80108C6C  vs_chest_transfer  # vs_menuD_exec
+MENUD:0x80106464  vs_chest_total     # draws "count/capacity"
+MENU7:0x801037E8  vs_chest_package   # packageGameSaveData

@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include "runtime/metrics.h"
 #include <algorithm>
+#include <atomic>
 #include <array>
 #include <cstdio>
 #include <cstring>
@@ -2005,8 +2006,49 @@ void GPU::executeGouraudPoly3() {
   rasterizeGouraudTriangle(v[0], v[1], v[2], c[0], c[1], c[2], isBlend);
 }
 
+namespace {
+struct RowTint {
+  std::atomic<bool> on{false};
+  int width = 0, n = 0;
+  uint32_t from[4] = {}, to[4] = {};
+} g_rowTint;
+
+// The `to` colour for `c`, or -1 when `c` isn't a tinted colour.
+int64_t rowTintFor(uint32_t c) {
+  for (int i = 0; i < g_rowTint.n; ++i)
+    if (g_rowTint.from[i] == (c & 0xFFFFFF))
+      return g_rowTint.to[i];
+  return -1;
+}
+} // namespace
+
+void setRowTint(bool on, int width, const uint32_t *from, const uint32_t *to, int n) {
+  if (on && from && to && n > 0 && n <= 4) {
+    g_rowTint.on.store(false);
+    g_rowTint.width = width;
+    g_rowTint.n = n;
+    for (int i = 0; i < n; ++i) {
+      g_rowTint.from[i] = from[i] & 0xFFFFFF;
+      g_rowTint.to[i] = to[i] & 0xFFFFFF;
+    }
+  }
+  g_rowTint.on.store(on && g_rowTint.n > 0);
+}
+
 void GPU::executeGouraudPoly4() {
   // Word layout: c0+cmd, v0, c1, v1, c2, v2, c3, v3
+  if (g_rowTint.on.load(std::memory_order_relaxed) &&
+      static_cast<int16_t>(commandQueue_[3] & 0xFFFF) -
+              static_cast<int16_t>(commandQueue_[1] & 0xFFFF) ==
+          g_rowTint.width) {
+    int64_t to[4];
+    bool all = true;
+    for (int i = 0; i < 4 && all; ++i)
+      all = (to[i] = rowTintFor(commandQueue_[i * 2])) >= 0;
+    if (all)
+      for (int i = 0; i < 4; ++i)
+        commandQueue_[i * 2] = (commandQueue_[i * 2] & 0xFF000000u) | static_cast<uint32_t>(to[i]);
+  }
   Color24 c[4];
   Vertex v[4];
   c[0] = extractColor24(commandQueue_[0]);

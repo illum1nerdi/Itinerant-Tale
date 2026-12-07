@@ -612,6 +612,10 @@ static void loadGameControls(const std::string &configPath) {
 
 // [game] storage_chest: "instant" (default) or "classic". PS1_CHEST overrides.
 static std::string g_storageChest = "instant";
+// [game] storage_chest_limits: "classic" (default until the First Boot menu
+// asks) or "modern" (a second chest half kept in a sidecar file beside the
+// card, src/psyq/vs_chest.cpp). PS1_CHEST_LIMITS overrides.
+static std::string g_chestLimits = "classic";
 // [game] save_list: "list" (default; one list of 50 slots over 10 card
 // files, src/psyq/vs_savelist.cpp) or "classic" (the two-card picker).
 // save_list_labels: the "S#" card label on each save. PS1_SAVE_LIST and
@@ -625,6 +629,8 @@ static void parseGameOptions(const std::string &text) {
     const auto doc = toml::parse(in, "controls.toml");
     if (doc.contains("game") && doc.at("game").contains("storage_chest"))
       g_storageChest = toml::find<std::string>(doc.at("game"), "storage_chest");
+    if (doc.contains("game") && doc.at("game").contains("storage_chest_limits"))
+      g_chestLimits = toml::find<std::string>(doc.at("game"), "storage_chest_limits");
     if (doc.contains("game") && doc.at("game").contains("save_list"))
       g_saveList = toml::find<std::string>(doc.at("game"), "save_list");
     if (doc.contains("game") && doc.at("game").contains("save_list_labels"))
@@ -646,6 +652,16 @@ static void applyStorageChest() {
   }
   recomp_set_flag("instantchest", g_storageChest == "instant");
   fmt::print("[game] storage chest: {}\n", g_storageChest);
+  if (const char *e = std::getenv("PS1_CHEST_LIMITS"); e && *e)
+    g_chestLimits = e;
+  if (g_chestLimits != "classic" && g_chestLimits != "modern") {
+    fmt::print(stderr,
+               "[game] storage_chest_limits: unknown \"{}\" (classic, modern); using classic\n",
+               g_chestLimits);
+    g_chestLimits = "classic";
+  }
+  recomp_set_flag("chestmodern", g_chestLimits == "modern");
+  fmt::print("[game] storage chest limits: {}\n", g_chestLimits);
   if (const char *e = std::getenv("PS1_SAVE_LIST"); e && *e)
     g_saveList = e;
   if (g_saveList != "list" && g_saveList != "classic") {

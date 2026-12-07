@@ -168,7 +168,7 @@ def append_entry_hooks(toml_path):
     for fn in os.listdir(src) if os.path.isdir(src) else []:
         if fn.endswith(".cpp"):
             text = open(os.path.join(src, fn), encoding="utf-8", errors="replace").read()
-            registered.update(re.findall(r'psyq_register_entry_hook\(\s*"([^"]+)"', text))
+            registered.update(re.findall(r'psyq_register_(?:entry|arg)_hook\(\s*"([^"]+)"', text))
     n = 0
     with open(toml_path, "a", encoding="utf-8", newline="\n") as f:
         f.write("\n# From configs/entry_hooks.txt (tools/regen.py)\n")

@@ -8225,6 +8225,21 @@ name = "vs_savelist_int_ti"
 address = "0x8006A860"
 module = "TITLE"
 
+[[entry_hooks]]
+name = "vs_chest_transfer"
+address = "0x80108C6C"
+module = "MENUD"
+
+[[entry_hooks]]
+name = "vs_chest_total"
+address = "0x80106464"
+module = "MENUD"
+
+[[entry_hooks]]
+name = "vs_chest_package"
+address = "0x801037E8"
+module = "MENU7"
+
 
 # From configs/patches.txt (tools/regen.py)
 [[patches]]

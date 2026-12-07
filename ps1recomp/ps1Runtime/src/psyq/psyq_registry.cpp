@@ -39,10 +39,19 @@ std::unordered_map<std::string, PsyqHleFn> &hookRegistry() {
   static std::unordered_map<std::string, PsyqHleFn> instance;
   return instance;
 }
+std::unordered_set<std::string> &argHooks() {
+  static std::unordered_set<std::string> instance;
+  return instance;
+}
 } // namespace
 
 void psyq_register_entry_hook(const char *name, PsyqHleFn fn) {
   hookRegistry()[name] = fn;
+}
+
+void psyq_register_arg_hook(const char *name, PsyqHleFn fn) {
+  hookRegistry()[name] = fn;
+  argHooks().insert(name);
 }
 
 void psyq_entry_hook(const char *name, recomp_context *ctx) {
@@ -59,8 +68,10 @@ void psyq_entry_hook(const char *name, recomp_context *ctx) {
   for (int i = 0; i < 32; ++i)
     saved[i] = ctx->r[i];
   it->second(ctx);
+  const bool args = argHooks().count(it->first) != 0;
   for (int i = 1; i < 32; ++i)
-    ctx->r[i] = saved[i];
+    if (!args || i < 4 || i > 7)
+      ctx->r[i] = saved[i];
 }
 
 namespace {

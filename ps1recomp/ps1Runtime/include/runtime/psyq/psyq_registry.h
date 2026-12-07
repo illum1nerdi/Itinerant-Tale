@@ -40,6 +40,9 @@ void psyq_dispatch(const char *name, recomp_context *ctx);
 /// General registers are restored afterwards. An unregistered name warns
 /// once and does nothing.
 void psyq_register_entry_hook(const char *name, PsyqHleFn fn);
+/// As psyq_register_entry_hook, but `fn` may change the function's arguments
+/// a0-a3 (every other register is still put back).
+void psyq_register_arg_hook(const char *name, PsyqHleFn fn);
 void psyq_entry_hook(const char *name, recomp_context *ctx);
 /// Diagnostic entry hooks (src/psyq/psyq_diag.cpp), inert unless enabled.
 void psyq_register_diag();
