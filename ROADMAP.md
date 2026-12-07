@@ -432,11 +432,15 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - "CHEST: NORMAL/EXPANDED" label, SWITCH prompt, totals out of the doubled limits.
     - `storage_chest_limits` (default classic until First Boot).
     - Regress 23/23.
-    - **Follow-up in progress:**
-      - hide "MENU" on the storage screens and put "CHEST:" in its place;
-      - L2/R2 page up/down in chest and bag lists;
-      - L1 switches halves inside a list;
-      - a checkpoint for a SAVE-screen save with half 2. A toggle that doubles every chest limit:
+    - **Follow-ups merged 2026-12-07:**
+      - "MENU" is hidden on the storage screens (Modern) and "CHEST:" sits in its place.
+      - L2/R2 page up/down in every shared-list menu (`list_paging`).
+      - L1 switches halves inside a REMOVE list.
+      - SAVE-screen save/reload checkpoints.
+      - BIOS event-table leak fixed.
+      - Regress 28/28.
+      - Left: Up/Down+L2/R2 moves one extra row; the label shows ~6 frames before MENU finishes sliding out.
+    - **Original spec:** a toggle that doubles every chest limit:
     - **Modern limits:** weapons 64, shields 64, blades 128, grips 128, armour 128, gems 384 and misc items 512 kinds. Stack size stays at 100 unless the user says otherwise.
     - **Storage:** the card save has a fixed 0x3C00-byte container block (and only 0x220 bytes of padding), so the extra half can't live in the PS1 save. Keep it in a port-only sidecar file next to the memory card, tied to the card and save, so the PS1 save itself stays valid.
     - **Code:** the game's capacity checks and menus (MENUD `containerItemCapacities`, `countContainerItems`, the list views) need patching for the larger counts.
@@ -493,6 +497,13 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - the toggle hides the labels;
     - Classic works.
 - [ ] **Map shortcut (user decision, 2026-12-06).** Open the map screen directly from the field, skipping the menu.
+  - **Merged 2026-12-07:**
+    - hold △ 0.5 s / touchpad / M request the map where the game's MAP entry is selectable;
+    - `hold_menu_for_map(_ms)`;
+    - checkpoints map-tap-menu, map-hold-triangle, map-button.
+  - **Still open:**
+    - a regress save where MAP is selectable, to prove and screenshot the map actually opening (not yet seen on screen);
+    - the Settings toggle.
   - **Hold Triangle (the menu button) on by default.** It works on every controller and is a must for Xbox and Switch pads.
     - A tap opens the menu as before.
     - A deliberate hold of 0.5 s opens the map (user decision: long enough that accidental holds never skip the menu; tunable).

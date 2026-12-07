@@ -12,6 +12,20 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - The CRT mask, glow and brightness boost (1.25, which slightly clips highlights) are fixed for now: should they be settings like curvature?
 - **Dual-screen layout (asked 2026-12-05).** Which elements should move to the bottom screen by default? My proposal: the area map and HP/MP/RISK always; menus (equipment, inventory, workshop) open on the bottom screen while the game keeps running on top; the Chain/Defense gauges and target info stay on the top screen, because you watch them during combat timing. Not blocking: this needs the Android build, the hardware renderer and the HUD/UI work first.
 
+## Merges, 2026-12-07: chest UI follow-ups, map shortcut
+- **Save list:** the card label is removed (user decision). Save checkpoints 8/8.
+- **Modern chest limits merged:** two halves, an amber half 2, a sidecar written when the card write completes, the "CHEST: NORMAL/EXPANDED" label and the SWITCH prompt. Regress 23/23.
+- **Chest follow-ups** (`C:	mp\chest_ui2.png`, local only):
+  - The label sits in MENU's place.
+  - L2/R2 paging works in all shared-list menus.
+  - L1 works inside REMOVE lists.
+  - New SAVE-screen save/reload checkpoints.
+  - A BIOS event leak is fixed: closed events were never freed, so about the 4th card session of a run reported "MEMORY CARD is not inserted correctly".
+- **Map shortcut:** hold △ 0.5 s, the touchpad or M. The only test save is in scene 0, where MAP is greyed out, so the map has not yet been seen opening.
+- **Merges:** the entry_hooks/toml conflicts were resolved by union plus regen.
+- **Evidence:** 1529 unit tests, regress 28/28.
+- **Next:** a save where MAP is allowed (also needed for the forest map work), then the First Boot menu.
+
 ## Merges, night of 2026-12-06
 - **Late merges** (regress 14/14 after each; 1522 tests):
   - **Scaling clean-up:** stretch removed; the window size follows the desktop scale.
