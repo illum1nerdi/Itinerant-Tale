@@ -284,6 +284,8 @@ Order matters here. Reach gameplay first, then do controller support **before an
     1. **Original:** the PS1 4×4 dither at its original pixel size, even at high internal resolution.
     2. **High-res dither:** the same pattern at the output's pixel size (finer at 2x/3x/4x).
     3. **True gradient:** no dither; shading and blending stay at 8 bits per channel (the existing true-colour path), so the intended colour is drawn instead of the dither approximation.
+  - **User decision (2026-12-07, after seeing it): drop True gradient.** It looked flatter, less textured and lighter. The dither is part of the original art, so some form of dither is always on: the setting keeps only Original and High-res dither.
+    - The true-colour code may stay as a hidden debug/A-B tool (env var), not as a player option.
   - Default: Original until the user compares. Settings → Video, and shown with a live preview where possible.
 - [ ] **Sound accuracy pass (after the render bugs).** User, 2026-12-05: music sounds right, but SFX glitch and sometimes the wrong effect plays. Suspects: voice allocation and key-on/key-off ordering within a tick, ADSR, sample start/loop addresses, pitch, noise, reverb, SPU IRQ. Compare against an emulator (PCSX-Redux/DuckStation) on the same scene.
   - [x] ADSR and volume sweeps per psx-spx (Loop 24): sustain level and release-rate fields were misread, and slow rates had no counter.
