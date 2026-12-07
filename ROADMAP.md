@@ -374,6 +374,7 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - widescreen on/off, once widescreen exists;
     - brightness/gamma: a calibration screen ("adjust until the symbol is barely visible"), also added to Video settings;
     - controller check: a button prompt style preview;
+    - **storage chest limits:** Classic or Modern (doubled). It is shown with an asterisk and a footnote: "* A savegame using a Modern chest can't be exported to other versions of the game." See the instant storage chest item;
     - **confirm/cancel layout:** modern (Cross confirms) or the game's original (Circle confirms). Modern is preselected. Show the two layouts side by side with the real icons. See the confirm/cancel item below;
     - audio volume.
   - **Controller-first:** every step works with a pad alone, as the Settings menu does. Keyboard and mouse also work.
@@ -393,6 +394,13 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - Keep the original flow as an option ("Classic").
   - **Design question for the user** if the semantics differ: e.g. whether a chest change should persist without a full game save.
   - *Done when:* a chest opens and closes with no card screens, items moved in and out survive saving, reloading and a restart, and "Classic" restores the original screens.
+  - **Chest limits: Classic or Modern (user request, 2026-12-06).** A toggle that doubles every chest limit:
+    - **Modern limits:** weapons 64, shields 64, blades 128, grips 128, armour 128, gems 384 and misc items 512 kinds. Stack size stays at 100 unless the user says otherwise.
+    - **Storage:** the card save has a fixed 0x3C00-byte container block (and only 0x220 bytes of padding), so the extra half can't live in the PS1 save. Keep it in a port-only sidecar file next to the memory card, tied to the card and save, so the PS1 save itself stays valid.
+    - **Code:** the game's capacity checks and menus (MENUD `containerItemCapacities`, `countContainerItems`, the list views) need patching for the larger counts.
+    - **Export caveat:** a save with a Modern chest can't be exported to other versions of the game (a real PS1, other emulators) without losing the extra items. Warn about this wherever the option is shown.
+    - **Switching back to Classic** with more items than fit: decide a safe behaviour (refuse, or keep the overflow in the sidecar untouched). Ask the user if unclear.
+    - Asked in the First Boot menu (see there) and in Settings → Gameplay.
 - [ ] **Swap confirm/cancel (user request, 2026-12-06).** A setting in Settings → Controls that flips the confirm and cancel buttons. It is also asked in the First Boot menu.
   - **Default: modern.** Cross (bottom face button) confirms and Circle (right face button) cancels. That is flipped from the game's native layout, where Circle confirms.
   - **Original:** the game's own layout, for purists.
