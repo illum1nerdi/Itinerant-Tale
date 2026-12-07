@@ -99,7 +99,7 @@ Order matters here. Reach gameplay first, then do controller support **before an
   - **Intro FMV:** the game itself skips it on START (VagrantStory-Port README); the runtime presses START once the movie is running.
   - Exposed as `--skipintro` / `PS1_SKIP_INTRO=1`, on by default in `smoke.py`, off by default for players (a setting later).
   - *Done when:* a run reaches the title menu within ~3 s of game start, and New Game still works from there.
-- [ ] **Fast loading, VagrantStory-Port style.** Data sectors (ReadN, not XA/streaming) arrive every 24,000 cycles at 1× (12,000 at 2×), but only after the game has taken the previous sector; streaming and XA keep real timing. Replaces the speed-based load turbo, which breaks the sound driver at 8×.
+- [x] **Fast loading, VagrantStory-Port style.** **Closed 2026-12-07:** the user chose the load turbo (see "faster loads" below, done 2026-12-06: New Game 2.7→1.0 s, zone entry 1.8→0.36 s), which finishes this item. Data sectors (ReadN, not XA/streaming) arrive every 24,000 cycles at 1× (12,000 at 2×), but only after the game has taken the previous sector; streaming and XA keep real timing. Replaces the speed-based load turbo, which breaks the sound driver at 8×.
   - *Done when:* NOW LOADING screens take well under a second with sound and FMV unaffected.
   - **Loop 21, first part (on for VS: `[runtime] fast_load = true`, `PS1_FAST_LOAD=0` turns it off):**
     - Plain data reads deliver a sector every 12,000 cycles. ReadS streams and XA reads keep the drive's rate, and so do the seek and the overrun hold.
