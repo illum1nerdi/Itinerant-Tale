@@ -13,6 +13,8 @@
 //     the player has gone through it (the same letter marks the entrance it
 //     leads to: A<->A, B<->B, ... in the order they were found), "?" until
 //     then (no spoilers: an exit's destination shows only once taken);
+//   - the map screen spreads the forest's rooms apart (each keeps its shape),
+//     so the labels of linked rooms, which sit edge to edge, don't collide;
 //   - the same labels go on the current room in the field minimap.
 // Classic: nothing is drawn; the record below is still kept, so switching to
 // Modern later shows what was already explored.
@@ -74,6 +76,7 @@ constexpr uint32_t kMenuState = 0x800F51C0;   // vs_battle_menuState.currentMenu
 constexpr uint32_t kSettings = 0x80060020;    // vs_main_settings
 constexpr uint32_t fnRenderText = 0x800C6828; // BATTLE vs_battle_renderTextRaw
 constexpr uint32_t kGlyphWidths = 0x800EB7B4; // BATTLE D_800EB7B4: 4-bit widths from ' '
+constexpr uint32_t kMapHideUi = 0x80108D94;   // MENU5 hideUi: Select hid the map's panels
 
 constexpr int kZoneWest = 40, kZoneEast = 41; // Snowfly Forest, Snowfly Forest East
 bool forestZone(int zone) { return zone == kZoneWest || zone == kZoneEast; }
@@ -473,6 +476,7 @@ SceneRoomRef sceneRoom(recomp_context *ctx, uint32_t scene, uint32_t i) {
 // the room's centre on screen so the outline stays visible.
 void drawLabels(recomp_context *ctx, const std::vector<Label> &labels, const Box &b, int push,
                 const int32_t *trans, bool clip) {
+  const bool hideUi = clip && rd32(ctx, kMapHideUi) != 0;
   int cx, cy;
   if (!project(ctx, (b.x0 + b.x1) / 2, b.y, (b.z0 + b.z1) / 2, cx, cy, trans))
     return;
@@ -485,9 +489,138 @@ void drawLabels(recomp_context *ctx, const std::vector<Label> &labels, const Box
       sx += static_cast<int>(std::lround(dx / len * push));
       sy += static_cast<int>(std::lround(dy / len * push));
     }
-    if (!clip || (sx > -32 && sx < 352 && sy > -32 && sy < 272))
+    // The map screen's own panels (the button list top left, MAP and the
+    // area's name top right) cover the rooms: they cover the labels too,
+    // unless Select has hidden them. (Known limit: the rectangles don't
+    // follow the panels while they slide in or out.)
+    const auto under = [&](int x0, int y0, int x1, int y1) {
+      return !hideUi && sx + 6 > x0 && sx - 6 < x1 && sy + 6 > y0 && sy - 6 < y1;
+    };
+    if (!clip || (sx > -32 && sx < 352 && sy > -32 && sy < 272 && !under(0, 0, 116, 92) &&
+                  !under(176, 0, 320, 56)))
       drawLabel(ctx, l.text, sx, sy);
   }
+}
+
+// --- Spreading the rooms apart on the map screen (Modern). -------------------
+// The forest's rooms sit edge to edge at their real places, so the labels of
+// two linked rooms land on one spot. MENU5 loads the scene fresh each time the
+// map screen opens, scales it (scaleRoomVertices) and from then on moves the
+// rooms only all together (snapMapToRoom, smoothMapToCenterpoint), so moving
+// each room once, there, spreads the whole screen: outlines, icons, the
+// Ashley marker (a point of the room's own data), the camera's centring and
+// the labels above all follow; rotation and zoom are the camera's.
+//
+// Each room keeps its shape and size; the centres are scaled out from the
+// group's centre just enough that every pair is kSpreadGap apart on one axis
+// (then pairs still too close, past the cap, are nudged apart). Scene units
+// before the game's x4: a forest room is ~12 across, ~2.7 px each on screen
+// at the default zoom; a label sits 4 px out from its edge and is ~8x10 px.
+constexpr double kSpreadGap = 10;   // ~27 px at the default zoom: room for two facing labels
+constexpr double kSpreadMaxK = 3.0; // centre scale cap
+
+struct SpreadRoom {
+  uint32_t data;
+  Box b;
+  double cx, cz, dx = 0, dz = 0;
+};
+
+// How far apart a's and b's centres must be on x (axis 0) or z (axis 1).
+double spreadNeed(const SpreadRoom &a, const SpreadRoom &b, int axis) {
+  return axis == 0 ? (a.b.x1 - a.b.x0 + b.b.x1 - b.b.x0) / 2.0 + kSpreadGap
+                   : (a.b.z1 - a.b.z0 + b.b.z1 - b.b.z0) / 2.0 + kSpreadGap;
+}
+
+// Moves the rooms of a forest scene apart and scales the scene by `factor`
+// itself (finer than whole unscaled units); false: nothing done.
+bool spreadScene(recomp_context *ctx, uint32_t scene, int factor) {
+  const uint32_t count = rd32(ctx, scene);
+  if (count < 2 || count > 256 || !forestZone(sceneRoom(ctx, scene, 0).id.zone))
+    return false;
+  std::vector<SpreadRoom> rooms;
+  for (uint32_t i = 0; i < count; ++i) {
+    SpreadRoom r{sceneRoom(ctx, scene, i).data, {}, 0, 0};
+    if (std::any_of(rooms.begin(), rooms.end(), [&](const SpreadRoom &o) { return o.data == r.data; }) ||
+        !roomBox(ctx, r.data, r.b))
+      return false; // shared or unreadable data: leave the scene to the game
+    r.cx = (r.b.x0 + r.b.x1) / 2.0, r.cz = (r.b.z0 + r.b.z1) / 2.0;
+    rooms.push_back(r);
+  }
+  double gx = 0, gz = 0;
+  for (const SpreadRoom &r : rooms)
+    gx += r.cx, gz += r.cz;
+  gx /= rooms.size(), gz /= rooms.size();
+  // The least k at which every pair is apart on its better axis.
+  double k = 1;
+  for (size_t i = 0; i < rooms.size(); ++i)
+    for (size_t j = i + 1; j < rooms.size(); ++j) {
+      const SpreadRoom &a = rooms[i], &b = rooms[j];
+      const double have[2] = {std::abs(a.cx - b.cx), std::abs(a.cz - b.cz)};
+      double pair = 1e9;
+      for (int ax = 0; ax < 2; ++ax)
+        if (have[ax] >= 0.5)
+          pair = std::min(pair, spreadNeed(a, b, ax) / have[ax]);
+      k = std::max(k, pair);
+    }
+  k = std::min(k, kSpreadMaxK);
+  for (SpreadRoom &r : rooms)
+    r.dx = (r.cx - gx) * (k - 1), r.dz = (r.cz - gz) * (k - 1);
+  // Nudge: pairs the cap left too close go apart, along the axis that needs
+  // the smaller move.
+  int nudges = 0;
+  for (int pass = 0; pass < 64; ++pass) {
+    bool moved = false;
+    for (size_t i = 0; i < rooms.size(); ++i)
+      for (size_t j = i + 1; j < rooms.size(); ++j) {
+        SpreadRoom &a = rooms[i], &b = rooms[j];
+        const double pa[2] = {a.cx + a.dx, a.cz + a.dz}, pb[2] = {b.cx + b.dx, b.cz + b.dz};
+        const double short0 = spreadNeed(a, b, 0) - std::abs(pa[0] - pb[0]);
+        const double short1 = spreadNeed(a, b, 1) - std::abs(pa[1] - pb[1]);
+        if (short0 <= 0.01 || short1 <= 0.01)
+          continue;
+        const int ax = short0 <= short1 ? 0 : 1;
+        const double half = (ax == 0 ? short0 : short1) / 2 + 0.01;
+        const double sign = pa[ax] < pb[ax] || (pa[ax] == pb[ax] && i < j) ? -1 : 1;
+        (ax == 0 ? a.dx : a.dz) += sign * half;
+        (ax == 0 ? b.dx : b.dz) -= sign * half;
+        moved = true;
+        ++nudges;
+      }
+    if (!moved)
+      break;
+  }
+  // Vertices are int16s (y, not moved, scales as the game would scale it).
+  for (const SpreadRoom &r : rooms) {
+    const double lo = std::min(r.b.x0 + r.dx, r.b.z0 + r.dz);
+    const double hi = std::max(r.b.x1 + r.dx, r.b.z1 + r.dz);
+    if (lo * factor < -16000 || hi * factor > 16000) // snapMapToRoom subtracts a centre
+      return false;
+  }
+  for (const SpreadRoom &r : rooms) {
+    const int dx = static_cast<int>(std::lround(r.dx * factor));
+    const int dz = static_cast<int>(std::lround(r.dz * factor));
+    const uint32_t n = rd32(ctx, r.data);
+    for (uint32_t i = 0; i < n; ++i) {
+      const uint32_t v = r.data + 4 + 8 * i;
+      const auto at = [&](uint32_t o) { return static_cast<int16_t>(rd16(ctx, v + o)) * factor; };
+      wr16(ctx, v, static_cast<uint16_t>(at(0) + dx));
+      wr16(ctx, v + 2, static_cast<uint16_t>(at(2)));
+      wr16(ctx, v + 4, static_cast<uint16_t>(at(4) + dz));
+    }
+  }
+  fmt::print("[forest] map spread: {} rooms, centres x{:.2f}, {} nudge{}\n", rooms.size(), k, nudges,
+             nudges == 1 ? "" : "s");
+  return true;
+}
+
+// MENU5 scaleRoomVertices(scene, factor) entry: the map screen's scene was
+// just loaded. A forest scene is spread and scaled here; the game's own
+// scaling then runs with factor 1.
+void hook_map_spread(recomp_context *ctx) {
+  const int factor = static_cast<int>(ctx->r[5]);
+  if (recomp_flag("forestmap") && (ctx->r[4] & 0x1FFFFF) != 0 && factor >= 1 && factor <= 16 &&
+      spreadScene(ctx, ctx->r[4], factor))
+    psyq_entry_hook_set_arg(1, 1); // a1: the factor, already applied
 }
 
 uint32_t g_mapScene = 0; // renderMap's scene this frame
@@ -594,6 +727,7 @@ void vs_forest_on_save(recomp_context *ctx) {
 
 void psyq_register_forestmap() {
   psyq_register_entry_hook("vs_forest_map_scene", &hook_map_scene);
+  psyq_register_entry_hook("vs_forest_map_spread", &hook_map_spread);
   psyq_register_entry_hook("vs_forest_map_labels", &hook_map_labels);
   psyq_register_entry_hook("vs_forest_minimap", &hook_minimap);
 }

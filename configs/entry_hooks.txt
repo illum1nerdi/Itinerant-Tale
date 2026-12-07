@@ -51,3 +51,5 @@ TITLE:0x8007093C  vs_title_menu      # drawTitleMenu
 MENU5:0x801046B0  vs_forest_map_scene   # renderMap(scene)
 MENU5:0x801082A8  vs_forest_map_labels  # renderMapLabels
 BATTLE:0x80098F8C vs_forest_minimap     # the field minimap (func_80098F8C)
+# Snowfly Forest map, Modern: the rooms spread apart on the map screen.
+MENU5:0x801060E0  vs_forest_map_spread  # scaleRoomVertices(scene, factor)
