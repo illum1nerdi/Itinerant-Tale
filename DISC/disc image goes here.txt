@@ -1,0 +1,32 @@
+Itinerant Tale needs your own copy of Vagrant Story to play.
+
+Copy your Vagrant Story disc image into this folder (the DISC folder) for
+Itinerant Tale to work correctly. It must be the US release of the game
+(serial SLUS-01040).
+
+Accepted disc image formats:
+
+  - BIN/CUE  (.cue with its .bin file or files)
+  - CHD      (.chd)
+  - ECM      (.ecm, for example .bin.ecm)
+  - ISO      (.iso)
+  - PBP      (.pbp)
+  - CCD      (.ccd with its .img file, and .sub if you have one)
+  - MDS      (.mds with its .mdf file)
+  - CSO      (.cso or .ciso)
+  - CDI      (.cdi)
+
+A .cue file and its .bin file(s) belong together: copy all of them into
+this folder, and keep their names as they are. The same goes for a .ccd
+with its .img (and .sub), and an .mds with its .mdf.
+
+For movies and voices, use a full "raw" dump (BIN/CUE, or a CHD made from
+one). An ISO file only holds 2048-byte sectors, so movies and voices will
+be missing.
+
+Itinerant Tale finds the image here by itself the next time it starts. If
+it can't find one, it shows a Game files page where you can pick your
+disc image from anywhere on your computer.
+
+Itinerant Tale never includes any of the game's files. Your disc image stays
+on your computer.

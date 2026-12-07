@@ -91,6 +91,10 @@ public:
   /// Returns true on success.
   bool load(const std::string &path);
 
+  /// Load a PS-X EXE already in memory (e.g. read from a disc image).
+  /// Returns true on success.
+  bool loadPsExeBytes(std::vector<uint8_t> data);
+
   /// Check if a file has been loaded successfully.
   bool isLoaded() const { return m_loaded; }
 

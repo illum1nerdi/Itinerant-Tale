@@ -45,6 +45,10 @@ public:
   // Get the boot executable path from SYSTEM.CNF
   virtual std::optional<std::string> getBootPath();
 
+  // The boot executable's bytes (SYSTEM.CNF's BOOT file) from the mounted
+  // image; nullopt with no disc or no such file.
+  std::optional<std::vector<uint8_t>> readBootExecutable();
+
   // Multi-disc support
   bool swapDisc(const std::filesystem::path &newImagePath);
   uint32_t getDiscCount() const { return discPaths_.size(); }

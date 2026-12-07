@@ -77,6 +77,13 @@ std::optional<std::string> VirtualFs::getBootPath() {
   return bootOpt;
 }
 
+std::optional<std::vector<uint8_t>> VirtualFs::readBootExecutable() {
+  std::lock_guard<std::recursive_mutex> lock(mutex_);
+  if (!exeExtractor_)
+    return std::nullopt;
+  return exeExtractor_->extractExecutable();
+}
+
 void VirtualFs::unloadDisc() {
   std::lock_guard<std::recursive_mutex> lock(mutex_);
   exeExtractor_.reset();
