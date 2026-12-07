@@ -258,7 +258,61 @@ def run(cp, build, fixtures):
             problems.append(f"{name} is unchanged: nothing was written")
     if cp.get("lit") and not display_lit(run_dir):
         problems.append("last display frames are black")
+    for chk in cp.get("pixels", []):
+        problems += check_pixels(run_dir, log, chk)
     return run_dir, problems
+
+
+def script_vsync(log, rx):
+    """The VBlank of the first `[script] vsync=N ...` line whose rest matches `rx`."""
+    r = re.compile(rx)
+    for m in re.finditer(r"\[script\] vsync=(\d+) (.*)", log):
+        if r.search(m.group(2)):
+            return int(m.group(1))
+    return None
+
+
+def check_pixels(run_dir, log, chk):
+    """A `pixels` check: in every display shot from the `from` script line's
+    VBlank (+ `from_offset`) to the `to` one's (+ `to_offset`), the number of
+    pixels inside `box` = [x0, y0, x1, y1] (display pixels, x1/y1 exclusive)
+    whose colour lies within `rgb_min`..`rgb_max` is at least `min` and at
+    most `max`. `from`/`to` are regexes on the rest of a `[script] vsync=N`
+    line (e.g. 'map button'). Needs `shots` > 0. Returns problem strings."""
+    name = chk.get("name", "pixels")
+    lo, hi = script_vsync(log, chk["from"]), script_vsync(log, chk["to"])
+    if lo is None or hi is None:
+        return [f"{name}: no script line for from/to"]
+    lo += chk.get("from_offset", 0)
+    hi += chk.get("to_offset", 0)
+    shots = []
+    for path in sorted(glob.glob(os.path.join(run_dir, "shots", "disp_*.png"))):
+        m = re.match(r"disp_(\d+)\.png$", os.path.basename(path))
+        if m and lo <= int(m.group(1)) <= hi:
+            shots.append(path)
+    if not shots:
+        return [f"{name}: no display shots in VBlanks {lo}..{hi}"]
+    try:
+        from PIL import Image
+    except ImportError:
+        return [f"{name}: Pillow is not installed (pip install pillow)"]
+    rmin, rmax = chk.get("rgb_min", [0, 0, 0]), chk.get("rgb_max", [255, 255, 255])
+    problems = []
+    for path in shots:
+        img = Image.open(path).convert("RGB")
+        x0, y0, x1, y1 = chk.get("box", [0, 0, img.width, img.height])
+        crop = img.crop((x0, y0, min(x1, img.width), min(y1, img.height)))
+        pixels = (crop.get_flattened_data() if hasattr(crop, "get_flattened_data")
+                  else crop.getdata())
+        n = 0
+        for r, g, b in pixels:
+            if (rmin[0] <= r <= rmax[0] and rmin[1] <= g <= rmax[1]
+                    and rmin[2] <= b <= rmax[2]):
+                n += 1
+        if n < chk.get("min", 0) or n > chk.get("max", 1 << 30):
+            problems.append(f"{name}: {n} matching pixels in {os.path.basename(path)} "
+                            f"(want {chk.get('min', 0)}..{chk.get('max', 'any')})")
+    return problems
 
 
 RUN_DIRS = {}   # checkpoint name -> its latest run directory (for `from_card`)

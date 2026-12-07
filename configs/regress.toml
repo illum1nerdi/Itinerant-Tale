@@ -5,7 +5,8 @@
 # ones in regress.py: a timed-out script wait, a dispatch miss, FATAL, an
 # exception, an assertion), and, if `lit` is set, the last display
 # screenshot isn't black. Lines matching an `allow` regex are exempt from the
-# forbid checks.
+# forbid checks. `pixels` checks count pixels of a colour range in the
+# display shots between two script lines (tools/regress.py check_pixels).
 #
 # Scripts use runtime/input/input_script.h: `wait:` steps make them
 # independent of timing drift, and a wait that is met is itself the check.
@@ -602,6 +603,44 @@ expect = ['\[map\] map requested', '\[map\] menu button: map screen',
           'wait:0x800F51C0=6/300 met', 'wait:0x800F51C0=0x3F/600 met',
           'wait:0x800F51C0=0/300 met']
 forbid = ['\[map\] map not available', '\[forest\] map:']  # no forest labels here
+
+# The two framebuffer bugs of the 2026-12-06 play test, checked on screen
+# (`pixels`, tools/regress.py check_pixels; docs/notes/framebuffer-effects.md).
+# Minimap: before adcd35f its DR_AREA was empty and only its red border
+# showed; the Wine Cellar's room box is dark green (0,57..66,24..33), about
+# 300 pixels, against ~30 such pixels in the scene. MAP tracers: the map
+# screen fades the previous frame with mask-bit (GP0 E6) sprites; when that
+# copy was opaque (before bea34a9) every old room position stayed. The room is
+# 180-630 pixels of (0,123..132,57..66) in this pan; with E6 ignored the
+# trails pile up from ~800 to ~2000 (checked 2026-12-07 by disabling E6).
+[[checkpoint]]
+name = "map-field-no-trails"
+seconds = 40
+shots = 10
+from_save = "wine-cellar"
+input = """wait:0x800F51C0=0/1500:triangle@45,+60:cross,wait:0x800F51C0=0x3F/600:cross@60,\
++60:map/8,wait:0x800F51C0=6/300,+90:left/80,+100:up/80,+100:right/80,+100:down/80,\
++100:l3/1"""
+expect = ['wait:0x800F51C0=6/300 met', 'vsync=\d+ down l3']
+[[checkpoint.pixels]]
+name = "minimap room"
+from = 'wait:0x800F51C0=0x3F/600:cross@60 met'
+from_offset = 30
+to = 'map button'
+to_offset = -1
+box = [200, 140, 320, 224]
+rgb_min = [0, 40, 0]
+rgb_max = [16, 120, 70]
+min = 120
+[[checkpoint.pixels]]
+name = "map room without trails"
+from = 'wait:0x800F51C0=6/300 met'
+from_offset = 60
+to = 'down l3'
+rgb_min = [0, 100, 40]
+rgb_max = [16, 160, 90]
+min = 150
+max = 800
 
 [[checkpoint]]
 name = "map-field-tap-menu"  # a short △ in the field is still the COMMAND menu
