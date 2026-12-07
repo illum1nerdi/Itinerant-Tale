@@ -455,7 +455,17 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - Never leave a half-written file if the game is closed mid-save.
     - Run the save-overwrite and slot-2 regress checkpoints many times, and save then immediately load, to show no race.
   - *Done when:* a new save and a load each take under about 2 s of wall time, regress passes repeatedly, and the card files are valid in another emulator.
-- [ ] **One save list of 50 slots (user request, 2026-12-06; on by default).** There is no "Memory Card Slot 1/2" picker: save and load go straight to one scrollable list of 50 slots.
+- [x] **One save list of 50 slots (user request, 2026-12-06; on by default).** **Done 2026-12-06** (`vs_savelist.cpp`, 10 entry hooks):
+  - The game's own 5-row file screen pages across 10 card files (R1/L1, or wrapping past the first or last row).
+  - There is no slot picker; the list opens on the newest save's card.
+  - "S<card>" label, hidden with `save_list_labels`.
+  - Classic: `save_list = "classic"`.
+  - Regress 20/20, including slots 1, 7 and 50 with reloads.
+  - **Follow-ups:**
+    - The header still reads "MEMORY CARD slot 1"; it should name the current card.
+    - CONTINUE on the title only checks card 1; it should check all 10.
+    - Asked the user: should rows show 01–50 instead of NO.01–05 per card?
+    - `tools/symbols/MENU7.txt` names 0x80102A60 `loadIntroSaveFile`, but it is `testMemcardEvents`; the real one is 0x801085B0. There is no "Memory Card Slot 1/2" picker: save and load go straight to one scrollable list of 50 slots.
   - **Layout:** each group of 5 slots is one memory-card file, 10 cards in all. Slot N lives on card ceil(N/5): slot 1 is on card 1, and slot 20 is on card 4.
   - **Card files:** cards are created and formatted silently the first time a slot on them is used. Each is a 128 KB `.mcr`, so all 10 come to about 1.3 MB.
   - **Facts (rood-reverse memcard.h):** a VS save is 92 × 256 bytes (3 blocks), and the game lists 5 files per card.
