@@ -439,6 +439,7 @@ Order matters here. Reach gameplay first, then do controller support **before an
   - **User decision (2026-12-07): interpreter on every platform.** Releases run the game's code from the player's disc through a **cached interpreter** (decode once per block, invalidate on writes/overlay loads); no game code ships.
     - Precedent: VagrantStory-Port ships an interpreter, including an 8 MB Android APK; vagrantstory_recomp compiles locally at first launch.
     - The static recompiler stays as the development/test path, and possibly a later optional local speed boost.
+    - **Android fast forward tops out at 4x** (user, 2026-12-07); still optimize the interpreter as far as reasonable.
     - **Fast forward is capped at 8x** (the user: even 4x borders on overkill). That sets the interpreter's speed target: at least 8x real time on a low-end desktop at 1x internal resolution, and at least 2x on an Android handheld.
 - [ ] **Cached interpreter CPU backend (user decision, 2026-12-07).**
   - **Increment 1 merged 2026-12-07:** regress 47/48 on interp; 10.5x real time in the Wine Cellar on this PC. Left: the 40:21 sweep difference, the past-the-dragon deadline at max speed, a differential test, a cheaper store check, and an Android device benchmark.
