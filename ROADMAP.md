@@ -421,7 +421,7 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - Widescreen gains little there.
     - The COMMAND popup over the field is not a full-screen menu: the field stays wide and the popup is placed like the HUD.
     - **Done 2026-12-07:** menus pillarboxed, the field wide under COMMAND, the HUD at the edges.
-    - **Left:** the battle sphere squeeze (user to look in game), culling at the wide edges (renderer increment 8), and the 4:3 cutscene switch (increment 9).
+    - **Left:** the battle sphere squeeze (user to look in game), the Snowfly Forest fog layer covering only the centre 4:3, and the 4:3 cutscene switch (increment 9). Culling (increment 8) needed no patch.
   - **In the field and in battle:** HP/MP/RISK, the map and compass, Chain and Defense ability gauges, target info, and message boxes move to the corners and edges they belong to.
   - **Menus:** the status screen, equipment, inventory, workshop and the other menu screens are laid out across the full width, not boxed in the middle.
   - **How:** find the code that places each element (its screen X/Y, usually constants or a layout table) with mips-analyst, and move it with the guarded patch/hook tables, per element and per aspect ratio. Elements anchor left, centre or right. Where the game draws a menu as one fixed block, widen its frame and spread its contents.
@@ -440,6 +440,7 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - The static recompiler stays as the development/test path, and possibly a later optional local speed boost.
     - **Fast forward is capped at 8x** (the user: even 4x borders on overkill). That sets the interpreter's speed target: at least 8x real time on a low-end desktop at 1x internal resolution, and at least 2x on an Android handheld.
 - [ ] **Cached interpreter CPU backend (user decision, 2026-12-07).**
+  - **Increment 1 merged 2026-12-07:** regress 47/48 on interp; 10.5x real time in the Wine Cellar on this PC. Left: the 40:21 sweep difference, the past-the-dragon deadline at max speed, a differential test, a cheaper store check, and an Android device benchmark.
   - A second CPU executor running guest code from RAM: R3000A + GTE + COP0, load delays, branch delay slots, exceptions/IRQs at the same points as the recompiled path.
   - The same entry hooks (`configs/entry_hooks.txt`), HLE BIOS/PsyQ hooks and dispatch tables, keyed by guest PC.
   - A block cache invalidated on RAM writes to cached code, overlay loads and DMA into code.

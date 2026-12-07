@@ -36,6 +36,19 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - The CRT mask, glow and brightness boost (1.25, which slightly clips highlights) are fixed for now: should they be settings like curvature?
 - **Dual-screen layout (asked 2026-12-05).** Which elements should move to the bottom screen by default? My proposal: the area map and HP/MP/RISK always; menus (equipment, inventory, workshop) open on the bottom screen while the game keeps running on top; the Chain/Defense gauges and target info stay on the top screen, because you watch them during combat timing. Not blocking: this needs the Android build, the hardware renderer and the HUD/UI work first.
 
+## Merges, 2026-12-07 (27-28): cached interpreter; widescreen culling
+- **Cached interpreter** (`PS1_CPU=interp`, `[runtime] cpu`; default recomp).
+  - Pre-decoded blocks with invalidation on stores, DMA and overlay loads; the same entry hooks by guest PC.
+  - 1569 unit tests; regress 48/48 (recomp).
+  - On interp: 47/48 (past-the-dragon misses its deadline at max speed; passes at PS1_SPEED=4). The sweep differs only at 40:21, which sits on a dialogue box (timing suspected, unproven).
+  - **Speed (i9-14900K, 1x):** Wine Cellar 10.5x on interp vs 12.0x recomp; battle ~11x on both. About 100 guest MIPS in game; the game needs ~34 MIPS at 1x.
+  - **Left:** the 40:21 cause, a differential test vs recomp, a cheaper per-store code-page check, branch-type flagged patches, Android device speed.
+- **Widescreen culling (increment 8):** no patch needed.
+  - The GTE squeeze means the game's own edge tests already cover the wide view; the dark margins are the edge of the loaded room. No pop-in while panning.
+  - GP0 ~760/frame at 16:9 vs ~730 at 4:3; the 64 KB room packet buffer uses 10-15 KB.
+  - The 16:9 checkpoint now checks that the left margin is filled. `C:\tmp\widescreen_cull.png`.
+  - **Found:** the Snowfly Forest fog/DoF layer covers only the centre 4:3 (seam at 16:9). To fix next.
+
 ## Merge, 2026-12-07 (26): widescreen fixes; fast forward 2/3/4/8x
 - **Full-screen menus pillarboxed:** detected by the menu id at 0x800F51C0; the GTE squeeze is off while one is open. No map ghosting.
 - **COMMAND-redraw polygons stay 3D:** remembered by their packet address, so the field stays wide under the popup.
