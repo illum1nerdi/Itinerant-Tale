@@ -115,7 +115,7 @@ TEST(MenuView, DrawsWithoutTouchingOutsideTheCanvas) {
   v.rows[1].label = "Two";
   v.rows[1].value = "+0.5";
   v.cursor = 1;
-  v.footnote = FirstBootMenu::kChestFootnote;
+  v.footnote = FirstBootMenu::chestFootnote();
   v.prompts = {{{"face_bottom"}, "Select"}, {{"face_right"}, "Back"}};
   Canvas c;
   IconAtlas none;
@@ -463,11 +463,11 @@ TEST(SettingsMenu, ChestLimitsWarnWhenASaveUsesHalf2) {
   m.handle(Action::Down);
   m.handle(Action::Down);
   ASSERT_EQ(m.items()[m.cursor()], Item::ChestLimits);
-  EXPECT_EQ(m.view({}).footnote, FirstBootMenu::kChestFootnote);
+  EXPECT_EQ(m.view({}).footnote, FirstBootMenu::chestFootnote());
   m.handle(Action::Left); // Modern -> Classic
   EXPECT_FALSE(m.values().chestModern);
   const View v = m.view({});
-  EXPECT_EQ(v.footnote, SettingsMenu::kChestHalf2Note);
+  EXPECT_EQ(v.footnote, SettingsMenu::chestHalf2Note());
   EXPECT_EQ(v.rows[m.cursor()].value, "Classic (half 2 hidden)");
 }
 

@@ -2,6 +2,8 @@
 
 #include "runtime/ui/first_boot.h"
 
+#include "runtime/ui/strings.h"
+
 #include <algorithm>
 #include <cmath>
 #include <fmt/format.h>
@@ -16,11 +18,14 @@ using gpu::VideoSignal;
 constexpr ScreenFilter kFilters[] = {ScreenFilter::None, ScreenFilter::Bilinear,
                                      ScreenFilter::Scanlines, ScreenFilter::Crt,
                                      ScreenFilter::Lcd};
-constexpr const char *kFilterNames[] = {"Sharp pixels", "Smooth", "Scanlines", "CRT TV",
-                                        "Handheld LCD"};
+constexpr const char *kFilterIds[] = {"video.filter.none", "video.filter.bilinear",
+                                      "video.filter.scanlines", "video.filter.crt",
+                                      "video.filter.lcd"};
 constexpr VideoSignal kSignals[] = {VideoSignal::Rgb, VideoSignal::Component, VideoSignal::SVideo,
                                     VideoSignal::Composite, VideoSignal::Rf};
-constexpr const char *kSignalNames[] = {"RGB", "Component", "S-Video", "Composite", "RF"};
+constexpr const char *kSignalIds[] = {"video.signal.rgb", "video.signal.component",
+                                      "video.signal.svideo", "video.signal.composite",
+                                      "video.signal.rf"};
 
 int filterIndex(ScreenFilter f) {
   for (int i = 0; i < 5; ++i)
@@ -42,6 +47,8 @@ std::string tenths(float v, bool sign) {
 }
 
 } // namespace
+
+std::string FirstBootMenu::chestFootnote() { return tr("first_boot.chest.footnote"); }
 
 FirstBootMenu::FirstBootMenu(FirstBootChoices initial) : chosen_(initial), live_(initial) {
   enterPage(Page::Display, +1);
@@ -153,72 +160,73 @@ void FirstBootMenu::choose(int row) {
 
 std::vector<Row> FirstBootMenu::rows() const {
   std::vector<Row> r;
-  auto choice = [&](const char *label, bool marked) {
+  auto choice = [&](const char *labelId, bool marked) {
     Row row;
     row.kind = Row::Kind::Choice;
-    row.label = label;
+    row.label = tr(labelId);
     row.marked = marked;
     r.push_back(row);
   };
-  auto picker = [&](const char *label, std::string value, bool canL, bool canR) {
+  auto picker = [&](const char *labelId, std::string value, bool canL, bool canR) {
     Row row;
     row.kind = Row::Kind::Picker;
-    row.label = label;
+    row.label = tr(labelId);
     row.value = std::move(value);
     row.canLeft = canL;
     row.canRight = canR;
     r.push_back(row);
   };
-  auto action = [&](const char *label) {
+  auto action = [&](const char *labelId) {
     Row row;
     row.kind = Row::Kind::Action;
-    row.label = label;
+    row.label = tr(labelId);
     r.push_back(row);
   };
   switch (page_) {
   case Page::Display:
-    choice("Full screen", chosen_.windowMode == gpu::WindowMode::Fullscreen);
-    choice("Window", chosen_.windowMode == gpu::WindowMode::Windowed);
+    choice("video.display.fullscreen", chosen_.windowMode == gpu::WindowMode::Fullscreen);
+    choice("video.display.window", chosen_.windowMode == gpu::WindowMode::Windowed);
     break;
   case Page::Scaling:
-    choice("Integer", chosen_.scaling == gpu::Scaling::Integer);
-    choice("Fill screen", chosen_.scaling == gpu::Scaling::Fit);
+    choice("video.scaling.integer", chosen_.scaling == gpu::Scaling::Integer);
+    choice("video.scaling.fill", chosen_.scaling == gpu::Scaling::Fit);
     break;
   case Page::Filter:
     for (int i = 0; i < 5; ++i)
-      choice(kFilterNames[i], chosen_.filter == kFilters[i]);
+      choice(kFilterIds[i], chosen_.filter == kFilters[i]);
     break;
   case Page::Signal:
     for (int i = 0; i < 5; ++i)
-      choice(kSignalNames[i], chosen_.signal == kSignals[i]);
+      choice(kSignalIds[i], chosen_.signal == kSignals[i]);
     break;
   case Page::Curvature:
-    picker("Curvature", tenths(chosen_.crtCurvature, false), chosen_.crtCurvature > 0.05f,
+    picker("first_boot.curvature.label", tenths(chosen_.crtCurvature, false), chosen_.crtCurvature > 0.05f,
            chosen_.crtCurvature < 0.95f);
-    action("Continue");
+    action("common.continue");
     break;
   case Page::Buttons:
-    choice("Modern", chosen_.confirmModern);
-    choice("Original", !chosen_.confirmModern);
+    choice("common.modern", chosen_.confirmModern);
+    choice("common.original", !chosen_.confirmModern);
     break;
   case Page::Chest:
-    choice("Classic", !chosen_.chestModern);
-    choice("Modern *", chosen_.chestModern);
+    choice("common.classic", !chosen_.chestModern);
+    choice("first_boot.chest.modern", chosen_.chestModern);
     break;
   case Page::Calibration:
-    picker("Brightness", tenths(chosen_.brightness, true),
+    picker("common.brightness", tenths(chosen_.brightness, true),
            chosen_.brightness > gpu::kBrightnessMin + 0.05f,
            chosen_.brightness < gpu::kBrightnessMax - 0.05f);
-    picker("Gamma", tenths(chosen_.gamma, false), chosen_.gamma > gpu::kGammaMin + 0.05f,
+    picker("common.gamma", tenths(chosen_.gamma, false), chosen_.gamma > gpu::kGammaMin + 0.05f,
            chosen_.gamma < gpu::kGammaMax - 0.05f);
-    action("Continue");
+    action("common.continue");
     break;
   case Page::Volume:
-    picker("Volume", fmt::format("{}%", chosen_.volumePercent), chosen_.volumePercent > 0,
+    picker("common.volume", tr("settings.value.percent", {{"value", chosen_.volumePercent}}),
+           chosen_.volumePercent > 0,
            chosen_.volumePercent < 100);
-    action("Continue");
+    action("common.continue");
     break;
-  case Page::Done: action("Start the game"); break;
+  case Page::Done: action("first_boot.done.start_game"); break;
   }
   return r;
 }
@@ -288,14 +296,14 @@ void FirstBootMenu::handle(Action a) {
 View FirstBootMenu::view(const FirstBootIcons &icons, const IconAtlas *atlas,
                          const std::string &family) const {
   View v;
-  v.title = "FIRST BOOT";
+  v.title = tr("first_boot.title");
   v.pageInfo = fmt::format("{}/{}", pageNumber(), pageCount());
   v.rows = rows();
   v.cursor = cursor_;
-  const Prompt back{{icons.back}, "Back"};
-  const Prompt select{{icons.confirm}, "Select"};
-  const Prompt next{{icons.confirm}, "Next"};
-  const Prompt change{{icons.left, icons.right}, "Change"};
+  const Prompt back{{icons.back}, tr("prompt.back")};
+  const Prompt select{{icons.confirm}, tr("prompt.select")};
+  const Prompt next{{icons.confirm}, tr("prompt.next")};
+  const Prompt change{{icons.left, icons.right}, tr("prompt.change")};
   // The game's stills when the disc gave us some (L2/R2 flip them), else
   // the procedural scene.
   const Still *still = showsStill() ? &(*stills_)[still_] : nullptr;
@@ -310,48 +318,43 @@ View FirstBootMenu::view(const FirstBootIcons &icons, const IconAtlas *atlas,
   };
   switch (page_) {
   case Page::Display:
-    v.heading = "Display";
-    v.body = {"Welcome. A few choices before the game starts; each one applies at once, and "
-              "all of them can be changed later in Settings.",
-              "Play in full screen or in a window? (In the game, F11 or Alt+Enter switches.)"};
+    v.heading = tr("first_boot.display.heading");
+    v.body = {tr("first_boot.display.body1"), tr("first_boot.display.body2")};
     break;
   case Page::Scaling:
-    v.heading = "Scaling";
-    v.body = {"Integer: the sharpest picture, a whole multiple of the PS1's pixels, with a "
-              "black border.",
-              "Fill screen: the 4:3 picture as large as the screen allows. Neither one ever "
-              "stretches it."};
+    v.heading = tr("first_boot.scaling.heading");
+    v.body = {tr("first_boot.scaling.body1"), tr("first_boot.scaling.body2")};
     v.previewW = sceneW;
     v.preview = scenePreview;
     break;
   case Page::Filter:
-    v.heading = "Screen filter";
-    v.body = {"How should the picture look? Move over each one to see it on this screen, then "
-              "pick one."};
+    v.heading = tr("first_boot.filter.heading");
+    v.body = {tr("first_boot.filter.body")};
     v.previewW = sceneW;
     v.preview = scenePreview;
     break;
   case Page::Signal:
-    v.heading = "Video signal";
-    v.body = {"The cable between the console and the TV. RGB is the cleanest; Composite and RF "
-              "add the colour bleed of an old TV."};
+    v.heading = tr("first_boot.signal.heading");
+    v.body = {tr("first_boot.signal.body")};
     v.previewW = sceneW;
     v.preview = scenePreview;
     break;
   case Page::Curvature:
-    v.heading = "Screen filter: CRT curvature";
-    v.body = {"How curved the TV's glass is, from flat (0.0) to strongly rounded (1.0)."};
+    v.heading = tr("first_boot.curvature.heading");
+    v.body = {tr("first_boot.curvature.body")};
     v.previewW = pickerSceneW;
     v.preview = scenePreview;
     break;
   case Page::Buttons: {
-    v.heading = "Confirm and cancel";
-    v.body = {"Which button confirms in menus? Modern: the bottom button. Original: the right "
-              "button, as on the PS1. Only menus change; field controls stay as they are."};
+    v.heading = tr("first_boot.buttons.heading");
+    v.body = {tr("first_boot.buttons.body")};
     v.previewW = 132;
     const std::string cross = icons.cross, circle = icons.circle;
     const bool modern = chosen_.confirmModern;
-    v.preview = [atlas, family, cross, circle, modern](Canvas &c, int x, int y, int w, int) {
+    const std::string modernName = tr("common.modern"), originalName = tr("common.original"),
+                      okLabel = tr("first_boot.buttons.ok"), backLabel = tr("first_boot.buttons.back");
+    v.preview = [atlas, family, cross, circle, modern, modernName, originalName, okLabel,
+                 backLabel](Canvas &c, int x, int y, int w, int) {
       // The two layouts side by side, each with its buttons' real icons.
       const int colW = (w - 4) / 2;
       for (int i = 0; i < 2; ++i) {
@@ -360,7 +363,7 @@ View FirstBootMenu::view(const FirstBootIcons &icons, const IconAtlas *atlas,
         drawWindow(c, cx, y, colW, 50);
         if (isModern == modern)
           c.blend(cx + 2, y + 2, colW - 4, 46, {72, 96, 168}, 90);
-        drawText(c, cx + 6, y + 4, isModern ? "Modern" : "Original", kHeadColor);
+        drawText(c, cx + 6, y + 4, isModern ? modernName : originalName, kHeadColor);
         const std::string &ok = isModern ? cross : circle;
         const std::string &no = isModern ? circle : cross;
         int iy = y + 15;
@@ -368,8 +371,8 @@ View FirstBootMenu::view(const FirstBootIcons &icons, const IconAtlas *atlas,
           const std::string &name = k == 0 ? ok : no;
           int iw = atlas ? atlas->draw(c, cx + 6, iy, family, name) : 0;
           if (!iw)
-            iw = drawText(c, cx + 6, iy + 4, "[" + name + "]", kTextColor);
-          drawText(c, cx + 8 + iw, iy + 4, k == 0 ? "OK" : "Back", kTextColor);
+            iw = drawText(c, cx + 6, iy + 4, "[" + name + "]", kTextColor); // check_strings: ok (the icon's name)
+          drawText(c, cx + 8 + iw, iy + 4, k == 0 ? okLabel : backLabel, kTextColor);
           iy += 17;
         }
       }
@@ -377,16 +380,13 @@ View FirstBootMenu::view(const FirstBootIcons &icons, const IconAtlas *atlas,
     break;
   }
   case Page::Chest:
-    v.heading = "Storage chest";
-    v.body = {"Classic: the PS1's limits (32 weapons, 64 blades, 192 gems, 256 items, ...).",
-              "Modern: twice the room. The second half is kept in its own file beside the "
-              "memory card."};
-    v.footnote = kChestFootnote;
+    v.heading = tr("first_boot.chest.heading");
+    v.body = {tr("first_boot.chest.body1"), tr("first_boot.chest.body2")};
+    v.footnote = chestFootnote();
     break;
   case Page::Calibration:
-    v.heading = "Brightness";
-    v.body = {"Adjust until each symbol is barely visible: the dark one on black, the light one "
-              "on white."};
+    v.heading = tr("first_boot.calibration.heading");
+    v.body = {tr("first_boot.calibration.body")};
     v.previewW = pickerSceneW;
     v.preview = [still](Canvas &c, int x, int y, int w, int h) {
       if (!still) {
@@ -400,20 +400,19 @@ View FirstBootMenu::view(const FirstBootIcons &icons, const IconAtlas *atlas,
     };
     break;
   case Page::Volume:
-    v.heading = "Volume";
-    v.body = {"How loud the game plays. A tone plays as the level changes."};
+    v.heading = tr("first_boot.volume.heading");
+    v.body = {tr("first_boot.volume.body")};
     break;
   case Page::Done:
-    v.heading = "Ready";
-    v.body = {"All set. Everything chosen here is saved and can be changed later from "
-              "Settings on the title screen."};
+    v.heading = tr("first_boot.done.heading");
+    v.body = {tr("first_boot.done.body")};
     break;
   }
   const bool picker = cursor_ >= 0 && cursor_ < static_cast<int>(v.rows.size()) &&
                       v.rows[cursor_].kind == Row::Kind::Picker;
   if (picker)
     v.prompts.push_back(change);
-  v.prompts.push_back(page_ == Page::Done ? Prompt{{icons.confirm}, "Start"}
+  v.prompts.push_back(page_ == Page::Done ? Prompt{{icons.confirm}, tr("prompt.start")}
                       : picker || (cursor_ >= 0 && v.rows[cursor_].kind == Row::Kind::Action)
                           ? next
                           : select);

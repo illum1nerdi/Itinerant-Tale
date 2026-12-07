@@ -2,6 +2,7 @@
 // game (runtime/cdrom/game_files.h).
 
 #include "runtime/cdrom/game_files.h"
+#include "runtime/ui/strings.h"
 
 #include "runtime/cdrom/disc_image.h"
 
@@ -230,7 +231,7 @@ bool isDiscImageExtension(const std::string &ext) {
 static GameFilesCheck checkImpl(const std::filesystem::path &image, const DumpDb *db) {
   GameFilesCheck r;
   const std::string name = image.filename().string();
-  const std::string game = db && !db->game.empty() ? db->game : "the game";
+  const std::string game = db && !db->game.empty() ? db->game : ui::tr("game_files.the_game");
   std::string err;
   std::unique_ptr<DiscImage> disc;
   try {
@@ -239,7 +240,9 @@ static GameFilesCheck checkImpl(const std::filesystem::path &image, const DumpDb
     err = e.what();
   }
   if (!disc) {
-    r.message = fmt::format("Can't open {}: {}", name, err.empty() ? "unknown error" : err);
+    r.message = ui::tr("game_files.check.cant_open",
+                       {{"name", name},
+                        {"error", err.empty() ? ui::tr("game_files.unknown_error") : err}});
     return r;
   }
   r.format = disc->format();
@@ -249,14 +252,16 @@ static GameFilesCheck checkImpl(const std::filesystem::path &image, const DumpDb
   } catch (const std::exception &) {
   }
   if (!id.filesystem || id.serial.empty()) {
-    r.message = fmt::format("{} is not a PlayStation game disc ({} not found). Choose your "
-                            "{} disc image.",
-                            name, id.filesystem ? "SYSTEM.CNF" : "ISO 9660 file system", game);
+    r.message = ui::tr("game_files.check.not_ps1_disc",
+                       {{"name", name},
+                        {"missing", id.filesystem ? "SYSTEM.CNF" : "ISO 9660 file system"},
+                        {"game", game}});
     return r;
   }
   r.serial = id.serial;
   if (db && !db->dumps.empty() && !db->knowsSerial(id.serial)) {
-    r.message = fmt::format("{} is another game ({}), not {}.", name, id.serial, game);
+    r.message = ui::tr("game_files.check.other_game",
+                       {{"name", name}, {"serial", id.serial}, {"game", game}});
     return r;
   }
   // Readable to the end: the image holds the whole ISO 9660 volume (the
@@ -264,7 +269,7 @@ static GameFilesCheck checkImpl(const std::filesystem::path &image, const DumpDb
   // sector reads. A truncated dump fails here.
   const auto pvd = disc->readSector(16);
   if (!pvd) {
-    r.message = fmt::format("{} can't be read (sector 16). The dump may be damaged.", name);
+    r.message = ui::tr("game_files.check.cant_read_pvd", {{"name", name}});
     return r;
   }
   const uint8_t *d = pvd->getDataMode2Form1().data();
@@ -273,22 +278,18 @@ static GameFilesCheck checkImpl(const std::filesystem::path &image, const DumpDb
                           (static_cast<uint32_t>(d[83]) << 24);
   const uint32_t total = disc->getTotalSectors();
   if (volume > total) {
-    r.message = fmt::format("{} is incomplete: the disc has {} sectors, the image only {}. "
-                            "Dump the disc again.",
-                            name, volume, total);
+    r.message = ui::tr("game_files.check.incomplete",
+                       {{"name", name}, {"volume", volume}, {"total", total}});
     return r;
   }
   const uint32_t last = (volume ? volume : total) - 1;
   if (total == 0 || !disc->readSector(last)) {
-    r.message =
-        fmt::format("{} can't be read to the end (sector {}). The dump may be damaged.", name, last);
+    r.message = ui::tr("game_files.check.cant_read_end", {{"name", name}, {"sector", last}});
     return r;
   }
   r.ok = true;
   if (disc->cooked())
-    r.message = fmt::format("{} has 2048-byte sectors: movies and voices will be missing. A raw "
-                            "BIN/CUE or a CHD made from one has them.",
-                            name);
+    r.message = ui::tr("game_files.check.cooked", {{"name", name}});
   return r;
 }
 
@@ -297,7 +298,8 @@ GameFilesCheck checkGameFiles(const std::filesystem::path &image, const DumpDb *
     return checkImpl(image, db);
   } catch (const std::exception &e) { // a reader giving up on a damaged image
     GameFilesCheck r;
-    r.message = fmt::format("{} can't be read: {}", image.filename().string(), e.what());
+    r.message = ui::tr("game_files.check.cant_read",
+                       {{"name", image.filename().string()}, {"error", e.what()}});
     return r;
   }
 }

@@ -1,0 +1,188 @@
+// ps1Runtime -- the host string table; see runtime/ui/strings.h.
+
+#include "runtime/ui/strings.h"
+
+#include <algorithm>
+#include <cstdio>
+#include <fstream>
+#include <map>
+#include <mutex>
+#include <set>
+#include <sstream>
+
+#include <toml.hpp>
+
+// Generated at configure time from assets/lang/en.toml (CMakeLists.txt).
+extern const unsigned char kEmbeddedEnToml[];
+extern const unsigned long kEmbeddedEnTomlSize;
+
+namespace ps1::ui {
+
+namespace {
+
+using Table = std::map<std::string, std::string, std::less<>>;
+
+struct State {
+  std::mutex mu;
+  Table table;
+  std::set<std::string> warned;
+  bool loaded = false;
+};
+
+State &state() {
+  static State s;
+  return s;
+}
+
+void flatten(const std::string &prefix, const toml::value &v, Table &out) {
+  if (v.is_table()) {
+    for (const auto &[k, child] : v.as_table())
+      flatten(prefix.empty() ? k : prefix + "." + k, child, out);
+  } else if (v.is_string()) {
+    out[prefix] = v.as_string();
+  }
+}
+
+bool parseInto(std::string_view text, Table &out, std::string &err) {
+  try {
+    const toml::value doc = toml::parse_str(std::string(text));
+    flatten("", doc, out);
+    return true;
+  } catch (const std::exception &e) {
+    err = e.what();
+    return false;
+  }
+}
+
+// The embedded English, merged on first use. Caller holds the lock.
+void ensureLoaded(State &s) {
+  if (s.loaded)
+    return;
+  s.loaded = true;
+  std::string err;
+  const std::string_view text(reinterpret_cast<const char *>(kEmbeddedEnToml),
+                              static_cast<size_t>(kEmbeddedEnTomlSize));
+  if (!parseInto(text, s.table, err))
+    std::fprintf(stderr, "[strings] the embedded en.toml does not parse: %s\n", err.c_str());
+}
+
+// Looks `id` up; on a miss logs once and returns false.
+bool lookup(std::string_view id, std::string &out) {
+  State &s = state();
+  std::lock_guard<std::mutex> lock(s.mu);
+  ensureLoaded(s);
+  const auto it = s.table.find(id);
+  if (it != s.table.end()) {
+    out = it->second;
+    return true;
+  }
+  if (s.warned.insert(std::string(id)).second)
+    std::fprintf(stderr, "[strings] missing string id: %.*s\n", static_cast<int>(id.size()),
+                 id.data());
+  return false;
+}
+
+} // namespace
+
+namespace strings {
+
+std::string fill(std::string_view f, const std::vector<TrArg> &args) {
+  std::string out;
+  out.reserve(f.size() + 16);
+  for (size_t i = 0; i < f.size(); ++i) {
+    const char c = f[i];
+    if (c == '{' && i + 1 < f.size() && f[i + 1] == '{') {
+      out += '{';
+      ++i;
+    } else if (c == '}' && i + 1 < f.size() && f[i + 1] == '}') {
+      out += '}';
+      ++i;
+    } else if (c == '{') {
+      const size_t close = f.find('}', i + 1);
+      if (close == std::string_view::npos) {
+        out += c;
+        continue;
+      }
+      const std::string_view name = f.substr(i + 1, close - i - 1);
+      const auto a = std::find_if(args.begin(), args.end(),
+                                  [&](const TrArg &x) { return x.name == name; });
+      if (a != args.end())
+        out += a->value;
+      else
+        out.append(f.substr(i, close - i + 1)); // unknown: left as written
+      i = close;
+    } else {
+      out += c;
+    }
+  }
+  return out;
+}
+
+bool loadText(std::string_view text, std::string &err) {
+  Table add;
+  if (!parseInto(text, add, err))
+    return false;
+  State &s = state();
+  std::lock_guard<std::mutex> lock(s.mu);
+  ensureLoaded(s);
+  for (auto &[k, v] : add)
+    s.table[k] = std::move(v);
+  return true;
+}
+
+bool loadFile(const std::string &path, std::string &err) {
+  std::ifstream f(path, std::ios::binary);
+  if (!f) {
+    err = "cannot open " + path;
+    return false;
+  }
+  std::stringstream ss;
+  ss << f.rdbuf();
+  return loadText(ss.str(), err);
+}
+
+void reset() {
+  State &s = state();
+  std::lock_guard<std::mutex> lock(s.mu);
+  s.table.clear();
+  s.warned.clear();
+  s.loaded = false;
+}
+
+std::vector<std::string> ids() {
+  State &s = state();
+  std::lock_guard<std::mutex> lock(s.mu);
+  ensureLoaded(s);
+  std::vector<std::string> out;
+  for (const auto &kv : s.table)
+    out.push_back(kv.first);
+  return out;
+}
+
+bool has(std::string_view id) {
+  State &s = state();
+  std::lock_guard<std::mutex> lock(s.mu);
+  ensureLoaded(s);
+  return s.table.find(id) != s.table.end();
+}
+
+} // namespace strings
+
+std::string tr(std::string_view id, std::initializer_list<TrArg> args) {
+  std::string text;
+  if (!lookup(id, text))
+    return std::string(id);
+  return strings::fill(text, std::vector<TrArg>(args));
+}
+
+std::string trn(std::string_view id, long long n, std::initializer_list<TrArg> args) {
+  const std::string key = std::string(id) + (n == 1 ? "_one" : "_other");
+  std::string text;
+  if (!lookup(key, text))
+    return key;
+  std::vector<TrArg> all(args);
+  all.emplace_back("count", n);
+  return strings::fill(text, all);
+}
+
+} // namespace ps1::ui

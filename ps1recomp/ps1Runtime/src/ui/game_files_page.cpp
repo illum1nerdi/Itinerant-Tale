@@ -2,6 +2,8 @@
 
 #include "runtime/ui/game_files_page.h"
 
+#include "runtime/ui/strings.h"
+
 #include <fmt/format.h>
 
 #include <algorithm>
@@ -45,9 +47,7 @@ std::string fit(std::string text, int maxW, bool keepEnd) {
 std::string displayPath(const fs::path &p) { return p.generic_string(); }
 
 std::string intro(const std::string &game) {
-  return fmt::format("Choose your {} disc image (BIN/CUE, CHD, ECM, ISO, PBP, CCD, MDS, CSO "
-                     "or CDI).",
-                     game);
+  return tr("game_files.intro", {{"game", game.empty() ? tr("game_files.the_game") : game}});
 }
 
 } // namespace
@@ -88,7 +88,7 @@ void GameFilesPage::enter(const fs::path &dir, const fs::path &select) {
     std::error_code ec;
     fs::directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec);
     if (ec) {
-      message_ = fmt::format("Can't open the folder {}.", displayPath(dir));
+      message_ = tr("game_files.cant_open_folder", {{"path", displayPath(dir)}});
       if (!entries_.empty())
         return; // stay where we were
     }
@@ -111,9 +111,9 @@ void GameFilesPage::enter(const fs::path &dir, const fs::path &select) {
   dir_ = dir;
   entries_.clear();
   if (hooks_.dialog)
-    entries_.push_back({Entry::Kind::Dialog, "Open file dialog...", {}});
+    entries_.push_back({Entry::Kind::Dialog, tr("game_files.open_dialog"), {}});
   if (!dir_.empty() && (dir_.parent_path() != dir_ || hooks_.drives))
-    entries_.push_back({Entry::Kind::Up, "../  (up one folder)", {}});
+    entries_.push_back({Entry::Kind::Up, tr("game_files.up_one"), {}});
   if (dir_.empty() && hooks_.drives)
     for (const auto &d : hooks_.drives())
       entries_.push_back({Entry::Kind::Drive, d, fs::path(d)});
@@ -121,7 +121,7 @@ void GameFilesPage::enter(const fs::path &dir, const fs::path &select) {
     entries_.push_back(std::move(e));
   for (auto &e : files)
     entries_.push_back(std::move(e));
-  entries_.push_back({Entry::Kind::Quit, "Quit", {}});
+  entries_.push_back({Entry::Kind::Quit, tr("game_files.quit"), {}});
 
   // The cursor: on `select` (the folder just left), else the first image
   // file, else the first folder, else the first row.
@@ -200,7 +200,7 @@ void GameFilesPage::handle(Action a) {
 
 void GameFilesPage::choose(const fs::path &file) {
   const cdrom::GameFilesCheck r =
-      hooks_.check ? hooks_.check(file) : cdrom::GameFilesCheck{false, "No checker", {}, {}};
+      hooks_.check ? hooks_.check(file) : cdrom::GameFilesCheck{false, tr("game_files.no_checker"), {}, {}};
   message_ = r.message;
   if (r.ok) {
     std::error_code ec;
@@ -219,10 +219,10 @@ bool GameFilesPage::takeDialogRequest() {
 
 View GameFilesPage::view(const FirstBootIcons &icons) const {
   View v;
-  v.title = "FIRST BOOT";
-  v.heading = "Game files";
+  v.title = tr("first_boot.title");
+  v.heading = tr("game_files.heading");
   v.body.push_back(intro(hooks_.game));
-  v.body.push_back(fit(dir_.empty() ? std::string("Drives") : displayPath(dir_), kTextW, true));
+  v.body.push_back(fit(dir_.empty() ? tr("game_files.drives") : displayPath(dir_), kTextW, true));
   const int vis = visibleRows();
   const int n = static_cast<int>(entries_.size());
   for (int i = top_; i < std::min(n, top_ + vis); ++i) {
@@ -236,9 +236,9 @@ View GameFilesPage::view(const FirstBootIcons &icons) const {
   if (n > vis)
     v.pageInfo = fmt::format("{}/{}", cursor_ + 1, n);
   v.footnote = message_;
-  v.prompts.push_back(Prompt{{icons.pageL, icons.pageR}, "Scroll"});
-  v.prompts.push_back(Prompt{{icons.back}, "Up a folder"});
-  v.prompts.push_back(Prompt{{icons.confirm}, "Select"});
+  v.prompts.push_back(Prompt{{icons.pageL, icons.pageR}, tr("prompt.scroll")});
+  v.prompts.push_back(Prompt{{icons.back}, tr("prompt.up_folder")});
+  v.prompts.push_back(Prompt{{icons.confirm}, tr("prompt.select")});
   return v;
 }
 

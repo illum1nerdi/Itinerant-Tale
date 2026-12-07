@@ -1,9 +1,30 @@
 find_package(SDL2 REQUIRED)
 find_package(OpenGL REQUIRED)
 
+# The port's own text (docs/notes/international.md section 6): assets/lang/en.toml
+# is embedded as a byte array, so the menus never depend on an assets folder.
+# Re-generated when the file changes (it is a configure dependency).
+set(PS1_STRINGS_EN "${CMAKE_CURRENT_SOURCE_DIR}/../../assets/lang/en.toml"
+    CACHE FILEPATH "English string table embedded into the runtime")
+set(PS1_STRINGS_CPP "${CMAKE_CURRENT_BINARY_DIR}/strings_en_embedded.cpp")
+if(EXISTS "${PS1_STRINGS_EN}")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${PS1_STRINGS_EN}")
+    file(READ "${PS1_STRINGS_EN}" PS1_STRINGS_HEX HEX)
+    string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," PS1_STRINGS_HEX "${PS1_STRINGS_HEX}")
+else()
+    message(WARNING "${PS1_STRINGS_EN} not found: menus will show string ids")
+    set(PS1_STRINGS_HEX "")
+endif()
+file(WRITE "${PS1_STRINGS_CPP}.tmp"
+    "extern const unsigned char kEmbeddedEnToml[] = {${PS1_STRINGS_HEX}0};\n"
+    "extern const unsigned long kEmbeddedEnTomlSize = sizeof(kEmbeddedEnToml) - 1;\n")
+file(COPY_FILE "${PS1_STRINGS_CPP}.tmp" "${PS1_STRINGS_CPP}" ONLY_IF_DIFFERENT)
+
 # Disc images (every format), ISO 9660 and dump verification.  No SDL, so
 # command-line tools can use it.
 add_library(ps1Disc_lib STATIC
+    src/ui/strings.cpp
+    ${PS1_STRINGS_CPP}
     src/cdrom/cue_parser.cpp
     src/cdrom/bin_reader.cpp
     src/cdrom/iso9660.cpp

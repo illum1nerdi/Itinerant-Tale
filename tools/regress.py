@@ -348,6 +348,13 @@ def main():
                 n = byname[n].get("from_card") or byname[n]["from_settings"]
                 want.add(n)
         cps = [c for c in cps if c["name"] in want]
+    # The port's own text: every id used exists and every literal goes through tr()
+    # (tools/check_strings.py). Cheap, so it runs first.
+    r = subprocess.run([sys.executable, "-I", os.path.join(REPO, "tools", "check_strings.py"),
+                        "--quiet"], cwd=REPO)
+    if r.returncode != 0:
+        print("check_strings failed; no checkpoints run")
+        return 1
     if a.build:
         # Build once, up front. A failed build must stop the run: otherwise
         # every checkpoint quietly tests the previous executable (on Windows

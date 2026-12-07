@@ -1,5 +1,7 @@
 #include "runtime/gpu/osd.h"
 
+#include "runtime/ui/strings.h"
+
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -34,24 +36,27 @@ OsdBanner Osd::banner() const {
 }
 
 const char *osdBannerText(OsdBanner banner) {
+  // The string is kept per thread: the caller draws it before asking again.
+  static thread_local std::string text;
+  const int t = osd().valueTenths();
+  char num[16];
   switch (banner) {
-  case OsdBanner::ReportSaving: return "SAVING BUG REPORT";
-  case OsdBanner::ReportSaved: return "BUG REPORT SAVED";
-  case OsdBanner::ReportFailed: return "BUG REPORT FAILED";
-  case OsdBanner::ReportBusy: return "BUG REPORT BUSY";
+  case OsdBanner::ReportSaving: text = ui::tr("osd.report_saving"); break;
+  case OsdBanner::ReportSaved: text = ui::tr("osd.report_saved"); break;
+  case OsdBanner::ReportFailed: text = ui::tr("osd.report_failed"); break;
+  case OsdBanner::ReportBusy: text = ui::tr("osd.report_busy"); break;
   case OsdBanner::Brightness:
-  case OsdBanner::Gamma: {
-    static thread_local char buf[32];
-    const int t = osd().valueTenths();
-    if (banner == OsdBanner::Brightness)
-      std::snprintf(buf, sizeof buf, "BRIGHTNESS %c%d.%d", t < 0 ? '-' : '+', std::abs(t) / 10,
-                    std::abs(t) % 10);
-    else
-      std::snprintf(buf, sizeof buf, "GAMMA %d.%d", std::abs(t) / 10, std::abs(t) % 10);
-    return buf;
-  }
+    std::snprintf(num, sizeof num, "%c%d.%d", t < 0 ? '-' : '+', std::abs(t) / 10,
+                  std::abs(t) % 10);
+    text = ui::tr("osd.brightness", {{"value", num}});
+    break;
+  case OsdBanner::Gamma:
+    std::snprintf(num, sizeof num, "%d.%d", std::abs(t) / 10, std::abs(t) % 10);
+    text = ui::tr("osd.gamma", {{"value", num}});
+    break;
   default: return "";
   }
+  return text.c_str();
 }
 
 namespace {

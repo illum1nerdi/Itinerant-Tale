@@ -101,8 +101,7 @@ public:
   View view(const FirstBootIcons &icons, const IconAtlas *atlas, const std::string &family) const;
 
   /// The footnote of the chest page, exactly as the roadmap words it.
-  static constexpr const char *kChestFootnote =
-      "* A savegame using a Modern chest can't be exported to other versions of the game.";
+  static std::string chestFootnote();
 
 private:
   std::vector<Row> rows() const;

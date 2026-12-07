@@ -103,16 +103,14 @@ public:
   int cursor() const { return cursor_; }
   /// The rows of the category on show, in order.
   std::vector<Item> items() const;
-  static const char *categoryName(Category c);
+  static std::string categoryName(Category c);
 
   /// The screen for the toolkit to draw.
   View view(const FirstBootIcons &icons) const;
 
   /// The note shown under the chest limits when Classic is chosen while a
   /// save already uses the Modern second half.
-  static constexpr const char *kChestHalf2Note =
-      "Your saves' second chest halves are kept, hidden, and carried along with every save; "
-      "switch back to Modern to use them again.";
+  static std::string chestHalf2Note();
 
 private:
   Row row(Item it) const;

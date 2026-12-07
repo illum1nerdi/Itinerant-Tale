@@ -91,3 +91,11 @@ license = "GPL-3.0-or-later"
 created = 2026-12-06
 description = "Index of the button-prompt icon atlases"
 # END tools/make_button_icons.py
+
+[[asset]]
+path = "lang/en.toml"
+origin = "original"
+author = "Itinerant-Tale project"
+license = "GPL-3.0-or-later"
+created = 2026-12-07
+description = "English string table for the port's own text (menus, prompts, banners); embedded into the exe"

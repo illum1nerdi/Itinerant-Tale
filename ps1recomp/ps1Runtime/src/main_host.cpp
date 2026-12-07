@@ -63,6 +63,7 @@
 #include <runtime/gpu/host_screen.h>
 #include <runtime/cdrom/game_files.h>
 #include <runtime/ui/first_boot.h>
+#include <runtime/ui/strings.h>
 #include <runtime/ui/game_files_page.h>
 #include <runtime/ui/native_file_dialog.h>
 #include <runtime/ui/debug_menu.h>
@@ -2038,7 +2039,7 @@ static ps1::gpu::OsdPicture makeTitleHint(int promptIcons) {
   const std::string icon =
       ps1::input::promptIconName(g_bindings, ps1::input::BTN_TRIANGLE, keyboard, fam);
   const ps1::ui::IconAtlas &atlas = menuIconAtlas("settings");
-  constexpr const char *kLabel = "Settings";
+  const std::string kLabel = ps1::ui::tr("title.settings_hint");
   const auto size = atlas.size(family, icon);
   ps1::ui::Canvas c;
   c.w = size[0] + 4 + ps1::ui::textWidth(kLabel) + 2;
@@ -2177,29 +2178,40 @@ static std::vector<std::string> debugInfoLines(ps1::Memory &mem) {
   const uint32_t control = mem.read32(0x800F196C);
   const uint8_t menuId = mem.read8(0x800F51C0);
   std::vector<std::string> out;
-  out.push_back(fmt::format("Zone {}  room {}  {}", zone, map, name));
-  out.push_back(fmt::format("VBlank {}",
-                            ps1::psyq::psyq_state().vsyncCounter.load(std::memory_order_relaxed)));
-  out.push_back(fmt::format("Speed {}x  (base {}x, fast forward {})", currentSpeed(), g_baseSpeed,
-                            fastForwardActive() ? "held" : "off"));
-  out.push_back(fmt::format("Control mode {}{}", control, control == 1 ? "  (Ashley free)" : ""));
-  out.push_back(fmt::format("Menu 0x{:02X}{}  screen transition {}", menuId,
-                            menuId == 0x3F ? " (none)" : "", mem.read8(0x800F1A48)));
+  using ps1::ui::tr;
+  out.push_back(tr("debug.info.zone_room", {{"zone", zone}, {"room", map}, {"name", name}}));
+  out.push_back(tr("debug.info.vblank",
+                   {{"count", ps1::psyq::psyq_state().vsyncCounter.load(
+                                  std::memory_order_relaxed)}}));
+  out.push_back(tr("debug.info.speed",
+                   {{"speed", currentSpeed()},
+                    {"base", g_baseSpeed},
+                    {"ff", tr(fastForwardActive() ? "debug.info.ff_held" : "debug.info.ff_off")}}));
+  out.push_back(tr("debug.info.control",
+                   {{"mode", control},
+                    {"free", control == 1 ? tr("debug.info.control_free") : std::string()}}));
+  out.push_back(tr("debug.info.menu",
+                   {{"id", fmt::format("{:02X}", menuId)},
+                    {"none", menuId == 0x3F ? tr("debug.info.menu_none") : std::string()},
+                    {"transition", mem.read8(0x800F1A48)}}));
   // Ashley: vs_battle_actors[0] -> stats (runtime/debug/cheats.h's chain).
   const uint32_t actor = mem.read32(0x800F1928);
   const uint32_t stats = isRam(actor) ? mem.read32(actor + 0x3C) : 0;
   if (isRam(stats) && isRam(stats + 0x24))
-    out.push_back(fmt::format("Ashley HP {}/{}  MP {}/{}  RISK {}  STR {}",
-                              mem.read16(stats + 0x18), mem.read16(stats + 0x1A),
-                              mem.read16(stats + 0x1C), mem.read16(stats + 0x1E),
-                              mem.read16(stats + 0x20), mem.read16(stats + 0x22)));
+    out.push_back(tr("debug.info.ashley", {{"hp", mem.read16(stats + 0x18)},
+                                           {"hp_max", mem.read16(stats + 0x1A)},
+                                           {"mp", mem.read16(stats + 0x1C)},
+                                           {"mp_max", mem.read16(stats + 0x1E)},
+                                           {"risk", mem.read16(stats + 0x20)},
+                                           {"str", mem.read16(stats + 0x22)}}));
   else
-    out.push_back("Ashley's stats: not loaded");
+    out.push_back(tr("debug.info.ashley_unloaded"));
   std::string on;
   for (const auto &c : g_cheats.list())
     if (c.enabled && on.find(c.name) == std::string::npos)
       on += (on.empty() ? "" : ", ") + c.name;
-  out.push_back("Cheats on: " + (on.empty() ? std::string("none") : on));
+  out.push_back(tr("debug.info.cheats_on",
+                   {{"list", on.empty() ? tr("debug.info.cheats_none") : on}}));
   return out;
 }
 
@@ -2245,11 +2257,10 @@ static bool runDebugMenu(ps1::gpu::Presenter &renderer,
       !script && g_debugWarpZone >= 0 ? g_debugWarpZone : static_cast<int>(mem.read32(0x800F1880));
   // The Actions page (src/psyq/vs_actions.cpp; PS1_DEBUG_ACTIONS for scripts).
   std::vector<ps1::ui::DebugMenu::ActionItem> actions = {
-      {"fill-inventory", "Fill inventory",
-       "Fills the bag's free slots: weapons, blades, grips, shields, armour, gems, keys, "
-       "sigils, items, grimoires."},
-      {"max-level", "Max level",
-       "HP/MP 999, STR/INT/AGL 999, RISK 0; every Break Art, Battle Ability and spell."},
+      {"fill-inventory", ps1::ui::tr("debug.action.fill_inventory.label"),
+       ps1::ui::tr("debug.action.fill_inventory.about")},
+      {"max-level", ps1::ui::tr("debug.action.max_level.label"),
+       ps1::ui::tr("debug.action.max_level.about")},
   };
   ps1::ui::DebugMenu dm(std::move(cheats), std::move(rooms), startZone, std::move(actions));
   dm.setInfo(debugInfoLines(mem));
@@ -3198,10 +3209,11 @@ int main(int argc, char *argv[]) {
       } else if (!disc.found && !explicitDisc && !discCandidates.installRoot.empty() &&
                  disc.source != ps1::cdrom::GameFilesSource::Settings) {
         // Looked everywhere: point the player at DISC/.
-        filesProblem = "No disc image found. Copy it into the DISC folder, or choose it here.";
+        filesProblem = ps1::ui::tr("game_files.no_disc_found");
       } else if (!disc.found) {
         filesProblem =
-            fmt::format("Not found: {}", std::filesystem::path(disc.path).generic_string());
+            ps1::ui::tr("game_files.not_found",
+                        {{"path", std::filesystem::path(disc.path).generic_string()}});
       } else if (interactive && explicitDisc) { // 2..5 were checked already
         const auto check = ps1::cdrom::checkGameFiles(
             disc.path, g_gameFilesDb ? &*g_gameFilesDb : nullptr);
