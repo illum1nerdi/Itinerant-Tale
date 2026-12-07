@@ -433,6 +433,16 @@ Order matters here. Reach gameplay first, then do controller support **before an
     2. Ship the runtime with an interpreter (or dynarec) for the game code, so it works without any game code inside; an optional local recompile speeds it up.
     3. Publish binaries with the game code inside, as some recompilation projects do; a legal grey area.
   - Whatever is chosen, no binary goes into the git tree itself; release files are attached to GitHub Releases.
+  - **User decision (2026-12-07): interpreter on every platform.** Releases run the game's code from the player's disc through a **cached interpreter** (decode once per block, invalidate on writes/overlay loads); no game code ships.
+    - Precedent: VagrantStory-Port ships an interpreter, including an 8 MB Android APK; vagrantstory_recomp compiles locally at first launch.
+    - The static recompiler stays as the development/test path, and possibly a later optional local speed boost.
+    - **Fast forward is capped at 8x** (the user: even 4x borders on overkill). That sets the interpreter's speed target: at least 8x real time on a low-end desktop at 1x internal resolution, and at least 2x on an Android handheld.
+- [ ] **Cached interpreter CPU backend (user decision, 2026-12-07).**
+  - A second CPU executor running guest code from RAM: R3000A + GTE + COP0, load delays, branch delay slots, exceptions/IRQs at the same points as the recompiled path.
+  - The same entry hooks (`configs/entry_hooks.txt`), HLE BIOS/PsyQ hooks and dispatch tables, keyed by guest PC.
+  - A block cache invalidated on RAM writes to cached code, overlay loads and DMA into code.
+  - Selected at start-up (`PS1_CPU=interp|recomp`); default `recomp` in dev builds until it passes.
+  - *Done when:* the full regress passes on the interpreter, the every-room sweep is clean, and speed is measured on PC and in the Android emulator.
 - [ ] **Android build.** Prerequisite for the dual-screen item below.
   - Cross-compile the runtime and the generated code with the NDK (arm64-v8a); SDL already runs on Android.
   - The disc image comes from a file the user picks with Android's storage picker; `game_assets/` is built on the device as on desktop.
