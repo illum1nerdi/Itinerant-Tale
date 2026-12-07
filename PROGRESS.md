@@ -36,6 +36,13 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - The CRT mask, glow and brightness boost (1.25, which slightly clips highlights) are fixed for now: should they be settings like curvature?
 - **Dual-screen layout (asked 2026-12-05).** Which elements should move to the bottom screen by default? My proposal: the area map and HP/MP/RISK always; menus (equipment, inventory, workshop) open on the bottom screen while the game keeps running on top; the Chain/Defense gauges and target info stay on the top screen, because you watch them during combat timing. Not blocking: this needs the Android build, the hardware renderer and the HUD/UI work first.
 
+## Merge, 2026-12-07 (29): widescreen fog margins; 4:3 cutscenes (increment 9)
+- **Snowfly seam:** the game paints a flat full-screen 2D backdrop and never clears the frame. Untextured / <4-texel full-4:3 layers now cover the wide margins; detailed pictures stay centred (no stretch). Fades darken the margins too.
+- **Cutscenes:** `eventState>=2 && playMode==3 && scene byte 0x800EB9AF==1`, checked at BATTLE's frame swap (hook 0x8007629C, so the interpreter fires it too). Cut to 4:3 at once, back to wide after 3 frames. In-fight scripted moments stay wide.
+  - **Note:** the cut lands as the HUD fades, a few frames before the camera leaves Ashley.
+- **Evidence:** `C:\tmp\widescreen3.png`. 1571 unit tests; regress 49/49 (new `cutscene-16x9`).
+- **Left:** the dragon cutscene at 16:9 unchecked; snowflake rects stay in the 4:3 area.
+
 ## Merges, 2026-12-07 (27-28): cached interpreter; widescreen culling
 - **Cached interpreter** (`PS1_CPU=interp`, `[runtime] cpu`; default recomp).
   - Pre-decoded blocks with invalidation on stores, DMA and overlay loads; the same entry hooks by guest PC.

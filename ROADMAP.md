@@ -421,7 +421,8 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - Widescreen gains little there.
     - The COMMAND popup over the field is not a full-screen menu: the field stays wide and the popup is placed like the HUD.
     - **Done 2026-12-07:** menus pillarboxed, the field wide under COMMAND, the HUD at the edges.
-    - **Left:** the battle sphere squeeze (user to look in game), the Snowfly Forest fog layer covering only the centre 4:3, and the 4:3 cutscene switch (increment 9). Culling (increment 8) needed no patch.
+    - **Done:** culling (increment 8, no patch needed), Snowfly fog margins, 4:3 cutscenes with a hard cut (increment 9).
+    - **Left:** the battle sphere squeeze (user to look in game), the dragon cutscene at 16:9, snowflakes in the margins.
   - **In the field and in battle:** HP/MP/RISK, the map and compass, Chain and Defense ability gauges, target info, and message boxes move to the corners and edges they belong to.
   - **Menus:** the status screen, equipment, inventory, workshop and the other menu screens are laid out across the full width, not boxed in the middle.
   - **How:** find the code that places each element (its screen X/Y, usually constants or a layout table) with mips-analyst, and move it with the guarded patch/hook tables, per element and per aspect ratio. Elements anchor left, centre or right. Where the game draws a menu as one fixed block, widen its frame and spread its contents.
