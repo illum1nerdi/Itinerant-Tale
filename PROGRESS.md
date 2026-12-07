@@ -8,7 +8,7 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 - **Hardware renderer / widescreen (2026-12-07; design in `docs/notes/hardware-renderer.md`; first increment `C:\tmp\hwr_first.png`):**
   - *Answered:* 4:3 cutscenes switch with a hard cut. Every cutscene off the default camera angle goes 4:3; scripted moments at the default camera stay widescreen.
   - *Answered (dither):* three choices in Video settings: Original, High-res dither, True gradient (see ROADMAP "Smooth gradients").
-  2. The map fade, cutscene glow and menu crossfade stay at 1x pixels until GPU replay lands. OK meanwhile?
+  - *Answered (effects):* the map fade, cutscene glow and menu crossfade at 1x are fine for now.
   3. A centred 4:3 HUD in widescreen until the "Widescreen UI layout" item. OK?
 - **Snowfly Forest map (2026-12-07; `C:\tmp\forest_map.png`, local):**
   1. Letters only (as built), or lines too? Lines would cross the screen because maze links don't follow the room layout.
