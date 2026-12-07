@@ -70,7 +70,8 @@ std::vector<Item> SettingsMenu::items() const {
   case Category::Audio: return {Item::Volume, Item::FastForwardAudio};
   case Category::Gameplay:
     return {Item::Confirm,    Item::Chest,   Item::ChestLimits, Item::SaveList,
-            Item::ListPaging, Item::HoldMap, Item::HoldMapMs,   Item::FastForwardSpeed};
+            Item::ListPaging, Item::ForestMap, Item::HoldMap, Item::HoldMapMs,
+            Item::FastForwardSpeed};
   default: return {Item::RunFirstBoot, Item::BackToTitle};
   }
 }
@@ -168,6 +169,7 @@ Row SettingsMenu::row(Item it) const {
     break;
   case Item::SaveList: onOff("Save list", v.saveList, "List of 50", "Classic"); break;
   case Item::ListPaging: onOff("List paging (L2/R2)", v.listPaging); break;
+  case Item::ForestMap: onOff("Snowfly Forest map", v.forestMap, "Modern", "Classic"); break;
   case Item::HoldMap: onOff("Hold menu for map", v.holdMenuForMap); break;
   case Item::HoldMapMs:
     number("Hold time", fmt::format("{} ms", v.holdMenuForMapMs), v.holdMenuForMapMs > 100,
@@ -222,6 +224,7 @@ void SettingsMenu::change(Item it, int d) {
   case Item::ChestLimits: v.chestModern = right; break;
   case Item::SaveList: v.saveList = !right; break;
   case Item::ListPaging: v.listPaging = !right; break;
+  case Item::ForestMap: v.forestMap = !right; break;
   case Item::HoldMap: v.holdMenuForMap = !right; break;
   case Item::HoldMapMs:
     v.holdMenuForMapMs = std::clamp(v.holdMenuForMapMs + 100 * d, 100, 3000);
@@ -303,6 +306,9 @@ std::string SettingsMenu::help(Item it) const {
     return "List of 50: one list of save slots over ten card files. Classic: the two-card "
            "picker.";
   case Item::ListPaging: return "L2/R2 page up and down through the menus' item lists.";
+  case Item::ForestMap:
+    return "Modern: forest exits on the map and minimap show a letter once taken (the same letter "
+           "at the other end), ? until then. Classic: no labels.";
   case Item::HoldMap: return "Holding the menu button in the field opens the map; a tap is still the menu.";
   case Item::HoldMapMs: return "How long the menu button must be held to open the map.";
   case Item::FastForwardSpeed: return "How fast the game runs while fast forward is held.";

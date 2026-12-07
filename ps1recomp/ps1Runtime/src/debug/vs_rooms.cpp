@@ -1,6 +1,7 @@
 // Vagrant Story room data parsers (see runtime/debug/vs_rooms.h).
 #include "runtime/debug/vs_rooms.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 
@@ -79,6 +80,8 @@ Door decodeDoor(const uint8_t *p) {
   d.x = tt & 31;
   d.z = (tt >> 5) & 31;
   d.unlockValue = w4 & 0xFF;
+  d.srcX = (w4 >> 8) & 31;
+  d.srcZ = (w6 >> 10) & 31;
   d.unlockFlag = w6 & 0x3FF;
   d.doorId = p[8];
   return d;
@@ -97,6 +100,54 @@ std::vector<Door> mpdDoors(const std::vector<uint8_t> &mpd) {
     return out;
   for (uint32_t i = 0; i + 12 <= len; i += 12)
     out.push_back(decodeDoor(mpd.data() + at + i));
+  return out;
+}
+
+std::pair<int, int> mpdTileSize(const std::vector<uint8_t> &mpd) {
+  const uint32_t room = le32(mpd, 0);
+  if (room == 0 || room + 0x60 > mpd.size())
+    return {0, 0};
+  const uint64_t at = room + 0x60ull + le32(mpd, room); // after the geometry
+  if (le32(mpd, room + 4) < 4 || at + 4 > mpd.size())
+    return {0, 0};
+  return {le16(mpd.data() + at), le16(mpd.data() + at + 2)};
+}
+
+Edge tileEdge(int x1, int z1, int x2, int z2, int w, int h) {
+  const double cx = (x1 + x2) / 2.0, cz = (z1 + z2) / 2.0;
+  bool alongX; // the doorway runs along x: it is on a z edge
+  if (x1 != x2 && z1 == z2)
+    alongX = true;
+  else if (z1 != z2 && x1 == x2)
+    alongX = false;
+  else // one tile (or a diagonal pair): the nearest edge
+    alongX = std::min(cz, h - cz) * std::max(w, 1) <= std::min(cx, w - cx) * std::max(h, 1);
+  if (alongX)
+    return cz < h / 2.0 ? Edge::PlusZ : Edge::MinusZ;
+  return cx < w / 2.0 ? Edge::PlusX : Edge::MinusX;
+}
+
+std::vector<Doorway> doorways(const std::vector<Door> &doors, int w, int h) {
+  std::vector<Doorway> out;
+  for (size_t i = 0; i < doors.size();) {
+    const Door &a = doors[i];
+    const bool pair = i + 1 < doors.size() && doors[i + 1].zone == a.zone &&
+                      doors[i + 1].map == a.map &&
+                      std::abs(doors[i + 1].srcX - a.srcX) + std::abs(doors[i + 1].srcZ - a.srcZ) == 1;
+    const Door &b = pair ? doors[i + 1] : a;
+    Doorway d;
+    d.zone = a.zone;
+    d.map = a.map;
+    d.edge = tileEdge(a.srcX, a.srcZ, b.srcX, b.srcZ, w, h);
+    d.tx = (a.srcX + b.srcX) / 2.0;
+    d.tz = (a.srcZ + b.srcZ) / 2.0;
+    d.arrive[0] = a.x;
+    d.arrive[1] = a.z;
+    d.arrive[2] = b.x;
+    d.arrive[3] = b.z;
+    out.push_back(d);
+    i += pair ? 2 : 1;
+  }
   return out;
 }
 

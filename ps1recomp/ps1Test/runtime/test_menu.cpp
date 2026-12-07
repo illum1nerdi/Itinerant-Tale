@@ -308,6 +308,11 @@ TEST(SettingsMenu, GameplayRowsAndBack) {
   ASSERT_EQ(m.items()[m.cursor()], Item::ListPaging);
   m.handle(Action::Right);
   EXPECT_FALSE(m.values().listPaging);
+  m.handle(Action::Down); // Snowfly Forest map
+  EXPECT_EQ(m.items()[m.cursor()], Item::ForestMap);
+  EXPECT_TRUE(m.values().forestMap);
+  m.handle(Action::Right);
+  EXPECT_FALSE(m.values().forestMap);
   m.handle(Action::Down); // Hold menu for map
   m.handle(Action::Right);
   EXPECT_FALSE(m.values().holdMenuForMap);

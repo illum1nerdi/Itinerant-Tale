@@ -894,6 +894,7 @@ void hook_chest_total(recomp_context *ctx) {
 // The hook on packageGameSaveData (MENU7 0x801037E8): every save, from any
 // menu. The settings still name the current save; the new one gets B.
 void hook_chest_package(recomp_context *ctx) {
+  vs_forest_on_save(ctx); // the forest map's record goes with the save too
   g_ram = ram(ctx);
   const Identity cur = settingsIdentity(ctx);
   if (!g_b.known || !sameSave(g_b.id, cur) || cur.slotState < 3)
@@ -998,7 +999,8 @@ void hook_chest_menu(recomp_context *ctx) {
 // PS1_DEBUG_CHEST=<vsync>: once the field menu is closed after that VBlank,
 // open a chest where Ashley stands (what a save point's chest does). Test aid.
 void hook_chest_debug(recomp_context *ctx) {
-  vs_warp_frame(ctx); // PS1_WARP (vs_warp.cpp)
+  vs_warp_frame(ctx);   // PS1_WARP (vs_warp.cpp)
+  vs_forest_frame(ctx); // the Snowfly Forest map's record (vs_forestmap.cpp)
   const uint32_t now = psyq_state().vsyncCounter.load(std::memory_order_relaxed);
   // Also the field's per-frame point for the Modern chest's second half:
   // close the transfer session, and carry B after a save / pick it up after

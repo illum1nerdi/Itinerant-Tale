@@ -32,6 +32,7 @@ struct Door {
   std::array<uint8_t, 12> raw{};
   int zone = 0, map = 0;      // where it leads
   int x = 0, z = 0;           // arrival tile (targetTile.x/.z)
+  int srcX = 0, srcZ = 0;     // the exit's own tile in this room (+4 x, +6 z)
   int unlockFlag = 0, unlockValue = 0;
   int doorId = 0;
 };
@@ -57,6 +58,31 @@ std::vector<std::pair<uint32_t, uint32_t>> zndMpdFiles(const std::vector<uint8_t
 
 /// The door section of an MPD file.
 std::vector<Door> mpdDoors(const std::vector<uint8_t> &mpd);
+
+/// The tile grid size of an MPD (its collision map's width, height).
+std::pair<int, int> mpdTileSize(const std::vector<uint8_t> &mpd);
+
+/// Which edge of a room a doorway is on, in the map's (scene) coordinates.
+/// The tile grid runs opposite to the scene's x and z: a low tile x is the
+/// scene's +x side, a low tile z its +z side.
+enum class Edge : uint8_t { PlusX, MinusX, PlusZ, MinusZ };
+
+/// The edge of a w x h room that tiles (x1, z1) and (x2, z2) lie on: a
+/// doorway two tiles wide runs along its edge (tiles differing in x: a z
+/// edge); a single tile takes the nearest edge.
+Edge tileEdge(int x1, int z1, int x2, int z2, int w, int h);
+
+/// One doorway of a room: its consecutive door records to one destination
+/// (each Snowfly Forest exit is two tiles wide, one record per tile).
+struct Doorway {
+  int zone = 0, map = 0;      // where it leads
+  Edge edge = Edge::PlusX;    // where it is in this room
+  double tx = 0, tz = 0;      // its tiles' centre in this room
+  int arrive[4] = {0, 0, 0, 0}; // arrival tiles in the destination: x1, z1, x2, z2
+};
+
+/// The doorways of a room from its door records and tile grid size.
+std::vector<Doorway> doorways(const std::vector<Door> &doors, int w, int h);
 
 /// Decodes a vs_Warp record.
 Door decodeDoor(const uint8_t *p);

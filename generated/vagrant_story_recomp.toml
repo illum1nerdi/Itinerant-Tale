@@ -8270,6 +8270,21 @@ name = "vs_title_menu"
 address = "0x8007093C"
 module = "TITLE"
 
+[[entry_hooks]]
+name = "vs_forest_map_scene"
+address = "0x801046B0"
+module = "MENU5"
+
+[[entry_hooks]]
+name = "vs_forest_map_labels"
+address = "0x801082A8"
+module = "MENU5"
+
+[[entry_hooks]]
+name = "vs_forest_minimap"
+address = "0x80098F8C"
+module = "BATTLE"
+
 
 # From configs/patches.txt (tools/regen.py)
 [[patches]]

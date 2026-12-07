@@ -688,6 +688,10 @@ static uint32_t g_holdMenuForMapMs = 500;
 // [game] list_paging: L2/R2 page through the menus' item lists
 // (src/psyq/vs_listpage.cpp); default true. PS1_LIST_PAGING=0/1 overrides.
 static bool g_listPaging = true;
+// [game] forest_map: "modern" (default; Snowfly Forest exits on the map
+// screen and minimap are labelled, src/psyq/vs_forestmap.cpp) or "classic".
+// PS1_FOREST_MAP overrides.
+static std::string g_forestMap = "modern";
 
 static void parseGameOptions(const std::string &text) {
   try {
@@ -706,6 +710,8 @@ static void parseGameOptions(const std::string &text) {
           std::clamp<int64_t>(toml::find<int64_t>(doc.at("game"), "hold_menu_for_map_ms"), 100, 3000));
     if (doc.contains("game") && doc.at("game").contains("list_paging"))
       g_listPaging = toml::find<bool>(doc.at("game"), "list_paging");
+    if (doc.contains("game") && doc.at("game").contains("forest_map"))
+      g_forestMap = toml::find<std::string>(doc.at("game"), "forest_map");
     if (doc.contains("audio") && doc.at("audio").contains("volume")) {
       const auto &v = doc.at("audio").at("volume");
       if (v.is_floating() || v.is_integer())
@@ -754,6 +760,15 @@ static void applyStorageChest() {
     g_listPaging = std::string(e) != "0" && std::string(e) != "false" && std::string(e) != "off";
   recomp_set_flag("listpaging", g_listPaging);
   fmt::print("[game] list paging (L2/R2): {}\n", g_listPaging ? "on" : "off");
+  if (const char *e = std::getenv("PS1_FOREST_MAP"); e && *e)
+    g_forestMap = e;
+  if (g_forestMap != "modern" && g_forestMap != "classic") {
+    fmt::print(stderr, "[game] forest_map: unknown \"{}\" (modern, classic); using modern\n",
+               g_forestMap);
+    g_forestMap = "modern";
+  }
+  recomp_set_flag("forestmap", g_forestMap == "modern");
+  fmt::print("[game] forest map: {}\n", g_forestMap);
 }
 
 static void loadControls() {
@@ -1631,6 +1646,7 @@ static ps1::ui::PortSettings currentPortSettings() {
   s.chestModern = g_chestLimits == "modern";
   s.saveList = g_saveList == "list";
   s.listPaging = g_listPaging;
+  s.forestMap = g_forestMap == "modern";
   s.holdMenuForMap = g_holdMapLive.load(std::memory_order_relaxed);
   s.holdMenuForMapMs = static_cast<int>(g_holdMapMsLive.load(std::memory_order_relaxed));
   // The nearest of the menu's speeds.
@@ -1768,6 +1784,11 @@ static void applyPortSettings(const ps1::ui::PortSettings &s, const ps1::ui::Por
     g_listPaging = s.listPaging;
     recomp_set_flag("listpaging", s.listPaging);
     put("game", "list_paging", s.listPaging);
+  }
+  if (s.forestMap != was.forestMap) {
+    g_forestMap = s.forestMap ? "modern" : "classic";
+    recomp_set_flag("forestmap", s.forestMap);
+    put("game", "forest_map", g_forestMap);
   }
   if (s.holdMenuForMap != was.holdMenuForMap) {
     g_holdMenuForMap = s.holdMenuForMap;

@@ -50,6 +50,7 @@ struct PortSettings {
   bool chestModern = false;
   bool saveList = true; // the 50-slot list (false: the classic two-card picker)
   bool listPaging = true;
+  bool forestMap = true; // the Snowfly Forest map (false: classic)
   bool holdMenuForMap = true;
   int holdMenuForMapMs = 500; // 100..3000, steps of 100
   int fastForwardSpeed = 4;   // one of kFastForwardSpeeds
@@ -74,7 +75,7 @@ public:
     // Audio
     Volume, FastForwardAudio,
     // Gameplay
-    Confirm, Chest, ChestLimits, SaveList, ListPaging, HoldMap, HoldMapMs, FastForwardSpeed,
+    Confirm, Chest, ChestLimits, SaveList, ListPaging, ForestMap, HoldMap, HoldMapMs, FastForwardSpeed,
     // System
     RunFirstBoot, BackToTitle,
   };
