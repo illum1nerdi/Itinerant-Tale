@@ -13,6 +13,11 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 - **Dual-screen layout (asked 2026-12-05).** Which elements should move to the bottom screen by default? My proposal: the area map and HP/MP/RISK always; menus (equipment, inventory, workshop) open on the bottom screen while the game keeps running on top; the Chain/Defense gauges and target info stay on the top screen, because you watch them during combat timing. Not blocking: this needs the Android build, the hardware renderer and the HUD/UI work first.
 
 ## Merges, night of 2026-12-06
+- **Late merges** (regress 14/14 after each; 1522 tests):
+  - **Scaling clean-up:** stretch removed; the window size follows the desktop scale.
+  - **Swap confirm/cancel:** modern by default, swapped only during menu time; new `every-submenu-modern` checkpoint.
+  - **Brightness/gamma:** in both renderers, on F8/F10.
+  - **Saves:** measured as already fast (about 0.75 s save, 0.5 s load, via the HLE BIOS file calls). The save checkpoints are cut from about 40 s to about 11 s.
 - **Instant storage chest:** merged (`vs_chest.cpp`).
   - **How the original works:** the container is the `containerData` block inside the current save. It is read from the card on open and kept only by a full SAVE on close.
   - **Instant mode** skips the prompt, the card screen and the save screens, and saves with the game's own packager. △ now commits as well (user decision).

@@ -489,7 +489,11 @@ Order matters here. Reach gameplay first, then do controller support **before an
   - **Remove `stretch`.** Never scale one axis without the other: any non-integer scaling (`fit`, "Fill screen") scales width and height together and keeps the 4:3 shape (pillarbox or letterbox as needed). Drop `stretch` from `--scaling`, F7's cycle, controls.toml and docs, and treat an old config value as `fit`.
   - **Windowed size on scaled desktops (125/150%…).** Keep per-monitor DPI awareness, so pixels stay sharp and Windows doesn't blur-resize the window. Choose the default window's integer multiple from the monitor's scale factor, so the window looks the expected size beside other apps. Re-pick it when the window moves to a monitor with a different scale. Fullscreen is unaffected: it always uses the monitor's real resolution.
   - *Done when:* F7 cycles only Integer/Fill screen; `--scaling stretch` maps to `fit` with a note; and on a 150% desktop the default window is about 1.5× larger in real pixels than at 100%, still an exact integer multiple.
-- [ ] **Brightness and gamma (user request, 2026-12-06).** A brightness/gamma adjustment applied in the presenter, after the filters and before output, in both Vulkan and OpenGL. It appears in the First Boot menu and in Video settings. The default is neutral, bit-identical to today.
+- [x] **Brightness and gamma (user request, 2026-12-06).** **Done 2026-12-06 (runtime part):**
+  - `adjustColor()` in the shared filter GLSL, after the filters, in both Vulkan and OpenGL; it is an identity at neutral.
+  - Settings: `[display] brightness/gamma`, `PS1_BRIGHTNESS/PS1_GAMMA`, and F8/F10 (Shift lowers, Ctrl resets), with an OSD banner.
+  - Regress 14/14.
+  - The First Boot and Video settings entries belong to those items. A brightness/gamma adjustment applied in the presenter, after the filters and before output, in both Vulkan and OpenGL. It appears in the First Boot menu and in Video settings. The default is neutral, bit-identical to today.
 - [ ] **HDR output (user request, 2026-12-06; for a future agent).** Render and present in HDR on HDR displays, with a toggle in Video settings (off by default).
   - **Vulkan:** an HDR10 swapchain (`VK_COLOR_SPACE_HDR10_ST2084_EXT` with A2B10G10R10, or scRGB FP16 where supported).
   - **Inverse tone mapping:** map the SDR game image to HDR with a paper-white setting (nits) and a peak-brightness setting. The CRT filter's glow and mask can use the extra range.
