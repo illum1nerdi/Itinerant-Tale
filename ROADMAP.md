@@ -402,6 +402,19 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - **Extended slots look different (user request, 2026-12-06).** In the chest lists, the slots beyond the Classic limit (the half stored in the sidecar) are drawn in a distinct tint, e.g. a different row/frame colour via a recoloured CLUT. A player who wants to export a save can then move items out of the tinted slots into normal ones: everything in untinted slots is in the PS1 save and exports cleanly. A short legend (e.g. "Tinted slots stay in this version only") on the chest screen. Mock this up from a real chest screenshot first and get the user's OK on the colour.
     - **Switching back to Classic** with more items than fit: decide a safe behaviour (refuse, or keep the overflow in the sidecar untouched). Ask the user if unclear.
     - Asked in the First Boot menu (see there) and in Settings → Gameplay.
+- [ ] **Fast saves and loads (user request, 2026-12-06).** On real hardware a new save took about 20 s, because the card writes 3 blocks (92 sectors of 128 bytes) at the slow SIO rate with per-sector acknowledgements.
+  - **Goal:** card reads and writes finish in a fraction of a second and stay safe.
+  - **First measure:** time a save and a load from the fixture with the current runtime, and find out what sets the pace: the SIO byte or ACK timing, the BIOS card events, the game's own per-sector VSync waits, or fixed "Saving…" message timers.
+  - **Then speed it up safely:**
+    - shorten the emulated card's per-byte and per-sector latency (keeping the order of IRQs and events intact);
+    - and/or complete whole sectors at once at the BIOS card-function level;
+    - keep the game's state machine and checksums untouched.
+    - Don't cut the message timers to zero: the player should still see "Saved" briefly.
+  - **Safety:**
+    - Write card files atomically (write a temp file, then rename), and only when a write completes.
+    - Never leave a half-written file if the game is closed mid-save.
+    - Run the save-overwrite and slot-2 regress checkpoints many times, and save then immediately load, to show no race.
+  - *Done when:* a new save and a load each take under about 2 s of wall time, regress passes repeatedly, and the card files are valid in another emulator.
 - [ ] **One save list of 50 slots (user request, 2026-12-06; on by default).** There is no "Memory Card Slot 1/2" picker: save and load go straight to one scrollable list of 50 slots.
   - **Layout:** each group of 5 slots is one memory-card file, 10 cards in all. Slot N lives on card ceil(N/5): slot 1 is on card 1, and slot 20 is on card 4.
   - **Card files:** cards are created and formatted silently the first time a slot on them is used. Each is a 128 KB `.mcr`, so all 10 come to about 1.3 MB.
