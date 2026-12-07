@@ -2003,6 +2003,8 @@ int main(int argc, char *argv[]) {
     recomp_set_flag("skipintro", true);
   if (const char *e = std::getenv("PS1_DEBUG"))
     g_debug = g_debug || (*e && std::strcmp(e, "0") != 0);
+  if (g_debug)
+    recomp_set_flag("debug", true); // PS1_WARP (vs_warp.cpp) and other debug tools
   if (g_debug && !config_path.empty()) {
     std::string text;
     if (std::FILE *f = std::fopen(config_path.c_str(), "rb")) {

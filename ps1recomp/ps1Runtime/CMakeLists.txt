@@ -60,6 +60,7 @@ add_library(ps1Runtime_lib STATIC
     src/gpu/screen_filter.cpp
     src/gpu/display_layout.cpp
     src/debug/cheats.cpp
+    src/debug/vs_rooms.cpp
     src/debug/bug_report.cpp
     src/debug/log_ring.cpp
     src/debug/log_level.cpp
@@ -87,6 +88,7 @@ add_library(ps1Runtime_lib STATIC
     src/psyq/psyq_libapi.cpp
     src/psyq/psyq_diag.cpp
     src/psyq/vs_chest.cpp
+    src/psyq/vs_warp.cpp
     src/psyq/vs_confirm.cpp
     src/psyq/vs_listpage.cpp
     src/psyq/vs_title.cpp

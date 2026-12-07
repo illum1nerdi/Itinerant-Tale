@@ -998,6 +998,7 @@ void hook_chest_menu(recomp_context *ctx) {
 // PS1_DEBUG_CHEST=<vsync>: once the field menu is closed after that VBlank,
 // open a chest where Ashley stands (what a save point's chest does). Test aid.
 void hook_chest_debug(recomp_context *ctx) {
+  vs_warp_frame(ctx); // PS1_WARP (vs_warp.cpp)
   const uint32_t now = psyq_state().vsyncCounter.load(std::memory_order_relaxed);
   // Also the field's per-frame point for the Modern chest's second half:
   // close the transfer session, and carry B after a save / pick it up after

@@ -1,0 +1,279 @@
+// Vagrant Story debug warp (ROADMAP "Debug tools"): jump to any zone/room.
+//
+// PS1_WARP=<zone>:<map>[:<x>:<z>][,...] (debug mode only: --debug /
+// PS1_DEBUG=1). Once the field is up and idle (control mode 0x800F196C = 1,
+// no menu, no screen transition, no zone/room file loading), the game's own
+// door code path runs: BATTLE warpToZone (another zone) or warpToMap (same
+// zone) with a vs_Warp record, then func_800A0ABC(0) (stop Ashley's walk) and
+// func_8008B8F8(record) (the door entered),
+// exactly what stepping on a door tile does (rood-reverse names, CC0).
+//
+// The vs_Warp comes from the disc, read at runtime and never stored: the
+// first door in the zone's rooms (then in every other zone) that leads into
+// the wanted room, so Ashley arrives on a real door tile. `:<x>:<z>`
+// overrides the arrival tile. Each later entry of the list runs once the
+// previous one has arrived. PS1_WARP=list prints every room the map screen
+// knows (SMALL/SCENnnn.ARM: zone, map, name) and the exits of the rooms
+// warped to. Mechanism and ids: docs/notes/warp.md.
+
+#include "runtime/cdrom/cdrom_controller.h"
+#include "runtime/cdrom/virtual_fs.h"
+#include "runtime/debug/vs_rooms.h"
+#include "runtime/memory.h"
+#include "runtime/psyq/psyq_registry.h"
+#include "runtime/psyq/psyq_state.h"
+#include "runtime/psyq/vs_guest.h"
+
+#include <fmt/format.h>
+
+#include <cstdlib>
+#include <map>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace ps1::psyq {
+namespace {
+using namespace guest;
+namespace vs = ps1::debug::vs;
+
+// --- Game addresses (USA). -----------------------------------------------
+constexpr uint32_t kZone = 0x800F1880;        // zoneContext.zndId
+constexpr uint32_t kZndCdFile = 0x800F18A0;   // zoneContext.zndCdFile (loading)
+constexpr uint32_t kMap = 0x800F18B4;         // zoneContext.mapId
+constexpr uint32_t kMpdCdFile = 0x800F18D8;   // zoneContext.mpdCdFile (loading)
+constexpr uint32_t kControlMode = 0x800F196C; // D_800F196C: 1 = Ashley free to move
+constexpr uint32_t kTransition = 0x800F1A48;  // vs_battle_screenTransitionStep
+constexpr uint32_t kMenuState = 0x800F51C0;   // vs_battle_menuState.currentMenu
+constexpr uint32_t fnWarpToMap = 0x8007C4E0;
+constexpr uint32_t fnWarpToZone = 0x8007C5C0;
+constexpr uint32_t fnStopActor = 0x800A0ABC;  // func_800A0ABC(actor)
+constexpr uint32_t fnSetDoorEntered = 0x8008B8F8; // func_8008B8F8(vs_Warp*): door used
+constexpr uint32_t kWarpRecord = 0x8000FF40;  // kernel area the HLE BIOS leaves unused
+constexpr int kSettleFrames = 30;             // idle field frames before a warp
+
+std::vector<vs::WarpSpec> g_queue;
+bool g_list = false;
+int g_idle = 0;
+bool g_inFlight = false;
+uint32_t g_startedAt = 0;
+
+cdrom::VirtualFs *disc(recomp_context *ctx) {
+  cdrom::CdromController *cd = ctx->mem->cdrom();
+  return cd ? cd->virtualFs() : nullptr;
+}
+
+std::vector<uint8_t> readLba(cdrom::VirtualFs *fs, uint32_t lba, uint32_t size) {
+  std::vector<uint8_t> out;
+  if (size > (4u << 20)) // no MPD is near this; a bad size from the disc
+    return out;
+  out.reserve(size);
+  for (uint32_t off = 0; off < size; off += 2048) {
+    const auto s = fs->readSector(lba + off / 2048);
+    if (!s)
+      return {};
+    const auto d = s->getDataMode2Form1();
+    out.insert(out.end(), d.begin(), d.end());
+  }
+  out.resize(size);
+  return out;
+}
+
+std::optional<std::vector<uint8_t>> readZnd(cdrom::VirtualFs *fs, int zone) {
+  return fs->readFile(fmt::format("MAP/ZONE{:03}.ZND", zone));
+}
+
+// Every room's door section, per zone, read once.
+std::map<int, std::vector<std::vector<vs::Door>>> g_doors;
+const std::vector<std::vector<vs::Door>> &zoneDoors(cdrom::VirtualFs *fs, int zone) {
+  auto it = g_doors.find(zone);
+  if (it != g_doors.end())
+    return it->second;
+  std::vector<std::vector<vs::Door>> rooms;
+  if (auto znd = readZnd(fs, zone))
+    for (const auto &[lba, size] : vs::zndMpdFiles(*znd))
+      rooms.push_back(size ? vs::mpdDoors(readLba(fs, lba, size)) : std::vector<vs::Door>{});
+  return g_doors[zone] = std::move(rooms);
+}
+
+// Room names from the map screen's scenes, read once.
+std::map<std::pair<int, int>, vs::SceneRoom> g_names;
+bool g_namesRead = false;
+void readNames(cdrom::VirtualFs *fs) {
+  if (g_namesRead)
+    return;
+  g_namesRead = true;
+  for (int n = 1; n < 100; ++n) {
+    auto arm = fs->readFile(fmt::format("SMALL/SCEN{:03}.ARM", n));
+    if (!arm)
+      continue;
+    for (const auto &r : vs::sceneRooms(*arm, n))
+      g_names.emplace(std::make_pair(r.zone, r.map), r);
+  }
+}
+// The scenes number a zone's rooms from 1 (MPD section F's ids); zoneContext,
+// the ZND's MPD list and vs_Warp from 0.
+std::string nameOf(int zone, int map) {
+  auto it = g_names.find({zone, map + 1});
+  return it == g_names.end() ? std::string("?") : it->second.name;
+}
+
+void printList(cdrom::VirtualFs *fs) {
+  readNames(fs);
+  fmt::print("[warp] {} named rooms (zone:room scene name; PS1_WARP=<zone>:<room>):\n",
+             g_names.size());
+  for (const auto &[key, r] : g_names)
+    if (r.map > 0)
+      fmt::print("[warp]   {}:{} scene {} {}\n", r.zone, r.map - 1, r.scene, r.name);
+}
+
+void printExits(cdrom::VirtualFs *fs, int zone, int map) {
+  const auto &rooms = zoneDoors(fs, zone);
+  if (map < 0 || map >= static_cast<int>(rooms.size()))
+    return;
+  for (const auto &d : rooms[map])
+    fmt::print("[warp]   exit -> {}:{} {} tile {},{} door {} lock {}>={}\n", d.zone, d.map,
+               nameOf(d.zone, d.map), d.x, d.z, d.doorId, d.unlockFlag, d.unlockValue);
+}
+
+// A door into zone:map: its own zone's rooms first, then every other zone.
+std::optional<vs::Door> findEntry(cdrom::VirtualFs *fs, int zone, int map, int *fromZone,
+                                  int *fromMap) {
+  auto scan = [&](int z) -> std::optional<vs::Door> {
+    const auto &rooms = zoneDoors(fs, z);
+    for (size_t m = 0; m < rooms.size(); ++m)
+      for (const auto &d : rooms[m])
+        if (d.zone == zone && d.map == map) {
+          *fromZone = z;
+          *fromMap = static_cast<int>(m);
+          return d;
+        }
+    return std::nullopt;
+  };
+  if (auto d = scan(zone))
+    return d;
+  // Every other zone (once; zoneDoors caches each, a missing ZND as empty).
+  for (int z = 0; z < 256; ++z) {
+    if (z == zone)
+      continue;
+    if (auto d = scan(z))
+      return d;
+  }
+  return std::nullopt;
+}
+
+bool fieldIdle(recomp_context *ctx) {
+  return rd32(ctx, kControlMode) == 1 && rd8(ctx, kMenuState) == 0x3F &&
+         rd8(ctx, kTransition) == 0 && rd32(ctx, kZndCdFile) == 0 && rd32(ctx, kMpdCdFile) == 0;
+}
+
+void startWarp(recomp_context *ctx, cdrom::VirtualFs *fs, const vs::WarpSpec &w, uint32_t now) {
+  readNames(fs);
+  const auto &rooms = zoneDoors(fs, w.zone);
+  if (w.map >= static_cast<int>(rooms.size())) {
+    fmt::print("[warp] zone {} has {} rooms; no room {}: skipped\n", w.zone, rooms.size(), w.map);
+    return;
+  }
+  int fromZone = -1, fromMap = -1;
+  std::optional<vs::Door> door = findEntry(fs, w.zone, w.map, &fromZone, &fromMap);
+  vs::Door d;
+  if (door) {
+    d = *door;
+  } else if (w.x < 0) {
+    fmt::print("[warp] no door leads into {}:{}; give a tile (PS1_WARP={}:{}:<x>:<z>)\n",
+               w.zone, w.map, w.zone, w.map);
+    return;
+  } else {
+    d.raw.fill(0);
+    d.raw[0] = static_cast<uint8_t>(w.zone);
+    d.raw[1] = static_cast<uint8_t>(w.map);
+  }
+  if (w.x >= 0) {
+    // targetTile.x/.z (u16 at +2) and the spawn x (+4 bits 8-12), z (+6 bits 10-14).
+    uint16_t tt = static_cast<uint16_t>(d.raw[2] | (d.raw[3] << 8));
+    tt = static_cast<uint16_t>((tt & ~0x3FFu) | w.x | (w.z << 5));
+    d.raw[2] = static_cast<uint8_t>(tt);
+    d.raw[3] = static_cast<uint8_t>(tt >> 8);
+    uint16_t a = static_cast<uint16_t>(d.raw[4] | (d.raw[5] << 8));
+    a = static_cast<uint16_t>((a & ~(31u << 8)) | (w.x << 8));
+    d.raw[4] = static_cast<uint8_t>(a);
+    d.raw[5] = static_cast<uint8_t>(a >> 8);
+    uint16_t b = static_cast<uint16_t>(d.raw[6] | (d.raw[7] << 8));
+    b = static_cast<uint16_t>((b & ~(31u << 10)) | (w.z << 10));
+    d.raw[6] = static_cast<uint8_t>(b);
+    d.raw[7] = static_cast<uint8_t>(b >> 8);
+    d.x = w.x;
+    d.z = w.z;
+  }
+  for (int i = 0; i < 12; ++i)
+    wr8(ctx, kWarpRecord + i, d.raw[i]);
+  const int zone = static_cast<int>(rd32(ctx, kZone));
+  const int map = static_cast<int>(rd32(ctx, kMap));
+  fmt::print("[warp] vsync={} from {}:{} ({}) to zone {} room {} ({}), tile {},{}{}\n", now, zone,
+             map, nameOf(zone, map), w.zone, w.map, nameOf(w.zone, w.map), d.x, d.z,
+             door ? fmt::format(" (the door from {}:{})", fromZone, fromMap) : std::string());
+  callGuest(ctx, w.zone == zone ? fnWarpToMap : fnWarpToZone, kWarpRecord, 0, 8);
+  callGuest(ctx, fnStopActor, 0);
+  // func_8008B8F8 looks the record's doorId up in the *current* room's scene
+  // data (getDoorId), which is right only when the record is one of this
+  // room's own doors; otherwise the warp routines' own NULL call stands
+  // (no door entered), so no unrelated map door is marked as used.
+  if (door && fromZone == zone && fromMap == map)
+    callGuest(ctx, fnSetDoorEntered, kWarpRecord);
+  g_inFlight = true;
+  g_startedAt = now;
+}
+
+} // namespace
+} // namespace ps1::psyq
+
+using namespace ps1::psyq;
+
+// Per field frame (BATTLE's frame swap; called by vs_chest.cpp's hook).
+void vs_warp_frame(recomp_context *ctx) {
+  if ((!g_list && g_queue.empty() && !g_inFlight) || !recomp_flag("debug"))
+    return;
+  ps1::cdrom::VirtualFs *fs = disc(ctx);
+  if (!fs)
+    return;
+  if (g_list) {
+    g_list = false;
+    printList(fs);
+  }
+  const uint32_t now = psyq_state().vsyncCounter.load(std::memory_order_relaxed);
+  if (!fieldIdle(ctx)) {
+    g_idle = 0;
+    return;
+  }
+  if (g_inFlight) {
+    const int zone = static_cast<int>(rd32(ctx, kZone));
+    const int map = static_cast<int>(rd32(ctx, kMap));
+    g_inFlight = false;
+    fmt::print("[warp] vsync={} arrived: zone {} room {} ({}), {} VBlanks\n", now, zone, map,
+               nameOf(zone, map), now - g_startedAt);
+    printExits(fs, zone, map);
+    g_idle = 0;
+    return;
+  }
+  if (g_queue.empty() || ++g_idle < kSettleFrames)
+    return;
+  const vs::WarpSpec w = g_queue.front();
+  g_queue.erase(g_queue.begin());
+  g_idle = 0;
+  startWarp(ctx, fs, w, now);
+}
+
+void psyq_register_warp() {
+  const char *e = std::getenv("PS1_WARP");
+  if (!e || !*e)
+    return;
+  std::string s = e;
+  if (s.rfind("list", 0) == 0) {
+    g_list = true;
+    s = s.size() > 5 && s[4] == ',' ? s.substr(5) : std::string();
+  }
+  if (!vs::parseWarpList(s, g_queue)) {
+    fmt::print(stderr, "[warp] PS1_WARP wants list or <zone>:<room>[:<x>:<z>][,...]: '{}'\n", e);
+    g_queue.clear();
+  }
+}

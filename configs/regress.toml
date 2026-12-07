@@ -74,6 +74,28 @@ allow = ['wait:0x80000000=0x99/39000:circle@20 TIMED OUT']
 load = """1300:start/20,1800:circle/20,2400:circle/20,3000:circle/20,\
 wait:0x800F51C0=0x3F/4000"""
 
+[fixture.snowfly-forest]
+# Snowfly Forest's first room, The Hunt Begins (zone 40, room 0;
+# docs/notes/warp.md): from the wine-cellar fixture's save, the debug warp
+# (PS1_WARP) walks the game's own door path into ZONE040.ZND; once Ashley is
+# free to move, COMMAND > DATA (fourth: MAP is third) > SAVE > slot 1 > file 1
+# > "Overwrite the file?" YES (file 1 holds the wine-cellar save), as the
+# save-overwrite checkpoint does. Its save's spawn point is that room.
+from_save = "wine-cellar"
+seconds = 120
+speed = "8"
+shots = 0
+input = """wait:0x800F1880=40/6000,wait:0x800F196C=1/3000,\
+wait:0x800F51C0=0/3000:triangle@45,\
++60:down,+30:down,+30:down,+30:circle,wait:0x800F51C0=0x47/300,\
++200:circle,+120:circle,+200:circle,+200:up,+60:circle,+150:circle,wait:0x800F51C0=0x47/61"""
+env = ["PS1_FLAGS=saveanywhere", "PS1_SAVE_LIST=classic", "PS1_DEBUG=1",
+       "PS1_CHEATS=invincible", "PS1_WARP=40:0"]
+expect = ['\[warp\] vsync=\d+ arrived: zone 40 room 0 ', '\[MemCard\] wrote .*card1\.mcd',
+          'wait:0x800F51C0=0x47/61 met']
+load = """1300:start/20,1800:circle/20,2400:circle/20,3000:circle/20,\
+wait:0x800F51C0=0x3F/4000"""
+
 [defaults]
 speed = "8"
 # Before 21300 the Cross taps (every 240 VBlanks) get through the title,
@@ -565,3 +587,32 @@ seconds = 15
 shots = 0
 from_settings = "settings-title"
 expect = ['\[game\] list paging \(L2/R2\): off']
+
+# The debug warp (src/psyq/vs_warp.cpp, docs/notes/warp.md): from the Wine
+# Cellar, PS1_WARP=40:0 runs the game's own door path into Snowfly Forest's
+# The Hunt Begins once the field is idle. The zone byte (zoneContext.zndId,
+# 0x800F1880) must read 40 and the warp log the arrival.
+[[checkpoint]]
+name = "warp-snowfly"
+seconds = 40
+shots = 0
+from_save = "wine-cellar"
+input = "wait:0x800F1880=40/6000,wait:0x800F196C=1/3000"
+env = ["PS1_DEBUG=1", "PS1_WARP=40:0"]
+expect = ['\[warp\] vsync=\d+ from 9:0 .* to zone 40 room 0 \(The Hunt Begins\)',
+          '\[warp\] vsync=\d+ arrived: zone 40 room 0 \(The Hunt Begins\)',
+          'wait:0x800F1880=40/6000 met', 'wait:0x800F196C=1/3000 met']
+
+# The snowfly-forest fixture loads back into the forest (zone 40), and the map
+# button opens the map screen there (menu 6). The room is in BATTLE MODE (an
+# enemy is near): the load script's last Circle is an attack ("No target in
+# range!"), whose message holds the menus off for a while, hence the retries.
+[[checkpoint]]
+name = "snowfly-forest-map"
+seconds = 40
+shots = 0
+from_save = "snowfly-forest"
+input = "wait:0x800F1880=40/600,wait:0x800F51C0=6/1500:map@120"
+expect = ['wait:0x800F1880=40/600 met', '\[map\] menu button: map screen',
+          'wait:0x800F51C0=6/1500:map@120 met']
+forbid = ['\[map\] map not available']
