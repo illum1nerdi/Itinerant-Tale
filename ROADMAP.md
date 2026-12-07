@@ -458,7 +458,12 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - the list scrolls across all 50 slots and shows the S# labels;
     - the toggle hides the labels;
     - Classic works.
-- [ ] **Swap confirm/cancel (user request, 2026-12-06).** A setting in Settings → Controls that flips the confirm and cancel buttons. It is also asked in the First Boot menu.
+- [ ] **Swap confirm/cancel (user request, 2026-12-06).**
+  - **Quick Manual icons (user decision, 2026-12-06): always show the button that really does the described action under the current config.**
+    - A line about a field or battle action (e.g. "○ attacks") keeps the native icon, because those buttons aren't swapped.
+    - A line about confirming or cancelling in menus shows the swapped icon.
+    - With "original", every icon is native.
+    - This needs a per-text decision. Tag the Quick Manual strings that describe menu confirm/cancel (or the reverse), and don't apply the menu-time icon swap to the rest. A setting in Settings → Controls that flips the confirm and cancel buttons. It is also asked in the First Boot menu.
   - **Default: modern.** Cross (bottom face button) confirms and Circle (right face button) cancels. That is flipped from the game's native layout, where Circle confirms.
   - **Original:** the game's own layout, for purists.
   - **Scope:**
