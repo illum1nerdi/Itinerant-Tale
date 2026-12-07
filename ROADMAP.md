@@ -307,7 +307,10 @@ Order matters here. Reach gameplay first, then do controller support **before an
 - [ ] **Title screen and other 2D screens in widescreen (user decision, 2026-12-06):**
   - The 512×448 title stays stretched to a 4:3 frame, like a real TV and the same as gameplay; this is the current behaviour, so keep it.
   - In widescreen it is pillarboxed (black bars at the sides), never stretched to fill. This applies to the title and other fixed 2D screens until a later item gives them widened art.
-- [ ] **Widescreen (16:9 / 21:9).** Patch the game's GTE projection (H register / screen offset) and field-of-view culling, and widen the 2D layers. Needs mips-analyst work on the camera setup in BATTLE.PRG.
+- [ ] **Widescreen (16:9 / 21:9).** **Hard rule (user, 2026-12-06):** this is true widescreen, never a stretch.
+  - The camera frustum and the projection widen, so the game renders more of the scene beyond the original 4:3 edges.
+  - Pixels keep their original shape and stay sharp.
+  - Anything that can't be widened yet (the title and fixed 2D screens) is pillarboxed. Patch the game's GTE projection (H register / screen offset) and field-of-view culling, and widen the 2D layers. Needs mips-analyst work on the camera setup in BATTLE.PRG.
 - [ ] **Screen filters (user goal).** Selectable output filters, applied to the final image after scaling:
   - **Bilinear** (smooth scaling).
   - **Scanlines** (simple dark-line overlay, adjustable strength).
