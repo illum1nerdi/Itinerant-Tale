@@ -225,6 +225,128 @@ TEST_F(GpuWidescreenTest, OverlayTintsThreeDGreenAndTwoDMagenta) {
   gpu.setTagOverlay(false);
 }
 
+namespace {
+// The snapshot's picture width (0: no N x / wide frame, the 1x 4:3 picture).
+uint32_t frameWidth(const GPU &gpu) {
+  std::vector<Color16> vram;
+  DisplayState ds;
+  std::vector<uint8_t> tc;
+  std::shared_ptr<const HiResFrame> f;
+  gpu.copyDisplaySnapshot(vram, ds, tc, f);
+  return f && f->direct ? f->w : 0;
+}
+} // namespace
+
+// Full-screen menus (user decision, 2026-12-07): pillarboxed 4:3. The GTE
+// stops squeezing, so the game's own picture is right, and the HUD corners
+// stay where the game put them.
+TEST_F(GpuWidescreenTest, PillarboxStopsTheSqueezeAndShowsFourThree) {
+  start();
+  gtetag::setOn(true);
+  EXPECT_NE(gtetag::g_squeezeNum, gtetag::g_squeezeDen);
+  gpu.setPillarbox(true);
+  EXPECT_EQ(gtetag::g_squeezeNum, gtetag::g_squeezeDen);
+  gtetag::record(xy(100, 50), 100); // projected without the squeeze
+  gtetag::record(xy(140, 50), 140);
+  gtetag::record(xy(100, 90), 100);
+  flatTri(gpu, 0x0000F8, xy(100, 50), xy(140, 50), xy(100, 90));
+  EXPECT_TRUE(gpu.lastPrimitiveWas3D());
+  flip();
+  gpu.snapshotDisplayBuffer();
+  EXPECT_EQ(frameWidth(gpu), 0u); // VRAM's own 4:3 picture
+  gpu.setPillarbox(false);
+  EXPECT_NE(gtetag::g_squeezeNum, gtetag::g_squeezeDen);
+}
+
+// The cut never shows a squeezed frame: one drawn squeezed before a menu
+// opened stays wide, and a menu frame copying it (the framebuffer as a
+// texture) shows the unsqueezed copy, cropped to 4:3.
+TEST_F(GpuWidescreenTest, MenuFrameCopiesTheWidePictureUnsqueezed) {
+  start();
+  gtetag::setOn(true);
+  gpu.writeGP0(0x02000000); // clear (0,0), margins too
+  gpu.writeGP0(xy(0, 0));
+  gpu.writeGP0(xy(320, 240));
+  gtetag::record(xy(100, 50), 50); // squeezed words, unsqueezed X
+  gtetag::record(xy(140, 50), 130);
+  gtetag::record(xy(100, 90), 50);
+  flatTri(gpu, 0x0000F8, xy(100, 50), xy(140, 50), xy(100, 90));
+  gpu.setPillarbox(true); // the menu opens: (0,0) was drawn squeezed
+  flip();
+  gpu.snapshotDisplayBuffer();
+  EXPECT_EQ(frameWidth(gpu), 428u);
+  // The menu's first frame, into (0,256): (0,0) redrawn as raw 15-bit
+  // sprites (tpage (0,0) 256 wide, then (256,0) 64 wide).
+  drawArea(gpu, 0, 256, 320, 240);
+  gpu.writeGP0(0xE1000100); // 15-bit, page (0,0)
+  gpu.writeGP0(0x65808080);
+  gpu.writeGP0(xy(0, 0));
+  gpu.writeGP0(0x00000000); // uv (0,0)
+  gpu.writeGP0(xy(256, 224));
+  gpu.writeGP0(0xE1000104); // page (256,0)
+  gpu.writeGP0(0x65808080);
+  gpu.writeGP0(xy(256, 0));
+  gpu.writeGP0(0x00000000);
+  gpu.writeGP0(xy(64, 224));
+  gpu.writeGP1(0x05000000 | (256 << 10)); // shows (0,256)
+  gpu.snapshotDisplayBuffer();
+  ASSERT_EQ(frameWidth(gpu), 320u); // the centre 4:3 of the wide picture
+  // The triangle unsqueezed (50..130 at the top), not VRAM's 100..140.
+  EXPECT_EQ(wideAt(gpu, 60, 51), kRed);
+  EXPECT_EQ(wideAt(gpu, 135, 51), 0u);
+  EXPECT_EQ(gpu.getVRAM()[(256 + 51) * 1024 + 60].raw, 0u);
+  EXPECT_EQ(gpu.getVRAM()[(256 + 51) * 1024 + 135].raw, kRed);
+}
+
+// A frozen ordering table: the game draws the same packets again without
+// projecting them (the field under the COMMAND menu). The polygon stays 3D
+// by its address and words after its GTE tags aged out.
+TEST_F(GpuWidescreenTest, RedrawnPacketStaysThreeD) {
+  start();
+  gtetag::setOn(true);
+  std::vector<uint8_t> ram(2 * 1024 * 1024);
+  auto put = [&](uint32_t addr, uint32_t w) { std::memcpy(&ram[addr], &w, 4); };
+  auto packet = [&](uint32_t addr) {
+    put(addr, 0x04FFFFFFu); // 4 words, the end of the list
+    put(addr + 4, 0x200000F8u);
+    put(addr + 8, xy(100, 50));
+    put(addr + 12, xy(140, 50));
+    put(addr + 16, xy(100, 90));
+  };
+  packet(0x1000);
+  packet(0x2000);
+  gtetag::record(xy(100, 50), 50);
+  gtetag::record(xy(140, 50), 130);
+  gtetag::record(xy(100, 90), 50);
+  gpu.processLinkedList(0x1000, ram.data());
+  EXPECT_TRUE(gpu.lastPrimitiveWas3D());
+  gtetag::clear(); // the tags age out
+  gpu.processLinkedList(0x1000, ram.data());
+  EXPECT_TRUE(gpu.lastPrimitiveWas3D());
+  gpu.processLinkedList(0x2000, ram.data()); // never seen 3D
+  EXPECT_FALSE(gpu.lastPrimitiveWas3D());
+  put(0x1000 + 8, xy(101, 50)); // changed: not the same polygon
+  gpu.processLinkedList(0x1000, ram.data());
+  EXPECT_FALSE(gpu.lastPrimitiveWas3D());
+}
+
+// The first frame drawn into a buffer the display hasn't shown yet is wide.
+TEST_F(GpuWidescreenTest, FirstFrameIntoANewBufferIsWide) {
+  gpu.reset();
+  gpu.setWidescreen(428);
+  gtetag::setOn(true);
+  gpu.writeGP1(0x03000000);
+  gpu.writeGP1(0x05000000 | (256 << 10)); // only (0,256) has been shown
+  drawArea(gpu, 0, 0, 320, 224);
+  gtetag::record(xy(100, 50), 50);
+  gtetag::record(xy(140, 50), 130);
+  gtetag::record(xy(100, 90), 50);
+  flatTri(gpu, 0x0000F8, xy(100, 50), xy(140, 50), xy(100, 90));
+  flip();
+  gpu.snapshotDisplayBuffer();
+  EXPECT_EQ(frameWidth(gpu), 428u);
+}
+
 // The presenters' layout: the scale is chosen for the wide box, so the wide
 // picture and a pillarboxed 4:3 one have the same height and pixel shape.
 TEST(WidescreenLayout, SameHeightForWideAndFourThree) {

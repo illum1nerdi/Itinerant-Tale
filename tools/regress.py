@@ -284,7 +284,10 @@ def check_pixels(run_dir, log, chk):
     pixels inside `box` = [x0, y0, x1, y1] (display pixels, x1/y1 exclusive)
     whose colour lies within `rgb_min`..`rgb_max` is at least `min` and at
     most `max`. `from`/`to` are regexes on the rest of a `[script] vsync=N`
-    line (e.g. 'map button'). Needs `shots` > 0. Returns problem strings."""
+    line (e.g. 'map button'). Needs `shots` > 0. `image = "hires"` checks the
+    N x / widescreen pictures (hires_*.png) instead; `min_width`/`max_width`
+    bound each shot's width (a 4:3 screen in widescreen has no wide picture)
+    and `allow_none` passes a range without shots. Returns problem strings."""
     name = chk.get("name", "pixels")
     lo, hi = script_vsync(log, chk["from"]), script_vsync(log, chk["to"])
     if lo is None or hi is None:
@@ -292,11 +295,12 @@ def check_pixels(run_dir, log, chk):
     lo += chk.get("from_offset", 0)
     hi += chk.get("to_offset", 0)
     shots = []
-    for path in sorted(glob.glob(os.path.join(run_dir, "shots", "disp_*.png"))):
-        m = re.match(r"disp_(\d+)\.png$", os.path.basename(path))
+    kind = chk.get("image", "disp")
+    for path in sorted(glob.glob(os.path.join(run_dir, "shots", kind + "_*.png"))):
+        m = re.match(kind + r"_(\d+)\.png$", os.path.basename(path))
         if m and lo <= int(m.group(1)) <= hi:
             shots.append(path)
-    if not shots:
+    if not shots and not chk.get("allow_none"):
         return [f"{name}: no display shots in VBlanks {lo}..{hi}"]
     try:
         from PIL import Image
@@ -306,6 +310,10 @@ def check_pixels(run_dir, log, chk):
     problems = []
     for path in shots:
         img = Image.open(path).convert("RGB")
+        if not chk.get("min_width", 0) <= img.width <= chk.get("max_width", 1 << 30):
+            problems.append(f"{name}: {os.path.basename(path)} is {img.width} wide "
+                            f"(want {chk.get('min_width', 0)}..{chk.get('max_width', 'any')})")
+            continue
         x0, y0, x1, y1 = chk.get("box", [0, 0, img.width, img.height])
         crop = img.crop((x0, y0, min(x1, img.width), min(y1, img.height)))
         pixels = (crop.get_flattened_data() if hasattr(crop, "get_flattened_data")

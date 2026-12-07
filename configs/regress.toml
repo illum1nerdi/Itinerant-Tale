@@ -627,16 +627,45 @@ forbid = ['\[map\] map not available', '\[forest\] map:']
 # and the map screen; the game itself must play exactly as at 4:3.
 name = "map-field-button-16x9"
 seconds = 30
-shots = 0
 from_save = "wine-cellar"
 input = """wait:0x800F51C0=0/1500:triangle@45,+60:cross,wait:0x800F51C0=0x3F/600:cross@60,\
 +60:map/8,wait:0x800F51C0=6/300,+300:cross,wait:0x800F51C0=0x3F/600,\
-+120:triangle,wait:0x800F51C0=0/300"""
++120:triangle,wait:0x800F51C0=0/300,+120:l3/1"""
 env = ["PS1_ASPECT=16:9"]
+shots = 10
 expect = ['\[display\] widescreen 16:9 \(428 wide\)', '\[map\] map requested',
           '\[map\] menu button: map screen', 'wait:0x800F51C0=6/300 met',
-          'wait:0x800F51C0=0x3F/600 met', 'wait:0x800F51C0=0/300 met']
+          'wait:0x800F51C0=0x3F/600 met', 'wait:0x800F51C0=0/300 met',
+          'full-screen menu open: 4:3', 'full-screen menu closed: wide', 'vsync=\d+ down l3']
 forbid = ['\[map\] map not available', '\[forest\] map:']
+# Wide whenever the field is up, in every shot (no flicker to 4:3), the
+# COMMAND popup included; the map screen, a full-screen menu, is pillarboxed
+# 4:3 (its hires_ shots, if any, are the 320-wide centre).
+[[checkpoint.pixels]]
+name = "field wide"
+image = "hires"
+from = 'wait:0x800F51C0=0x3F/600:cross@60 met'
+from_offset = 30
+to = 'map button'
+to_offset = -1
+min_width = 428
+[[checkpoint.pixels]]
+name = "map screen 4:3"
+image = "hires"
+from = 'wait:0x800F51C0=6/300 met'
+from_offset = 60
+to = 'wait:0x800F51C0=0x3F/600 met'
+to_offset = -60
+max_width = 320
+allow_none = true
+[[checkpoint.pixels]]
+name = "COMMAND popup over the wide field"
+image = "hires"
+from = 'wait:0x800F51C0=0/300 met'
+from_offset = 20
+to = 'down l3'
+to_offset = -1
+min_width = 428
 
 # The two framebuffer bugs of the 2026-12-06 play test, checked on screen
 # (`pixels`, tools/regress.py check_pixels; docs/notes/framebuffer-effects.md).
