@@ -23,6 +23,7 @@
 #include "runtime/cpu_context.h"
 
 #include <string>
+#include <vector>
 
 using PsyqHleFn = void (*)(recomp_context *);
 
@@ -55,6 +56,19 @@ void psyq_register_chest();
 /// step runs from the field frame hook in vs_chest.cpp.
 void psyq_register_warp();
 void vs_warp_frame(recomp_context *ctx);
+/// The debug menu's warp (any thread): queued like a PS1_WARP entry, taken
+/// at the next field frame.
+void vs_warp_request(int zone, int map);
+/// Every room the map screen names, as "zone map name" entries (map from 0),
+/// read from the disc once. Game thread only (or with the game paused).
+struct VsWarpRoom {
+  int zone, map;
+  const char *name; // valid for the run
+};
+namespace ps1::cdrom {
+class VirtualFs;
+}
+std::vector<VsWarpRoom> vs_warp_rooms(ps1::cdrom::VirtualFs *fs);
 /// Vagrant Story Snowfly Forest map (src/psyq/vs_forestmap.cpp): hooks, the
 /// per-field-frame step and the save notice (both from vs_chest.cpp's hooks).
 void psyq_register_forestmap();

@@ -342,3 +342,33 @@ TEST(ConfirmSwap, AHeldButtonKeepsItsRoutingUntilReleased) {
   EXPECT_EQ(s.apply(held(0), true), held(0));
   EXPECT_EQ(s.apply(held(BTN_CROSS), true), held(BTN_CIRCLE));
 }
+
+TEST(Bindings, DebugMenuDefaultsToBackquoteAndSelectPlusL3) {
+  const Bindings b = Bindings::defaults();
+  EXPECT_EQ(b.debugMenuKey, SDLK_BACKQUOTE);
+  const uint32_t sel = 1u << SDL_CONTROLLER_BUTTON_BACK;
+  const uint32_t l3 = 1u << SDL_CONTROLLER_BUTTON_LEFTSTICK;
+  EXPECT_FALSE(b.debugMenuChordHeld(l3));
+  EXPECT_TRUE(b.debugMenuChordHeld(sel | l3));
+  // The bug report's chord is a different one.
+  EXPECT_FALSE(b.bugReportChordHeld(sel | l3));
+}
+
+TEST(Bindings, DebugMenuBindingsMoveOrGoAway) {
+  const Bindings b = load(R"([keyboard]
+debug_menu = "F8"
+[controller]
+debug_menu = "back+start"
+)");
+  EXPECT_EQ(b.debugMenuKey, SDLK_F8);
+  const std::vector<int> want = {SDL_CONTROLLER_BUTTON_BACK, SDL_CONTROLLER_BUTTON_START};
+  EXPECT_EQ(b.debugMenuChord, want);
+  EXPECT_EQ(b.bugReportKey, SDLK_F12); // untouched
+  const Bindings off = load(R"([keyboard]
+debug_menu = "none"
+[controller]
+debug_menu = "none"
+)");
+  EXPECT_EQ(off.debugMenuKey, SDLK_UNKNOWN);
+  EXPECT_FALSE(off.debugMenuChordHeld(0xFFFFFFFFu));
+}

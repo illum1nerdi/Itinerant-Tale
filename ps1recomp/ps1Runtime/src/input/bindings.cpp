@@ -193,13 +193,21 @@ uint16_t Bindings::key(SDL_Keycode key) const {
   return 0;
 }
 
-bool Bindings::bugReportChordHeld(uint32_t downMask) const {
-  if (bugReportChord.empty())
+static bool chordHeld(const std::vector<int> &chord, uint32_t downMask) {
+  if (chord.empty())
     return false;
-  for (const int b : bugReportChord)
+  for (const int b : chord)
     if (!(downMask & (1u << b)))
       return false;
   return true;
+}
+
+bool Bindings::bugReportChordHeld(uint32_t downMask) const {
+  return chordHeld(bugReportChord, downMask);
+}
+
+bool Bindings::debugMenuChordHeld(uint32_t downMask) const {
+  return chordHeld(debugMenuChord, downMask);
 }
 
 uint16_t Bindings::pad(uint8_t sdlButton, PadFamily family) const {
@@ -238,14 +246,14 @@ int Bindings::applyToml(std::string_view text, std::vector<std::string> &errors)
   if (doc.contains("keyboard")) {
     for (const auto &[name, v] : doc.at("keyboard").as_table()) {
       const std::string where = "[keyboard] " + name;
-      if (name == "bug_report") {
+      if (name == "bug_report" || name == "debug_menu") {
         const std::string k = v.is_string() ? v.as_string() : std::string();
         const SDL_Keycode code = lower(k) == "none" ? SDLK_UNKNOWN : SDL_GetKeyFromName(k.c_str());
         if (code == SDLK_UNKNOWN && lower(k) != "none") {
           errors.push_back(fmt::format("{}: unknown key \"{}\"", where, k));
           continue;
         }
-        bugReportKey = code;
+        (name == "debug_menu" ? debugMenuKey : bugReportKey) = code;
         ++applied;
         continue;
       }
@@ -287,7 +295,7 @@ int Bindings::applyToml(std::string_view text, std::vector<std::string> &errors)
         ++applied;
         continue;
       }
-      if (name == "bug_report") {
+      if (name == "bug_report" || name == "debug_menu") {
         // "leftstick+rightstick": buttons held together; "none" unbinds.
         const std::string s = v.is_string() ? v.as_string() : std::string();
         std::vector<int> chord;
@@ -311,7 +319,7 @@ int Bindings::applyToml(std::string_view text, std::vector<std::string> &errors)
               where, s));
           continue;
         }
-        bugReportChord = std::move(chord);
+        (name == "debug_menu" ? debugMenuChord : bugReportChord) = std::move(chord);
         ++applied;
         continue;
       }
