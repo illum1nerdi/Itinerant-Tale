@@ -1,10 +1,12 @@
 // Tests for ps1Runtime -- the host menu toolkit (runtime/ui/menu.h) and the
 // First Boot menu's logic (runtime/ui/first_boot.h).
 
+#include <algorithm>
 #include <gtest/gtest.h>
 #include <runtime/input/input.h>
 #include <runtime/ui/first_boot.h>
 #include <runtime/ui/menu.h>
+#include <runtime/ui/settings_menu.h>
 
 using namespace ps1::ui;
 using ps1::gpu::ScreenFilter;
@@ -154,21 +156,36 @@ TEST(FirstBoot, CurvatureOnlyWithCrt) {
   auto m = fresh();
   m.handle(Action::Confirm);
   m.handle(Action::Confirm);
-  const int without = m.pageCount();
+  const int count = m.pageCount();
+  EXPECT_EQ(count, 9);
+  EXPECT_EQ(m.pageNumber(), 3);
   for (int i = 0; i < 4; ++i) // onto "CRT TV" (index 3)
     m.handle(Action::Down);
   EXPECT_EQ(m.live().filter, ScreenFilter::Crt);
   m.handle(Action::Confirm);
   EXPECT_TRUE(m.takeSaveRequest());
   EXPECT_EQ(m.chosen().filter, ScreenFilter::Crt);
-  EXPECT_EQ(m.pageCount(), without + 1);
-  EXPECT_EQ(m.page(), Page::Signal);
-  m.handle(Action::Confirm);
+  // Curvature follows the filter page as its second step: same number, and
+  // the count doesn't move.
   ASSERT_EQ(m.page(), Page::Curvature);
+  EXPECT_EQ(m.pageCount(), count);
+  EXPECT_EQ(m.pageNumber(), 3);
   m.handle(Action::Right);
   EXPECT_FLOAT_EQ(m.chosen().crtCurvature, 0.1f);
   m.handle(Action::Down);
   m.handle(Action::Confirm); // Continue
+  EXPECT_EQ(m.page(), Page::Signal);
+  EXPECT_EQ(m.pageNumber(), 4);
+  m.handle(Action::Back);
+  EXPECT_EQ(m.page(), Page::Curvature);
+  m.handle(Action::Back);
+  EXPECT_EQ(m.page(), Page::Filter);
+  m.handle(Action::Down); // Handheld LCD: no curvature step
+  m.handle(Action::Confirm);
+  EXPECT_EQ(m.page(), Page::Signal);
+  EXPECT_EQ(m.pageNumber(), 4);
+  EXPECT_EQ(m.pageCount(), count);
+  m.handle(Action::Confirm);
   EXPECT_EQ(m.page(), Page::Buttons);
 }
 
@@ -232,4 +249,117 @@ TEST(FirstBoot, PromptsUseTheGivenIcons) {
   const View second = m.view(icons, nullptr, "playstation");
   ASSERT_EQ(second.prompts.size(), 2u);
   EXPECT_EQ(second.prompts[1].icons[0], "face_right");
+}
+
+// --- Settings menu ----------------------------------------------------------
+
+using Cat = SettingsMenu::Category;
+using Item = SettingsMenu::Item;
+
+TEST(SettingsMenu, CategoriesCycleWithL1R1) {
+  SettingsMenu m(PortSettings{}, SettingsContext{});
+  EXPECT_EQ(m.category(), Cat::Video);
+  m.handle(Action::NextPage);
+  EXPECT_EQ(m.category(), Cat::Audio);
+  m.handle(Action::NextPage);
+  m.handle(Action::NextPage);
+  EXPECT_EQ(m.category(), Cat::System);
+  m.handle(Action::NextPage);
+  EXPECT_EQ(m.category(), Cat::Video);
+  m.handle(Action::PrevPage);
+  EXPECT_EQ(m.category(), Cat::System);
+  EXPECT_EQ(m.view({}).pageInfo, "4/4");
+}
+
+TEST(SettingsMenu, LeftRightChangeTheRowUnderTheCursor) {
+  SettingsMenu m(PortSettings{}, SettingsContext{});
+  m.handle(Action::Down); // Scaling
+  m.handle(Action::Right);
+  EXPECT_EQ(m.values().scaling, ps1::gpu::Scaling::Fit);
+  m.handle(Action::Right); // already at the end: stays
+  EXPECT_EQ(m.values().scaling, ps1::gpu::Scaling::Fit);
+  m.handle(Action::Left);
+  EXPECT_EQ(m.values().scaling, ps1::gpu::Scaling::Integer);
+  m.handle(Action::Down); // Filter
+  m.handle(Action::Right);
+  m.handle(Action::Right);
+  m.handle(Action::Right);
+  EXPECT_EQ(m.values().filter, ScreenFilter::Crt);
+  // Curvature only for CRT, scanline strength only for Scanlines: the cursor
+  // skips the disabled row.
+  m.handle(Action::Down);
+  EXPECT_EQ(m.items()[m.cursor()], Item::Signal);
+  m.handle(Action::Down);
+  EXPECT_EQ(m.items()[m.cursor()], Item::Curvature);
+  m.handle(Action::Right);
+  EXPECT_FLOAT_EQ(m.values().crtCurvature, 0.1f);
+}
+
+TEST(SettingsMenu, GameplayRowsAndBack) {
+  SettingsMenu m(PortSettings{}, SettingsContext{});
+  m.handle(Action::NextPage);
+  m.handle(Action::NextPage);
+  ASSERT_EQ(m.category(), Cat::Gameplay);
+  const auto its = m.items();
+  const int paging =
+      static_cast<int>(std::find(its.begin(), its.end(), Item::ListPaging) - its.begin());
+  for (int i = 0; i < paging; ++i)
+    m.handle(Action::Down);
+  ASSERT_EQ(m.items()[m.cursor()], Item::ListPaging);
+  m.handle(Action::Right);
+  EXPECT_FALSE(m.values().listPaging);
+  m.handle(Action::Down); // Hold menu for map
+  m.handle(Action::Right);
+  EXPECT_FALSE(m.values().holdMenuForMap);
+  m.handle(Action::Down); // hold time is disabled now: onto fast-forward speed
+  EXPECT_EQ(m.items()[m.cursor()], Item::FastForwardSpeed);
+  m.handle(Action::Right);
+  EXPECT_EQ(m.values().fastForwardSpeed, 6);
+  EXPECT_FALSE(m.finished());
+  m.handle(Action::Back);
+  EXPECT_TRUE(m.finished());
+}
+
+TEST(SettingsMenu, ChestLimitsWarnWhenASaveUsesHalf2) {
+  PortSettings s;
+  s.chestModern = true;
+  SettingsContext ctx;
+  ctx.chestHalf2Saved = true;
+  SettingsMenu m(s, ctx);
+  m.handle(Action::NextPage);
+  m.handle(Action::NextPage);
+  m.handle(Action::Down);
+  m.handle(Action::Down);
+  ASSERT_EQ(m.items()[m.cursor()], Item::ChestLimits);
+  EXPECT_EQ(m.view({}).footnote, FirstBootMenu::kChestFootnote);
+  m.handle(Action::Left); // Modern -> Classic
+  EXPECT_FALSE(m.values().chestModern);
+  const View v = m.view({});
+  EXPECT_EQ(v.footnote, SettingsMenu::kChestHalf2Note);
+  EXPECT_EQ(v.rows[m.cursor()].value, "Classic (half 2 hidden)");
+}
+
+TEST(SettingsMenu, SystemRunsFirstBootAndBacksOut) {
+  SettingsMenu m(PortSettings{}, SettingsContext{});
+  m.handle(Action::PrevPage);
+  ASSERT_EQ(m.category(), Cat::System);
+  m.handle(Action::Confirm);
+  EXPECT_TRUE(m.takeFirstBootRequest());
+  EXPECT_FALSE(m.takeFirstBootRequest());
+  EXPECT_FALSE(m.finished());
+  m.handle(Action::Down);
+  m.handle(Action::Confirm);
+  EXPECT_TRUE(m.finished());
+}
+
+TEST(SettingsMenu, EveryCategoryDraws) {
+  SettingsMenu m(PortSettings{}, SettingsContext{});
+  IconAtlas none;
+  for (int c = 0; c < 4; ++c) {
+    Canvas canvas;
+    const View v = m.view({});
+    EXPECT_FALSE(v.rows.empty());
+    drawView(canvas, v, none, "playstation");
+    m.handle(Action::NextPage);
+  }
 }

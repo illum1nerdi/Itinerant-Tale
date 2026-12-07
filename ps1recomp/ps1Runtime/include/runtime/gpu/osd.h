@@ -7,6 +7,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <mutex>
 #include <vector>
 
 namespace ps1::gpu {
@@ -23,9 +24,33 @@ enum class OsdBanner : int {
   Gamma,        // "GAMMA 1.2"
 };
 
+/// A small picture for the bottom-right corner (the title screen's
+/// "Settings" hint): RGBA, alpha < 128 transparent, at the 320x240 scale.
+struct OsdPicture {
+  std::vector<uint8_t> rgba;
+  int w = 0, h = 0;
+};
+
 struct Osd {
   /// The game runs faster than real time (the fast-forward button is held).
   std::atomic<bool> fastForward{false};
+
+  /// Shows `p` in the bottom-right corner until hideHint() (replacing any).
+  void showHint(OsdPicture p) {
+    std::lock_guard<std::mutex> lock(hintMu_);
+    hint_ = std::move(p);
+    hintOn_.store(!hint_.rgba.empty(), std::memory_order_release);
+  }
+  void hideHint() { hintOn_.store(false, std::memory_order_release); }
+  bool hintShown() const { return hintOn_.load(std::memory_order_acquire); }
+  /// The hint on show, if any (a copy).
+  bool hint(OsdPicture &out) const {
+    if (!hintShown())
+      return false;
+    std::lock_guard<std::mutex> lock(hintMu_);
+    out = hint_;
+    return !out.rgba.empty();
+  }
 
   /// Shows `banner` for `ms` milliseconds of wall time (replacing any other).
   void showBanner(OsdBanner banner, uint32_t ms);
@@ -42,6 +67,9 @@ private:
   std::atomic<int> banner_{0};
   std::atomic<int> valueTenths_{0};
   std::atomic<int64_t> bannerUntilMs_{0};
+  mutable std::mutex hintMu_;
+  OsdPicture hint_;
+  std::atomic<bool> hintOn_{false};
 };
 
 /// The process-wide indicator state: the host sets it, the presenters read it.
@@ -52,7 +80,8 @@ Osd &osd();
 /// outline, sized for a 320x240 picture and scaled up for wider or
 /// interlaced modes so it keeps its shape once the image is stretched to 4:3.
 /// A banner: light capitals on a darkened box in the top-left corner, scaled
-/// like the glyph.
+/// like the glyph. The hint (Osd::showHint, read from osd()): in the
+/// bottom-right corner, scaled the same way.
 void drawOsd(std::vector<uint8_t> &rgb, uint32_t w, uint32_t h, bool fastForward,
              OsdBanner banner = OsdBanner::None);
 /// The banner's text ("" for None). Value banners read osd().valueTenths();

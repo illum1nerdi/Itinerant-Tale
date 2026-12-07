@@ -540,3 +540,28 @@ input = """wait:0x800F51C0=0/1500:triangle@45,+60:cross,wait:0x800F51C0=0x3F/600
 +60:triangle/25,wait:0x800F51C0=0/300,+120:l3/1"""
 expect = ['wait:0x800F51C0=0/300 met', 'vsync=\d+ down l3']
 forbid = ['\[map\] map requested', '\[map\] menu button: map screen']
+
+# The Settings menu from the title screen (src/psyq/vs_title.cpp,
+# runtime/ui/settings_menu.h). The script's `settings` asks for it; it opens
+# at the title wheel's next frame (menuItemStates[0].enabled, 0x800EFDF8,
+# is 1 once the wheel is up) with the game paused, and PS1_SETTINGS_SCRIPT
+# walks it: R1 twice to Gameplay, down to List paging, Right turns it off,
+# Back returns to the title. START then still begins NEW GAME: the BATTLE
+# menu state (0x800F51C0) reads 0x3F (closed) once the opening has loaded.
+[[checkpoint]]
+name = "settings-title"
+seconds = 30
+shots = 0
+input = "900:settings,wait:0x800EFDF8=1/3000,+300:start,wait:0x800F51C0=0x3F/3000"
+env = ["PS1_SETTINGS_SCRIPT=r1,r1,down,down,down,down,right,back"]
+expect = ['\[settings\] Settings menu opened', '\[settings\] game\.list_paging = false',
+          '\[settings\] Settings menu closed(?! \()', 'wait:0x800F51C0=0x3F/3000 met']
+forbid = ['\[settings\] Settings menu closed \(window closed\)']
+
+# A fresh run with the settings.toml that one saved: list paging stays off.
+[[checkpoint]]
+name = "settings-title-reload"
+seconds = 15
+shots = 0
+from_settings = "settings-title"
+expect = ['\[game\] list paging \(L2/R2\): off']

@@ -68,6 +68,17 @@ uint32_t vs_pad_reads();
 /// The confirm/cancel layout in use (modern: Cross confirms in menus), for
 /// the Quick Manual's icons (vs_confirm.cpp).
 void vs_confirm_set_modern(bool modern);
+/// Vagrant Story title screen (src/psyq/vs_title.cpp): the Settings menu.
+void psyq_register_title_settings();
+/// TITLE's main menu wheel is up and waiting for input (drawn within the last
+/// two VBlanks).
+bool vs_title_menu_active();
+/// Asks for the Settings menu: the next wheel frame within `forVblanks`
+/// VBlanks calls the pause handler.
+void vs_title_settings_request(uint32_t forVblanks);
+/// Called on the game thread from the wheel's frame when a request is due;
+/// it returns once the menu is closed (the game is paused meanwhile).
+void vs_title_set_pause_handler(void (*handler)());
 
 // Runtime flags for flagged code patches (configs/patches.txt, set
 // "flag:<name>"): the recompiler emits both the original and the patched

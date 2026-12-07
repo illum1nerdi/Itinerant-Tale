@@ -78,6 +78,7 @@ add_library(ps1Runtime_lib STATIC
     src/config.cpp
     src/ui/menu.cpp
     src/ui/first_boot.cpp
+    src/ui/settings_menu.cpp
     src/settings.cpp
     src/step_control.cpp
     src/overlay_manager.cpp
@@ -88,6 +89,7 @@ add_library(ps1Runtime_lib STATIC
     src/psyq/vs_chest.cpp
     src/psyq/vs_confirm.cpp
     src/psyq/vs_listpage.cpp
+    src/psyq/vs_title.cpp
     src/psyq/vs_savelist.cpp
     src/psyq/psyq_libcd.cpp
     src/psyq/psyq_libetc.cpp

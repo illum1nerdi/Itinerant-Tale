@@ -25,6 +25,8 @@
 #include <exception>
 #include <filesystem>
 #include <fstream>
+#include <functional>
+#include <variant>
 #include <iterator>
 #include <memory>
 #include <fmt/format.h>
@@ -59,6 +61,7 @@
 #include <runtime/gpu/osd.h>
 #include <runtime/gpu/host_screen.h>
 #include <runtime/ui/first_boot.h>
+#include <runtime/ui/settings_menu.h>
 #include <runtime/gpu/screen_filter.h>
 #include <runtime/mdec/mdec.h>
 #include <runtime/memory.h>
@@ -464,6 +467,13 @@ static std::atomic<int> g_promptIcons{0};
 // The confirm/cancel swap (controls.toml [menus] confirm, PS1_CONFIRM) is in
 // effect: a menu owns the pad and the modern layout is on. Prompt icons follow.
 static std::atomic<bool> g_confirmSwapped{false};
+// The layout the pad filter applies (game thread); the Settings menu changes
+// it live. Set from g_bindings.confirmSwap and PS1_CONFIRM at start-up.
+static std::atomic<bool> g_confirmModern{true};
+// The map shortcut's settings as the pad filter reads them, live
+// (g_holdMenuForMap / g_holdMenuForMapMs after PS1_HOLD_MAP*).
+static std::atomic<bool> g_holdMapLive{true};
+static std::atomic<uint32_t> g_holdMapMsLive{500};
 // The map shortcut (runtime/input/menu_hold.h): the dedicated map button
 // (controls.toml map: M, touchpad; PS1_INPUT_SCRIPT `map`) is down.
 static std::atomic<bool> g_mapKeyDown{false}, g_mapPadDown{false}, g_mapScriptDown{false};
@@ -598,8 +608,13 @@ static void mixPreviewTone(int16_t *pcm, uint32_t frames) {
 // Only the audio thread writes g_previewTone, so a restart is never lost.
 static void startPreviewTone() { g_previewToneRestart.store(true, std::memory_order_relaxed); }
 
+// The Settings menu has the game paused: the sound driver's ticks stop with
+// it, so the SPU would hold its notes; play silence (and the preview tone).
+static std::atomic<bool> g_audioPaused{false};
+
 static void audioCallback(void * /*userdata*/, uint8_t *stream, int len) {
-  if (!g_spu || g_spuOnGameThread.load(std::memory_order_relaxed)) {
+  if (!g_spu || g_spuOnGameThread.load(std::memory_order_relaxed) ||
+      g_audioPaused.load(std::memory_order_relaxed)) {
     std::memset(stream, 0, len);
     // The menus' volume tone plays before the game starts, too.
     const uint32_t frames = len / (2 * sizeof(int16_t));
@@ -843,7 +858,8 @@ static void warnReservedKeys() {
     const char *use;
   };
   static constexpr Reserved kReserved[] = {
-      {SDLK_ESCAPE, "quit"},          {SDLK_F2, "dithering"},
+      {SDLK_ESCAPE, "quit"},          {SDLK_F1, "settings (title screen)"},
+      {SDLK_F2, "dithering"},
       {SDLK_F3, "screen filter"},     {SDLK_F4, "scanline strength"},
       {SDLK_F5, "CRT curvature"},     {SDLK_F6, "video signal"},
       {SDLK_F7, "scaling"},           {SDLK_F8, "brightness"},
@@ -1247,21 +1263,34 @@ static void storeChoices(const ps1::ui::FirstBootChoices &c,
     g_settings.set("audio", "volume", c.volumePercent / 100.0);
 }
 
-// Shows the First Boot menu until it is finished (true) or the window is
-// closed (false). Runs on the main thread before the guest starts, drawing
-// through gpu::hostScreen() and the presenter.
-//
-// PS1_FIRST_BOOT_SCRIPT (with --first-boot) drives it without a person, for
-// captures: comma-separated up, down, left, right, confirm, back, wait,
-// shot[:name] (the window's picture, through the filter, as
-// PS1_FIRST_BOOT_SHOTS/<name>.png at 640x480) and quit; one step every few
-// frames. It never switches the window to full screen.
-static bool runFirstBoot(ps1::gpu::Presenter &renderer,
-                         std::vector<SDL_GameController *> &gamepads) {
-  using ps1::ui::Action;
-  fmt::print("[firstboot] showing the First Boot menu ({})\n", g_settings.path().string());
-  ps1::ui::IconAtlas atlas;
-  {
+// A host menu drawn with the toolkit (runtime/ui/menu.h) while nothing else
+// runs on the main thread: the First Boot menu before the guest starts, the
+// Settings menu with the guest paused on the title screen. Each one supplies
+// its logic; runHostMenu() does the input, the icons, the drawing and the
+// scripted captures.
+struct HostMenu {
+  const char *tag = "menu";         // the log prefix: "firstboot", "settings"
+  const char *scriptEnv = nullptr;  // PS1_FIRST_BOOT_SCRIPT, PS1_SETTINGS_SCRIPT
+  const char *shotsEnv = nullptr;   // where shots go: PS1_FIRST_BOOT_SHOTS, ...
+  const char *shotPrefix = "menu";  // unnamed shots: <prefix>_NN.png
+  std::function<void(ps1::ui::Action)> handle; // one action (saves, tones, ...)
+  std::function<bool()> finished;
+  /// The confirm/cancel layout the menu shows now.
+  std::function<bool()> confirmModern;
+  /// After each frame's actions: apply what the menu shows to the runtime.
+  /// `scripted`: a capture (never move the window).
+  std::function<void(bool scripted)> apply;
+  std::function<ps1::ui::View(const ps1::ui::FirstBootIcons &, const ps1::ui::IconAtlas &,
+                              const std::string &family)>
+      view;
+};
+
+// The prompt-icon atlases, loaded once.
+static const ps1::ui::IconAtlas &menuIconAtlas(const char *tag) {
+  static ps1::ui::IconAtlas atlas;
+  static bool tried = false;
+  if (!tried) {
+    tried = true;
     std::string err = "no assets/icons directory found";
     bool loaded = false;
     for (const auto &d : iconDirCandidates())
@@ -1270,12 +1299,26 @@ static bool runFirstBoot(ps1::gpu::Presenter &renderer,
         break;
       }
     if (!loaded)
-      fmt::print(stderr, "[firstboot] button icons unavailable: {}\n", err);
+      fmt::print(stderr, "[{}] button icons unavailable: {}\n", tag, err);
   }
+  return atlas;
+}
+
+// Runs `menu` until it is finished (true) or the window is closed (false).
+//
+// `scriptEnv` drives it without a person, for captures: comma-separated up,
+// down, left, right, confirm, back, l1, r1, wait, shot[:name] (the window's
+// picture, through the filter, as <shotsEnv dir>/<name>.png at 640x480) and
+// quit; one step every few frames. A scripted menu never switches the window
+// to full screen, and needs PS1_SETTINGS (a scratch settings file).
+static bool runHostMenu(ps1::gpu::Presenter &renderer,
+                        std::vector<SDL_GameController *> &gamepads, HostMenu &menu) {
+  using ps1::ui::Action;
+  const ps1::ui::IconAtlas &atlas = menuIconAtlas(menu.tag);
 
   // The script (captures).
   std::vector<std::string> script;
-  if (const char *s = std::getenv("PS1_FIRST_BOOT_SCRIPT"); s && *s) {
+  if (const char *s = menu.scriptEnv ? std::getenv(menu.scriptEnv) : nullptr; s && *s) {
     std::string t = s;
     for (size_t p = 0; p <= t.size();) {
       const size_t q = std::min(t.find(',', p), t.size());
@@ -1287,22 +1330,15 @@ static bool runFirstBoot(ps1::gpu::Presenter &renderer,
   // A capture must not write the player's own settings: only with
   // PS1_SETTINGS naming a file of its own.
   if (!script.empty() && !(std::getenv("PS1_SETTINGS") && *std::getenv("PS1_SETTINGS"))) {
-    fmt::print(stderr, "[firstboot] PS1_FIRST_BOOT_SCRIPT needs PS1_SETTINGS (a scratch file); "
-                       "script ignored\n");
+    fmt::print(stderr, "[{}] {} needs PS1_SETTINGS (a scratch file); script ignored\n", menu.tag,
+               menu.scriptEnv);
     script.clear();
   }
   const bool scripted = !script.empty();
-  const std::string shotDir =
-      std::getenv("PS1_FIRST_BOOT_SHOTS") ? std::getenv("PS1_FIRST_BOOT_SHOTS") : ".";
+  const char *shotEnv = menu.shotsEnv ? std::getenv(menu.shotsEnv) : nullptr;
+  const std::string shotDir = shotEnv && *shotEnv ? shotEnv : ".";
 
-  const ps1::ui::FirstBootChoices initial = currentChoices();
-  ps1::ui::FirstBootMenu menu(initial);
-  ps1::ui::FirstBootChoices saved = initial;
-  ChoicesOrigin origin;
-  origin.initial = initial;
-  origin.filter = ps1::gpu::filterSettings().current();
-  origin.volume = g_volume.load();
-  applyChoices(menu.live(), origin, false);
+  menu.apply(scripted);
 
   ps1::input::ActiveDeviceTracker device(
       g_bindings.prompts, gamepads.empty() ? ps1::input::PromptDevice::Keyboard
@@ -1329,6 +1365,7 @@ static bool runFirstBoot(ps1::gpu::Presenter &renderer,
   bool live = true;
   while (live && !menu.finished()) {
     const uint64_t now = SDL_GetTicks64();
+    const bool modernNow = menu.confirmModern();
     std::vector<Action> actions;
     auto press = [&](Action a) {
       if (a != Action::None)
@@ -1363,7 +1400,8 @@ static bool runFirstBoot(ps1::gpu::Presenter &renderer,
         }
         Action a = k == SDLK_UP ? Action::Up : k == SDLK_DOWN ? Action::Down
                  : k == SDLK_LEFT ? Action::Left : k == SDLK_RIGHT ? Action::Right
-                 : ps1::ui::actionForButton(g_bindings.key(k), g_bindings.confirmSwap);
+                 : k == SDLK_PAGEUP ? Action::PrevPage : k == SDLK_PAGEDOWN ? Action::NextPage
+                 : ps1::ui::actionForButton(g_bindings.key(k), modernNow);
         if (!ev.key.repeat || isDir(a)) // the OS repeats arrows
           press(a);
         break;
@@ -1371,8 +1409,8 @@ static bool runFirstBoot(ps1::gpu::Presenter &renderer,
       case SDL_CONTROLLERBUTTONDOWN: {
         const auto fam = familyOf(ev.cbutton.which);
         device.onPadButton(fam, now);
-        const Action a = ps1::ui::actionForButton(g_bindings.pad(ev.cbutton.button, fam),
-                                                  g_bindings.confirmSwap);
+        const Action a =
+            ps1::ui::actionForButton(g_bindings.pad(ev.cbutton.button, fam), modernNow);
         if (isDir(a))
           hold(a);
         else
@@ -1381,7 +1419,7 @@ static bool runFirstBoot(ps1::gpu::Presenter &renderer,
       }
       case SDL_CONTROLLERBUTTONUP: {
         const Action a = ps1::ui::actionForButton(
-            g_bindings.pad(ev.cbutton.button, familyOf(ev.cbutton.which)), g_bindings.confirmSwap);
+            g_bindings.pad(ev.cbutton.button, familyOf(ev.cbutton.which)), modernNow);
         if (a == heldDir)
           heldDir = Action::None;
         break;
@@ -1445,11 +1483,13 @@ static bool runFirstBoot(ps1::gpu::Presenter &renderer,
       else if (verb == "right") press(Action::Right);
       else if (verb == "confirm") press(Action::Confirm);
       else if (verb == "back") press(Action::Back);
+      else if (verb == "l1") press(Action::PrevPage);
+      else if (verb == "r1") press(Action::NextPage);
       else if (verb == "quit") live = false;
       else if (verb == "shot") {
         const std::string name = step.find(':') != std::string::npos
                                      ? step.substr(step.find(':') + 1)
-                                     : fmt::format("first_boot_{:02}", shotNo);
+                                     : fmt::format("{}_{:02}", menu.shotPrefix, shotNo);
         ++shotNo;
         std::vector<std::vector<uint8_t>> images;
         if (renderer.capture({ps1::gpu::filterSettings().params()}, 640, 480, images) &&
@@ -1459,26 +1499,18 @@ static bool runFirstBoot(ps1::gpu::Presenter &renderer,
           std::ofstream(std::filesystem::path(shotDir) / (name + ".png"), std::ios::binary)
               .write(reinterpret_cast<const char *>(png.data()),
                      static_cast<std::streamsize>(png.size()));
-          fmt::print("[firstboot] shot {}\n", name);
+          fmt::print("[{}] shot {}\n", menu.tag, name);
         } else {
-          fmt::print(stderr, "[firstboot] shot {} failed\n", name);
+          fmt::print(stderr, "[{}] shot {} failed\n", menu.tag, name);
         }
       } else if (verb != "wait") {
-        fmt::print(stderr, "[firstboot] unknown script step '{}'\n", step);
+        fmt::print(stderr, "[{}] unknown script step '{}'\n", menu.tag, step);
       }
     }
 
-    for (const Action a : actions) {
+    for (const Action a : actions)
       menu.handle(a);
-      if (menu.takeSaveRequest()) {
-        storeChoices(menu.chosen(), saved);
-        saved = menu.chosen();
-        saveSettingsFile();
-      }
-      if (menu.takeToneRequest())
-        startPreviewTone();
-    }
-    applyChoices(menu.live(), origin, !scripted);
+    menu.apply(scripted);
 
     // The icons: the device used last, in the family the prompts setting
     // picks (as the in-game prompts do).
@@ -1501,19 +1533,21 @@ static bool runFirstBoot(ps1::gpu::Presenter &renderer,
       return ps1::input::promptIconName(g_bindings, button, keyboard, padFamily);
     };
     ps1::ui::FirstBootIcons icons;
-    const bool modern = menu.chosen().confirmModern;
+    const bool modern = menu.confirmModern();
     icons.confirm = iconFor(ps1::ui::confirmButton(modern));
     icons.back = iconFor(ps1::ui::backButton(modern));
     icons.left = keyboard ? "key_left" : "dpad_left";
     icons.right = keyboard ? "key_right" : "dpad_right";
     icons.cross = iconFor(ps1::input::BTN_CROSS);
     icons.circle = iconFor(ps1::input::BTN_CIRCLE);
+    icons.pageL = iconFor(ps1::input::BTN_L1);
+    icons.pageR = iconFor(ps1::input::BTN_R1);
     if (keyboard) { // Enter and Esc always work, and every keyboard has them
       icons.confirm = "key_enter";
       icons.back = "key_esc";
     }
 
-    ps1::ui::drawView(canvas, menu.view(icons, &atlas, family), atlas, family);
+    ps1::ui::drawView(canvas, menu.view(icons, atlas, family), atlas, family);
     ps1::gpu::hostScreen().show(canvas.rgb, static_cast<uint32_t>(canvas.w),
                                 static_cast<uint32_t>(canvas.h));
     renderer.renderFrame();
@@ -1521,15 +1555,347 @@ static bool runFirstBoot(ps1::gpu::Presenter &renderer,
     SDL_Delay(16);
   }
   ps1::gpu::hostScreen().hide();
-  if (!menu.finished()) {
+  return menu.finished();
+}
+
+// Shows the First Boot menu until it is finished (true) or the window is
+// closed (false). Runs on the main thread, before the guest starts or with it
+// paused, drawing through gpu::hostScreen() and the presenter.
+// PS1_FIRST_BOOT_SCRIPT (with --first-boot) drives it for captures, shots in
+// PS1_FIRST_BOOT_SHOTS (runHostMenu).
+static bool runFirstBoot(ps1::gpu::Presenter &renderer,
+                         std::vector<SDL_GameController *> &gamepads) {
+  fmt::print("[firstboot] showing the First Boot menu ({})\n", g_settings.path().string());
+  const ps1::ui::FirstBootChoices initial = currentChoices();
+  ps1::ui::FirstBootMenu fb(initial);
+  ps1::ui::FirstBootChoices saved = initial;
+  ChoicesOrigin origin;
+  origin.initial = initial;
+  origin.filter = ps1::gpu::filterSettings().current();
+  origin.volume = g_volume.load();
+
+  HostMenu menu;
+  menu.tag = "firstboot";
+  menu.scriptEnv = "PS1_FIRST_BOOT_SCRIPT";
+  menu.shotsEnv = "PS1_FIRST_BOOT_SHOTS";
+  menu.shotPrefix = "first_boot";
+  menu.handle = [&](ps1::ui::Action a) {
+    fb.handle(a);
+    if (fb.takeSaveRequest()) {
+      storeChoices(fb.chosen(), saved);
+      saved = fb.chosen();
+      saveSettingsFile();
+    }
+    if (fb.takeToneRequest())
+      startPreviewTone();
+  };
+  menu.finished = [&] { return fb.finished(); };
+  menu.confirmModern = [&] { return fb.chosen().confirmModern; };
+  menu.apply = [&](bool scripted) { applyChoices(fb.live(), origin, !scripted); };
+  menu.view = [&](const ps1::ui::FirstBootIcons &icons, const ps1::ui::IconAtlas &atlas,
+                  const std::string &family) { return fb.view(icons, &atlas, family); };
+  if (!runHostMenu(renderer, gamepads, menu)) {
     fmt::print("[firstboot] closed before the end; it shows again next time\n");
     return false;
   }
-  storeChoices(menu.chosen(), saved);
+  storeChoices(fb.chosen(), saved);
   g_settings.setFirstBootDone(true);
   saveSettingsFile();
   fmt::print("[firstboot] done: settings saved to {}\n", g_settings.path().string());
   return true;
+}
+
+// --- Settings menu (runtime/ui/settings_menu.h) ----------------------------
+
+static ps1::gpu::GPU *g_gpu = nullptr; // for the colour settings (set in main)
+
+// The settings the Settings menu shows, as the runtime has them now.
+static ps1::ui::PortSettings currentPortSettings() {
+  const auto &fs = ps1::gpu::filterSettings();
+  ps1::ui::PortSettings s;
+  s.windowMode = fs.currentWindowMode();
+  s.scaling = fs.currentScaling();
+  s.filter = fs.current();
+  s.scanlineStrength = fs.scanlineStrength.load(std::memory_order_relaxed);
+  s.signal = fs.currentSignal();
+  s.crtCurvature = fs.crtCurvature.load(std::memory_order_relaxed);
+  s.brightness = fs.brightness.load(std::memory_order_relaxed);
+  s.gamma = fs.gamma.load(std::memory_order_relaxed);
+  s.trueColor = fs.trueColor.load(std::memory_order_relaxed);
+  s.dither = fs.currentDither();
+  s.volumePercent =
+      std::clamp(static_cast<int>(std::lround(g_volume.load() * 10.0 / 256.0)) * 10, 0, 100);
+  s.fastForwardMute = g_fastForwardMute.load(std::memory_order_relaxed);
+  s.confirmModern = g_confirmModern.load(std::memory_order_relaxed);
+  s.chestInstant = g_storageChest == "instant";
+  s.chestModern = g_chestLimits == "modern";
+  s.saveList = g_saveList == "list";
+  s.listPaging = g_listPaging;
+  s.holdMenuForMap = g_holdMapLive.load(std::memory_order_relaxed);
+  s.holdMenuForMapMs = static_cast<int>(g_holdMapMsLive.load(std::memory_order_relaxed));
+  // The nearest of the menu's speeds.
+  int best = 4;
+  for (int sp : ps1::ui::SettingsMenu::kFastForwardSpeeds)
+    if (std::abs(sp - g_ffSpeed) < std::abs(best - g_ffSpeed))
+      best = sp;
+  s.fastForwardSpeed = best;
+  return s;
+}
+
+// A save's Modern second chest half beside a card file (src/psyq/vs_chest.cpp:
+// <card>.chest-<key>).
+static std::filesystem::path g_cardDir = "memcards";
+static bool chestHalf2Saved() {
+  std::error_code ec;
+  for (const auto &e : std::filesystem::directory_iterator(g_cardDir, ec)) {
+    const std::string n = e.path().filename().string();
+    if (n.find(".mcd.chest-") != std::string::npos && n.find(".tmp") == std::string::npos)
+      return true;
+  }
+  return false;
+}
+
+// Applies each setting that differs from `was` to the running host and
+// writes it to settings.toml (controls.toml's keys), logging it.
+static void applyPortSettings(const ps1::ui::PortSettings &s, const ps1::ui::PortSettings &was,
+                              bool moveWindow) {
+  auto &fs = ps1::gpu::filterSettings();
+  auto num = [](float v) { return std::round(static_cast<double>(v) * 10.0) / 10.0; };
+  auto put = [](const char *section, const char *key, ps1::SettingsFile::Value v) {
+    std::string shown = std::visit(
+        [](const auto &x) -> std::string {
+          using T = std::decay_t<decltype(x)>;
+          if constexpr (std::is_same_v<T, bool>)
+            return x ? "true" : "false";
+          else if constexpr (std::is_same_v<T, std::string>)
+            return "\"" + x + "\"";
+          else
+            return fmt::format("{}", x);
+        },
+        v);
+    g_settings.set(section, key, std::move(v));
+    fmt::print("[settings] {}.{} = {}\n", section, key, shown);
+  };
+  if (s.windowMode != was.windowMode) {
+    bool ok = true;
+    if (moveWindow && g_hostWindow) {
+      ok = applyWindowMode(g_hostWindow, s.windowMode);
+      if (ok)
+        fmt::print("[display] {}\n", ps1::gpu::windowModeName(s.windowMode));
+      else
+        fmt::print(stderr, "[display] switching to {} failed; not saved\n",
+                   ps1::gpu::windowModeName(s.windowMode));
+    } else {
+      fs.setWindowMode(s.windowMode); // captures: remembered, the window stays
+    }
+    if (ok)
+      put("display", "mode", std::string(ps1::gpu::windowModeName(s.windowMode)));
+  }
+  if (s.scaling != was.scaling) {
+    fs.setScaling(s.scaling);
+    put("display", "scaling", std::string(ps1::gpu::scalingName(s.scaling)));
+  }
+  if (s.filter != was.filter) {
+    fs.set(s.filter);
+    put("display", "filter", std::string(ps1::gpu::screenFilterName(s.filter)));
+  }
+  if (s.scanlineStrength != was.scanlineStrength) {
+    fs.scanlineStrength.store(s.scanlineStrength, std::memory_order_relaxed);
+    put("display", "scanline_strength", num(s.scanlineStrength));
+  }
+  if (s.signal != was.signal) {
+    fs.setSignal(s.signal);
+    put("display", "signal", std::string(ps1::gpu::videoSignalName(s.signal)));
+  }
+  if (s.crtCurvature != was.crtCurvature) {
+    fs.crtCurvature.store(s.crtCurvature, std::memory_order_relaxed);
+    put("display", "crt_curvature", num(s.crtCurvature));
+  }
+  if (s.brightness != was.brightness) {
+    fs.brightness.store(s.brightness, std::memory_order_relaxed);
+    put("display", "brightness", num(s.brightness));
+  }
+  if (s.gamma != was.gamma) {
+    fs.gamma.store(s.gamma, std::memory_order_relaxed);
+    put("display", "gamma", num(s.gamma));
+  }
+  if (s.trueColor != was.trueColor) {
+    fs.trueColor.store(s.trueColor, std::memory_order_relaxed);
+    if (g_gpu)
+      g_gpu->setTrueColor(s.trueColor);
+    put("display", "true_color", s.trueColor);
+  }
+  if (s.dither != was.dither) {
+    fs.setDither(s.dither);
+    if (g_gpu)
+      g_gpu->setDither(s.dither);
+    put("display", "dither", std::string(ps1::gpu::ditherModeName(s.dither)));
+  }
+  if (s.volumePercent != was.volumePercent) {
+    g_volume = volumeFromUnit(s.volumePercent / 100.0);
+    put("audio", "volume", s.volumePercent / 100.0);
+  }
+  if (s.fastForwardMute != was.fastForwardMute) {
+    g_fastForwardMute = s.fastForwardMute;
+    put("fast_forward", "audio", std::string(s.fastForwardMute ? "mute" : "play"));
+  }
+  if (s.fastForwardSpeed != was.fastForwardSpeed) {
+    g_ffSpeed = s.fastForwardSpeed;
+    put("fast_forward", "speed", static_cast<int64_t>(s.fastForwardSpeed));
+  }
+  if (s.confirmModern != was.confirmModern) {
+    g_confirmModern.store(s.confirmModern, std::memory_order_relaxed);
+    g_bindings.confirmSwap = s.confirmModern;
+    vs_confirm_set_modern(s.confirmModern);
+    put("menus", "confirm", std::string(s.confirmModern ? "modern" : "original"));
+  }
+  if (s.chestInstant != was.chestInstant) {
+    g_storageChest = s.chestInstant ? "instant" : "classic";
+    recomp_set_flag("instantchest", s.chestInstant);
+    put("game", "storage_chest", g_storageChest);
+  }
+  if (s.chestModern != was.chestModern) {
+    g_chestLimits = s.chestModern ? "modern" : "classic";
+    recomp_set_flag("chestmodern", s.chestModern);
+    put("game", "storage_chest_limits", g_chestLimits);
+  }
+  if (s.saveList != was.saveList) {
+    g_saveList = s.saveList ? "list" : "classic";
+    recomp_set_flag("savelist", s.saveList);
+    put("game", "save_list", g_saveList);
+  }
+  if (s.listPaging != was.listPaging) {
+    g_listPaging = s.listPaging;
+    recomp_set_flag("listpaging", s.listPaging);
+    put("game", "list_paging", s.listPaging);
+  }
+  if (s.holdMenuForMap != was.holdMenuForMap) {
+    g_holdMenuForMap = s.holdMenuForMap;
+    g_holdMapLive.store(s.holdMenuForMap, std::memory_order_relaxed);
+    put("game", "hold_menu_for_map", s.holdMenuForMap);
+  }
+  if (s.holdMenuForMapMs != was.holdMenuForMapMs) {
+    g_holdMenuForMapMs = static_cast<uint32_t>(s.holdMenuForMapMs);
+    g_holdMapMsLive.store(g_holdMenuForMapMs, std::memory_order_relaxed);
+    put("game", "hold_menu_for_map_ms", static_cast<int64_t>(s.holdMenuForMapMs));
+  }
+  if (!(s == was))
+    saveSettingsFile();
+}
+
+// The game thread's side of the pause (src/psyq/vs_title.cpp): called from
+// the title wheel's frame, it waits until the main thread has shown the
+// Settings menu. 0 running, 1 the game waits, 2 let go.
+static std::atomic<int> g_settingsPause{0};
+static std::atomic<bool> g_hostQuitting{false}; // the main loop has ended
+static void pauseGameForSettings() {
+  int idle = 0;
+  if (!g_settingsPause.compare_exchange_strong(idle, 1, std::memory_order_acq_rel))
+    return; // the host is shutting down (2 stays)
+  while (g_settingsPause.load(std::memory_order_acquire) == 1 && !g_shutdown_requested &&
+         !g_hostQuitting.load(std::memory_order_acquire))
+    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+  if (!g_hostQuitting.load(std::memory_order_acquire))
+    g_settingsPause.store(0, std::memory_order_release);
+}
+
+// The title screen's hint, bottom right while the wheel waits: the
+// Triangle button's icon (for the device the prompts follow: g_promptIcons)
+// and "Settings", in the menus' font.
+static ps1::gpu::OsdPicture makeTitleHint(int promptIcons) {
+  const bool keyboard = promptIcons == 0;
+  const auto fam = promptIcons > 0 ? static_cast<ps1::input::PadFamily>(promptIcons - 1)
+                                   : ps1::input::PadFamily::PlayStation;
+  const std::string family = keyboard ? "keyboard" : ps1::input::iconFamily(fam);
+  const std::string icon =
+      ps1::input::promptIconName(g_bindings, ps1::input::BTN_TRIANGLE, keyboard, fam);
+  const ps1::ui::IconAtlas &atlas = menuIconAtlas("settings");
+  constexpr const char *kLabel = "Settings";
+  const auto size = atlas.size(family, icon);
+  ps1::ui::Canvas c;
+  c.w = size[0] + 4 + ps1::ui::textWidth(kLabel) + 2;
+  c.h = std::max(size[1], ps1::ui::kGlyphH + 1);
+  c.rgb.assign(static_cast<size_t>(c.w) * c.h * 3, 0);
+  constexpr ps1::ui::Rgb kKey{255, 0, 255}; // transparent
+  c.clear(kKey);
+  atlas.draw(c, 0, (c.h - size[1]) / 2, family, icon);
+  ps1::ui::drawText(c, size[0] + 4, (c.h - ps1::ui::kGlyphH) / 2, kLabel, ps1::ui::kTextColor);
+  ps1::gpu::OsdPicture pic;
+  pic.w = c.w;
+  pic.h = c.h;
+  pic.rgba.resize(static_cast<size_t>(c.w) * c.h * 4);
+  for (size_t i = 0; i < static_cast<size_t>(c.w) * c.h; ++i) {
+    const uint8_t *q = &c.rgb[i * 3];
+    const bool key = q[0] == kKey.r && q[1] == kKey.g && q[2] == kKey.b;
+    pic.rgba[i * 4 + 0] = q[0];
+    pic.rgba[i * 4 + 1] = q[1];
+    pic.rgba[i * 4 + 2] = q[2];
+    pic.rgba[i * 4 + 3] = key ? 0 : 255;
+  }
+  return pic;
+}
+
+// Asks for the Settings menu from the title screen (F1, Triangle, the input
+// script's `settings`): honoured at the wheel's next frame.
+static void requestTitleSettings(const char *why, uint32_t forVblanks) {
+  if (forVblanks <= 10 && !vs_title_menu_active())
+    return; // a player's press counts only on the title menu
+  vs_title_settings_request(forVblanks);
+  fmt::print("[settings] requested ({})\n", why);
+}
+
+// The Settings menu, with the game paused on the title screen. False when
+// the window was closed. PS1_SETTINGS_SCRIPT drives it for captures, shots in
+// PS1_SETTINGS_SHOTS (runHostMenu); "Run First Boot again" there runs the
+// First Boot menu (its own PS1_FIRST_BOOT_SCRIPT, if any) and comes back.
+static bool runSettingsMenu(ps1::gpu::Presenter &renderer,
+                            std::vector<SDL_GameController *> &gamepads) {
+  fmt::print("[settings] Settings menu opened ({})\n", g_settings.path().string());
+  ps1::ui::SettingsContext ctx;
+  ctx.chestHalf2Saved = chestHalf2Saved();
+  ps1::ui::PortSettings applied = currentPortSettings();
+  ps1::ui::SettingsMenu sm(applied, ctx);
+  bool closed = false;
+  HostMenu menu;
+  menu.tag = "settings";
+  menu.scriptEnv = "PS1_SETTINGS_SCRIPT";
+  menu.shotsEnv = "PS1_SETTINGS_SHOTS";
+  menu.shotPrefix = "settings";
+  menu.handle = [&](ps1::ui::Action a) {
+    sm.handle(a);
+    if (sm.takeToneRequest())
+      startPreviewTone();
+  };
+  menu.finished = [&] { return sm.finished() || closed; };
+  menu.confirmModern = [&] { return sm.values().confirmModern; };
+  menu.apply = [&](bool scripted) {
+    if (!(sm.values() == applied)) {
+      applyPortSettings(sm.values(), applied, !scripted);
+      if (!scripted && sm.values().windowMode != ps1::gpu::filterSettings().currentWindowMode()) {
+        ps1::ui::PortSettings v = sm.values(); // the switch failed: show what is
+        v.windowMode = ps1::gpu::filterSettings().currentWindowMode();
+        sm.reset(v);
+      }
+      applied = sm.values();
+    }
+    if (sm.takeFirstBootRequest()) {
+      fmt::print("[settings] running First Boot again\n");
+      if (!runFirstBoot(renderer, gamepads)) {
+        closed = true; // the window was closed
+        return;
+      }
+      applied = currentPortSettings();
+      applied.confirmModern = g_bindings.confirmSwap;
+      g_confirmModern.store(g_bindings.confirmSwap, std::memory_order_relaxed);
+      vs_confirm_set_modern(g_bindings.confirmSwap);
+      sm.reset(applied);
+    }
+  };
+  menu.view = [&](const ps1::ui::FirstBootIcons &icons, const ps1::ui::IconAtlas &,
+                  const std::string &) { return sm.view(icons); };
+  const bool done = runHostMenu(renderer, gamepads, menu) && sm.finished();
+  fmt::print("[settings] Settings menu closed{}\n", done ? "" : " (window closed)");
+  return done;
 }
 
 static uint32_t nsCategory(ps1::Memory &mem, uint32_t obj) {
@@ -1821,6 +2187,7 @@ int main(int argc, char *argv[]) {
   // Core
   ps1::Memory memory;
   ps1::gpu::GPU gpu;
+  g_gpu = &gpu;
   gpu.setDither(ps1::gpu::filterSettings().currentDither());
   gpu.setTrueColor(ps1::gpu::filterSettings().trueColor.load(std::memory_order_relaxed));
   ps1::spu::SPU spu;
@@ -1854,6 +2221,7 @@ int main(int argc, char *argv[]) {
       return 1;
     std::error_code ec;
     std::filesystem::create_directories(cardDir, ec);
+    g_cardDir = cardDir; // the Settings menu looks for Modern chest halves there
     // Bug reports go beside the memory-card folder (bug_reports/), or where
     // PS1_BUG_REPORT_DIR says.
     // last_played.log goes there too (PS1_LOG_DIR overrides).
@@ -3205,6 +3573,11 @@ int main(int argc, char *argv[]) {
             g_fastForwardScript.store(e.down, std::memory_order_relaxed);
             fmt::print(stderr, "[script] vsync={} {} fast forward\n", newCount,
                        e.down ? "down" : "up");
+          } else if (e.button == ps1::input::InputScript::kSettings) {
+            if (e.down) {
+              fmt::print(stderr, "[script] vsync={} settings\n", newCount);
+              requestTitleSettings("script", 1200);
+            }
           } else if (e.button == ps1::input::InputScript::kMap) {
             g_mapScriptDown.store(e.down, std::memory_order_relaxed);
             if (e.down)
@@ -3542,6 +3915,8 @@ int main(int argc, char *argv[]) {
     fmt::print("[input] confirm/cancel: {}\n",
                modern ? "modern (Cross confirms in menus)" : "original (Circle confirms)");
     vs_confirm_set_modern(modern);
+    g_confirmModern.store(modern, std::memory_order_relaxed);
+    g_bindings.confirmSwap = modern; // the host's menus show the layout in use
     // Map shortcut: hold Triangle (or press the map button) in the field
     // (runtime/input/menu_hold.h, src/psyq/vs_confirm.cpp).
     if (const char *e = std::getenv("PS1_HOLD_MAP"); e && *e)
@@ -3550,9 +3925,11 @@ int main(int argc, char *argv[]) {
       g_holdMenuForMapMs = static_cast<uint32_t>(std::clamp(std::atoi(e), 100, 3000));
     fmt::print("[input] hold menu for map: {} ({} ms)\n", g_holdMenuForMap ? "on" : "off",
                g_holdMenuForMapMs);
-    bios.setPadFilter([&memory, modern, swap = ps1::input::ConfirmSwap(),
+    g_holdMapLive.store(g_holdMenuForMap, std::memory_order_relaxed);
+    g_holdMapMsLive.store(g_holdMenuForMapMs, std::memory_order_relaxed);
+    bios.setPadFilter([&memory, swap = ps1::input::ConfirmSwap(),
                        hold = ps1::input::MenuHold(ps1::input::BTN_TRIANGLE, g_holdMenuForMapMs),
-                       holdOn = g_holdMenuForMap, holdClockUs = uint64_t{0},
+                       holdClockUs = uint64_t{0},
                        lastWall = std::optional<std::chrono::steady_clock::time_point>{}](int port, uint16_t buttons) mutable {
       if (port != 0)
         return buttons;
@@ -3571,14 +3948,20 @@ int main(int argc, char *argv[]) {
         holdClockUs += 1000000 / 60;
       lastWall = wall;
       const uint64_t now = holdClockUs / 1000;
+      // The Settings menu may change these while the game is paused.
+      const bool holdOn = g_holdMapLive.load(std::memory_order_relaxed);
+      hold.setHoldMs(g_holdMapMsLive.load(std::memory_order_relaxed));
+      const bool modern = g_confirmModern.load(std::memory_order_relaxed);
       buttons = hold.apply(buttons, vs_field_menu_allowed(ram), holdOn, mapDown, now,
                            vs_pad_reads());
       if (hold.takeMapRequest()) {
         vs_map_request();
         fmt::print("[map] map requested (menu button held, or the map button)\n");
       }
-      if (!modern)
+      if (!modern) {
+        g_confirmSwapped.store(false, std::memory_order_relaxed);
         return buttons;
+      }
       const bool menu = vs_menu_owns_pad(ram);
       g_confirmSwapped.store(menu, std::memory_order_relaxed);
       return swap.apply(buttons, menu);
@@ -3628,6 +4011,9 @@ int main(int argc, char *argv[]) {
   }
 
   g_runStart = std::chrono::steady_clock::now();
+
+  // The Settings menu pauses the title from the game thread (vs_title.cpp).
+  vs_title_set_pause_handler(&pauseGameForSettings);
 
   // Launch game thread
   std::thread gameThread([&]() {
@@ -3887,7 +4273,10 @@ int main(int argc, char *argv[]) {
         if (!event.key.repeat)
           notePromptChange(promptDevice.onKeyPress(eventMs));
         if (event.key.keysym.sym == SDLK_ESCAPE) {
-          running = false;
+          if (!event.key.repeat) // a key held from a host menu doesn't quit
+            running = false;
+        } else if (event.key.keysym.sym == SDLK_F1 && !event.key.repeat) {
+          requestTitleSettings("F1", 6);
         } else if (event.key.keysym.sym == SDLK_F11 ||
                    ((event.key.keysym.sym == SDLK_RETURN ||
                      event.key.keysym.sym == SDLK_KP_ENTER) &&
@@ -3992,7 +4381,12 @@ int main(int argc, char *argv[]) {
           if (!event.key.repeat)
             fmt::print(stderr, "[pad] {} -> {}\n", SDL_GetKeyName(event.key.keysym.sym),
                        ps1::input::padButtonName(btn));
-          held.set(ps1::input::HeldButtons::Keyboard, btn, true, padSink);
+          if (btn == ps1::input::BTN_TRIANGLE && !event.key.repeat)
+            requestTitleSettings("triangle", 6); // TITLE itself ignores Triangle
+          // Only a fresh press: a repeat of a key held over from a host menu
+          // (whose press the menu took) must not reach the game.
+          if (!event.key.repeat)
+            held.set(ps1::input::HeldButtons::Keyboard, btn, true, padSink);
         }
         break;
       case SDL_KEYUP:
@@ -4022,9 +4416,12 @@ int main(int argc, char *argv[]) {
                   g_bindings.pad(event.cbutton.button, padFamilyOf(event.cbutton.which));
           }
         } else if (uint16_t btn = g_bindings.pad(event.cbutton.button,
-                                                 padFamilyOf(event.cbutton.which)))
+                                                 padFamilyOf(event.cbutton.which))) {
+          if (btn == ps1::input::BTN_TRIANGLE && event.type == SDL_CONTROLLERBUTTONDOWN)
+            requestTitleSettings("triangle", 6); // TITLE itself ignores Triangle
           held.set(ps1::input::HeldButtons::PadButtons, btn,
                    event.type == SDL_CONTROLLERBUTTONDOWN, padSink);
+        }
         if (event.cbutton.button < 32) {
           const uint32_t bit = 1u << event.cbutton.button;
           padDownMask = event.type == SDL_CONTROLLERBUTTONDOWN ? padDownMask | bit
@@ -4109,6 +4506,45 @@ int main(int argc, char *argv[]) {
     // velocity -- lost up to a third of their rate and the game moved in slow
     // motion, worse the more there was to draw.  It now rides the game
     // thread's own 60 Hz pump; see vblankTick.
+
+    // The title screen's "Settings" hint, while the wheel waits for input.
+    {
+      static int hintIcons = -2;
+      const bool want = vs_title_menu_active() &&
+                        g_settingsPause.load(std::memory_order_acquire) == 0;
+      const int iconsNow = g_promptIcons.load(std::memory_order_relaxed);
+      if (want && (!ps1::gpu::osd().hintShown() || iconsNow != hintIcons)) {
+        ps1::gpu::osd().showHint(makeTitleHint(iconsNow));
+        hintIcons = iconsNow;
+      } else if (!want && ps1::gpu::osd().hintShown()) {
+        ps1::gpu::osd().hideHint();
+      }
+    }
+
+    // The Settings menu, with the game paused on the title screen. What the
+    // pad held when it opened is let go first (its release goes to the menu),
+    // so the title sees no button when it carries on.
+    if (running && g_settingsPause.load(std::memory_order_acquire) == 1) {
+      held.releaseSource(ps1::input::HeldButtons::Keyboard, padSink);
+      held.releaseSource(ps1::input::HeldButtons::PadButtons, padSink);
+      held.releaseSource(ps1::input::HeldButtons::Stick, padSink);
+      held.releaseSource(ps1::input::HeldButtons::RightStick, padSink);
+      g_mapKeyDown.store(false, std::memory_order_relaxed);
+      g_mapPadDown.store(false, std::memory_order_relaxed);
+      padDownMask = 0;
+      reportChordHeld = false;
+      r3.cancel();
+      ffByKey = ffByPad = false;
+      g_fastForwardHeld.store(false, std::memory_order_relaxed);
+      ps1::gpu::osd().hideHint();
+      g_audioPaused.store(true, std::memory_order_relaxed);
+      if (!runSettingsMenu(renderer, gamepads))
+        running = false;
+      g_audioPaused.store(false, std::memory_order_relaxed);
+      g_settingsPause.store(2, std::memory_order_release);
+      publishPrompts();
+      continue;
+    }
 
     // 2. Render -- only when the guest has produced a new frame.
     const uint32_t vblankNow =
@@ -4367,6 +4803,9 @@ int main(int argc, char *argv[]) {
   }
 
   // Cleanup
+
+  g_hostQuitting.store(true, std::memory_order_release);
+  g_settingsPause.store(2, std::memory_order_release); // a paused title lets go
 
   // Wait for game thread (with timeout)
   if (gameThread.joinable()) {

@@ -43,3 +43,6 @@ BATTLE:0x800CACD0 vs_open_menu   # openMenu
 MAINMENU:0x801005E0  vs_chest_rows      # vs_mainmenu_setMenuRows: clamp after an L1 switch
 # L2/R2 page up/down in the menus' item lists (vs_listpage.cpp, [game] list_paging).
 MAINMENU:0x80100A5C  vs_list_page       # vs_mainMenu_renderItemsList
+# Settings from the title screen (vs_title.cpp): TITLE drawTitleMenu, seen from the
+# main wheel loop (ra 0x800716E4), may pause the game for the host Settings menu.
+TITLE:0x8007093C  vs_title_menu      # drawTitleMenu
