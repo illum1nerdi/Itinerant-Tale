@@ -417,6 +417,9 @@ Order matters here. Reach gameplay first, then do controller support **before an
   - **User decision (2026-12-07):** the HUD repositions with the aspect ratio. In 16:9 and wider, edge-anchored HUD elements move out to the screen edges, keeping the same outer padding they have from the 4:3 picture's edge, so they never ride the screen edge.
     - Centred elements (messages, dialogue) stay centred.
     - Applies at every wide aspect ratio, not as a 4:3-centred interim.
+  - **User decision (2026-12-07): full-screen menus are pillarboxed 4:3 in widescreen** (map, status, items, equipment, save/load, options, quick manual, score and similar).
+    - Widescreen gains little there.
+    - The COMMAND popup over the field is not a full-screen menu: the field stays wide and the popup is placed like the HUD.
   - **In the field and in battle:** HP/MP/RISK, the map and compass, Chain and Defense ability gauges, target info, and message boxes move to the corners and edges they belong to.
   - **Menus:** the status screen, equipment, inventory, workshop and the other menu screens are laid out across the full width, not boxed in the middle.
   - **How:** find the code that places each element (its screen X/Y, usually constants or a layout table) with mips-analyst, and move it with the guarded patch/hook tables, per element and per aspect ratio. Elements anchor left, centre or right. Where the game draws a menu as one fixed block, widen its frame and spread its contents.
