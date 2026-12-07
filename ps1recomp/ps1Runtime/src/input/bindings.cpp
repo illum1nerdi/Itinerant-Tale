@@ -249,14 +249,14 @@ int Bindings::applyToml(std::string_view text, std::vector<std::string> &errors)
         ++applied;
         continue;
       }
-      if (name == "fast_forward") {
+      if (name == "fast_forward" || name == "map") {
         const std::string k = v.is_string() ? v.as_string() : std::string();
         const SDL_Keycode code = lower(k) == "none" ? SDLK_UNKNOWN : SDL_GetKeyFromName(k.c_str());
         if (code == SDLK_UNKNOWN && lower(k) != "none") {
           errors.push_back(fmt::format("{}: unknown key \"{}\"", where, k));
           continue;
         }
-        fastForwardKey = code;
+        (name == "map" ? mapKey : fastForwardKey) = code;
         ++applied;
         continue;
       }
@@ -315,14 +315,15 @@ int Bindings::applyToml(std::string_view text, std::vector<std::string> &errors)
         ++applied;
         continue;
       }
-      if (name == "fast_forward") {
+      if (name == "fast_forward" || name == "map") {
         const std::string s = v.is_string() ? v.as_string() : std::string();
         const auto b = SDL_GameControllerGetButtonFromString(s.c_str());
         if (b == SDL_CONTROLLER_BUTTON_INVALID && lower(s) != "none") {
           errors.push_back(fmt::format("{}: unknown controller button \"{}\"", where, s));
           continue;
         }
-        fastForwardButton = b == SDL_CONTROLLER_BUTTON_INVALID ? -1 : b;
+        (name == "map" ? mapButton : fastForwardButton) =
+            b == SDL_CONTROLLER_BUTTON_INVALID ? -1 : b;
         ++applied;
         continue;
       }

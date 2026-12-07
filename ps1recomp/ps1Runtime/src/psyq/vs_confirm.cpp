@@ -25,6 +25,7 @@
 #include <fmt/format.h>
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
 
@@ -37,7 +38,10 @@ constexpr uint32_t kControlMode = 0x800F196C;
 std::atomic<bool> g_seen{false}; // the hook ran: this is Vagrant Story
 std::atomic<bool> g_inBattle{false};
 
+std::atomic<uint32_t> g_padReads{0}; // the game's pad reads: one per game frame
+
 void hook_pad_read(recomp_context *ctx) {
+  g_padReads.fetch_add(1, std::memory_order_relaxed);
   g_inBattle.store(ctx->r[31] == kBattleExecReturn, std::memory_order_relaxed);
   g_seen.store(true, std::memory_order_relaxed);
 }
@@ -147,7 +151,71 @@ bool vs_menu_owns_pad(const uint8_t *ram) {
   return mode == 3 || mode == 5;
 }
 
+// --- Map shortcut (ROADMAP "Map shortcut", user decision 2026-12-06): hold
+// Triangle in the field (runtime/input/menu_hold.h), or the touchpad / M, and
+// the map screen opens instead of the ring menu. The host still sends the
+// game its Triangle press, so the field's own checks (vs_battle_exec: control
+// mode 1, no action delay, status, L2 not held) decide whether a menu opens
+// at all; when they let it, the field calls openMenu(0, 0) (BATTLE 0x800CACD0,
+// rood-reverse) and this entry hook turns that into openMenu(6, 0) -- menu 6,
+// the map, opened directly the way the L2 shortcut menus open theirs, so
+// closing it returns to the field.
+
+namespace {
+constexpr uint32_t kMapMenu = 6;
+// A request the field didn't take within a few game frames (it refused the
+// press: action delay, status...) expires, so a later tap is still the menu.
+constexpr uint32_t kRequestFrames = 4;
+constexpr uint32_t kMenuFlags = 0x80060022; // vs_main_settings.menuFlags (u16)
+constexpr uint32_t kScenePtr = 0x800F1C84;  // read by vs_battle_getCurrentSceneId
+std::atomic<uint32_t> g_mapRequestAt{0}; // g_padReads + 1 at the request; 0: none
+
+void hook_open_menu(recomp_context *ctx) {
+  if (ctx->r[4] != 0 || ctx->r[5] != 0)
+    return; // only the field's own Triangle opening
+  const uint32_t at = g_mapRequestAt.exchange(0, std::memory_order_relaxed);
+  if (at == 0 || g_padReads.load(std::memory_order_relaxed) + 1 - at > kRequestFrames)
+    return;
+  // The ring menu's own gates for MAP (func_800C930C): the entry is shown
+  // (vs_main_settings.menuFlags bit 5, u16 0x80060022) and selectable
+  // (vs_battle_getCurrentSceneId() != 0: s16 at +0x50 of the scene pointer
+  // 0x800F1C84). Where the map isn't available the ring menu opens as usual.
+  const uint8_t *ram = ctx->mem->ramPtr();
+  uint16_t flags;
+  std::memcpy(&flags, ram + (kMenuFlags & 0x1FFFFF), 2);
+  uint32_t scene;
+  std::memcpy(&scene, ram + (kScenePtr & 0x1FFFFF), 4);
+  int16_t sceneId = 0;
+  if ((scene & 0x1FFFFF) < 0x200000 - 0x52 && (scene >> 24) == 0x80)
+    std::memcpy(&sceneId, ram + ((scene + 0x50) & 0x1FFFFF), 2);
+  if (!(flags & (1u << 5)) || sceneId == 0) {
+    fmt::print("[map] map not available here (menu flags {:#x}, scene {}): menu\n", flags,
+               sceneId);
+    return;
+  }
+  psyq_entry_hook_set_arg(0, kMapMenu);
+  fmt::print("[map] menu button: map screen\n");
+}
+} // namespace
+
+uint32_t vs_pad_reads() { return g_padReads.load(std::memory_order_relaxed); }
+
+void vs_map_request() {
+  g_mapRequestAt.store(g_padReads.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
+}
+
+bool vs_field_menu_allowed(const uint8_t *ram) {
+  if (!g_seen.load(std::memory_order_relaxed) || !g_inBattle.load(std::memory_order_relaxed))
+    return false;
+  if (ram[kMenuState & 0x1FFFFF] != 0x3F)
+    return false;
+  uint32_t mode;
+  std::memcpy(&mode, ram + (kControlMode & 0x1FFFFF), 4);
+  return mode == 1;
+}
+
 void psyq_register_confirm_swap() {
   psyq_register_entry_hook("vs_pad_read", &hook_pad_read);
+  psyq_register_entry_hook("vs_open_menu", &hook_open_menu);
   psyq_register_entry_hook("vs_manual_sprite", &hook_manual_sprite);
 }

@@ -8235,6 +8235,11 @@ name = "vs_savelist_exists_ti"
 address = "0x8006E988"
 module = "TITLE"
 
+[[entry_hooks]]
+name = "vs_open_menu"
+address = "0x800CACD0"
+module = "BATTLE"
+
 
 # From configs/patches.txt (tools/regen.py)
 [[patches]]

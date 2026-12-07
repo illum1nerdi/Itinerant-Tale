@@ -36,6 +36,9 @@ fast_forward = "Tab"
 # history; docs/notes/bug-reports.md) under bug_reports/. "none" turns it off.
 bug_report = "F12"
 
+# Opens the map screen from the field. "none" turns it off.
+map = "M"
+
 [controller]
 # Buttons are named by *position*, with SDL's (Xbox-style) names:
 #   a = bottom, b = right, x = left, y = top face button
@@ -69,6 +72,11 @@ fast_forward = "rightstick"
 # default, the first-person view (L3) may toggle as you press it; the R3 half
 # never fast-forwards. "none" turns it off.
 bug_report = "leftstick+rightstick"
+
+# Opens the map screen from the field (the PS4/PS5 touchpad click). Holding
+# the menu button (triangle) for half a second does the same on any pad
+# ([game] hold_menu_for_map). "none" turns it off.
+map = "touchpad"
 
 # On Nintendo pads, trade the bottom/right (and left/top) bindings, so the
 # button labelled A (right) acts as the bottom button.
@@ -199,6 +207,13 @@ storage_chest = "instant"
 save_list = "list"
 # "S<card>" in the corner of each save's picture in the list (PS1_SAVE_LABELS=0|1).
 save_list_labels = true
+# Holding the menu button (triangle) in the field opens the map screen; a tap
+# still opens the menu, on release. Also the touchpad / M ([controller] map,
+# [keyboard] map). hold_menu_for_map_ms: how long a hold is (100..3000; game
+# time, 1/60 s per VBlank).
+# PS1_HOLD_MAP=0|1 and PS1_HOLD_MAP_MS override.
+hold_menu_for_map = true
+hold_menu_for_map_ms = 500
 
 [menus]
 # Which button confirms in the game's menus, prompts and card screens:

@@ -26,6 +26,8 @@ uint16_t pseudoOrPad(const std::string &name) {
     return InputScript::kFastForward;
   if (name == "report")
     return InputScript::kBugReport;
+  if (name == "map")
+    return InputScript::kMap;
   return padButtonFromName(name);
 }
 

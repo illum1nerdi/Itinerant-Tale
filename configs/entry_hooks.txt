@@ -32,3 +32,5 @@ TITLE:0x8006A860  vs_savelist_int_ti
 # ... and the Quick Manual's page icons: MENUE drawSprite (vs_confirm.cpp).
 MENUE:0x80103E6C  vs_manual_sprite
 TITLE:0x8006E988  vs_savelist_exists_ti  # saveFileExists (CONTINUE)
+# Map shortcut: hold Triangle / touchpad / M opens the map (vs_confirm.cpp).
+BATTLE:0x800CACD0 vs_open_menu   # openMenu
