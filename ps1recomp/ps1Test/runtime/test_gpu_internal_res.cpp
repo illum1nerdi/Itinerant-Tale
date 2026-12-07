@@ -1,0 +1,213 @@
+// Internal resolution, increment 1 (docs/notes/hardware-renderer.md):
+// polygons are also drawn at N x into a shadow buffer for display, while
+// VRAM stays the 1x source of truth.
+#include "runtime/gpu/gpu.h"
+#include <gtest/gtest.h>
+
+#include <array>
+#include <cstring>
+#include <vector>
+
+using namespace ps1::gpu;
+
+namespace {
+void drawArea(GPU &gpu, int x, int y, int w, int h) {
+  gpu.writeGP0(0xE3000000 | (y << 10) | x);
+  gpu.writeGP0(0xE4000000 | ((y + h - 1) << 10) | (x + w - 1));
+  gpu.writeGP0(0xE5000000);
+}
+
+uint32_t xy(int x, int y) { return (static_cast<uint32_t>(y) << 16) | (x & 0xFFFF); }
+
+void flatTri(GPU &gpu, uint32_t colour, int x0, int y0, int x1, int y1, int x2, int y2,
+             bool blend = false) {
+  gpu.writeGP0((blend ? 0x22000000u : 0x20000000u) | colour);
+  gpu.writeGP0(xy(x0, y0));
+  gpu.writeGP0(xy(x1, y1));
+  gpu.writeGP0(xy(x2, y2));
+}
+
+void gouraudTri(GPU &gpu, uint32_t c0, uint32_t c1, uint32_t c2, int x0, int y0, int x1,
+                int y1, int x2, int y2) {
+  gpu.writeGP0(0x30000000 | c0);
+  gpu.writeGP0(xy(x0, y0));
+  gpu.writeGP0(c1);
+  gpu.writeGP0(xy(x1, y1));
+  gpu.writeGP0(c2);
+  gpu.writeGP0(xy(x2, y2));
+}
+
+void flatRect(GPU &gpu, uint32_t colour, int x, int y, int w, int h) {
+  gpu.writeGP0(0x60000000 | colour);
+  gpu.writeGP0(xy(x, y));
+  gpu.writeGP0(xy(w, h));
+}
+
+// A 15-bit texture page at (512,0) with a 4x4 checker, then a Gouraud-
+// textured, semi-transparent quad that samples it.
+void texturedScene(GPU &gpu) {
+  gpu.writeGP0(0xA0000000);
+  gpu.writeGP0(xy(512, 0));
+  gpu.writeGP0(xy(4, 4));
+  for (int i = 0; i < 8; ++i)
+    gpu.writeGP0((i & 1) ? 0x801F03E0u : 0x03E0801Fu);
+  const uint32_t tpage = (512 / 64) | (2u << 7) | (1u << 5); // 15-bit, B+F
+  gpu.writeGP0(0x3E808080); // Gouraud-textured quad, semi-transparent
+  gpu.writeGP0(xy(10, 12));
+  gpu.writeGP0(0x00000000);
+  gpu.writeGP0(0x00406080);
+  gpu.writeGP0(xy(60, 15));
+  gpu.writeGP0(tpage << 16 | 0x0003);
+  gpu.writeGP0(0x00808020);
+  gpu.writeGP0(xy(14, 55));
+  gpu.writeGP0(0x00000300);
+  gpu.writeGP0(0x00208080);
+  gpu.writeGP0(xy(63, 61));
+  gpu.writeGP0(0x00000303);
+}
+
+// The RGB888 shown for a 15-bit word (the dumps' 5 -> 8 bit scaling).
+std::array<uint8_t, 3> rgbOf(uint16_t p) {
+  auto x5 = [](uint32_t c) { return static_cast<uint8_t>((c << 3) | (c >> 2)); };
+  return {x5(p & 0x1F), x5((p >> 5) & 0x1F), x5((p >> 10) & 0x1F)};
+}
+
+std::array<uint8_t, 3> at(const std::vector<uint8_t> &rgb, uint32_t w, int x, int y) {
+  const uint8_t *p = rgb.data() + (static_cast<size_t>(y) * w + x) * 3;
+  return {p[0], p[1], p[2]};
+}
+} // namespace
+
+class GpuInternalResTest : public ::testing::Test {
+protected:
+  GPU gpu;
+  void SetUp() override {
+    gpu.reset();
+    gpu.writeGP0(0xE1000200); // dither on: the shadow pass dithers as 1x does
+    drawArea(gpu, 0, 0, 320, 240);
+  }
+};
+
+TEST_F(GpuInternalResTest, OffByDefault) {
+  EXPECT_EQ(gpu.internalRes(), 1);
+  std::vector<uint8_t> rgb;
+  uint32_t w = 0, h = 0;
+  EXPECT_FALSE(gpu.composeHiResDisplay(rgb, w, h));
+  gpu.snapshotDisplayBuffer();
+  EXPECT_FALSE(gpu.copyHiResSnapshot(rgb, w, h));
+}
+
+// The point of keeping VRAM authoritative: the shadow pass never changes a
+// VRAM word, whatever is drawn.
+TEST_F(GpuInternalResTest, VramIsIdenticalWithAndWithoutShadow) {
+  GPU plain;
+  plain.reset();
+  plain.writeGP0(0xE1000200);
+  drawArea(plain, 0, 0, 320, 240);
+  gpu.setInternalRes(2);
+  for (GPU *g : {&plain, &gpu}) {
+    flatTri(*g, 0x0000C0, 3, 3, 90, 20, 30, 70);
+    gouraudTri(*g, 0xFF0000, 0x00FF00, 0x0000FF, 50, 5, 120, 80, 20, 100);
+    flatTri(*g, 0x404040, 0, 0, 100, 40, 40, 100, true);
+    flatRect(*g, 0x00FFFF, 70, 70, 9, 5);
+    texturedScene(*g);
+  }
+  EXPECT_EQ(std::memcmp(plain.getVRAM(), gpu.getVRAM(), 1024 * 512 * 2), 0);
+}
+
+// Every block is either one 1x pixel blown up, or (on a polygon) holds its
+// 1x pixel at the top-left sample: the lattice samples are exactly the 1x
+// rasterizer's.
+TEST_F(GpuInternalResTest, LatticeSamplesMatchOneX) {
+  gpu.setInternalRes(2);
+  gouraudTri(gpu, 0xFF0000, 0x00FF00, 0x0000FF, 50, 5, 120, 80, 20, 100);
+  texturedScene(gpu);
+  std::vector<uint8_t> rgb;
+  uint32_t w = 0, h = 0;
+  ASSERT_TRUE(gpu.composeHiResDisplay(rgb, w, h));
+  ASSERT_EQ(w, 640u);
+  ASSERT_EQ(h, 480u);
+  for (int y = 0; y < 120; ++y)
+    for (int x = 0; x < 130; ++x)
+      ASSERT_EQ(at(rgb, w, 2 * x, 2 * y), rgbOf(gpu.getVRAM()[y * 1024 + x].raw & 0x7FFF))
+          << x << "," << y;
+}
+
+// A slanted edge is finer than 1x: some 2x2 blocks along it are split
+// between the triangle and what was under it (never black: the block was
+// filled with its 1x pixel before the edge was drawn into it).
+TEST_F(GpuInternalResTest, EdgesAreFinerAndKeepTheBackground) {
+  gpu.setInternalRes(2);
+  flatRect(gpu, 0x0000F8, 0, 0, 64, 64); // red background (a sprite: 1x)
+  flatTri(gpu, 0x00F800, 0, 0, 63, 20, 5, 63); // green
+  std::vector<uint8_t> rgb;
+  uint32_t w = 0, h = 0;
+  ASSERT_TRUE(gpu.composeHiResDisplay(rgb, w, h));
+  const auto red = rgbOf(0x001F), green = rgbOf(0x03E0);
+  int split = 0;
+  for (int y = 0; y < 64; ++y)
+    for (int x = 0; x < 64; ++x) {
+      bool r = false, g = false;
+      for (int j = 0; j < 2; ++j)
+        for (int i = 0; i < 2; ++i) {
+          const auto c = at(rgb, w, 2 * x + i, 2 * y + j);
+          ASSERT_TRUE(c == red || c == green) << x << "," << y;
+          (c == red ? r : g) = true;
+        }
+      split += r && g;
+    }
+  EXPECT_GT(split, 40);
+}
+
+// Anything but a polygon that writes a pixel drops its block back to 1x.
+TEST_F(GpuInternalResTest, SpritesFillsAndUploadsDropTheBlock) {
+  gpu.setInternalRes(3);
+  flatTri(gpu, 0x00F800, 0, 0, 63, 20, 5, 63);
+  flatRect(gpu, 0xF80000, 10, 10, 8, 8); // blue sprite over the triangle
+  gpu.writeGP0(0x020000F8);              // red fill at (32,32) 16x4
+  gpu.writeGP0(xy(32, 32));
+  gpu.writeGP0(xy(16, 4));
+  std::vector<uint8_t> rgb;
+  uint32_t w = 0, h = 0;
+  ASSERT_TRUE(gpu.composeHiResDisplay(rgb, w, h));
+  ASSERT_EQ(w, 960u);
+  for (int y = 0; y < 64; ++y)
+    for (int x = 0; x < 64; ++x) {
+      const bool sprite = x >= 10 && x < 18 && y >= 10 && y < 18;
+      const bool fill = x >= 32 && x < 48 && y >= 32 && y < 36;
+      if (!sprite && !fill)
+        continue;
+      const auto want = rgbOf(gpu.getVRAM()[y * 1024 + x].raw);
+      for (int j = 0; j < 3; ++j)
+        for (int i = 0; i < 3; ++i)
+          ASSERT_EQ(at(rgb, w, 3 * x + i, 3 * y + j), want) << x << "," << y;
+    }
+}
+
+// The snapshot carries the picture to the presenters' side, at N x.
+TEST_F(GpuInternalResTest, SnapshotHasTheScaledPicture) {
+  gpu.setInternalRes(2);
+  gpu.writeGP1(0x03000000); // display on
+  flatTri(gpu, 0x00F800, 0, 0, 63, 20, 5, 63);
+  std::vector<uint8_t> rgb, live;
+  uint32_t w = 0, h = 0, lw = 0, lh = 0;
+  gpu.snapshotDisplayBuffer(); // not composed until wanted
+  EXPECT_FALSE(gpu.copyHiResSnapshot(rgb, w, h));
+  gpu.wantHiResSnapshot(true);
+  gpu.snapshotDisplayBuffer();
+  ASSERT_TRUE(gpu.copyHiResSnapshot(rgb, w, h));
+  ASSERT_TRUE(gpu.composeHiResDisplay(live, lw, lh));
+  EXPECT_EQ(w, lw);
+  EXPECT_EQ(h, lh);
+  EXPECT_EQ(rgb, live);
+}
+
+// True colour wins: no shadow picture while it is on.
+TEST_F(GpuInternalResTest, TrueColourTakesPrecedence) {
+  gpu.setInternalRes(2);
+  gpu.setTrueColor(true);
+  flatTri(gpu, 0x00F800, 0, 0, 63, 20, 5, 63); // picks the request up
+  std::vector<uint8_t> rgb;
+  uint32_t w = 0, h = 0;
+  EXPECT_FALSE(gpu.composeHiResDisplay(rgb, w, h));
+}

@@ -146,12 +146,175 @@ void GPU::reset() {
   std::fill(displayVram_.begin(), displayVram_.end(), Color16{0});
   if (trueColor_)
     applyTrueColor(true); // every pixel back to its (zero) VRAM word's colour
+  resetHiResTags();
   std::lock_guard<std::mutex> lock(displayMutex_);
   displayRgb_.clear();
+  displayHiRgb_.clear();
+}
+
+void GPU::setInternalRes(int scale) {
+  scale = std::clamp(scale, 1, 4);
+  hrScale_ = scale;
+  hrRetag_ = false;
+  if (scale == 1) {
+    hrVram_.clear();
+    hrVram_.shrink_to_fit();
+    hrTag_.clear();
+    hrTag_.shrink_to_fit();
+  } else {
+    hrVram_.assign(static_cast<size_t>(VRAM_WIDTH) * VRAM_HEIGHT * scale * scale, Color16{0});
+    hrTag_.resize(vram_.size());
+    resetHiResTags();
+  }
+  std::lock_guard<std::mutex> lock(displayMutex_);
+  displayHiRgb_.clear();
+}
+
+void GPU::resetHiResTags() {
+  if (hrScale_ <= 1)
+    return;
+  // A tag that can't match: every block shows its VRAM word until drawn.
+  for (size_t i = 0; i < vram_.size(); ++i)
+    hrTag_[i] = static_cast<uint16_t>(~vram_[i].raw);
+}
+
+void GPU::materializeHiRes(uint32_t idx) {
+  const uint16_t word = vram_[idx].raw;
+  if (hrTag_[idx] == word)
+    return;
+  const int n = hrScale_;
+  const size_t hw = static_cast<size_t>(VRAM_WIDTH) * n;
+  const size_t x = idx % VRAM_WIDTH, y = idx / VRAM_WIDTH;
+  for (int j = 0; j < n; ++j)
+    std::fill_n(hrVram_.begin() + (y * n + j) * hw + x * n, n, Color16{word});
+  hrTag_[idx] = word;
+}
+
+void GPU::hiResTriangle(const HiResTri &tri) {
+  const int n = hrScale_;
+  const Vertex a{tri.v[0].x * n, tri.v[0].y * n}, b{tri.v[1].x * n, tri.v[1].y * n},
+      c{tri.v[2].x * n, tri.v[2].y * n};
+  const int64_t area =
+      static_cast<int64_t>(c.x - a.x) * (b.y - a.y) - static_cast<int64_t>(c.y - a.y) * (b.x - a.x);
+  if (area <= 0)
+    return;
+  // The draw area in shadow samples: 1x pixel x covers samples x*n .. x*n+n-1.
+  const int minX = std::max(drawAreaX1_ * n, std::min({a.x, b.x, c.x}));
+  const int minY = std::max(drawAreaY1_ * n, std::min({a.y, b.y, c.y}));
+  const int maxX = std::min(drawAreaX2_ * n + n - 1, std::max({a.x, b.x, c.x}));
+  const int maxY = std::min(drawAreaY2_ * n + n - 1, std::max({a.y, b.y, c.y}));
+  const size_t hw = static_cast<size_t>(VRAM_WIDTH) * n, hh = static_cast<size_t>(VRAM_HEIGHT) * n;
+  auto edge = [](const Vertex &p0, const Vertex &p1, int px, int py) {
+    return static_cast<int64_t>(px - p0.x) * (p1.y - p0.y) -
+           static_cast<int64_t>(py - p0.y) * (p1.x - p0.x);
+  };
+  auto inside = [](int64_t w, const Vertex &p0, const Vertex &p1) {
+    const int dx = p1.x - p0.x, dy = p1.y - p0.y;
+    return w > 0 || (w == 0 && (dy > 0 || (dy == 0 && dx < 0)));
+  };
+  auto lerp = [&](int64_t w0, int64_t w1, int64_t w2, int q0, int q1, int q2) {
+    return static_cast<int>((w0 * q0 + w1 * q1 + w2 * q2) / area);
+  };
+  for (int sy = minY; sy <= maxY; ++sy) {
+    for (int sx = minX; sx <= maxX; ++sx) {
+      const int64_t w0 = edge(b, c, sx, sy), w1 = edge(c, a, sx, sy), w2 = edge(a, b, sx, sy);
+      if (!(inside(w0, b, c) && inside(w1, c, a) && inside(w2, a, b)))
+        continue;
+      // The 1x pixel this sample belongs to (dither and the tag go by it).
+      const int x = sx / n, y = sy / n;
+      Color16 out = tri.flat;
+      if (tri.textured) {
+        const int u = lerp(w0, w1, w2, tri.t[0].u, tri.t[1].u, tri.t[2].u);
+        const int v = lerp(w0, w1, w2, tri.t[0].v, tri.t[1].v, tri.t[2].v);
+        const Color16 tex = sampleTexel(u, v, tri.tpage, tri.clut);
+        if (tex.raw == 0)
+          continue; // transparent texel
+        out = tex;
+        if (!tri.raw) {
+          int r = 128, g = 128, bl = 128;
+          if (tri.gouraud) {
+            r = lerp(w0, w1, w2, tri.c[0].r, tri.c[1].r, tri.c[2].r);
+            g = lerp(w0, w1, w2, tri.c[0].g, tri.c[1].g, tri.c[2].g);
+            bl = lerp(w0, w1, w2, tri.c[0].b, tri.c[1].b, tri.c[2].b);
+          } else {
+            r = tri.c[0].r;
+            g = tri.c[0].g;
+            bl = tri.c[0].b;
+          }
+          out = shade((((tex.raw & 0x1F) << 3) * r) / 128,
+                      ((((tex.raw >> 5) & 0x1F) << 3) * g) / 128,
+                      ((((tex.raw >> 10) & 0x1F) << 3) * bl) / 128, x, y, true,
+                      tex.raw & 0x8000);
+        }
+      } else if (tri.gouraud) {
+        out = shade(std::clamp(lerp(w0, w1, w2, tri.c[0].r, tri.c[1].r, tri.c[2].r), 0, 255),
+                    std::clamp(lerp(w0, w1, w2, tri.c[0].g, tri.c[1].g, tri.c[2].g), 0, 255),
+                    std::clamp(lerp(w0, w1, w2, tri.c[0].b, tri.c[1].b, tri.c[2].b), 0, 255), x,
+                    y, true);
+      }
+      const uint32_t idx = (y % VRAM_HEIGHT) * VRAM_WIDTH + (x % VRAM_WIDTH);
+      materializeHiRes(idx);
+      Color16 &dst = hrVram_[(static_cast<size_t>(sy) % hh) * hw + static_cast<size_t>(sx) % hw];
+      if (maskCheck_ && (dst.raw & 0x8000))
+        continue;
+      // Untextured polygons always blend; textured ones only where the texel's
+      // bit 15 is set (as the 1x rasterizers).
+      if (tri.blend && (!tri.textured || (out.raw & 0x8000)))
+        out = applyBlend(out, dst);
+      out.raw |= maskSet_;
+      dst = out;
+    }
+  }
+}
+
+void GPU::composeHiRes(const DisplayState &ds, std::vector<uint8_t> &rgb, uint32_t &w,
+                       uint32_t &h) const {
+  uint32_t dw = 0, dh = 0;
+  displaySize(ds, dw, dh);
+  const uint32_t n = static_cast<uint32_t>(hrScale_);
+  w = dw * n;
+  h = dh * n;
+  rgb.resize(static_cast<size_t>(w) * h * 3);
+  const size_t hw = static_cast<size_t>(VRAM_WIDTH) * n;
+  auto x5 = [](uint32_t c) { return static_cast<uint8_t>((c << 3) | (c >> 2)); };
+  for (uint32_t sy = 0; sy < h; ++sy) {
+    const uint32_t py = (ds.y0 + sy / n) % VRAM_HEIGHT;
+    const size_t hrow = (static_cast<size_t>(py) * n + sy % n) * hw;
+    uint8_t *out = rgb.data() + static_cast<size_t>(sy) * w * 3;
+    for (uint32_t sx = 0; sx < w; ++sx) {
+      const uint32_t px = (ds.x0 + sx / n) % VRAM_WIDTH;
+      const uint32_t idx = py * VRAM_WIDTH + px;
+      const uint16_t word = vram_[idx].raw;
+      const uint16_t p = hrTag_[idx] == word ? hrVram_[hrow + px * n + sx % n].raw : word;
+      out[sx * 3 + 0] = x5(p & 0x1F);
+      out[sx * 3 + 1] = x5((p >> 5) & 0x1F);
+      out[sx * 3 + 2] = x5((p >> 10) & 0x1F);
+    }
+  }
+}
+
+bool GPU::composeHiResDisplay(std::vector<uint8_t> &rgb, uint32_t &w, uint32_t &h) const {
+  const DisplayState ds = liveDisplayState();
+  if (!hiResActive() || ds.blanked || (ds.modeSet && (ds.stat & (1u << 21))))
+    return false;
+  composeHiRes(ds, rgb, w, h);
+  return true;
+}
+
+bool GPU::copyHiResSnapshot(std::vector<uint8_t> &rgb, uint32_t &w, uint32_t &h) const {
+  std::lock_guard<std::mutex> lock(displayMutex_);
+  if (displayHiRgb_.empty())
+    return false;
+  rgb.assign(displayHiRgb_.begin(), displayHiRgb_.end());
+  w = displayHiW_;
+  h = displayHiH_;
+  return true;
 }
 
 void GPU::applyTrueColor(bool on) {
   trueColor_ = on;
+  // True-colour drawing skips the shadow buffer, so its blocks are stale.
+  resetHiResTags();
   if (!on) {
     // The colours drawn so far are dropped on the next switch on.
     trueColorShown_.store(false, std::memory_order_release);
@@ -223,6 +386,7 @@ void GPU::loadVram(const uint8_t *data) {
   std::memcpy(vram_.data(), data, VRAM_WIDTH * VRAM_HEIGHT * sizeof(Color16));
   if (trueColor_)
     applyTrueColor(true); // no drawn colour survives a whole-VRAM load
+  resetHiResTags();
 }
 
 void GPU::writeVramWords(int x, int y, int w, int h, const uint16_t *words) {
@@ -238,6 +402,7 @@ void GPU::writeVramWords(int x, int y, int w, int h, const uint16_t *words) {
         const uint32_t idx = (y + j) * VRAM_WIDTH + x + i;
         vram_[idx].raw = words[j * w + i];
         forgetTrueColor(idx);
+        forgetHiRes(idx);
       }
   }
 }
@@ -262,6 +427,14 @@ void GPU::snapshotDisplayBuffer() {
     composeTrueColor(displaySnap_, displayRgb_);
   else
     displayRgb_.clear();
+  // Internal resolution: the display area from the shadow buffer (fixed at
+  // startup, so only the frame can be half drawn, as with the VRAM copy).
+  if (hrScale_ > 1 && hrWanted_.load(std::memory_order_relaxed) &&
+      !trueColorShown_.load(std::memory_order_acquire) &&
+      !explicitDisplayOff_ && !rgb24 && !displaySnap_.blanked)
+    composeHiRes(displaySnap_, displayHiRgb_, displayHiW_, displayHiH_);
+  else
+    displayHiRgb_.clear();
 }
 
 DisplayState GPU::liveDisplayState() const {
@@ -1439,6 +1612,12 @@ void GPU::rasterizeTriangle(Vertex v0, Vertex v1, Vertex v2, Color16 color,
   if (area < 0) {
     std::swap(v1, v2); // Make CCW
   }
+  if (hiResActive()) {
+    hiResTriangle({{v0, v1, v2}, {}, {color24, color24, color24}, color, false, false, false,
+                   blend, 0, 0});
+    hrRetag_ = true;
+  }
+  RetagGuard retag{hrRetag_};
 
   // Bounding box
   int minX = std::min({v0.x, v1.x, v2.x});
@@ -1499,6 +1678,12 @@ void GPU::rasterizeTexturedTriangle(Vertex v0, Vertex v1, Vertex v2,
     std::swap(t1, t2);
     area = -area;
   }
+  if (hiResActive()) {
+    hiResTriangle({{v0, v1, v2}, {t0, t1, t2}, {color, color, color}, {}, true, false, isRaw,
+                   blend, tpage, clut});
+    hrRetag_ = true;
+  }
+  RetagGuard retag{hrRetag_};
 
   int minX = std::max({drawAreaX1_, std::min({v0.x, v1.x, v2.x})});
   int minY = std::max({drawAreaY1_, std::min({v0.y, v1.y, v2.y})});
@@ -1889,6 +2074,7 @@ void GPU::executeFillRect() {
       uint32_t px = (x + dx) % VRAM_WIDTH;
       uint32_t py = (y + dy) % VRAM_HEIGHT;
       vram_[py * VRAM_WIDTH + px] = c16;
+      forgetHiRes(py * VRAM_WIDTH + px);
       if (trueColor_) { // the fill colour at 8 bits
         hiRgb_[py * VRAM_WIDTH + px] = color;
         hiTag_[py * VRAM_WIDTH + px] = c16.raw;
@@ -2179,6 +2365,11 @@ void GPU::rasterizeGouraudTriangle(Vertex v0, Vertex v1, Vertex v2, Color24 c0,
     std::swap(c1, c2);
     area = -area;
   }
+  if (hiResActive()) {
+    hiResTriangle({{v0, v1, v2}, {}, {c0, c1, c2}, {}, false, true, false, blend, 0, 0});
+    hrRetag_ = true;
+  }
+  RetagGuard retag{hrRetag_};
 
   int minX = std::max(drawAreaX1_, std::min({v0.x, v1.x, v2.x}));
   int minY = std::max(drawAreaY1_, std::min({v0.y, v1.y, v2.y}));
@@ -2241,6 +2432,12 @@ void GPU::rasterizeGouraudTexturedTriangle(Vertex v0, Vertex v1, Vertex v2,
     std::swap(c1, c2);
     area = -area;
   }
+  if (hiResActive()) {
+    hiResTriangle({{v0, v1, v2}, {t0, t1, t2}, {c0, c1, c2}, {}, true, true, isRaw, blend,
+                   tpage, clut});
+    hrRetag_ = true;
+  }
+  RetagGuard retag{hrRetag_};
 
   int minX = std::max(drawAreaX1_, std::min({v0.x, v1.x, v2.x}));
   int minY = std::max(drawAreaY1_, std::min({v0.y, v1.y, v2.y}));

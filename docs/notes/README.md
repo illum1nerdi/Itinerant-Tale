@@ -12,3 +12,4 @@ Write findings in our own words. Never paste disassembly spans, game code or gam
 - [battle-frame.md](battle-frame.md): the BATTLE frame flip, scene gates (render enable, play mode, screen transition), events and sound-load flags.
 - [debug-actions.md](debug-actions.md): the debug Fill inventory and Max level actions: inventory and item record layouts, learned arts/abilities/spells, area names.
 - [framebuffer-effects.md](framebuffer-effects.md): which GPU features VS uses (blend modes, mask bit, fills, copies, texture window, dither), its framebuffer-textured effects, and how each was checked against psx-spx.
+- [hardware-renderer.md](hardware-renderer.md): design for internal resolution, texture filtering, widescreen and 4:3 cutscenes (hybrid: 1x VRAM authoritative plus an N× display shadow), with the order of work.
