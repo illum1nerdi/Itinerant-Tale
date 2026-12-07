@@ -117,6 +117,11 @@ public:
 
   // Called every VBlank to update pad buffers (InitPAD/StartPAD)
   void updatePadBuffers();
+  /// Rewrites a port's button word (buttonState() form) before it lands in
+  /// the pad buffers; the game layer's confirm/cancel swap uses it.
+  void setPadFilter(std::function<uint16_t(int port, uint16_t buttons)> f) {
+    padFilter_ = std::move(f);
+  }
 
   // libpad PadInitDirect(buf1, buf2): the game reads these 34-byte receive
   // buffers itself. libpad's own SIO exchange runs from a kernel interrupt
@@ -411,6 +416,7 @@ private:
 
   // Pad buffer state (InitPAD / StartPAD)
   uint32_t padBuf1Addr_ = 0;
+  std::function<uint16_t(int, uint16_t)> padFilter_;
   uint32_t padBuf1Size_ = 0;
   uint32_t padBuf2Addr_ = 0;
   uint32_t padBuf2Size_ = 0;

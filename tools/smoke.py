@@ -176,6 +176,10 @@ def main():
     # off; --env PS1_LOG_LEVEL=debug,frame=trace,dma=trace brings them back
     # (a bare "info" would hide the script/CD-TRACE lines regress.py expects).
     env.setdefault("PS1_LOG_LEVEL", "debug,frame=trace")
+    # Input scripts (and PS1_AUTO_CROSS) press the game's own buttons: Circle
+    # confirms, Cross cancels. The player default trades them in menus;
+    # --env PS1_CONFIRM=modern tests that.
+    env.setdefault("PS1_CONFIRM", "original")
     if not a.no_permissive:
         env["PS1_HLE_PERMISSIVE"] = "1"
         env["PS1_DISPATCH_PERMISSIVE"] = "1"

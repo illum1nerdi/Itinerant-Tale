@@ -45,6 +45,7 @@
 #include <runtime/input/input.h>
 #include <runtime/input/active_device.h>
 #include <runtime/input/bindings.h>
+#include <runtime/input/confirm_swap.h>
 #include <runtime/input/host_bindings.h>
 #include <runtime/gpu/icon_swap.h>
 #include <runtime/gpu/vram_dump.h>
@@ -455,6 +456,9 @@ static std::atomic<bool> g_fastForwardMute{false}; // controls.toml [fast_forwar
 // Which button icons the game thread paints into VRAM: -1 the game's own,
 // 0 keyboard, 1 + PadFamily for a pad. Written by the event loop.
 static std::atomic<int> g_promptIcons{0};
+// The confirm/cancel swap (controls.toml [menus] confirm, PS1_CONFIRM) is in
+// effect: a menu owns the pad and the modern layout is on. Prompt icons follow.
+static std::atomic<bool> g_confirmSwapped{false};
 static bool g_skipIntro = false;
 static uint64_t g_cdClippedUs = 0; // wall time cdSlice dropped (gaps > 6 frames)
 static double currentSpeed() { return fastForwardActive() ? g_ffSpeed : g_baseSpeed; }
@@ -2199,23 +2203,32 @@ int main(int argc, char *argv[]) {
         return s;
       }();
       static int lastPromptSel = INT_MIN;
+      static bool lastSwapped = false;
       int sel = g_promptIcons.load(std::memory_order_relaxed);
       if (auto scheduled = promptSchedule.at(v))
         sel = *scheduled;
-      if (!iconSwap.empty() && (v % 10 == 0 || sel != lastPromptSel)) {
+      // While the confirm/cancel swap is in effect, the game's Circle comes
+      // from the button bound to Cross (and back): show that one's icon. The
+      // game's own icons can't show it, so PlayStation ones stand in.
+      const bool swapped = g_confirmSwapped.load(std::memory_order_relaxed);
+      if (!iconSwap.empty() && (v % 10 == 0 || sel != lastPromptSel || swapped != lastSwapped)) {
         lastPromptSel = sel;
-        const bool keyboard = sel == 0;
-        const auto family = static_cast<ps1::input::PadFamily>(sel > 0 ? sel - 1 : 0);
+        lastSwapped = swapped;
+        const int shown = sel < 0 && swapped ? 1 + static_cast<int>(ps1::input::PadFamily::PlayStation) : sel;
+        const bool keyboard = shown == 0;
+        const auto family = static_cast<ps1::input::PadFamily>(shown > 0 ? shown - 1 : 0);
         const std::string familyName =
-            sel < 0 ? std::string() : keyboard ? "keyboard" : ps1::input::iconFamily(family);
+            shown < 0 ? std::string() : keyboard ? "keyboard" : ps1::input::iconFamily(family);
         const int n = iconSwap.apply(gpu, [&](uint16_t button) -> std::pair<std::string, std::string> {
-          if (sel < 0)
+          if (shown < 0)
             return {};
+          if (swapped && (button == ps1::input::BTN_CROSS || button == ps1::input::BTN_CIRCLE))
+            button = static_cast<uint16_t>(button ^ (ps1::input::BTN_CROSS | ps1::input::BTN_CIRCLE));
           return {familyName, ps1::input::promptIconName(g_bindings, button, keyboard, family)};
         }, familyName);
         if (n || iconSwap.clutWritten())
-          fmt::print("[icons] repainted {} slot{} ({}){} at vsync {}\n", n, n == 1 ? "" : "s",
-                     sel < 0 ? "game's own" : familyName,
+          fmt::print("[icons] repainted {} slot{} ({}{}){} at vsync {}\n", n, n == 1 ? "" : "s",
+                     shown < 0 ? "game's own" : familyName, swapped ? ", confirm swapped" : "",
                      iconSwap.clutWritten() ? " and the CLUT" : "", v);
       }
       // PS1_VRAM_EVERY=<n>: raw VRAM (1024x512 16-bit words, little-endian) as
@@ -2726,6 +2739,25 @@ int main(int argc, char *argv[]) {
     }
   };
   bios.setVBlankPump(vblankTick);
+  // Confirm/cancel: "modern" (default) trades Cross and Circle while a game
+  // menu owns the pad (src/psyq/vs_confirm.cpp); PS1_CONFIRM=original|modern
+  // overrides controls.toml [menus] confirm (scripted runs use original).
+  {
+    bool modern = g_bindings.confirmSwap;
+    if (const char *e = std::getenv("PS1_CONFIRM"); e && !ps1::input::confirmLayoutFromName(e, modern))
+      fmt::print(stderr, "[input] PS1_CONFIRM={} ignored: expected modern or original\n", e);
+    fmt::print("[input] confirm/cancel: {}\n",
+               modern ? "modern (Cross confirms in menus)" : "original (Circle confirms)");
+    if (modern)
+      bios.setPadFilter([&memory, swap = ps1::input::ConfirmSwap()](int port,
+                                                                    uint16_t buttons) mutable {
+        if (port != 0)
+          return buttons;
+        const bool menu = vs_menu_owns_pad(memory.ramPtr());
+        g_confirmSwapped.store(menu, std::memory_order_relaxed);
+        return swap.apply(buttons, menu);
+      });
+  }
 
   // Armed after the ELF loader's bulk copies, so only the running game trips it.
   installWriteGuard(memory.ramPtr());

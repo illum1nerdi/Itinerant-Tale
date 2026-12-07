@@ -69,6 +69,7 @@ add_library(ps1Runtime_lib STATIC
     src/input/active_device.cpp
     src/input/input_script.cpp
     src/input/bindings.cpp
+    src/input/confirm_swap.cpp
     src/mdec/mdec.cpp
     src/timers/timers.cpp
     src/save_state.cpp
@@ -80,6 +81,7 @@ add_library(ps1Runtime_lib STATIC
     src/psyq/psyq_libapi.cpp
     src/psyq/psyq_diag.cpp
     src/psyq/vs_chest.cpp
+    src/psyq/vs_confirm.cpp
     src/psyq/psyq_libcd.cpp
     src/psyq/psyq_libetc.cpp
     src/psyq/psyq_libgte.cpp

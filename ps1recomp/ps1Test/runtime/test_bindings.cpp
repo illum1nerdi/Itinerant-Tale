@@ -3,6 +3,7 @@
 
 #include <gtest/gtest.h>
 #include <runtime/input/bindings.h>
+#include <runtime/input/confirm_swap.h>
 #include <runtime/input/input.h>
 
 #include <fstream>
@@ -300,4 +301,44 @@ TEST(PromptSchedule, RejectsUnknownSetsAndStepsBackInTime) {
   int sel = 99;
   EXPECT_TRUE(promptSelectionFromName("Generic", sel));
   EXPECT_EQ(sel, 1 + static_cast<int>(PadFamily::Generic));
+}
+
+// --- [menus] confirm and the confirm/cancel swap (runtime/input/confirm_swap.h)
+
+TEST(Bindings, ConfirmDefaultsToModernAndOriginalIsSelectable) {
+  EXPECT_TRUE(Bindings::defaults().confirmSwap);
+  EXPECT_FALSE(load("[menus]\nconfirm = \"Original\"\n").confirmSwap);
+  EXPECT_TRUE(load("[menus]\nconfirm = \"modern\"\n").confirmSwap);
+  std::vector<std::string> errors;
+  EXPECT_TRUE(load("[menus]\nconfirm = \"circle\"\n", &errors).confirmSwap);
+  EXPECT_EQ(errors.size(), 1u);
+}
+
+namespace {
+// buttonState() form: active-low.
+uint16_t held(unsigned buttons) { return static_cast<uint16_t>(~buttons); }
+} // namespace
+
+TEST(ConfirmSwap, TradesCrossAndCircleOnlyInMenus) {
+  ConfirmSwap s;
+  EXPECT_EQ(s.apply(held(BTN_CROSS), true), held(BTN_CIRCLE));
+  EXPECT_EQ(s.apply(held(0), true), held(0));
+  EXPECT_EQ(s.apply(held(BTN_CIRCLE | BTN_SQUARE), true), held(BTN_CROSS | BTN_SQUARE));
+  EXPECT_EQ(s.apply(held(0), false), held(0));
+  EXPECT_EQ(s.apply(held(BTN_CROSS), false), held(BTN_CROSS));
+  EXPECT_EQ(s.apply(held(BTN_CROSS | BTN_CIRCLE), false), held(BTN_CROSS | BTN_CIRCLE));
+}
+
+TEST(ConfirmSwap, AHeldButtonKeepsItsRoutingUntilReleased) {
+  ConfirmSwap s;
+  // Cross confirms the menu's last screen and the menu closes while it is
+  // held: it must not turn into a field Cross (jump) on the next frame.
+  EXPECT_EQ(s.apply(held(BTN_CROSS), true), held(BTN_CIRCLE));
+  EXPECT_EQ(s.apply(held(BTN_CROSS), false), held(BTN_CIRCLE));
+  EXPECT_EQ(s.apply(held(0), false), held(0));
+  EXPECT_EQ(s.apply(held(BTN_CROSS), false), held(BTN_CROSS));
+  // Held from the field into a menu: stays itself until let go.
+  EXPECT_EQ(s.apply(held(BTN_CROSS), true), held(BTN_CROSS));
+  EXPECT_EQ(s.apply(held(0), true), held(0));
+  EXPECT_EQ(s.apply(held(BTN_CROSS), true), held(BTN_CIRCLE));
 }

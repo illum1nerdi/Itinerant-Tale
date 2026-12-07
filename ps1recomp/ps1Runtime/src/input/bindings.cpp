@@ -428,7 +428,39 @@ int Bindings::applyToml(std::string_view text, std::vector<std::string> &errors)
       ++applied;
     }
   }
+  if (doc.contains("menus")) {
+    for (const auto &[name, v] : doc.at("menus").as_table()) {
+      const std::string where = "[menus] " + name;
+      if (name != "confirm") {
+        errors.push_back(fmt::format("{}: unknown setting", where));
+        continue;
+      }
+      bool modern = true;
+      if (!v.is_string() || !confirmLayoutFromName(v.as_string(), modern)) {
+        errors.push_back(fmt::format("{}: expected \"modern\" or \"original\"", where));
+        continue;
+      }
+      confirmSwap = modern;
+      ++applied;
+    }
+  }
+
   return applied;
+}
+
+} // namespace ps1::input
+
+namespace ps1::input {
+
+bool confirmLayoutFromName(std::string_view name, bool &modern) {
+  const std::string n = lower(std::string(name));
+  if (n == "modern")
+    modern = true;
+  else if (n == "original")
+    modern = false;
+  else
+    return false;
+  return true;
 }
 
 } // namespace ps1::input

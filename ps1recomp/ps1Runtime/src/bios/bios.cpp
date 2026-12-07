@@ -838,6 +838,8 @@ void Bios::updatePadBuffers() {
 
     input::PadType padType = input_->getPadType(port);
     uint16_t buttons = input_->buttonState(port);
+    if (padFilter_)
+      buttons = padFilter_(port, buttons);
 
     if (padType == input::PadType::None) {
       // No controller connected

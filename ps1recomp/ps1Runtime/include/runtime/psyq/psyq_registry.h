@@ -43,6 +43,10 @@ void psyq_entry_hook(const char *name, recomp_context *ctx);
 void psyq_register_diag();
 /// Vagrant Story instant storage chest hooks (src/psyq/vs_chest.cpp).
 void psyq_register_chest();
+/// Vagrant Story pad-read hook for the confirm/cancel swap (src/psyq/vs_confirm.cpp).
+void psyq_register_confirm_swap();
+/// Whether a Vagrant Story menu or prompt owns the pad now (vs_confirm.cpp).
+bool vs_menu_owns_pad(const uint8_t *ram);
 
 // Runtime flags for flagged code patches (configs/patches.txt, set
 // "flag:<name>"): the recompiler emits both the original and the patched

@@ -13,3 +13,6 @@ BATTLE:0x800CF060  debug_effect_tick  # PS1_DEBUG_EFFECTS: start battle effects 
 # skips the card screens unless [game] storage_chest = "classic" / PS1_CHEST=classic.
 MENU7:0x80109778  vs_chest_menu
 BATTLE:0x8007629C  vs_chest_debug  # PS1_DEBUG_CHEST=<vsync>: open a chest (test aid)
+# Confirm/cancel swap (ps1Runtime src/psyq/vs_confirm.cpp): who reads the pad
+# (BATTLE's frame or TITLE/ENDING), so the swap knows when menus own it.
+0x80043940  vs_pad_read

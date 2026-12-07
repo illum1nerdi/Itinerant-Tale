@@ -137,6 +137,12 @@ def run(cp, build, fixtures):
     env = list(cp["env"])
     if cp.get("from_save"):
         load_steps = cp.get("load") or fixtures[cp["from_save"]]["load"]
+        if "PS1_CONFIRM=modern" in env:
+            # The fixture's load script presses the game's own confirm
+            # (circle); with the modern layout that button is cross.
+            load_steps = re.sub(r"\b(circle|cross)\b",
+                                lambda m: "cross" if m.group(1) == "circle" else "circle",
+                                load_steps)
         steps = ",".join(p for p in (load_steps, steps) if p)
         cmd += ["--card", fixture_path(cp["from_save"])]
         src = RUN_DIRS.get(cp.get("from_card"))

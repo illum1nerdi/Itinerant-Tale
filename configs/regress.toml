@@ -90,6 +90,26 @@ expect = [
 ]
 
 [[checkpoint]]
+name = "every-submenu-modern"  # every-submenu with the player default: ✕ opens, ○ backs out
+seconds = 40
+shots = 0
+# PS1_CONFIRM=modern: regress.py also trades circle/cross in the fixture's
+# load script (the title and LOAD screens are menus too).
+from_save = "opening"
+input = """wait:0x800F51C0=0/1500:triangle@45,\
++60:cross,wait:0x800F51C0=0x44/300,+120:circle,wait:0x800F51C0=0/600:circle@60,\
++90:down,+30:cross,wait:0x800F51C0=0x45/300,+120:circle,wait:0x800F51C0=0/600:circle@60,\
++90:down,+30:cross,wait:0x800F51C0=0x47/300,+120:circle,wait:0x800F51C0=0/600:circle@60"""
+env = ["PS1_CONFIRM=modern"]
+expect = [
+    'confirm/cancel: modern',
+    'wait:0x800F51C0=0x44/300 met',
+    'wait:0x800F51C0=0x45/300 met',
+    'wait:0x800F51C0=0x47/300 met',
+    'wait:0x800F51C0=0/600:circle@60 met',
+]
+
+[[checkpoint]]
 name = "l2-shortcut-panel"
 seconds = 40
 shots = 0

@@ -179,3 +179,13 @@ audio = "play"
 #   "classic"  the original: "Check container?", the memory-card access and
 #              the SAVE screen. PS1_CHEST=classic|instant overrides this.
 storage_chest = "instant"
+
+[menus]
+# Which button confirms in the game's menus, prompts and card screens:
+#   "modern"    the default: Cross (the bottom button) confirms and Circle
+#               (the right button) cancels. Prompt icons follow.
+#   "original"  the game's own layout: Circle confirms, Cross cancels.
+# Only menus change: in the field Circle still attacks (or draws the weapon)
+# and Cross still jumps (or sheathes it). PS1_CONFIRM=modern|original
+# overrides this.
+confirm = "modern"

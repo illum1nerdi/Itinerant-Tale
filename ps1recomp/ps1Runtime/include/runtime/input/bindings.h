@@ -75,6 +75,11 @@ public:
   /// game's own icons everywhere. Keyboard use still shows keycaps.
   std::string promptStyle = "auto";
 
+  /// [menus] confirm: "modern" (default; Cross confirms, Circle cancels in
+  /// the game's menus) or "original" (the game's own: Circle confirms).
+  /// Applied by the game layer (runtime/input/confirm_swap.h).
+  bool confirmSwap = true;
+
 private:
   std::vector<Key> keys_;
   uint16_t pad_[SDL_CONTROLLER_BUTTON_MAX] = {};
@@ -87,6 +92,9 @@ private:
 /// Empty when nothing is bound or no icon exists.
 std::string promptIconName(const Bindings &bindings, uint16_t button, bool keyboard,
                            PadFamily family = PadFamily::Generic);
+
+/// "modern" (true) or "original" (false), any case; false for another name.
+bool confirmLayoutFromName(std::string_view name, bool &modern);
 
 /// The icon family for a pad family: "xbox", "playstation", "nintendo",
 /// "generic".
