@@ -432,7 +432,11 @@ Order matters here. Reach gameplay first, then do controller support **before an
       - Make the tint a single constant so the user can tweak it later.
     - **Switching back to Classic** with more items than fit: decide a safe behaviour (refuse, or keep the overflow in the sidecar untouched). Ask the user if unclear.
     - Asked in the First Boot menu (see there) and in Settings → Gameplay.
-- [ ] **Fast saves and loads (user request, 2026-12-06).** On real hardware a new save took about 20 s, because the card writes 3 blocks (92 sectors of 128 bytes) at the slow SIO rate with per-sector acknowledgements.
+- [x] **Fast saves and loads (user request, 2026-12-06).** **Done 2026-12-06, measured: already fast.**
+  - VS saves through the BIOS file calls, which our HLE completes immediately: "Game saved." appears about 0.75 s after YES, and a load takes about 0.5 s.
+  - Card writes were already atomic (`.tmp`, then rename).
+  - The 40 s regress saves were only scripted waits; they are now about 11 s.
+  - Left open: there is no fsync before the rename; the raw SIO path IRQs once per VBlank (VS doesn't use it); checking the cards in another emulator. On real hardware a new save took about 20 s, because the card writes 3 blocks (92 sectors of 128 bytes) at the slow SIO rate with per-sector acknowledgements.
   - **Goal:** card reads and writes finish in a fraction of a second and stay safe.
   - **First measure:** time a save and a load from the fixture with the current runtime, and find out what sets the pace: the SIO byte or ACK timing, the BIOS card events, the game's own per-sector VSync waits, or fixed "Saving…" message timers.
   - **Then speed it up safely:**
@@ -458,7 +462,12 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - the list scrolls across all 50 slots and shows the S# labels;
     - the toggle hides the labels;
     - Classic works.
-- [ ] **Swap confirm/cancel (user request, 2026-12-06).**
+- [x] **Swap confirm/cancel (user request, 2026-12-06).** **Done 2026-12-06** (`vs_confirm.cpp` and `input/confirm_swap`):
+  - In modern mode, ✕ and ○ swap only during menu time: non-BATTLE frames, a menu id ≠ 0x3F, or control mode 3/5. Field and battle buttons are unchanged, and a held button keeps its routing until it is released.
+  - Prompt icons follow the swap.
+  - The setting is `[menus] confirm` / `PS1_CONFIRM`. Smoke runs default to original, and `every-submenu-modern` covers the modern layout.
+  - Regress 14/14.
+  - Watch in play-testing: yes/no prompts at doors, save points and chests (examine mode 9 isn't counted as a menu).
   - **Quick Manual icons (user decision, 2026-12-06): always show the button that really does the described action under the current config.**
     - A line about a field or battle action (e.g. "○ attacks") keeps the native icon, because those buttons aren't swapped.
     - A line about confirming or cancelling in menus shows the swapped icon.
