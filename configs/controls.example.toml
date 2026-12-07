@@ -168,3 +168,13 @@ dither = "auto"
 speed = 4
 # Sound while it is held: "play" (music keeps time with the game) or "mute".
 audio = "play"
+
+[game]
+# Storage chests (the Container at save points and workshops):
+#   "instant"  the default: the chest opens at once, and closing it saves the
+#              game to the file you loaded or last saved, with no memory-card
+#              screens. With no such file on the cards, the game's SAVE screen
+#              asks where to save.
+#   "classic"  the original: "Check container?", the memory-card access and
+#              the SAVE screen. PS1_CHEST=classic|instant overrides this.
+storage_chest = "instant"

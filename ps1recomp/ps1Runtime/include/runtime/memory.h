@@ -495,6 +495,7 @@ public:
   }
   void setCDROM(cdrom::CdromController *cdrom) { cdrom_ = cdrom; }
   void setInput(input::InputController *input) { input_ = input; }
+  input::InputController *input() const { return input_; }
   void setMDEC(mdec::MDEC *mdec) { mdec_ = mdec; }
   void setTimers(Timers *timers) { timers_ = timers; }
   void setInterruptController(InterruptController *irq) { irqCtrl_ = irq; }

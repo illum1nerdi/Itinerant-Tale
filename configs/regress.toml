@@ -99,6 +99,37 @@ expect = ['wait:0x800EBC78!=0/1500:l2@45 met', '\[icons\] repainted 12 slots']
 env = ["PS1_PROMPTS=xbox"]
 
 [[checkpoint]]
+name = "instant-chest"
+seconds = 60
+shots = 0
+# PS1_DEBUG_CHEST opens a save point's container where Ashley stands (as
+# examining one does). Instant mode: no "Check container?" and no card access.
+# STORE (down, ○), the Misc tab (left), ○ on Cure Root; ✕ ✕ ○ confirm the
+# store; ✕ leaves, which saves the game to slot 1 file 1 with no screens.
+# The second chest reads the container back from the card.
+from_save = "opening"
+input = """wait:0x800F51C0=14/1500,+200:down,+60:circle,+150:left,+100:circle,\
++100:circle,+100:circle,+100:circle,+250:cross,+300:cross,+300:circle,+300:cross,\
+wait:0x800F51C0=0x3F/3000"""
+env = ["PS1_DEBUG_CHEST=3005,6000", "PS1_DEBUG=1", "PS1_CHEATS=invincible"]
+expect = [
+    '\[chest\] vsync=\d+ saved to card 1 file 1 \[.*misc=1\]',
+    '\[chest\] vsync=\d+ container from card 1 file 1 \[.*misc=1\]',
+]
+
+[[checkpoint]]
+name = "classic-chest"
+seconds = 25
+shots = 0
+run_full = true
+# storage_chest = "classic": the original "Check container?" flow, no hooks.
+from_save = "opening"
+input = "wait:0x800F51C0=7/1500"
+env = ["PS1_DEBUG_CHEST=3005", "PS1_CHEST=classic"]
+expect = ['storage chest: classic', 'wait:0x800F51C0=7/1500 met']
+forbid = ['\[chest\] vsync=\d+ open']
+
+[[checkpoint]]
 name = "past-the-wyvern"
 seconds = 75
 shots = 0

@@ -65,6 +65,7 @@
 #include <string>
 #include <thread>
 #include <stdexcept>
+#include <sstream>
 #include <toml.hpp>
 #include <vector>
 
@@ -576,6 +577,34 @@ static void loadGameControls(const std::string &configPath) {
   }
 }
 
+// [game] storage_chest: "instant" (default) or "classic". PS1_CHEST overrides.
+static std::string g_storageChest = "instant";
+
+static void parseGameOptions(const std::string &text) {
+  try {
+    std::istringstream in(text);
+    const auto doc = toml::parse(in, "controls.toml");
+    if (doc.contains("game") && doc.at("game").contains("storage_chest"))
+      g_storageChest = toml::find<std::string>(doc.at("game"), "storage_chest");
+  } catch (const std::exception &e) {
+    fmt::print(stderr, "[game] controls.toml: {}\n", e.what());
+  }
+}
+
+// The instant storage chest (src/psyq/vs_chest.cpp) runs while the flag
+// "instantchest" is set; "classic" keeps the original card screens.
+static void applyStorageChest() {
+  if (const char *e = std::getenv("PS1_CHEST"); e && *e)
+    g_storageChest = e;
+  if (g_storageChest != "instant" && g_storageChest != "classic") {
+    fmt::print(stderr, "[game] storage_chest: unknown \"{}\" (instant, classic); using instant\n",
+               g_storageChest);
+    g_storageChest = "instant";
+  }
+  recomp_set_flag("instantchest", g_storageChest == "instant");
+  fmt::print("[game] storage chest: {}\n", g_storageChest);
+}
+
 static void loadControls() {
   std::string path;
   if (const char *p = std::getenv("PS1_CONTROLS")) {
@@ -603,6 +632,7 @@ static void loadControls() {
   ps1::gpu::applyDisplayToml(text, ps1::gpu::filterSettings(), errors);
   for (const auto &e : errors)
     fmt::print(stderr, "[display] controls.toml: {}\n", e);
+  parseGameOptions(text);
 }
 
 // The host handles these keys before the bindings (the SDL event loop), so a
@@ -940,6 +970,7 @@ int main(int argc, char *argv[]) {
   fmt::print("ps1Runtime -- PS1 Hardware Simulation (Full Integration)\n");
   loadGameControls(config_path);
   loadControls();
+  applyStorageChest();
   warnReservedKeys();
   // Screen filter: --filter, then PS1_FILTER, override controls.toml.
   {

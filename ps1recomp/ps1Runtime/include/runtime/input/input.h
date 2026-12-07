@@ -86,8 +86,8 @@ public:
   void readSector(uint32_t sector, uint8_t *dst) const;
   void writeSector(uint32_t sector, const uint8_t *src); // call flush() after
 
-  /// Write pending changes to the backing file, if any.
-  void flush();
+  /// Write pending changes to the backing file, if any. False if that failed.
+  bool flush();
 
 private:
   // The card answers a fixed script per command, so the state is just "which

@@ -9,3 +9,7 @@ BATTLE:0x800CF060  debug_effect_tick  # PS1_DEBUG_EFFECTS: start battle effects 
 # BATTLE:0x800980F8  diag_room_otz     # room OTZ range check + AddPrim
 # BATTLE:0x8009874C  diag_room_rotyxz  # room RotMatrixYXZ_gte copy
 # BATTLE:0x800989B8  diag_room_mul2    # room MulMatrix2 copy
+# Instant storage chest (ps1Runtime src/psyq/vs_chest.cpp): vs_menu7_saveContainerMenu
+# skips the card screens unless [game] storage_chest = "classic" / PS1_CHEST=classic.
+MENU7:0x80109778  vs_chest_menu
+BATTLE:0x8007629C  vs_chest_debug  # PS1_DEBUG_CHEST=<vsync>: open a chest (test aid)

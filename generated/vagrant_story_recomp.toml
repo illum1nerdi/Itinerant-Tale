@@ -8161,6 +8161,16 @@ name = "debug_effect_tick"
 address = "0x800CF060"
 module = "BATTLE"
 
+[[entry_hooks]]
+name = "vs_chest_menu"
+address = "0x80109778"
+module = "MENU7"
+
+[[entry_hooks]]
+name = "vs_chest_debug"
+address = "0x8007629C"
+module = "BATTLE"
+
 
 # From configs/patches.txt (tools/regen.py)
 [[patches]]

@@ -153,13 +153,15 @@ bool MemoryCard::attachFile(const std::string &path) {
 // Called after every completed card operation (an SIO sector, a BIOS file
 // write) so a crash, or the fast exit that skips destructors, cannot lose a
 // save -- but once per operation, not once per 128-byte sector of it.
-void MemoryCard::flush() {
+bool MemoryCard::flush() {
   if (!dirty_ || backingPath_.empty())
-    return;
+    return true;
   if (saveToFile(backingPath_)) {
     dirty_ = false;
-    fmt::print("[MemCard] wrote {}\n", backingPath_);
+    fmt::print("[MemCard] wrote {}
+", backingPath_);
   }
+  return !dirty_;
 }
 
 // One byte of an SIO exchange.
