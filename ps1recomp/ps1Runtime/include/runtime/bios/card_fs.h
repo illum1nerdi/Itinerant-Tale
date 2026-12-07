@@ -37,6 +37,10 @@ void erase(input::MemoryCard &card, int firstBlock);
 /// Renames the file whose first block is `firstBlock` (its directory frame
 /// keeps the name).  False when `newName` is taken by another file.
 bool rename(input::MemoryCard &card, int firstBlock, const std::string &newName);
+/// Called after every successful rename, once the card file is flushed (game
+/// hooks: Vagrant Story's save ends by renaming its temporary file back).
+using RenameObserver = void (*)(const input::MemoryCard &card, const std::string &newName);
+void setRenameObserver(RenameObserver fn);
 
 /// Card sector holding byte `offset` of the file, or -1 past its last block.
 int sectorAt(const input::MemoryCard &card, int firstBlock, uint32_t offset);

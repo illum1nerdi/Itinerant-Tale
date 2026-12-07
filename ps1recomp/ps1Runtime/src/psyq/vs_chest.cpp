@@ -349,6 +349,9 @@ constexpr uint32_t kButtonsPressed = 0x8005E1D0;        // vs_main_buttonsPresse
 constexpr uint32_t PADL1 = 1 << 2, PADR1 = 1 << 3;
 constexpr uint32_t fnDefragment = 0x801037D8; // MENUD defragmentContainerItems
 constexpr uint32_t fnRenderText = 0x800C6828; // BATTLE vs_battle_renderTextRaw
+constexpr uint32_t fnRenderButton = 0x800FFC68;           // MAINMENU vs_mainmenu_renderButton
+constexpr uint32_t fnRenderButtonBackground = 0x80100344; // MAINMENU ..._renderButtonBackground
+constexpr uint32_t kButtonL1 = 4;                         // vs_mainMenu_buttonIDs
 constexpr uint32_t kGlyphWidths = 0x800EB7B4; // BATTLE D_800EB7B4: 4-bit widths from ' '
 // Chest capacities by item category (weapon, blade, grip, shield, armour, gem,
 // misc: MENUD containerItemCapacities) and their vs_ContainerData section.
@@ -455,10 +458,9 @@ std::vector<uint8_t> readSidecar(recomp_context *ctx, const SaveRef &ref, const 
 
 // Writes B for save `ref` (identity `id`; an empty B needs no file), then
 // removes the sidecars of saves no longer on that card.
-bool writeSidecar(recomp_context *ctx, const SaveRef &ref, const Identity &id,
-                  const std::vector<uint8_t> &b) {
+bool writeSidecarOn(const input::MemoryCard *c, const Identity &id,
+                    const std::vector<uint8_t> &b) {
   namespace fs = std::filesystem;
-  const input::MemoryCard *c = card(ctx, ref.slot);
   if (!c || c->backingPath().empty())
     return false;
   const std::string path = sidecarPath(*c, id.key);
@@ -508,6 +510,37 @@ bool writeSidecar(recomp_context *ctx, const SaveRef &ref, const Identity &id,
     }
   }
   return true;
+}
+
+bool writeSidecar(recomp_context *ctx, const SaveRef &ref, const Identity &id,
+                  const std::vector<uint8_t> &b) {
+  return writeSidecarOn(card(ctx, ref.slot), id, b);
+}
+
+// The SAVE screen's card write ends by renaming the temporary "...VAGA" back
+// to "...VAG<n>" (cardfs::rename). With a save pending, B goes beside it right
+// then, so a crash before the next field frame can't strand it.
+uint8_t *g_ram = nullptr; // guest RAM, for the rename observer
+void onCardRename(const input::MemoryCard &c, const std::string &name) {
+  const std::string prefix = saveName(0).substr(0, 15);
+  if (!g_pending || !g_ram || name.size() != 16 || name.rfind(prefix, 0) != 0)
+    return;
+  const int file = name[15] - '0';
+  if (file < 1 || file > 5)
+    return;
+  const uint8_t *settings = g_ram + (kSettings & 0x1FFFFF);
+  Identity cur;
+  std::memcpy(&cur.slotState, settings + 4, 4);
+  std::memcpy(&cur.key, settings + 0x14, 4);
+  std::memcpy(&cur.generation, settings + 0x1C, 4);
+  std::memcpy(&cur.cumulativeSaveCount, settings + 0x18, 2);
+  const auto info = readInfo(c, file);
+  if (!info || !matches(*info, cur) || !writeSidecarOn(&c, cur, g_b.data))
+    return; // the next field frame tries again
+  g_b.id = cur;
+  g_pending = false;
+  fmt::print("[chest] half 2 saved beside {} file {} on its card write [{}]\n",
+             c.backingPath(), file, describe(g_b.data.data()));
 }
 
 // findCurrentSave, leaving the 50-slot list's mounted card file as it was.
@@ -641,6 +674,16 @@ void drawText(recomp_context *ctx, const std::string &text, int x, int y) {
   ctx->r[29] = sp;
 }
 
+// "L1 SWITCH" on the transfer screen's first page (the REMOVE/STORE picker,
+// where L1/R1 work), styled and placed like the "STATUS" prompt that the list
+// screens show there (vs_menuD_exec: a pill, the button icon, the label).
+void drawSwitchPrompt(recomp_context *ctx) {
+  constexpr int x = 0x10; // the cluster's x once slid in
+  callGuest(ctx, fnRenderButtonBackground, x, 0x26, 0x48, 0xA);
+  callGuest(ctx, fnRenderButton, kButtonL1, static_cast<uint32_t>(x - 8), 0x24, 0);
+  drawText(ctx, "SWITCH", x + 0xC, 0x26);
+}
+
 // The hook on vs_menuD_exec (MENUD 0x80108C6C), the transfer screen.
 void hook_chest_transfer(recomp_context *ctx) {
   if (!recomp_flag("instantchest") || !(rd32(ctx, kContainerFlags) & 0x400))
@@ -684,8 +727,12 @@ void hook_chest_transfer(recomp_context *ctx) {
     if (state == 6) // the transfer is done: B is the live second half now
       std::memcpy(g_b.data.data(), g_other.data(), kContainerSize);
     setTint(g_page == 1 && rd8(ctx, kViewInventory) == 0 && (state == 4 || state == 5));
-    if (state >= 2 && state <= 3) // the first screen: which half, and how to switch
-      drawText(ctx, g_page ? "L1/R1: CHEST HALF 2 OF 2" : "L1/R1: CHEST HALF 1 OF 2", 16, 0xA6);
+    if (state >= 2 && state <= 5) {
+      // Which half, above the CONTAINER panels; "L1 SWITCH" on the picker.
+      drawText(ctx, g_page ? "CHEST: EXPANDED" : "CHEST: NORMAL", 0x98, 0x05);
+      if (state == 3 && rd8(ctx, kPickerState) == 3)
+        drawSwitchPrompt(ctx);
+    }
   } else if (state >= 2 && state <= 5) {
     if (const int n = totalItems(g_b.data.data()))
       drawText(ctx, fmt::format("{} ITEM{} KEPT IN THE MODERN HALF", n, n == 1 ? "" : "S"),
@@ -715,6 +762,7 @@ void hook_chest_total(recomp_context *ctx) {
 // The hook on packageGameSaveData (MENU7 0x801037E8): every save, from any
 // menu. The settings still name the current save; the new one gets B.
 void hook_chest_package(recomp_context *ctx) {
+  g_ram = ram(ctx);
   const Identity cur = settingsIdentity(ctx);
   if (!g_b.known || !sameSave(g_b.id, cur) || cur.slotState < 3)
     return; // B of another save, or a new game: nothing to carry
@@ -878,6 +926,7 @@ void psyq_register_chest() {
   psyq_register_entry_hook("vs_chest_transfer", &hook_chest_transfer);
   psyq_register_arg_hook("vs_chest_total", &hook_chest_total);
   psyq_register_entry_hook("vs_chest_package", &hook_chest_package);
+  ps1::bios::cardfs::setRenameObserver(&onCardRename);
   if (const char *e = std::getenv("PS1_DEBUG_CHEST_FILL"))
     g_debugFill = std::atoi(e);
 }

@@ -114,6 +114,12 @@ void erase(MemoryCard &card, int firstBlock) {
   card.flush();
 }
 
+namespace {
+RenameObserver g_renameObserver = nullptr;
+} // namespace
+
+void setRenameObserver(RenameObserver fn) { g_renameObserver = fn; }
+
 bool rename(MemoryCard &card, int firstBlock, const std::string &newName) {
   const int other = find(card, newName);
   if (other >= 0 && other != firstBlock)
@@ -126,6 +132,8 @@ bool rename(MemoryCard &card, int firstBlock, const std::string &newName) {
     f.b[0x7F] ^= f.b[i];
   card.writeSector(static_cast<uint32_t>(firstBlock + 1), f.b);
   card.flush();
+  if (g_renameObserver)
+    g_renameObserver(card, newName);
   return true;
 }
 
