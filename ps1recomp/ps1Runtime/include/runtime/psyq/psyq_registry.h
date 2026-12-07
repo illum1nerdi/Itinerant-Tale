@@ -41,6 +41,9 @@ void psyq_dispatch(const char *name, recomp_context *ctx);
 /// once and does nothing.
 void psyq_register_entry_hook(const char *name, PsyqHleFn fn);
 void psyq_entry_hook(const char *name, recomp_context *ctx);
+/// From inside an entry hook: the translated function gets `value` as its
+/// argument a<index> (0..3) instead of the caller's.
+void psyq_entry_hook_set_arg(int index, uint32_t value);
 /// Diagnostic entry hooks (src/psyq/psyq_diag.cpp), inert unless enabled.
 void psyq_register_diag();
 /// Vagrant Story instant storage chest hooks (src/psyq/vs_chest.cpp).
