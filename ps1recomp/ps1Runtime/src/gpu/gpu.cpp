@@ -1416,6 +1416,17 @@ void GPU::censusDump(const char *path) const {
   std::fclose(f);
 }
 
+// The hardware skips a polygon (each triangle of a quad separately) whose
+// vertices are 1024 or more apart horizontally or 512 or more vertically
+// (psx-spx, "GPU Render Polygon Commands"). Vertices already include the
+// drawing offset.
+static inline bool polygonTooLarge(const Vertex &a, const Vertex &b,
+                                   const Vertex &c) {
+  const int minX = std::min({a.x, b.x, c.x}), maxX = std::max({a.x, b.x, c.x});
+  const int minY = std::min({a.y, b.y, c.y}), maxY = std::max({a.y, b.y, c.y});
+  return maxX - minX >= 1024 || maxY - minY >= 512;
+}
+
 void GPU::rasterizeTriangle(Vertex v0, Vertex v1, Vertex v2, Color16 color,
                             Color24 color24, bool blend) {
   // Check winding and swap if necessary so we have CCW
@@ -1423,6 +1434,8 @@ void GPU::rasterizeTriangle(Vertex v0, Vertex v1, Vertex v2, Color16 color,
   censusTriangle(v0, v1, v2, area == 0);
   if (area == 0)
     return; // Degenerate
+  if (polygonTooLarge(v0, v1, v2))
+    return;
   if (area < 0) {
     std::swap(v1, v2); // Make CCW
   }
@@ -1471,9 +1484,15 @@ void GPU::rasterizeTexturedTriangle(Vertex v0, Vertex v1, Vertex v2,
                                     TexCoord t0, TexCoord t1, TexCoord t2,
                                     Color24 color, uint16_t clut,
                                     uint16_t tpage, bool isRaw, bool blend) {
+  // The Texpage attribute sets the draw mode (semi-transparency included) as
+  // GP0(E1h) does, even if the polygon is then culled.
+  blendMode_ = (tpage >> 5) & 3;
+  currentTexpage_ = tpage & 0x1FF;
   int area = edgeFunction(v0, v1, v2);
   censusTriangle(v0, v1, v2, area == 0);
   if (area == 0)
+    return;
+  if (polygonTooLarge(v0, v1, v2))
     return;
   if (area < 0) {
     std::swap(v1, v2);
@@ -1486,10 +1505,6 @@ void GPU::rasterizeTexturedTriangle(Vertex v0, Vertex v1, Vertex v2,
   int maxX = std::min({drawAreaX2_, std::max({v0.x, v1.x, v2.x})});
   int maxY = std::min({drawAreaY2_, std::max({v0.y, v1.y, v2.y})});
 
-  // A textured polygon's Texpage attribute sets the draw mode, semi-
-  // transparency mode included, as GP0(E1h) does (psx-spx, "GP0(E1h)").
-  blendMode_ = (tpage >> 5) & 3;
-  currentTexpage_ = tpage & 0x1FF;
 
   uint32_t tpX = (tpage & 0xF) * 64;
   uint32_t tpY = ((tpage >> 4) & 1) * 256;
@@ -2157,6 +2172,8 @@ void GPU::rasterizeGouraudTriangle(Vertex v0, Vertex v1, Vertex v2, Color24 c0,
   censusTriangle(v0, v1, v2, area == 0);
   if (area == 0)
     return;
+  if (polygonTooLarge(v0, v1, v2))
+    return;
   if (area < 0) {
     std::swap(v1, v2);
     std::swap(c1, c2);
@@ -2208,9 +2225,15 @@ void GPU::rasterizeGouraudTexturedTriangle(Vertex v0, Vertex v1, Vertex v2,
                                            Color24 c2, uint16_t clut,
                                            uint16_t tpage, bool isRaw,
                                            bool blend) {
+  // The Texpage attribute sets the draw mode (semi-transparency included) as
+  // GP0(E1h) does, even if the polygon is then culled.
+  blendMode_ = (tpage >> 5) & 3;
+  currentTexpage_ = tpage & 0x1FF;
   int area = edgeFunction(v0, v1, v2);
   censusTriangle(v0, v1, v2, area == 0);
   if (area == 0)
+    return;
+  if (polygonTooLarge(v0, v1, v2))
     return;
   if (area < 0) {
     std::swap(v1, v2);
@@ -2224,8 +2247,6 @@ void GPU::rasterizeGouraudTexturedTriangle(Vertex v0, Vertex v1, Vertex v2,
   int maxX = std::min(drawAreaX2_, std::max({v0.x, v1.x, v2.x}));
   int maxY = std::min(drawAreaY2_, std::max({v0.y, v1.y, v2.y}));
 
-  blendMode_ = (tpage >> 5) & 3; // Texpage attribute sets the draw mode
-  currentTexpage_ = tpage & 0x1FF;
 
   uint32_t tpX = (tpage & 0xF) * 64;
   uint32_t tpY = ((tpage >> 4) & 1) * 256;
