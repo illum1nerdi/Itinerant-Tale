@@ -364,7 +364,13 @@ Order matters here. Reach gameplay first, then do controller support **before an
   - The same layout works on desktop as an optional second window.
   - Which elements move by default is a design question for the user; see PROGRESS.md.
   - *Done when:* on a dual-screen device the map and status appear on the bottom screen and are gone from the top, the layout can be switched off in settings, and single-screen devices are unaffected.
-- [ ] **Faster loads.** Make CD reads instant (no seek/read timing), with an optional turbo during load screens.
+- [x] **Faster loads.** Make CD reads instant (no seek/read timing), with an optional turbo during load screens.
+  - **Done 2026-12-06: the load turbo.**
+    - **Detection:** 8× while the game is loading: the CD queue or disk state, gated by the BATTLE screen-transition step.
+    - **Music:** the sound driver's 240 Hz tick is held to real time (239–243/s measured).
+    - **Timings:** New Game 2.7 s → 1.0 s, zone entry 1.8 s → 0.36 s, warps 0.69 s → about 0.4 s.
+    - **Fades stay at normal speed (user decision):** 1 s is short enough.
+    - **Setting:** `PS1_LOAD_TURBO=<speed|0>`.
   - **Decision (user, 2026-12-06): option (a), a load turbo.**
     - While the game is loading (CD reads pending or a loader busy), run the guest faster than real time so New Game, area transitions and so on finish well under 1 s. Today it is about 2.2 s, of which the game's own one-file-per-frame pacing is about 1.4 s.
     - **Music must stay at normal speed and in sync.** The SPU, sequencer tick and XA/CD audio keep running on real time, not guest frames, during the turbo, with no tempo jump, pitch change or skip when it starts or stops.
