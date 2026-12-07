@@ -436,6 +436,11 @@ Order matters here. Reach gameplay first, then do controller support **before an
       - Hue-shift only the row's gouraud colour bar to amber (about hue 0.09, keeping its lightness and saturation), e.g. the unselected pair 0x330500→0x6B4100 recoloured. Text, cursor and counts stay unchanged.
       - The mockup is at `runs/mockups/chest_extended_tint.png` (local, ignored).
       - Make the tint a single constant so the user can tweak it later.
+    - **Decisions (user, 2026-12-06):**
+      - The chest is two Classic-sized halves switched with L1/R1. Half 2 is amber and kept in the sidecar.
+      - No on-screen amber legend.
+      - A "Chest: Normal" / "Chest: Expanded" label above the CONTAINER panel.
+      - Crash safety: the sidecar is written as soon as the card write completes.
     - **Switching back to Classic** with more items than fit: decide a safe behaviour (refuse, or keep the overflow in the sidecar untouched). Ask the user if unclear.
     - Asked in the First Boot menu (see there) and in Settings → Gameplay.
 - [x] **Fast saves and loads (user request, 2026-12-06).** **Done 2026-12-06, measured: already fast.**
