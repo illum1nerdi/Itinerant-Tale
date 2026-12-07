@@ -60,3 +60,38 @@ shots, then per-stage breakpoint counts (`0x8009723C` loop, `0x80097388`
 object, `0x80098014` rectangle, `0x800980F8` OTZ, `0x8009811C` accept); ours
 from `PS1_ROOM_TRACE` / `PS1_ROOM_OBJTRACE`. Reference numbers for one frame
 of shot 2: 40 objects, ~690 rectangle checks, ~225 accepted.
+
+## View culling and the camera yaw
+
+- **View-facing mask** (scratchpad `0x1F800010`, `firstPersonViewFacing`):
+  `func_8008AC78` sets bits `((K - yaw) & 0xFFF) >> 9` for K = 0x840, 0x900,
+  0x9C0 (yaw = `camera.angles.vy`, scratch `0x58`) just before the room draw;
+  `0x8009723C` skips an object unless `(flags & mask) == mask`. The high half
+  is `renderAllGeometry` (`0x800F186C`): nonzero disables the test.
+- **Per-tile hiding** (MPD section 0x11, `cullGeometryForView` 0x8008C2C0,
+  called through `func_80074B14` every other frame when Ashley's tile has
+  bit 18 set): records `{x, z, surface, viewSector, zoom, ids[]}` with
+  `viewSector = ((yaw + 0x900) & 0xFFF) >> 9` and zoom = `initialDistance ==
+  0x900`; matching ids (object indices) get flag 0x1000, cleared again by
+  `clearCulledGeometry`.
+- **Camera yaw** (`vs_battle_cameraCurrentSpherical` 0x800F19D0: +0 yaw, +4
+  pitch, +8 distance, +0x10 rotation direction, +0x14 target yaw (rood-reverse
+  `delta.pitch`), +0x20 initialDistance 0x600/0x900): a room load
+  (`func_80089DC0`) sets yaw = target yaw, pitch -0x180. The target comes from
+  INITBTL's cold init (0x800), a save (snapshot word `0x8006013C`) or L1/R1
+  (`func_8006E158`, 0x200-aligned steps; the target can go negative, -0x200).
+  No door, MPD or room data sets it; event scripts can
+  (`returnToGameplayCamera`).
+
+### Snowfly Forest canopy (faithful)
+
+Zone 40 room 0 from the wine-cellar save: yaw 0xE00 (the save's
+`0x8006013C`), sector 3, mask 0x20. The room's section 0x11 has records only
+for sector 5 (tiles x 4..8, z 0..3, ids 14 and 16, the all-octant canopy), so
+nothing is hidden and the canopy covers Ashley. Checked: the mask and the
+sector match the disassembly, `cullGeometryForView` runs and finds no record,
+no frame primitive exceeds the GPU's 1023 x 511 limit (so hardware would drop
+nothing extra), and after three R1 presses (yaw 0x200) the game sets 0x1000 on
+objects 14 and 16 and the view opens up. So the original draws the same view
+at that angle; the player turns the camera.
+
