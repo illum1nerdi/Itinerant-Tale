@@ -35,6 +35,13 @@ void composeDisplay(const DisplayState &ds, const Color16 *vram, std::vector<uin
 /// of the snapshot. `vram` is scratch space; `ds` is the snapshot's state.
 void composeDisplaySnapshot(const GPU &gpu, std::vector<Color16> &vram, DisplayState &ds,
                             std::vector<uint8_t> &rgb, uint32_t &w, uint32_t &h);
+/// What a presenter shows: composeDisplaySnapshot's picture (`scale` 1), or
+/// the snapshot's internal-resolution picture when it has one (`scale` N,
+/// `w` x `h` N x the logical size; GPU::setInternalRes). The layout and the
+/// screen filters go by the logical size, `w / scale` x `h / scale`.
+void composePresentSnapshot(const GPU &gpu, std::vector<Color16> &vram, DisplayState &ds,
+                            std::vector<uint8_t> &rgb, uint32_t &w, uint32_t &h,
+                            uint32_t &scale);
 
 /// Write the displayed image (composeDisplay of live VRAM, or its true-colour
 /// picture when true colour is on) as a P6 PPM. Game thread only.

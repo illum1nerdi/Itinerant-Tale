@@ -23,9 +23,10 @@ constexpr const char *kFilterNames[] = {"Sharp pixels", "Smooth", "Scanlines", "
 constexpr VideoSignal kSignals[] = {VideoSignal::Rgb, VideoSignal::Component, VideoSignal::SVideo,
                                     VideoSignal::Composite, VideoSignal::Rf};
 constexpr const char *kSignalNames[] = {"RGB", "Component", "S-Video", "Composite", "RF"};
-constexpr gpu::DitherMode kDithers[] = {gpu::DitherMode::Auto, gpu::DitherMode::On,
-                                        gpu::DitherMode::Off};
-constexpr const char *kDitherNames[] = {"Auto", "On", "Off"};
+constexpr gpu::DitherStyle kDithers[] = {gpu::DitherStyle::Original, gpu::DitherStyle::HighRes,
+                                         gpu::DitherStyle::TrueGradient};
+constexpr const char *kDitherNames[] = {"Original", "High-res dither", "True gradient"};
+constexpr int kInternalRes[] = {1, 2, 3, 4};
 
 template <typename T, size_t N> int indexOf(const T (&arr)[N], T v) {
   for (size_t i = 0; i < N; ++i)
@@ -66,7 +67,7 @@ std::vector<Item> SettingsMenu::items() const {
   case Category::Video:
     return {Item::DisplayMode, Item::Scaling,    Item::Filter, Item::Scanlines,
             Item::Signal,      Item::Curvature,  Item::Brightness, Item::Gamma,
-            Item::TrueColor,   Item::Dither};
+            Item::Dither,      Item::InternalRes};
   case Category::Audio: return {Item::Volume, Item::FastForwardAudio};
   case Category::Gameplay:
     return {Item::Confirm,    Item::Chest,   Item::ChestLimits, Item::SaveList,
@@ -146,10 +147,16 @@ Row SettingsMenu::row(Item it) const {
     number("Gamma", tenths(v.gamma, false), v.gamma > gpu::kGammaMin + 0.05f,
            v.gamma < gpu::kGammaMax - 0.05f);
     break;
-  case Item::TrueColor: onOff("Colour depth", !v.trueColor, "15-bit (PS1)", "True colour"); break;
   case Item::Dither: {
-    const int i = indexOf(kDithers, v.dither);
+    const int i = indexOf(kDithers, v.dithering);
     list("Dithering", i, 3, kDitherNames[i]);
+    break;
+  }
+  case Item::InternalRes: {
+    const int i = indexOf(kInternalRes, v.internalRes);
+    list("Internal resolution", i, 4,
+         fmt::format("{}x{}", v.internalRes,
+                     v.internalRes != ctx_.activeInternalRes ? " (on restart)" : ""));
     break;
   }
   case Item::Volume:
@@ -210,8 +217,8 @@ void SettingsMenu::change(Item it, int d) {
     v.brightness = gpu::stepTenthsIn(v.brightness, d, gpu::kBrightnessMin, gpu::kBrightnessMax);
     break;
   case Item::Gamma: v.gamma = gpu::stepTenthsIn(v.gamma, d, gpu::kGammaMin, gpu::kGammaMax); break;
-  case Item::TrueColor: v.trueColor = right; break;
-  case Item::Dither: v.dither = step(kDithers, v.dither, d); break;
+  case Item::Dither: v.dithering = step(kDithers, v.dithering, d); break;
+  case Item::InternalRes: v.internalRes = step(kInternalRes, v.internalRes, d); break;
   case Item::Volume: {
     const int before = v.volumePercent;
     v.volumePercent = std::clamp(v.volumePercent + 10 * d, 0, 100);
@@ -287,9 +294,13 @@ std::string SettingsMenu::help(Item it) const {
   case Item::Curvature: return "How curved the TV's glass is (CRT TV filter).";
   case Item::Brightness: return "Applied last, to movies too. 0 leaves the picture as it is.";
   case Item::Gamma: return "Above 1 lifts the midtones, below darkens them.";
-  case Item::TrueColor:
-    return "True colour keeps shading and blending at 8 bits per channel: smooth gradients.";
-  case Item::Dither: return "The PS1's 4x4 dither pattern. Auto: on in 15-bit colour only.";
+  case Item::Dither:
+    return "Original: the PS1's 4x4 dither at its own pixel size. High-res dither: the same "
+           "pattern at the internal resolution. True gradient: no dither, smooth 8-bit shading "
+           "(shown at 1x for now).";
+  case Item::InternalRes:
+    return "Draws 3D at up to 4x the PS1's resolution: sharper edges, same picture size. Takes "
+           "effect on the next start.";
   case Item::Volume: return "How loud the game plays. A tone plays as it changes.";
   case Item::FastForwardAudio: return "Sound while the fast-forward button is held.";
   case Item::Confirm:

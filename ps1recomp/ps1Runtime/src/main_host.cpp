@@ -1729,8 +1729,8 @@ static ps1::ui::PortSettings currentPortSettings() {
   s.crtCurvature = fs.crtCurvature.load(std::memory_order_relaxed);
   s.brightness = fs.brightness.load(std::memory_order_relaxed);
   s.gamma = fs.gamma.load(std::memory_order_relaxed);
-  s.trueColor = fs.trueColor.load(std::memory_order_relaxed);
-  s.dither = fs.currentDither();
+  s.dithering = fs.currentDitherStyle();
+  s.internalRes = fs.internalRes.load(std::memory_order_relaxed);
   s.volumePercent =
       std::clamp(static_cast<int>(std::lround(g_volume.load() * 10.0 / 256.0)) * 10, 0, 100);
   s.fastForwardMute = g_fastForwardMute.load(std::memory_order_relaxed);
@@ -1828,17 +1828,26 @@ static void applyPortSettings(const ps1::ui::PortSettings &s, const ps1::ui::Por
     fs.gamma.store(s.gamma, std::memory_order_relaxed);
     put("display", "gamma", num(s.gamma));
   }
-  if (s.trueColor != was.trueColor) {
-    fs.trueColor.store(s.trueColor, std::memory_order_relaxed);
-    if (g_gpu)
-      g_gpu->setTrueColor(s.trueColor);
-    put("display", "true_color", s.trueColor);
+  if (s.dithering != was.dithering) {
+    // One choice over the GPU's colour options; the older keys are written
+    // to match, so a settings.toml never holds two that disagree.
+    fs.setDitherStyle(s.dithering);
+    const bool tc = fs.trueColor.load(std::memory_order_relaxed);
+    if (g_gpu) {
+      g_gpu->setTrueColor(tc);
+      g_gpu->setDither(fs.currentDither());
+      g_gpu->setHiResDither(fs.hiResDither.load(std::memory_order_relaxed));
+    }
+    put("display", "dithering", std::string(ps1::gpu::ditherStyleName(s.dithering)));
+    put("display", "true_color", tc);
+    put("display", "dither", std::string(ps1::gpu::ditherModeName(fs.currentDither())));
   }
-  if (s.dither != was.dither) {
-    fs.setDither(s.dither);
-    if (g_gpu)
-      g_gpu->setDither(s.dither);
-    put("display", "dither", std::string(ps1::gpu::ditherModeName(s.dither)));
+  if (s.internalRes != was.internalRes) {
+    // Startup only: the shadow buffer is sized before the game draws.
+    fs.internalRes.store(s.internalRes, std::memory_order_relaxed);
+    put("display", "internal_resolution", static_cast<int64_t>(s.internalRes));
+    if (!g_gpu || g_gpu->internalRes() != s.internalRes)
+      fmt::print("[display] internal resolution {}x from the next start\n", s.internalRes);
   }
   if (s.volumePercent != was.volumePercent) {
     g_volume = volumeFromUnit(s.volumePercent / 100.0);
@@ -1967,6 +1976,7 @@ static bool runSettingsMenu(ps1::gpu::Presenter &renderer,
   fmt::print("[settings] Settings menu opened ({})\n", g_settings.path().string());
   ps1::ui::SettingsContext ctx;
   ctx.chestHalf2Saved = chestHalf2Saved();
+  ctx.activeInternalRes = g_gpu ? g_gpu->internalRes() : 1;
   ps1::ui::PortSettings applied = currentPortSettings();
   ps1::ui::SettingsMenu sm(applied, ctx);
   bool closed = false;
@@ -2462,9 +2472,20 @@ int main(int argc, char *argv[]) {
       else
         fmt::print(stderr, "[display] unknown dither mode '{}' (auto, on, off)\n", dither_name);
     }
-    fmt::print("[display] colour: {} (F9 switches); dithering: {} (F2 switches)\n",
+    // PS1_DITHERING=original|high_res|true_gradient: the Settings menu's
+    // Dithering choice (sets all three colour options).
+    if (const char *e = std::getenv("PS1_DITHERING"); e && *e) {
+      ps1::gpu::DitherStyle st;
+      if (ps1::gpu::parseDitherStyle(e, st))
+        fs.setDitherStyle(st);
+      else
+        fmt::print(stderr, "[display] PS1_DITHERING: expected original, high_res or "
+                           "true_gradient, got '{}'\n", e);
+    }
+    fmt::print("[display] colour: {} (F9 switches); dithering: {} (F2 switches), {}\n",
                fs.trueColor.load(std::memory_order_relaxed) ? "true colour" : "15-bit",
-               ps1::gpu::ditherModeName(fs.currentDither()));
+               ps1::gpu::ditherModeName(fs.currentDither()),
+               ps1::gpu::ditherStyleName(fs.currentDitherStyle()));
   }
   // [fast_forward] settings; PS1_FF_SPEED still overrides for test runs.
   if (!std::getenv("PS1_FF_SPEED"))
@@ -2480,18 +2501,29 @@ int main(int argc, char *argv[]) {
   g_gpu = &gpu;
   gpu.setDither(ps1::gpu::filterSettings().currentDither());
   gpu.setTrueColor(ps1::gpu::filterSettings().trueColor.load(std::memory_order_relaxed));
-  // PS1_INTERNAL_RES=2..4: polygons are also drawn at that scale into a
-  // shadow buffer (docs/notes/hardware-renderer.md, increment 1). Display
-  // only, and so far only in the filmstrip (hires_<vblank>.ppm); the
-  // presenters still show the 1x picture. Off by default.
-  if (const char *e = std::getenv("PS1_INTERNAL_RES"); e && *e) {
-    const int n = std::atoi(e);
+  gpu.setHiResDither(ps1::gpu::filterSettings().hiResDither.load(std::memory_order_relaxed));
+  // Internal resolution (settings.toml [display] internal_resolution, or
+  // PS1_INTERNAL_RES=1..4): polygons are also drawn at that scale into a
+  // shadow buffer, which the presenters show (docs/notes/hardware-renderer.md,
+  // increments 1-2). Startup only. Default 1x.
+  {
+    int n = ps1::gpu::filterSettings().internalRes.load(std::memory_order_relaxed);
+    if (const char *e = std::getenv("PS1_INTERNAL_RES"); e && *e) {
+      const int v = std::atoi(e);
+      if (v >= 1 && v <= 4) {
+        n = v;
+        // The Settings row shows the scale this run uses.
+        ps1::gpu::filterSettings().internalRes.store(n, std::memory_order_relaxed);
+      }
+      else
+        fmt::print(stderr, "[display] PS1_INTERNAL_RES: expected 1..4, got '{}'\n", e);
+    }
     if (n >= 2 && n <= 4) {
       gpu.setInternalRes(n);
-      fmt::print(stderr, "[display] internal resolution {}x (filmstrip only)\n", n);
-    } else if (n != 1) {
-      fmt::print(stderr, "[display] PS1_INTERNAL_RES: expected 1..4, got '{}'\n", e);
+      fmt::print(stderr, "[display] internal resolution {}x\n", n);
     }
+    if (const char *e = std::getenv("PS1_PRESENT_TIMING"); e && *e && std::strcmp(e, "0") != 0)
+      gpu.setHiResTiming(true);
   }
   ps1::spu::SPU spu;
   ps1::DMA dma;
@@ -3609,7 +3641,32 @@ int main(int argc, char *argv[]) {
     }
 
     // Snapshot first: the presenter wakes on the counter bump below.
-    gpu.snapshotDisplayBuffer();
+    {
+      // PS1_PRESENT_TIMING=1: the snapshot's cost too (VBlank thread).
+      static const bool snapTiming = [] {
+        const char *e = std::getenv("PS1_PRESENT_TIMING");
+        return e && *e && std::strcmp(e, "0") != 0;
+      }();
+      const auto t0 = std::chrono::steady_clock::now();
+      gpu.snapshotDisplayBuffer();
+      if (snapTiming) {
+        static double sum = 0, worst = 0;
+        static int n = 0;
+        const double ms =
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0)
+                .count();
+        sum += ms;
+        worst = std::max(worst, ms);
+        if (++n == 600) {
+          // The shadow pass (game thread) per VBlank over the same span.
+          fmt::print("[perf] snapshot {}x: {:.3f} ms avg, {:.3f} max (600 VBlanks); shadow "
+                     "pass {:.2f} ms per VBlank\n",
+                     gpu.internalRes(), sum / n, worst, gpu.takeHiResNanos() / 1e6 / n);
+          sum = worst = 0;
+          n = 0;
+        }
+      }
+    }
     // PS1_RAM_EVERY=<n> (with PS1_SHOT_DIR): main RAM and scratchpad every n
     // VBlanks, on the game thread, as ram_<vblank>.bin / scratch_<vblank>.bin
     // (state comparisons with a reference emulator; game data, never commit).
@@ -4897,7 +4954,33 @@ int main(int argc, char *argv[]) {
       running = false;
       continue;
     }
+    // PS1_PRESENT_TIMING=1: the presenter's time per frame (compose, upload,
+    // draw, swap), averaged over 300 frames (the internal-resolution cost).
+    static const bool presentTiming = [] {
+      const char *e = std::getenv("PS1_PRESENT_TIMING");
+      return e && *e && std::strcmp(e, "0") != 0;
+    }();
+    const auto presentStart = std::chrono::steady_clock::now();
     renderer.renderFrame();
+    if (presentTiming) {
+      static double sum = 0, worst = 0;
+      static int frames = 0;
+      const double ms = std::chrono::duration<double, std::milli>(
+                            std::chrono::steady_clock::now() - presentStart)
+                            .count();
+      sum += ms;
+      worst = std::max(worst, ms);
+      if (++frames == 300) {
+        fmt::print("[perf] present {}x: {:.2f} ms avg, {:.2f} max (300 frames, vblank {}, "
+                   "t {:.0f} ms)\n",
+                   gpu.internalRes(), sum / frames, worst, vblankNow,
+                   std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() -
+                                                             g_runStart)
+                       .count());
+        sum = worst = 0;
+        frames = 0;
+      }
+    }
     if (pacingLog) {
       const auto ds = gpu.displayStateSnapshot();
       const uint32_t dx = ds.x0, dy = ds.y0;
@@ -4953,13 +5036,6 @@ int main(int argc, char *argv[]) {
       const uint32_t vblanks =
           ps1::psyq::psyq_state().vsyncCounter.load(std::memory_order_acquire);
       const uint32_t bucket = vblanks / shotEvery;
-      // PS1_INTERNAL_RES: the snapshot composes the N x picture only for the
-      // last few VBlanks before a shot (a few ms a VBlank at 4x).
-      if (gpu.internalRes() > 1) {
-        constexpr uint32_t kLead = 4;
-        gpu.wantHiResSnapshot((vblanks + kLead) / shotEvery != lastShotBucket &&
-                              vblanks + kLead >= shotFrom);
-      }
       if (bucket != lastShotBucket && vblanks >= shotFrom) {
         lastShotBucket = bucket;
         ps1::gpu::writeVramPpm(gpu,

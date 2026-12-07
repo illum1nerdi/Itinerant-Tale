@@ -59,6 +59,19 @@ VideoSignal cycleVideoSignal(VideoSignal s, int step);
 const char *ditherModeName(DitherMode m);
 /// Parses a dither mode (case-insensitive; also "true"/"false", "1"/"0").
 bool parseDitherMode(std::string_view name, DitherMode &out);
+/// The Settings menu's "Dithering": how shading gradients look. One choice
+/// over the GPU's colour options (setTrueColor, setDither, setHiResDither).
+enum class DitherStyle : int {
+  Original = 0, // the PS1's 4x4 dither at its original pixel size, also at 2x-4x
+  HighRes,      // the same pattern at the output pixel size (finer at 2x-4x)
+  TrueGradient, // no dither: shading and blending kept at 8 bits a channel
+  Count
+};
+/// "original", "high_res", "true_gradient".
+const char *ditherStyleName(DitherStyle s);
+/// Parses a name (case-insensitive; "-" for "_" too).
+bool parseDitherStyle(std::string_view name, DitherStyle &out);
+
 /// Parses an on/off switch: "on"/"off", "true"/"false", "1"/"0", "yes"/"no".
 bool parseOnOff(std::string_view name, bool &out);
 
@@ -117,6 +130,11 @@ struct FilterSettings {
   /// hands them to the GPU at start-up and keeps them in step on F2 / F9.
   std::atomic<int> dither{static_cast<int>(DitherMode::Auto)};
   std::atomic<bool> trueColor{false};
+  /// GPU::setHiResDither (the "High-res dither" style).
+  std::atomic<bool> hiResDither{false};
+  /// The internal resolution, 1..4 (GPU::setInternalRes): read at start-up
+  /// only (PS1_INTERNAL_RES overrides it).
+  std::atomic<int> internalRes{1};
   /// Brightness (-1..1) and gamma (0.5..2); neutral 0 and 1 (F8 / F10).
   std::atomic<float> brightness{0.0f};
   std::atomic<float> gamma{1.0f};
@@ -143,6 +161,20 @@ struct FilterSettings {
     return static_cast<DitherMode>(dither.load(std::memory_order_relaxed));
   }
   void setDither(DitherMode m) { dither.store(static_cast<int>(m), std::memory_order_relaxed); }
+  /// The Dithering style the colour options make (true colour wins; any
+  /// 15-bit setting without the high-res dither counts as Original).
+  DitherStyle currentDitherStyle() const {
+    if (trueColor.load(std::memory_order_relaxed))
+      return DitherStyle::TrueGradient;
+    return hiResDither.load(std::memory_order_relaxed) ? DitherStyle::HighRes
+                                                       : DitherStyle::Original;
+  }
+  /// Sets the colour options for a style (dither Auto: on in 15-bit colour).
+  void setDitherStyle(DitherStyle s) {
+    trueColor.store(s == DitherStyle::TrueGradient, std::memory_order_relaxed);
+    hiResDither.store(s == DitherStyle::HighRes, std::memory_order_relaxed);
+    setDither(DitherMode::Auto);
+  }
   FilterParams params() const {
     return {current(),       scanlineStrength.load(std::memory_order_relaxed),
             crtCurvature.load(std::memory_order_relaxed), currentSignal(), 0,

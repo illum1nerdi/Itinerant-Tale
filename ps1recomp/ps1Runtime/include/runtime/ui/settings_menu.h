@@ -11,7 +11,7 @@
 //
 // Categories (L1/R1, or Left/Right on the category row at the top):
 //   Video     display mode, scaling, filter, scanline strength, signal, CRT
-//             curvature, brightness, gamma, colour depth, dithering
+//             curvature, brightness, gamma, dithering, internal resolution
 //   Audio     volume, sound while fast forwarding
 //   Gameplay  confirm/cancel layout, storage chest, chest limits, save list,
 //             list paging, hold menu for map (and how long), fast-forward
@@ -39,8 +39,8 @@ struct PortSettings {
   float crtCurvature = 0.0f;
   float brightness = 0.0f;
   float gamma = 1.0f;
-  bool trueColor = false;
-  gpu::DitherMode dither = gpu::DitherMode::Auto;
+  gpu::DitherStyle dithering = gpu::DitherStyle::Original;
+  int internalRes = 1; // 1..4; takes effect on the next start
   // Audio
   int volumePercent = 50; // 0..100, steps of 10
   bool fastForwardMute = false;
@@ -62,6 +62,9 @@ struct PortSettings {
 struct SettingsContext {
   /// A save's Modern second chest half exists beside a card file.
   bool chestHalf2Saved = false;
+  /// The internal resolution this run started with (a changed setting
+  /// shows "on restart").
+  int activeInternalRes = 1;
 };
 
 class SettingsMenu {
@@ -70,8 +73,8 @@ public:
   /// Rows, by category; the order they are shown in.
   enum class Item {
     // Video
-    DisplayMode, Scaling, Filter, Scanlines, Signal, Curvature, Brightness, Gamma, TrueColor,
-    Dither,
+    DisplayMode, Scaling, Filter, Scanlines, Signal, Curvature, Brightness, Gamma, Dither,
+    InternalRes,
     // Audio
     Volume, FastForwardAudio,
     // Gameplay

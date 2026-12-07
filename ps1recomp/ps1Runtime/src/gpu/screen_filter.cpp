@@ -108,6 +108,25 @@ bool parseOnOff(std::string_view name, bool &out) {
   return false;
 }
 
+const char *ditherStyleName(DitherStyle s) {
+  switch (s) {
+  case DitherStyle::HighRes: return "high_res";
+  case DitherStyle::TrueGradient: return "true_gradient";
+  default: return "original";
+  }
+}
+
+bool parseDitherStyle(std::string_view name, DitherStyle &out) {
+  std::string n = lower(name);
+  std::replace(n.begin(), n.end(), '-', '_');
+  for (int i = 0; i < static_cast<int>(DitherStyle::Count); ++i)
+    if (n == ditherStyleName(static_cast<DitherStyle>(i))) {
+      out = static_cast<DitherStyle>(i);
+      return true;
+    }
+  return false;
+}
+
 bool parseDitherMode(std::string_view name, DitherMode &out) {
   if (lower(name) == "auto") {
     out = DitherMode::Auto;
@@ -131,6 +150,10 @@ int applyDisplayToml(std::string_view text, FilterSettings &s, std::vector<std::
   if (!doc.contains("display") || !doc.at("display").is_table())
     return 0;
   int applied = 0;
+  // "dithering" sets true_color and dither too: applied after the loop, so
+  // it wins over them whatever order the table iterates in.
+  bool haveStyle = false;
+  DitherStyle style = DitherStyle::Original;
   for (const auto &[name, v] : doc.at("display").as_table()) {
     const std::string where = "[display] " + name;
     if (name == "filter") {
@@ -188,6 +211,21 @@ int applyDisplayToml(std::string_view text, FilterSettings &s, std::vector<std::
       if (v.is_boolean())
         m = on ? DitherMode::On : DitherMode::Off;
       s.setDither(m);
+    } else if (name == "dithering") {
+      DitherStyle st;
+      if (!v.is_string() || !parseDitherStyle(v.as_string(), st)) {
+        errors.push_back(fmt::format(
+            "{}: expected \"original\", \"high_res\" or \"true_gradient\"", where));
+        continue;
+      }
+      haveStyle = true;
+      style = st;
+    } else if (name == "internal_resolution") {
+      if (!v.is_integer() || v.as_integer() < 1 || v.as_integer() > 4) {
+        errors.push_back(fmt::format("{}: expected 1, 2, 3 or 4", where));
+        continue;
+      }
+      s.internalRes.store(static_cast<int>(v.as_integer()), std::memory_order_relaxed);
     } else if (name == "brightness" || name == "gamma") {
       const double d = v.is_floating() ? v.as_floating()
                        : v.is_integer() ? static_cast<double>(v.as_integer())
@@ -215,6 +253,8 @@ int applyDisplayToml(std::string_view text, FilterSettings &s, std::vector<std::
     }
     ++applied;
   }
+  if (haveStyle)
+    s.setDitherStyle(style);
   return applied;
 }
 

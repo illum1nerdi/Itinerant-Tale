@@ -14,9 +14,18 @@
 //   uFrame     float  presented-frame counter (signalPixel only)
 //   uAdjust    vec2   brightness gain and inverse gamma exponent (1,1 = off);
 //                     applied by adjustColor() to the final colour
-//   vec3 srcFetch(ivec2 p)   one PS1 pixel, clamped to the picture
+//   uRes       float  texels per PS1 pixel: 1, or the internal resolution N
+//                     (the source then holds N x N texels per PS1 pixel)
+//   vec3 srcFetch(ivec2 p)   one PS1 pixel, clamped to the picture (at N > 1
+//                            the bilinear sample at the pixel's centre)
 //   vec3 srcLinear(vec2 p)   bilinear sample; p in PS1 pixels (centres at
 //                            i + 0.5), clamped to the picture
+//
+// Everything that models the screen (scanline count, CRT beam lines and
+// mask, LCD cells, the signal's dot clock) goes by uSrcSize, the logical PS1
+// size, so the internal resolution only changes the sharpness, never the
+// size or the look; only the sharp and smooth reconstructions sample the
+// finer grid.
 //
 // and calls screenFilter(uv, fragCoord), with uv = (0,0) at the picture's top
 // left and (1,1) at its bottom right. The video-signal emulation is a
@@ -42,10 +51,11 @@ vec3 adjustColor(vec3 c) {
 // pixel where two blocks meet is blended. Even block widths at non-integer
 // scales, without the blur of plain bilinear. (The presenters' default look.)
 vec3 sharpBilinear(vec2 uv) {
-  vec2 scale = uOutSize / uSrcSize;
-  vec2 texel = uv * uSrcSize - 0.5;
+  vec2 grid = uSrcSize * uRes; // texels of the picture (internal resolution)
+  vec2 scale = uOutSize / grid;
+  vec2 texel = uv * grid - 0.5;
   vec2 f = clamp((fract(texel) - 0.5) * scale + 0.5, 0.0, 1.0);
-  return srcLinear(floor(texel) + 0.5 + f);
+  return srcLinear((floor(texel) + 0.5 + f) / uRes);
 }
 
 // 480-line (interlaced) modes still have 240 beam lines on a TV.

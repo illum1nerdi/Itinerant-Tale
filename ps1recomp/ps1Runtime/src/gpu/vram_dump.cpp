@@ -121,6 +121,26 @@ void composeDisplaySnapshot(const GPU &gpu, std::vector<Color16> &vram, DisplayS
   composeDisplay(ds, vram.data(), rgb, w, h);
 }
 
+void composePresentSnapshot(const GPU &gpu, std::vector<Color16> &vram, DisplayState &ds,
+                            std::vector<uint8_t> &rgb, uint32_t &w, uint32_t &h,
+                            uint32_t &scale) {
+  std::shared_ptr<const HiResFrame> hi;
+  gpu.copyDisplaySnapshot(vram, ds, rgb, hi);
+  scale = 1;
+  if (hi) {
+    composeHiResFrame(*hi, rgb); // outside the lock, on the caller's thread
+    scale = hi->n;
+    w = hi->w * hi->n;
+    h = hi->h * hi->n;
+    return;
+  }
+  if (!rgb.empty()) {
+    displaySize(ds, w, h);
+    return;
+  }
+  composeDisplay(ds, vram.data(), rgb, w, h);
+}
+
 bool writeDisplayPpm(const GPU &gpu, const char *path) {
   std::vector<uint8_t> rgb;
   uint32_t w = 0, h = 0;

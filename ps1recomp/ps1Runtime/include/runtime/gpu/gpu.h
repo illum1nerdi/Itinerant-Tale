@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <deque>
+#include <memory>
 #include <mutex>
 #include <vector>
 
@@ -56,6 +57,19 @@ struct DisplayState {
   uint32_t stat = 0, x0 = 0, y0 = 0, x1 = 0, x2 = 0, y1 = 0, y2 = 0;
   bool modeSet = false, blanked = false;
 };
+
+// One VBlank's display area at the internal resolution (GPU::setInternalRes),
+// as copied by the snapshot: the raw pieces, so the costly RGB composition
+// (composeHiResFrame) runs on the presenter's thread, not under the display
+// lock nor on the VBlank thread. `w` x `h` is the logical (1x) size.
+struct HiResFrame {
+  uint32_t n = 1, w = 0, h = 0;
+  std::vector<uint16_t> word, tag; // w x h: the VRAM word and its block's tag
+  std::vector<uint16_t> pix;       // (w*n) x (h*n): the shadow samples
+};
+// The N x picture as RGB888, (w*n) x (h*n): a block whose tag still equals
+// its VRAM word shows its shadow samples, any other the 1x pixel.
+void composeHiResFrame(const HiResFrame &f, std::vector<uint8_t> &rgb);
 
 // The first bytes of a GPU input recording (GPU, PS1_GPU_RECORD).
 inline constexpr char kGpuRecordMagic[] = "PS1GPUREC1";
@@ -155,10 +169,19 @@ public:
   // the snapshot has no such picture (24-bit, blanked, display off, true
   // colour).
   bool copyHiResSnapshot(std::vector<uint8_t> &rgb, uint32_t &w, uint32_t &h) const;
-  // The snapshot composes the N x picture only while one is wanted (it is
-  // costly at 4x): the filmstrip asks a couple of VBlanks before a shot and
-  // stops asking once it has taken it.
-  void wantHiResSnapshot(bool on) { hrWanted_.store(on, std::memory_order_relaxed); }
+  // The N x picture's largest size: displays whose N x picture would not fit
+  // (512/640-wide modes at high N) show the 1x picture, as do 480-line
+  // interlaced ones, 24-bit ones and true colour.
+  static constexpr uint32_t kHiResMaxW = 2048, kHiResMaxH = 1024;
+  // High-res dither (Settings "Dithering"): the shadow pass dithers by its
+  // own samples (the 4x4 pattern at the output pixel size) instead of by
+  // the 1x pixel. Takes effect from the next polygon.
+  void setHiResDither(bool on) { hrDither_.store(on, std::memory_order_relaxed); }
+  bool hiResDither() const { return hrDither_.load(std::memory_order_relaxed); }
+  // Diagnostics (PS1_PRESENT_TIMING): the time the shadow pass took since
+  // the last call, in nanoseconds. Enable before the game thread starts.
+  void setHiResTiming(bool on) { hrTiming_ = on; }
+  uint64_t takeHiResNanos() { return hrNanos_.exchange(0, std::memory_order_relaxed); }
   // The same from the live buffers (game thread; tests).
   bool composeHiResDisplay(std::vector<uint8_t> &rgb, uint32_t &w, uint32_t &h) const;
 
@@ -206,6 +229,18 @@ public:
     vram.assign(displayVram_.begin(), displayVram_.end());
     ds = displaySnap_;
     trueColorRgb.assign(displayRgb_.begin(), displayRgb_.end());
+  }
+  // The same, plus that snapshot's internal-resolution frame (null when it
+  // has none: scale 1, or a display that falls back to 1x; see
+  // kHiResMaxW). Compose it outside any lock with composeHiResFrame.
+  void copyDisplaySnapshot(std::vector<Color16> &vram, DisplayState &ds,
+                           std::vector<uint8_t> &trueColorRgb,
+                           std::shared_ptr<const HiResFrame> &hiRes) const {
+    std::lock_guard<std::mutex> lock(displayMutex_);
+    vram.assign(displayVram_.begin(), displayVram_.end());
+    ds = displaySnap_;
+    trueColorRgb.assign(displayRgb_.begin(), displayRgb_.end());
+    hiRes = displayHi_;
   }
 
   // Snapshot the current display region into the display buffer.
@@ -486,11 +521,19 @@ private:
   // after its shadow pass, so plot() re-tags instead of dropping the block.
   int hrScale_ = 1;
   bool hrRetag_ = false;
-  std::atomic<bool> hrWanted_{false};
+  std::atomic<bool> hrDither_{false};
+  bool hrTiming_ = false;
+  mutable std::atomic<uint64_t> hrNanos_{0};
   std::vector<Color16> hrVram_;
   std::vector<uint16_t> hrTag_;
-  std::vector<uint8_t> displayHiRgb_; // snapshot; guarded by displayMutex_
-  uint32_t displayHiW_ = 0, displayHiH_ = 0;
+  // The snapshot's frame (guarded by displayMutex_; consumers share it), and
+  // the VBlank thread's spare, reused once no consumer holds it.
+  std::shared_ptr<const HiResFrame> displayHi_;
+  std::shared_ptr<HiResFrame> hrSpare_;
+  // Copies the display area's shadow samples, tags and words into `f`.
+  void buildHiResFrame(const DisplayState &ds, HiResFrame &f) const;
+  // Whether `ds` gets an N x picture (see kHiResMaxW).
+  bool hiResDisplayable(const DisplayState &ds) const;
   void forgetHiRes(uint32_t idx) {
     if (hrScale_ > 1)
       hrTag_[idx] = static_cast<uint16_t>(~vram_[idx].raw);
