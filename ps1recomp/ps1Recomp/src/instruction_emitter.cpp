@@ -498,20 +498,20 @@ std::string InstructionEmitter::emitFunction(const RecompFunction &func) const {
   // continues there itself, and dispatching it too would run it twice.
   const std::vector<uint32_t> raExternal =
       detectExternalReturnTargets(func.instructions, func.address);
-  // A function that copies $ra into another register (`addu/or $rx, $ra,
-  // $zero`) may leave with `jr $rx`: VS's func_800E678C keeps it in $t8.
-  // Such a jump to exactly the entry $ra is a return; the address is
-  // mid-caller, where no function starts, so dispatch can't take it. Only for
-  // those registers, so any other odd jump still fails loudly. It does not
-  // help when the analyzer split the function between the copy and the jump.
-  std::set<uint8_t> raCopies;
+  // A function may leave with `jr $rx` holding a copy of $ra (`addu/or $rx,
+  // $ra, $zero`): VS's func_800E678C keeps it in $t8. A jump to exactly the
+  // entry $ra is a return, whatever the register: our host caller continues
+  // there. The address is mid-caller, where no function starts, so dispatch
+  // can't take it. This also covers a piece split off between the copy and
+  // the jump (BATTLE 0x800E6798, entered from 0x800E6768 with $t8 = $ra).
+  // Any other value still goes to dispatch and fails loudly if it misses.
+  bool jrOther = false;
   for (uint32_t w : func.instructions) {
     const Instruction c = MipsDecoder::decode(w);
-    if ((c.id == InstrId::ADDU || c.id == InstrId::OR) && c.rd != 0 && c.rd != 31 &&
-        ((c.rs == 31 && c.rt == 0) || (c.rs == 0 && c.rt == 31)))
-      raCopies.insert(c.rd);
+    if (c.id == InstrId::JR && c.rs != 31)
+      jrOther = true;
   }
-  if (!raExternal.empty() || !raCopies.empty())
+  if (!raExternal.empty() || jrOther)
     result += "    const uint32_t _ra_in = ctx->r31;\n";
 
   uint32_t pc = func.address;
@@ -597,10 +597,12 @@ std::string InstructionEmitter::emitFunction(const RecompFunction &func) const {
   };
 
   auto indirectJump = [&](uint8_t rs, uint32_t site) {
-    const std::string toCaller =
-        raCopies.count(rs)
-            ? fmt::format("if (static_cast<uint32_t>({}) == _ra_in) return;\n    ", reg(rs))
-            : std::string();
+    // $ra is set to the address jumped to, so a caller that resumes by
+    // $ra (raResume / externalResume after its dispatch) still sees it when
+    // this function did a `jal` after copying $ra away.
+    const std::string toCaller = fmt::format(
+        "if (static_cast<uint32_t>({}) == _ra_in) {{ ctx->r31 = _ra_in; return; }}\n    ",
+        reg(rs));
     if (raResume.empty() && raExternal.empty())
       return toCaller +
              fmt::format("JUMP_INDIRECT_AT(ctx, {}, 0x{:08X}u);", reg(rs), site);

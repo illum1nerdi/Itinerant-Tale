@@ -1,6 +1,13 @@
 # Overlay function starts the symbol import and jal scan miss: entry points
 # reached only through function-pointer tables, mostly hand-written asm.
 # One '<OVERLAY>:<address>' per line; '#' comments. Read by tools/gen_overlays.py.
+# '<OVERLAY>:-<address>' drops a start the symbol import or a `jal` word in
+# data got wrong (check with python -I tools/dispatch_targets.py).
+
+# A heuristic start in the middle of the hand-written asm 0x800C2B0C (it tests
+# the v0 set just before it; the only `jal` to it is a data word at
+# 0x800EB530). The split cut a loop: 0x800C2DEC branches back to 0x800C2B9C.
+BATTLE:-0x800C2C10
 
 # BATTLE's per-frame callback list at 0x800F16BC, walked by 0x800E511C.
 BATTLE:0x800E50C8  # starts in the delay slot of the routine before it

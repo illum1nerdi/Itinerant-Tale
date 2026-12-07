@@ -22,6 +22,7 @@ import struct
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import dispatch_targets  # noqa: E402
 import vsmap  # noqa: E402
 
 REPO = vsmap.REPO
@@ -32,10 +33,11 @@ CODE_TYPES = ("c", "asm", "hasm")
 
 
 def extra_functions():
-    """configs/overlay_functions.txt: {module: {address, ...}}."""
-    out = {}
+    """configs/overlay_functions.txt: ({module: {address, ...}} to add,
+    {module: {address, ...}} to drop: lines '<OVERLAY>:-<address>')."""
+    out, drop = {}, {}
     if not os.path.exists(EXTRA):
-        return out
+        return out, drop
     with open(EXTRA, encoding="utf-8-sig") as f:
         for line in f:
             line = line.split("#", 1)[0].strip()
@@ -43,12 +45,17 @@ def extra_functions():
                 continue
             mod, _, addr = line.partition(":")
             if not addr:
-                sys.exit(f"overlay_functions: want '<OVERLAY>:<address>': {line}")
-            a = int(addr.strip(), 16)
+                sys.exit(f"overlay_functions: want '<OVERLAY>:[-]<address>': {line}")
+            addr = addr.strip()
+            into = drop if addr.startswith("-") else out
+            a = int(addr[1:] if addr.startswith("-") else addr, 16)
             if a % 4:
                 sys.exit(f"overlay_functions: misaligned address: {line}")
-            out.setdefault(mod.strip(), set()).add(a)
-    return out
+            into.setdefault(mod.strip(), set()).add(a)
+    both = [f"{m}:0x{a:08X}" for m in out for a in out[m] & drop.get(m, set())]
+    if both:
+        sys.exit("overlay_functions: both added and dropped: " + ", ".join(both))
+    return out, drop
 
 
 def wanted_modules():
@@ -138,7 +145,7 @@ def tail_jumps(data, base):
             yield pc, (pc + 4 + off * 4) & 0xFFFFFFFF
 
 
-def cross_function_jumps(data, base, funcs, inside):
+def cross_function_jumps(data, base, funcs, inside, ranges):
     """Targets of jumps that leave their own function for the middle of
     another one: BATTLE's shared epilogues (0x800E72C8 `b 0x800DB888`,
     0x800E7690 `j 0x800DB89C`). The recompiler turns such a jump into a tail
@@ -150,8 +157,13 @@ def cross_function_jumps(data, base, funcs, inside):
         k = bisect.bisect_right(starts, a) - 1
         return starts[k] if k >= 0 else None
 
+    # Only jumps in code the functions really run: a table word in a module
+    # without a splat config can decode as `j` (MENUF 0x80109228 `j
+    # 0x801043C0` is data; splitting there cut 0x8010412C from its epilogue).
+    mod = dispatch_targets.Module("", base, data, sorted(ranges))
+    live = mod.reach(starts)
     cands = {t for pc, t in tail_jumps(data, base)
-             if inside(pc) and inside(t) and t % 4 == 0 and t not in funcs
+             if inside(pc) and pc in live and inside(t) and t % 4 == 0 and t not in funcs
              and owner(t) is not None and owner(pc) != owner(t)}
 
     # A start is only safe if nothing after it jumps back above it inside the
@@ -298,8 +310,8 @@ def overlay_tables(modules):
             pass
     # Calls that leave their own module: targets in another module's range.
     external = set()
-    extra = extra_functions()
-    unknown = sorted(set(extra) - set(modules))
+    extra, notfuncs = extra_functions()
+    unknown = sorted((set(extra) | set(notfuncs)) - set(modules))
     if unknown:
         sys.exit("overlay_functions: not in configs/overlays.txt: " + ", ".join(unknown))
     for name, (data, base) in images.items():
@@ -309,7 +321,7 @@ def overlay_tables(modules):
 
     entries = effect_entry_points(images)
     modules, aliases = dedupe_identical(modules, images)
-    dropped = sorted(a for v in aliases.values() for a in v if a in extra)
+    dropped = sorted(a for v in aliases.values() for a in v if a in extra or a in notfuncs)
     if dropped:
         sys.exit("overlay_functions: list identical modules under their first copy: "
                  + ", ".join(f"{a} -> {k}" for k, v in aliases.items() for a in v
@@ -351,8 +363,14 @@ def overlay_tables(modules):
             sys.exit(f"{mod}: effect entry point(s) outside its code: "
                      + ", ".join(f"0x{a:08X}" for a in bad))
         funcs |= plg
+        # Starts the symbol import or a `jal` word in data got wrong.
+        stale = notfuncs.get(mod, set()) - funcs
+        if stale:
+            sys.exit(f"overlay_functions: {mod} " + ", ".join(f"-0x{a:08X}" for a in sorted(stale))
+                     + " is not a function start anyway")
+        funcs -= notfuncs.get(mod, set())
         funcs = {a for a in funcs if a % 4 == 0}
-        tails = cross_function_jumps(data, base, funcs, inside)
+        tails = cross_function_jumps(data, base, funcs, inside, ranges)
         smc = smc_immediates(data, base, inside)
         funcs = sorted(funcs | tails)
         rel = os.path.relpath(os.path.join(vsmap.EXTRACTED, path),

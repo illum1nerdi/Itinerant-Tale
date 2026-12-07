@@ -28,6 +28,10 @@ struct Edge {
   /// A switch case or a hijacked-$ra resume: never fixed by making dst an
   /// entry. Branches and `j` may be (dst becomes a shared block).
   bool strict;
+  /// A branch or `j` from one existing function into the middle of another
+  /// (a shared tail or epilogue). Fixed by making dst a shared block when it
+  /// can be one; otherwise left alone (it cuts no new boundary).
+  bool cross = false;
 };
 
 } // namespace
@@ -123,24 +127,74 @@ CodePointerScanResult findCodePointerEntries(const CodePointerScanInput &in,
     auto inside = [&](uint32_t t) { return t >= f && t < e; };
     const Resolved &rs = oldResolved[f] = resolve(f, e);
 
+    // What runs of [f, e) when entered at f (or at a switch case / $ra resume
+    // point): data after a `jr` is not walked, so it adds no edge out.
+    std::set<uint32_t> live;
+    {
+      std::vector<uint32_t> todo{f};
+      for (const auto &[pc, targets] : rs.jr)
+        todo.insert(todo.end(), targets.begin(), targets.end());
+      todo.insert(todo.end(), rs.resume.begin(), rs.resume.end());
+      while (!todo.empty()) {
+        uint32_t a = todo.back();
+        todo.pop_back();
+        for (; inside(a) && !live.count(a); a += 4) {
+          const Instruction i = MipsDecoder::decode(instrs[(a - f) / 4]);
+          if (!i.isValid())
+            break;
+          live.insert(a);
+          if (i.category == InstrCategory::Branch)
+            todo.push_back(i.branchTarget(a));
+          else if (i.id == InstrId::J)
+            todo.push_back(i.jumpTarget(a));
+          if (isUnconditional(i)) {
+            if (inside(a + 4))
+              live.insert(a + 4);
+            break;
+          }
+        }
+      }
+    }
+
     for (size_t k = 0; k < instrs.size(); ++k) {
       const uint32_t pc = f + static_cast<uint32_t>(k * 4);
       if (pc >= e)
         break;
       const Instruction i = MipsDecoder::decode(instrs[k]);
-      if (i.category == InstrCategory::Branch) {
-        const uint32_t t = i.branchTarget(pc);
-        if (inside(t))
-          edges.push_back({pc, t, false});
-      } else if (i.id == InstrId::J) {
-        const uint32_t t = i.jumpTarget(pc);
-        if (inside(t))
-          edges.push_back({pc, t, false});
-      }
+      uint32_t t;
+      if (i.category == InstrCategory::Branch)
+        t = i.branchTarget(pc);
+      else if (i.id == InstrId::J)
+        t = i.jumpTarget(pc);
+      else
+        continue;
+      if (inside(t))
+        edges.push_back({pc, t, false});
+      // Out of this function into the middle of another one in this module:
+      // the emitter dispatches there, so that address must be an entry.
+      else if (live.count(pc) && (t & 3) == 0 && rangeOf(t) && !oldBounds.count(t))
+        edges.push_back({pc, t, false, true});
     }
+    // Registers this function copies $ra into (`addu/or $rx, $ra, $zero`)
+    // and never writes otherwise, so a `jr` through them is always a return.
+    std::set<uint8_t> raCopies, otherWrites;
+    for (size_t k = 0; k < instrs.size() && f + k * 4 < e; ++k) {
+      const Instruction c = MipsDecoder::decode(instrs[k]);
+      if ((c.id == InstrId::ADDU || c.id == InstrId::OR) && c.rd != 0 && c.rd != 31 &&
+          ((c.rs == 31 && c.rt == 0) || (c.rs == 0 && c.rt == 31)))
+        raCopies.insert(c.rd);
+      else
+        for (uint8_t r = 1; r < 32; ++r)
+          if (writesGpr(c, r))
+            otherWrites.insert(r);
+    }
+    for (uint8_t r : otherWrites)
+      raCopies.erase(r);
     for (const auto &[pc, targets] : rs.jr) {
-      // An indirect jump we cannot resolve may land anywhere in here.
-      if (targets.empty())
+      // An indirect jump we cannot resolve may land anywhere in here; one
+      // through a copy of $ra is a return (the emitter returns when it holds
+      // the entry $ra), as BATTLE 0x800E678C's `jr $t8`.
+      if (targets.empty() && !raCopies.count(MipsDecoder::decode(word(pc)).rs))
         opaque.emplace_back(f, e);
       for (uint32_t t : targets)
         if (inside(t)) {
@@ -316,6 +370,9 @@ CodePointerScanResult findCodePointerEntries(const CodePointerScanInput &in,
           changed = true;
           break; // re-partition before looking at more edges
         }
+        if (ed.cross)
+          continue; // stays a dispatch miss, as before this pass
+
         const uint32_t lo = std::min(ed.src, ed.dst), hi = std::max(ed.src, ed.dst);
         const std::string why = fmt::format("would cut {} 0x{:08X} -> 0x{:08X}",
                                             ed.strict ? "a switch case or $ra resume"
@@ -475,6 +532,21 @@ CodePointerScanResult findCodePointerEntries(const CodePointerScanInput &in,
     }
   }
   std::set<uint32_t> tails = shared;
+
+  // Cross-function targets left as they were: still a dispatch miss if run,
+  // so say so in the build log.
+  partition();
+  for (const Edge &ed : edges) {
+    if (!ed.cross || isEntry(ed.dst) || rejected.count(ed.dst))
+      continue;
+    const char *why = dead.count(ed.dst)           ? "dropped (call cycle or split check)"
+                      : switchLabels.count(ed.dst) ? "a switch case label"
+                      : inNoSplit(ed.dst)          ? "inside a [[local_jumps]] body"
+                      : inOpaque(ed.dst)           ? "inside a function with an unresolved indirect jump"
+                                                   : "does not decode as code";
+    rejected[ed.dst] = fmt::format("branch target from 0x{:08X} in another function, "
+                                   "left a dispatch miss: {}", ed.src, why);
+  }
 
   res.entries.assign(accepted.begin(), accepted.end());
   res.tails.assign(tails.begin(), tails.end());

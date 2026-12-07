@@ -374,3 +374,70 @@ TEST(CodePointers, UnresolvedIndirectJumpBlocksSplitting) {
   EXPECT_TRUE(r.entries.empty());
   EXPECT_EQ(reasonFor(r, f1), "inside a function with an unresolved indirect jump");
 }
+
+TEST(CodePointers, BranchIntoAnotherFunctionsMiddleMakesItAnEntry) {
+  // BATTLE 0x800E47E4 `bne ... 0x800E4BB4`: a branch out of one function
+  // into the shared epilogue of another, which the emitter dispatches to.
+  Module m;
+  const uint32_t f0 = kBase;
+  const uint32_t f1 = f0 + 0x40;
+  const uint32_t tail = f1 + 8;
+  m.put(f0, {Module::bne(V0, ZERO, f0, tail), kNop, kJrRa, kNop});
+  m.put(f1, {addiu(SP, SP, -8), kNop, addiu(V0, ZERO, 1), kJrRa, addiu(SP, SP, 8)});
+  auto r = m.scan({f0, f1});
+  EXPECT_TRUE(r.entries.empty());
+  EXPECT_EQ(r.tails, (std::vector<uint32_t>{tail}));
+}
+
+TEST(CodePointers, JumpInDataAfterAReturnMakesNoEntry) {
+  // MENUF 0x80109228: a table word that decodes as `j 0x801043C0` after the
+  // last function's `jr ra` is not code and must not split another function.
+  Module m;
+  const uint32_t f0 = kBase;
+  const uint32_t f1 = f0 + 0x40;
+  m.put(f0, {addiu(SP, SP, -8), kNop, kNop, kJrRa, addiu(SP, SP, 8)});
+  m.put(f1, {kNop, kJrRa, kNop, Module::j(f0 + 8), kNop});
+  auto r = m.scan({f0, f1});
+  EXPECT_TRUE(r.entries.empty());
+  EXPECT_TRUE(r.tails.empty());
+}
+
+TEST(CodePointers, JrThroughARaCopyDoesNotBlockSplitting) {
+  // BATTLE 0x800E678C keeps $ra in $t8 and leaves with `jr $t8`: a return,
+  // not a computed jump, so a branch from another function into its middle
+  // (0x800E6798) may still make that point an entry.
+  constexpr uint8_t T8 = 24;
+  Module m;
+  const uint32_t f0 = kBase;
+  const uint32_t f1 = f0 + 0x40;
+  const uint32_t mid = f1 + 8;
+  m.put(f0, {Module::bne(V0, ZERO, f0, mid), addu(T8, RA, ZERO), kJrRa, kNop});
+  m.put(f1, {addu(T8, RA, ZERO), kNop, addiu(V0, ZERO, 1), jr(T8), kNop});
+  auto r = m.scan({f0, f1});
+  EXPECT_EQ(r.tails, (std::vector<uint32_t>{mid}));
+}
+
+TEST(CodePointers, RaCopyOverwrittenBeforeItsJrStaysOpaque) {
+  // addu t8, ra, zero ; lw t8, 0(a0) ; jr t8: a computed jump, not a return.
+  constexpr uint8_t T8 = 24;
+  Module m;
+  const uint32_t f0 = kBase;
+  const uint32_t f1 = f0 + 0x40;
+  m.put(f0, {Module::bne(V0, ZERO, f0, f1 + 12), kNop, kJrRa, kNop});
+  m.put(f1, {addu(T8, RA, ZERO), lw(T8, A0, 0), kNop, addiu(V0, ZERO, 1), jr(T8), kNop});
+  auto r = m.scan({f0, f1});
+  EXPECT_TRUE(r.tails.empty());
+  EXPECT_NE(reasonFor(r, f1 + 12).find("unresolved indirect jump"), std::string::npos)
+      << reasonFor(r, f1 + 12);
+}
+
+TEST(CodePointers, BranchIntoAFunctionWithAnUnresolvedJumpIsLeftAlone) {
+  Module m;
+  const uint32_t f0 = kBase;
+  const uint32_t f1 = f0 + 0x40;
+  m.put(f0, {Module::bne(V0, ZERO, f0, f1 + 8), kNop, kJrRa, kNop});
+  m.put(f1, {lw(V0, A0, 0), kNop, kNop, jr(V0), kNop});
+  auto r = m.scan({f0, f1});
+  EXPECT_TRUE(r.entries.empty());
+  EXPECT_TRUE(r.tails.empty());
+}
