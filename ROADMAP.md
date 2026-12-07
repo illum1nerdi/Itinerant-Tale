@@ -266,6 +266,23 @@ Order matters here. Reach gameplay first, then do controller support **before an
   - **Packs:** a folder per pack with a manifest; enable and order packs in the Settings menu.
   - *Done when:* a test pack replaces one character's textures and one weapon's model in-game, and the dumpers round-trip a sample of each format.
 
+- [ ] **International releases: Japanese and European discs (user request, 2026-12-07).** Itinerant Tale must run the JP and EU releases as well as the US one.
+  - **Why it's big:** every hook, RAM address, overlay base and patch so far is tied to the US executable (SLUS-01040) and its overlays. Other releases are different binaries, so addresses move and some code differs.
+  - **Plan first:** design doc `docs/notes/international.md` covering:
+    - detection (the SYSTEM.CNF serial; known-dump table per release);
+    - recompiling each release (a per-release config and generated metadata; one exe with several recompiled images, or one per release);
+    - porting addresses and hooks (a per-release symbol/address table, signature matching to find the same functions, and which features can't be ported automatically);
+    - text encoding and fonts (JP uses a different text/font system);
+    - which releases and languages exist and in what order to bring them up.
+  - **Test discs:** the user will supply JP and EU images locally (never committed).
+  - *Done when:* each supported release boots to the title, loads a save and plays the Wine Cellar with the same enhancements as the US release, or a documented subset.
+- [ ] **Translate Itinerant Tale's own text: Japanese and EFIGS (user request, 2026-12-07).** Every string the port adds (First Boot, Settings, debug menu, prompts, messages, the DISC folder's instructions, chest/map labels) in Japanese, English, French, Italian, German and Spanish.
+  - **String table:** move host strings into per-language files with ids; no strings left in code.
+  - **Language choice:** follows the disc's language by default, with an override in Settings and on First Boot.
+  - **Fonts:** the host menu font needs accented Latin glyphs and Japanese kana/kanji. Use an openly licensed pixel font at native resolution, or glyphs from the disc's own font at runtime, never shipped.
+  - **Layout:** longer French/German labels and Japanese line breaking must fit the existing panels.
+  - **Translations:** done by Claude, flagged for review by native speakers before release.
+  - *Done when:* every host screen is shown in all six languages in a screenshot contact sheet with no overflow or missing glyphs.
 - [ ] **Text dumper/rebuilder and translations (user request, 2026-12-05).** Let fans translate the game into new languages.
   - **Dumper:** a command-line tool that reads the user's disc image and exports every game string (dialogue in the MPD/EVT event scripts, item/skill/menu names, help text, battle messages) to editable text files: UTF-8, one entry per string, with an id, the original, and control codes (line breaks, pauses, colours, names) written as readable tags. Output stays local.
   - **Rebuilder / runtime loader:** the game loads a translation pack (a folder of those files plus a font) and substitutes strings when the game reads them, so the disc image is never modified. Needs the game's text encoding and font table (rood-reverse documents the formats); new glyphs (accents, other scripts) go into a pack font that's built into VRAM at runtime like the other real-art UI.
