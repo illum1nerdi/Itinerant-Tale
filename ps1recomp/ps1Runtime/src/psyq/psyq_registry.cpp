@@ -1,4 +1,6 @@
 #include "runtime/psyq/psyq_registry.h"
+
+#include <algorithm>
 #include "runtime/bios/bios.h"
 #include "runtime/psyq/psyq_font.h"
 #include "runtime/psyq/psyq_hle.h"
@@ -45,6 +47,12 @@ void psyq_register_entry_hook(const char *name, PsyqHleFn fn) {
   hookRegistry()[name] = fn;
 }
 
+namespace {
+// Arguments an entry hook replaces (a0..a3), applied after the restore.
+thread_local uint32_t g_args[4];
+thread_local uint32_t g_argMask = 0;
+} // namespace
+
 void psyq_entry_hook(const char *name, recomp_context *ctx) {
   auto &reg = hookRegistry();
   auto it = reg.find(name);
@@ -54,13 +62,31 @@ void psyq_entry_hook(const char *name, recomp_context *ctx) {
       fmt::print(stderr, "[PSYQ] WARN: entry hook '{}' not registered\n", name);
     return;
   }
-  // The hook only observes: keep the translated function's arguments intact.
+  // The hook only observes: keep the translated function's arguments intact,
+  // except the ones it replaces on purpose (psyq_entry_hook_set_arg).
   uint32_t saved[32];
   for (int i = 0; i < 32; ++i)
     saved[i] = ctx->r[i];
+  // A hook may call hooked guest functions: keep the outer hook's choices.
+  const uint32_t outerMask = g_argMask;
+  uint32_t outerArgs[4];
+  std::copy(g_args, g_args + 4, outerArgs);
+  g_argMask = 0;
   it->second(ctx);
   for (int i = 1; i < 32; ++i)
     ctx->r[i] = saved[i];
+  for (int i = 0; i < 4; ++i)
+    if (g_argMask & (1u << i))
+      ctx->r[4 + i] = g_args[i];
+  g_argMask = outerMask;
+  std::copy(outerArgs, outerArgs + 4, g_args);
+}
+
+void psyq_entry_hook_set_arg(int index, uint32_t value) {
+  if (index < 0 || index > 3)
+    return;
+  g_args[index] = value;
+  g_argMask |= 1u << index;
 }
 
 namespace {

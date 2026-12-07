@@ -29,3 +29,4 @@ MENU7:0x8010787C  vs_savelist_lfiles_m7  # showLoadFilesMenu
 TITLE:0x8006C15C  vs_savelist_lfiles_ti
 MENU7:0x801047A8  vs_savelist_int_m7     # drawInteger
 TITLE:0x8006A860  vs_savelist_int_ti
+TITLE:0x8006E988  vs_savelist_exists_ti  # saveFileExists (CONTINUE)

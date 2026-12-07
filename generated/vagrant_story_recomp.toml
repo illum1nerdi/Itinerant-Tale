@@ -8225,6 +8225,11 @@ name = "vs_savelist_int_ti"
 address = "0x8006A860"
 module = "TITLE"
 
+[[entry_hooks]]
+name = "vs_savelist_exists_ti"
+address = "0x8006E988"
+module = "TITLE"
+
 
 # From configs/patches.txt (tools/regen.py)
 [[patches]]

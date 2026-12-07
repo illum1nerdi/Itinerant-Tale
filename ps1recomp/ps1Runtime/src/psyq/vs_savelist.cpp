@@ -16,10 +16,11 @@
 //       re-read it with the game's own initSaveFileInfo, so the 5 rows page
 //       through all 50 slots. Saving and loading then go through port 1 as
 //       usual, to whichever card is mounted.
-//   drawInteger  (the row's "NO.0n" file number, still 1..5 per card: entry
-//       hooks can't change arguments) each
-//       save's thumbnail gets "S<card>" in its upper-left corner (flag
-//       "savelistlabels"; [game] save_list_labels / PS1_SAVE_LABELS=0).
+//   drawInteger  the row's file number becomes the global slot, NO.01..NO.50,
+//       and each save's thumbnail gets "S<card>" in its upper-left corner in
+//       the same digits (flag "savelistlabels"; [game] save_list_labels /
+//       PS1_SAVE_LABELS=0). The header names the card: "MEMORY CARD <n>".
+//   saveFileExists (TITLE)  CONTINUE is offered for a save on any card file.
 // Card files that don't exist are formatted cards in memory; the file is
 // written with the first save on it (MemoryCard::remount).
 
@@ -47,18 +48,31 @@ constexpr uint32_t kElemSize = 0x34; // vs_FileMenuElements
 constexpr uint32_t kInfoSize = 0x80; // vs_SaveInfoFrame
 
 struct Overlay {
-  uint32_t selectSave, selectLoad, initSaveFileInfo, printCharacter;
+  uint32_t selectSave, selectLoad, initSaveFileInfo, drawSprt;
   uint32_t saveSlotInfo, elements, cursorXy;
   uint32_t saveMenuState, loadMenuState;
   uint32_t saveFilesState, saveFilesPage, saveFilesSlot;
   uint32_t loadFilesState, loadFilesPage, loadFilesSlot;
+  uint32_t drawInteger;
 };
-constexpr Overlay kMenu7{0x80106E70, 0x80107E98, 0x80103134, 0x80104F40, 0x8010AE40,
+constexpr Overlay kMenu7{0x80106E70, 0x80107E98, 0x80103134, 0x801046C0, 0x8010AE40,
                          0x8010AE50, 0x8010B0A0, 0x8010AAEB, 0x8010AB00, 0x8010AAE4,
-                         0x8010AAE6, 0x8010AAE7, 0x8010AAF8, 0x8010AAFA, 0x8010AAFB};
-constexpr Overlay kTitle{0x8006DC14, 0x8006C778, 0x800691D4, 0x8006AFF8, 0x800DEB08,
+                         0x8010AAE6, 0x8010AAE7, 0x8010AAF8, 0x8010AAFA, 0x8010AAFB,
+                         0x801047A8};
+constexpr Overlay kTitle{0x8006DC14, 0x8006C778, 0x800691D4, 0x8006A778, 0x800DEB08,
                          0x800DEB18, 0x800DED68, 0x800DC923, 0x800DC8E0, 0x800DC91C,
-                         0x800DC91E, 0x800DC91F, 0x800DC8D8, 0x800DC8DA, 0x800DC8DB};
+                         0x800DC91E, 0x800DC91F, 0x800DC8D8, 0x800DC8DA, 0x800DC8DB,
+                         0x8006A860};
+
+// The "S" label: the first letter of the game's "SAVE" sprite
+// (drawSaveInfoUI vs_uiids_save: uv 128,56, CLUT 848,223).
+constexpr uint32_t uvClut(uint32_t u, uint32_t v, uint32_t cx, uint32_t cy) {
+  return u | v << 8 | ((cy << 6) | (cx >> 4)) << 16;
+}
+constexpr uint32_t kSWidth = 5;
+constexpr uint32_t kSUvClut = uvClut(128, 56, 848, 223);
+constexpr uint32_t kSWh = 8u << 16 | kSWidth;
+constexpr uint32_t kLabelX = 3;
 
 std::string g_cardDir = "memcards";
 int g_mounted = 0;
@@ -107,11 +121,45 @@ int newestCard(recomp_context *ctx) {
   return best;
 }
 
+// The header (file menu element 1) holds the game's "MEMORY CARD slot 1"
+// as glyph codes (initFileMenuElement copies the text; 0xFF ends it). Its
+// trailing " slot 1" becomes " <card>": "MEMORY CARD 2". The glyphs before
+// it are the game's own; digits are glyphs 0..9.
+void renameHeader(recomp_context *ctx, const Overlay &ov) {
+  const uint32_t text = ov.elements + kElemSize + 0x14;
+  int end = 0;
+  while (end < 32 && rd8(ctx, text + end) != 0xFF)
+    ++end;
+  // The number after the last space ("1", or a previous "<card>").
+  int cut = end;
+  while (cut > 0 && rd8(ctx, text + cut - 1) != 0x8F)
+    --cut;
+  if (cut == 0)
+    return;
+  // Drop "slot " (glyphs s l o t) once; a renamed header has none.
+  static constexpr uint8_t kSlot[] = {0x36, 0x2F, 0x32, 0x37, 0x8F};
+  if (cut >= 5) {
+    bool isSlot = true;
+    for (int i = 0; i < 5; ++i)
+      isSlot = isSlot && rd8(ctx, text + cut - 5 + i) == kSlot[i];
+    if (isSlot)
+      cut -= 5;
+  }
+  const int card = g_mounted + 1;
+  int i = cut;
+  if (card >= 10 && i < 31)
+    wr8(ctx, text + i++, card / 10);
+  if (i < 31)
+    wr8(ctx, text + i++, card % 10);
+  wr8(ctx, text + i, 0xFF);
+}
+
 void openList(recomp_context *ctx, const Overlay &ov, bool save) {
   const int k = newestCard(ctx);
   savelist::mount(ctx->mem->input(), k);
   callGuest(ctx, save ? ov.selectSave : ov.selectLoad, 1);
   wr32(ctx, ov.cursorXy, 0);
+  renameHeader(ctx, ov);
   g_inList = true;
   fmt::print("[savelist] vsync={} {} list on card {}\n", now(), save ? "save" : "load", k + 1);
 }
@@ -211,30 +259,45 @@ void filesMenu(recomp_context *ctx, const Overlay &ov, bool save) {
     wr8(ctx, pagePtr, row == 0 ? 0 : 2);
     wr8(ctx, slotPtr, row == 0 ? 0 : 2);
   }
+  renameHeader(ctx, ov);
   wr32(ctx, kButtonRepeat, repeat & ~(PADLup | PADLdown));
   wr32(ctx, kButtonsPressed, pressed & ~(PADL1 | PADR1));
   fmt::print("[savelist] vsync={} card {} (slots {}-{})\n", now(), k + 1, k * 5 + 1, k * 5 + 5);
 }
 
 // drawInteger(xy, value, placeDivisor): the file number of a list row is
-// drawn at x 55 with divisor 10 (drawFileMenuElement).
+// drawn at x 55 with divisor 10 (drawFileMenuElement). a1 becomes the global slot number
+// (card-1)*5 + n: rows read NO.01..NO.50 in the game's own digits.
 void drawInteger(recomp_context *ctx, const Overlay &ov) {
   if (!savelist::on() || !listActive())
     return;
   const uint32_t xy = ctx->r[4], value = ctx->r[5];
   if (ctx->r[6] != 10 || (xy & 0xFFFF) != 55 || value < 1 || value > 5)
     return;
-  const int y = static_cast<int16_t>(xy >> 16);
+  const int card = g_mounted + 1;
   const uint32_t info = rd32(ctx, ov.saveSlotInfo);
   if (recomp_flag("savelistlabels") && rd32(ctx, info + (value - 1) * kInfoSize + 4) >= 3) {
-    // "S<card>" in the upper-left corner of the 64x32 location thumbnail.
-    int x = 2;
-    x = static_cast<int>(callGuest(ctx, ov.printCharacter, 0x1C, x, y + 1, 0));
-    const int card = g_mounted + 1;
-    if (card >= 10)
-      x = static_cast<int>(callGuest(ctx, ov.printCharacter, card / 10, x, y + 1, 0));
-    callGuest(ctx, ov.printCharacter, card % 10, x, y + 1, 0);
+    // "S<card>" at the thumbnail's upper-left, level with "NO.": the "S" of
+    // the game's "SAVE" label, then the card in the 6x10 digits drawInteger
+    // uses (u = digit * 6, tpage 768,0, CLUT 832,223).
+    const uint32_t y = xy & 0xFFFF0000u;
+    callGuest(ctx, ov.drawSprt, y | kLabelX, kSUvClut, kSWh, 0xC);
+    uint32_t x = kLabelX + kSWidth + 1;
+    if (card >= 10) {
+      callGuest(ctx, ov.drawInteger, y | x, card, 10);
+    } else {
+      callGuest(ctx, ov.drawInteger, y | x, card, 1);
+    }
   }
+  psyq_entry_hook_set_arg(1, static_cast<uint32_t>(card - 1) * 5 + value);
+}
+
+// TITLE saveFileExists decides whether CONTINUE is offered by looking at
+// both ports. Mount the card with the newest save on port 1 first, so a save
+// on any of the 10 card files counts.
+void hook_exists_ti(recomp_context *c) {
+  if (savelist::on())
+    savelist::mount(c->mem->input(), newestCard(c));
 }
 
 void hook_save_m7(recomp_context *c) { saveMenu(c, kMenu7); }
@@ -282,4 +345,5 @@ void psyq_register_savelist() {
   psyq_register_entry_hook("vs_savelist_lfiles_ti", &hook_lfiles_ti);
   psyq_register_entry_hook("vs_savelist_int_m7", &hook_int_m7);
   psyq_register_entry_hook("vs_savelist_int_ti", &hook_int_ti);
+  psyq_register_entry_hook("vs_savelist_exists_ti", &hook_exists_ti);
 }
