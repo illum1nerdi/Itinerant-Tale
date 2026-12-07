@@ -481,7 +481,7 @@ Order matters here. Reach gameplay first, then do controller support **before an
 - [ ] **Map shortcut (user decision, 2026-12-06).** Open the map screen directly from the field, skipping the menu.
   - **Hold Triangle (the menu button) on by default.** It works on every controller and is a must for Xbox and Switch pads.
     - A tap opens the menu as before.
-    - A hold past a short threshold (about 0.25 s, tunable) opens the map.
+    - A deliberate hold of 0.5 s opens the map (user decision: long enough that accidental holds never skip the menu; tunable).
     - Implement it the way fast forward handles its tap/hold, so the menu still opens on release of a short tap.
   - **Also a dedicated button:** the PS4/PS5 touchpad click by default (controls.toml `map = "touchpad"`), and `M` on the keyboard; both rebindable.
   - **Opening the map:** drive the game's own menu path to the map screen (`0x800F51C0 = 0x46`). Closing returns to the field.
