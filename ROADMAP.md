@@ -301,6 +301,7 @@ Order matters here. Reach gameplay first, then do controller support **before an
     1. **Original:** the PS1 4×4 dither at its original pixel size, even at high internal resolution.
     2. **High-res dither:** the same pattern at the output's pixel size (finer at 2x/3x/4x).
     3. **True gradient:** no dither; shading and blending stay at 8 bits per channel (the existing true-colour path), so the intended colour is drawn instead of the dither approximation.
+  - **Done 2026-12-07:** Dithering is Original / High-res dither only; true colour stays a debug env var.
   - **User decision (2026-12-07, after seeing it): drop True gradient.** It looked flatter, less textured and lighter. The dither is part of the original art, so some form of dither is always on: the setting keeps only Original and High-res dither.
     - The true-colour code may stay as a hidden debug/A-B tool (env var), not as a player option.
   - Default: Original until the user compares. Settings → Video, and shown with a live preview where possible.
@@ -485,7 +486,9 @@ Order matters here. Reach gameplay first, then do controller support **before an
       4. A sweep of the whole Itinerant Tale install folder tree for disc images, keeping the first valid Vagrant Story image (bounded depth/time; skips build and cache folders).
       5. Only if all of those fail: the Game files page with the file selector.
       - A valid find in 2 or 4 is saved as `[disc] path`.
-    - **Follow-up:** load the game EXE from the disc image instead of `extracted/`, so a disc image alone is enough.
+    - **Merged 2026-12-07:** the DISC folder with its instructions file, this lookup order, the bounded sweep, and the boot EXE read from the disc image (a disc image alone is enough).
+      - Scripted runs keep the old lookup.
+      - **Left:** an install/package step that copies DISC/ beside the exe.
   - **Look:** made in engine, out of the game's own assets or art that looks like them.
     - Use the real menu frames and font built at runtime from the user's disc into `game_assets/` (CLAUDE.md "Assets").
     - The fallback is original art matching the game's native UI resolution and style (assets/README.md "Matching the game's look").

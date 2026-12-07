@@ -35,6 +35,13 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - The CRT mask, glow and brightness boost (1.25, which slightly clips highlights) are fixed for now: should they be settings like curvature?
 - **Dual-screen layout (asked 2026-12-05).** Which elements should move to the bottom screen by default? My proposal: the area map and HP/MP/RISK always; menus (equipment, inventory, workshop) open on the bottom screen while the game keeps running on top; the Chain/Defense gauges and target info stay on the top screen, because you watch them during combat timing. Not blocking: this needs the Android build, the hardware renderer and the HUD/UI work first.
 
+## Merges, 2026-12-07 (15-16): Dithering two values, DISC folder
+- **Dithering:** Original / High-res dither only. Old True gradient settings load as Original; F2/F9 are removed; the stills cache is at v2.
+- **DISC folder:** `DISC/disc image goes here.txt`. Lookup order: CLI/env → DISC/ → saved path → config → sweep (depth 6, 2 s) → Game files page.
+  - The boot EXE is read from the disc image.
+  - Evidence: `C:\tmp\disc_folder.png`, which shows DISC/, the sweep, nothing found, and no extracted/ folder all reaching the Wine Cellar or the page.
+- 1631 unit tests; regress 46/46.
+
 ## Merges, 2026-12-07 (12-14): presenters at N×, game files page, international plan
 - **Hardware renderer increment 2:** the Vulkan and OpenGL windows show the 2x-4x picture with the same on-screen rectangle; Settings → Video gains Internal resolution (restart) and a three-way Dithering setting.
   - Cost of the high-res drawing per VBlank: 5.7 ms at 2x, 10.1 at 3x, 11.8 at 4x. Recommend 2x until the rasterizer gets faster.
