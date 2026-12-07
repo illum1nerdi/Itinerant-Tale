@@ -36,6 +36,13 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - The CRT mask, glow and brightness boost (1.25, which slightly clips highlights) are fixed for now: should they be settings like curvature?
 - **Dual-screen layout (asked 2026-12-05).** Which elements should move to the bottom screen by default? My proposal: the area map and HP/MP/RISK always; menus (equipment, inventory, workshop) open on the bottom screen while the game keeps running on top; the Chain/Defense gauges and target info stay on the top screen, because you watch them during combat timing. Not blocking: this needs the Android build, the hardware renderer and the HUD/UI work first.
 
+## Merge, 2026-12-07 (25): Android build, milestone 1
+- **Toolchain:** SDK/NDK 28.2 in %LOCALAPPDATA%\Android\Sdk (~7.5 GB) plus the `it_x86_64` AVD (~6.5 GB).
+- **Platform changes:** SDL 2.32.10 fetched into ignored `android/third_party/`; 64 MB game-thread stacks; the Vulkan surface is rebuilt after the picker/app switch.
+- **Evidence:** emulator shots `C:\tmp\android.png`: picker page, First Boot, title, Wine Cellar at 60 VBlanks/s.
+- **Desktop:** 1544 unit tests; regress 48/48.
+- The APK contains the recompiled code: local only, never shared.
+
 ## Merge, 2026-12-07 (24): widescreen increments 6-7 (off by default)
 - GTE vertex tagging (3D vs 2D; `PS1_TAG_OVERLAY=1`). Settings → Video "Aspect ratio" 4:3/16:9/16:10/21:9, applied on restart.
   - 3D is wider; edge-anchored HUD moves to the edges with the 4:3 padding; the title is pillarboxed; scale match 1.0 (no stretch).

@@ -444,6 +444,17 @@ Order matters here. Reach gameplay first, then do controller support **before an
   - Selected at start-up (`PS1_CPU=interp|recomp`); default `recomp` in dev builds until it passes.
   - *Done when:* the full regress passes on the interpreter, the every-room sweep is clean, and speed is measured on PC and in the Android emulator.
 - [ ] **Android build.** Prerequisite for the dual-screen item below.
+  - **Milestone 1 merged 2026-12-07** (`android/`, `tools/android.py`, `docs/android.md`):
+    - The x86_64 emulator boots through First Boot to the title from a SAF-picked image (read via fd) and loads the Wine Cellar at 60 VBlanks/s.
+    - arm64 builds but is untested on a device.
+    - **Left:**
+      - a real arm64 device test;
+      - a GLES presenter (Vulkan only now);
+      - touch controls;
+      - pause in background;
+      - .cue from the picker;
+      - Android wording on the Game files page (no DISC folder; pad/touch prompts);
+      - the interpreter build for release APKs.
   - Cross-compile the runtime and the generated code with the NDK (arm64-v8a); SDL already runs on Android.
   - The disc image comes from a file the user picks with Android's storage picker; `game_assets/` is built on the device as on desktop.
   - Touch and gamepad input; Vulkan by default, as on desktop, with GLES 3 as the fallback.
