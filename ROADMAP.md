@@ -535,7 +535,14 @@ Order matters here. Reach gameplay first, then do controller support **before an
   - **Opening the map:** drive the game's own menu path to the map screen (`0x800F51C0 = 0x46`). Closing returns to the field.
   - **Setting:** Settings → Gameplay "Hold menu for map" on/off.
   - *Done when:* holding △ or clicking the touchpad opens the map from the field and a tap still opens the menu; both are covered by regress.
-- [ ] **Snowfly Forest map (user request, 2026-12-06; on by default).** The Snowfly Forest is a maze of look-alike rooms, and the original map screen only shows the room you are in.
+- [x] **Snowfly Forest map (user request, 2026-12-06; on by default).** The Snowfly Forest is a maze of look-alike rooms.
+  - **Correction (2026-12-07):** the original map screen already shows every visited room; the game sets `vs_main_mapStatus.roomFlags` (0x8005FFD8) on entry, with no forest special case.
+  - **Done 2026-12-07** (`psyq/vs_forestmap.cpp`, `[game] forest_map`, plus a Settings row):
+    - letter pairs on taken exits and "?" on untaken ones, on the MAP and the minimap, zones 40+41;
+    - a per-save `forest_map.txt` record next to the cards;
+    - checkpoints forest-map-modern, forest-map-reload and forest-map-classic; regress 38/38;
+    - user questions are in PROGRESS.
+  - **Original request:** the original map screen only shows the room you are in (that was the premise; see the correction above).
   - **Modern:** the map screen shows every forest room visited so far, laid out together.
   - Each exit is linked to the entrance it leads to, by either a line between them or matching small-font letter labels (A↔A, B↔B…) at both ends, whichever reads better. Letters are likely cleaner where rooms don't sit next to each other. Use the game's small map/menu font.
   - **Visited rooms:** read from the game's own visited/map-flag data where possible, so the map stays consistent with saves. If the game keeps no per-room flags for the forest, keep a port-side record tied to the save.

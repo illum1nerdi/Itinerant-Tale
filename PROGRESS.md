@@ -5,6 +5,10 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 ---
 
 ## Questions for the user
+- **Snowfly Forest map (2026-12-07; `C:\tmp\forest_map.png`, local):**
+  1. Letters only (as built), or lines too? Lines would cross the screen because maze links don't follow the room layout.
+  2. When linked rooms sit edge to edge, both letters land on one spot (one "B" between them). OK?
+  3. Should exits leaving the forest get a mark?
 - **Settings menu (2026-12-07; `C:\tmp\settings_menu.png`, local):**
   1. Is △/F1 on the title with a "△ Settings" hint OK, or should there be a real fifth title-wheel row (needs a wheel rewrite plus new title-font art)?
   2. Should settings forced by env vars or the command line show as locked rows?
@@ -18,6 +22,12 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - Should F3–F6 be rebindable in controls.toml?
   - The CRT mask, glow and brightness boost (1.25, which slightly clips highlights) are fixed for now: should they be settings like curvature?
 - **Dual-screen layout (asked 2026-12-05).** Which elements should move to the bottom screen by default? My proposal: the area map and HP/MP/RISK always; menus (equipment, inventory, workshop) open on the bottom screen while the game keeps running on top; the Chain/Defense gauges and target info stay on the top screen, because you watch them during combat timing. Not blocking: this needs the Android build, the hardware renderer and the HUD/UI work first.
+
+## Merges, 2026-12-07 (5): Snowfly Forest map
+- **Feature:** exit letters and "?" on the forest MAP and minimap (Modern); Classic and other areas are unchanged.
+- **Finding:** visited rooms were already all shown by the original.
+- **Evidence:** `C:\tmp\forest_map.png` (4 rooms, A/B/C, eight ?s; minimap "C" plus three ?s); 1566 unit tests; regress 38/38.
+- **Known limit:** reloading the current save keeps exits taken since then in memory.
 
 ## Merges, 2026-12-07 (4): debug warp, Snowfly Forest reachable
 - **Warp:** Wine Cellar → Snowfly Forest 40:0 / 40:10 and Undercity West 48:0.
