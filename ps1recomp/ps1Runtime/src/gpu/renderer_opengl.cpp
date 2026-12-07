@@ -1,6 +1,7 @@
 #include "runtime/gpu/renderer_opengl.h"
 #include <fmt/format.h>
 #include "runtime/gpu/vram_dump.h"
+#include "runtime/gpu/host_screen.h"
 #include "runtime/gpu/osd.h"
 #include "runtime/psyq/psyq_state.h"
 #include "screen_filters_glsl.h" // generated: kScreenFiltersGlsl
@@ -309,12 +310,24 @@ RendererOpenGL::Source RendererOpenGL::uploadSnapshot() {
   const bool trueColor = !rgbBuf_.empty();
   const bool ff = osd().fastForward.load(std::memory_order_relaxed);
   const OsdBanner banner = osd().banner();
-  if (trueColor || (ds.modeSet && (ds.stat & (1u << 21))) || ff || banner != OsdBanner::None) {
+  // A host menu (host_screen.h) replaces the game's picture.
+  uint32_t hostW = 0, hostH = 0;
+  // (Its pictures are at most 640x480, inside the VRAM-sized texture.)
+  const bool hostPic = hostScreen().copy(rgbBuf_, hostW, hostH);
+  if (hostPic || trueColor || (ds.modeSet && (ds.stat & (1u << 21))) || ff ||
+      banner != OsdBanner::None) {
     uint32_t cw = 0, ch = 0;
-    if (trueColor)
+    if (hostPic) {
+      cw = hostW;
+      ch = hostH;
+      src.w = static_cast<int>(cw);
+      src.h = static_cast<int>(ch);
+      src.lines480 = false;
+    } else if (trueColor) {
       displaySize(ds, cw, ch);
-    else
+    } else {
       composeDisplay(ds, snapVram_.data(), rgbBuf_, cw, ch);
+    }
     drawOsd(rgbBuf_, cw, ch, ff, banner);
     glBindTexture(GL_TEXTURE_2D, rgbTexture_);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);

@@ -57,10 +57,13 @@
 #include <runtime/debug/log_ring.h>
 #include <runtime/debug/cheats.h>
 #include <runtime/gpu/osd.h>
+#include <runtime/gpu/host_screen.h>
+#include <runtime/ui/first_boot.h>
 #include <runtime/gpu/screen_filter.h>
 #include <runtime/mdec/mdec.h>
 #include <runtime/memory.h>
 #include <runtime/config.h>
+#include <runtime/settings.h>
 #include <runtime/metrics.h>
 #include <runtime/spu/spu.h>
 #include <runtime/step_control.h>
@@ -558,25 +561,62 @@ static void recordAudio(const uint8_t *data, int len) {
   std::fflush(f);
 }
 
+// Output volume, 0..256 (256 = the SPU's own level): [audio] volume (0..1)
+// in controls.toml or settings.toml, default 0.5 (the faithful level was too
+// loud for the user, 2026-12-06); PS1_VOLUME (0..1) overrides. The menus
+// change it live.
+static std::atomic<int32_t> g_volume{128};
+static int32_t volumeFromUnit(double v) {
+  return static_cast<int32_t>(std::lround(std::clamp(v, 0.0, 1.0) * 256));
+}
+// A short soft tone the menus play when the volume changes (samples left;
+// the audio thread counts it down), so the level can be heard before the
+// game makes any sound.
+static std::atomic<int32_t> g_previewTone{0};
+static std::atomic<bool> g_previewToneRestart{false}; // set by the menus, taken here
+static void mixPreviewTone(int16_t *pcm, uint32_t frames) {
+  if (g_previewToneRestart.exchange(false, std::memory_order_relaxed))
+    g_previewTone.store(44100 / 5, std::memory_order_relaxed);
+  int32_t left = g_previewTone.load(std::memory_order_relaxed);
+  if (left <= 0)
+    return;
+  static uint32_t phase = 0;
+  const int32_t total = 44100 / 5; // the tone's length, as startPreviewTone sets it
+  for (uint32_t i = 0; i < frames && left > 0; ++i, --left) {
+    // 440 Hz triangle, faded in and out over 10 ms so it doesn't click.
+    phase = (phase + 440u * 65536u / 44100u) & 0xFFFFu;
+    const int32_t tri = phase < 32768 ? static_cast<int32_t>(phase) - 16384
+                                      : 49152 - static_cast<int32_t>(phase);
+    const int32_t age = total - left, fade = 441;
+    const int32_t env = std::min({age, left, fade});
+    const int32_t s = tri * env / fade / 2; // about -18 dBFS before the volume
+    for (int c = 0; c < 2; ++c)
+      pcm[i * 2 + c] = static_cast<int16_t>(std::clamp(pcm[i * 2 + c] + s, -32768, 32767));
+  }
+  g_previewTone.store(left, std::memory_order_relaxed);
+}
+// Only the audio thread writes g_previewTone, so a restart is never lost.
+static void startPreviewTone() { g_previewToneRestart.store(true, std::memory_order_relaxed); }
+
 static void audioCallback(void * /*userdata*/, uint8_t *stream, int len) {
   if (!g_spu || g_spuOnGameThread.load(std::memory_order_relaxed)) {
     std::memset(stream, 0, len);
+    // The menus' volume tone plays before the game starts, too.
+    const uint32_t frames = len / (2 * sizeof(int16_t));
+    mixPreviewTone(reinterpret_cast<int16_t *>(stream), frames);
+    const int32_t volume = g_volume.load(std::memory_order_relaxed);
+    auto *pcm = reinterpret_cast<int16_t *>(stream);
+    for (uint32_t i = 0; i < frames * 2; ++i)
+      pcm[i] = static_cast<int16_t>((pcm[i] * volume) >> 8);
     return;
   }
   uint32_t numSamples = len / (2 * sizeof(int16_t)); // stereo S16
   g_spu->generateSamples(reinterpret_cast<int16_t *>(stream), numSamples);
   recordAudio(stream, len);
+  mixPreviewTone(reinterpret_cast<int16_t *>(stream), numSamples);
   // Output volume, after the hardware-accurate mix (and after the WAV
-  // capture, which keeps the SPU's own level). `PS1_VOLUME`, 0..1, default
-  // 0.5: the faithful level was too loud for the user (2026-12-06).
-  static const int32_t volume = [] {
-    const char *s = std::getenv("PS1_VOLUME");
-    char *end = nullptr;
-    double v = s ? std::strtod(s, &end) : 0.5;
-    if (s && end == s)
-      v = 0.5; // unparseable: the default, not silence
-    return static_cast<int32_t>(std::clamp(v, 0.0, 1.0) * 256);
-  }();
+  // capture, which keeps the SPU's own level): g_volume.
+  const int32_t volume = g_volume.load(std::memory_order_relaxed);
   if (volume != 256) {
     auto *pcm = reinterpret_cast<int16_t *>(stream);
     for (uint32_t i = 0; i < numSamples * 2; ++i)
@@ -651,6 +691,14 @@ static void parseGameOptions(const std::string &text) {
           std::clamp<int64_t>(toml::find<int64_t>(doc.at("game"), "hold_menu_for_map_ms"), 100, 3000));
     if (doc.contains("game") && doc.at("game").contains("list_paging"))
       g_listPaging = toml::find<bool>(doc.at("game"), "list_paging");
+    if (doc.contains("audio") && doc.at("audio").contains("volume")) {
+      const auto &v = doc.at("audio").at("volume");
+      if (v.is_floating() || v.is_integer())
+        g_volume = volumeFromUnit(v.is_floating() ? v.as_floating()
+                                                  : static_cast<double>(v.as_integer()));
+      else
+        fmt::print(stderr, "[audio] volume: expected a number from 0 to 1\n");
+    }
   } catch (const std::exception &e) {
     fmt::print(stderr, "[game] controls.toml: {}\n", e.what());
   }
@@ -721,6 +769,70 @@ static void loadControls() {
   for (const auto &e : errors)
     fmt::print(stderr, "[display] controls.toml: {}\n", e);
   parseGameOptions(text);
+}
+
+// The memory-card folder: `memcards/` beside the config; `[paths]
+// memcard_dir` overrides it, and PS1_MEMCARD_DIR overrides both (test runs
+// use a fresh directory). False (logged) when the config can't be parsed.
+static bool memcardDirFor(const std::string &configPath, std::filesystem::path &cardDir) {
+  cardDir = "memcards";
+  const char *cardEnv = std::getenv("PS1_MEMCARD_DIR");
+  if (cardEnv && *cardEnv) {
+    cardDir = cardEnv;
+  } else if (!configPath.empty()) {
+    try {
+      auto cfg = toml::parse(configPath);
+      if (cfg.contains("paths")) {
+        auto &paths = toml::find(cfg, "paths");
+        if (paths.contains("memcard_dir"))
+          cardDir = toml::find<std::string>(paths, "memcard_dir");
+      }
+    } catch (const std::exception &e) {
+      fmt::print(stderr, "Failed to parse config: {}\n", e.what());
+      return false;
+    }
+  }
+  return true;
+}
+
+// The player's settings file (runtime/settings.h): beside the memory-card
+// folder, or PS1_SETTINGS. Read after controls.toml, through the same
+// parsers, so a key the menus wrote wins over controls.toml; the command line
+// and PS1_* variables are applied after it and still win.
+static ps1::SettingsFile g_settings;
+static void loadSettingsFile(const std::string &configPath) {
+  std::filesystem::path cardDir;
+  if (!memcardDirFor(configPath, cardDir))
+    cardDir = "memcards";
+  g_settings.setPath(ps1::settingsPathFor(cardDir, std::getenv("PS1_SETTINGS")));
+  std::string err;
+  if (!g_settings.load(err)) {
+    fmt::print(stderr, "[settings] {}: {} (ignored; the menus will rewrite it)\n",
+               g_settings.path().string(), err);
+    return;
+  }
+  for (const auto &w : g_settings.warnings())
+    fmt::print(stderr, "[settings] {}: {}\n", g_settings.path().string(), w);
+  if (!g_settings.existed()) {
+    fmt::print("[settings] {} (not written yet)\n", g_settings.path().string());
+    return;
+  }
+  const std::string text = g_settings.text();
+  std::vector<std::string> errors;
+  int applied = g_bindings.applyToml(text, errors);
+  applied += ps1::gpu::applyDisplayToml(text, ps1::gpu::filterSettings(), errors);
+  for (const auto &e : errors)
+    fmt::print(stderr, "[settings] {}: {}\n", g_settings.path().string(), e);
+  parseGameOptions(text);
+  fmt::print("[settings] {} (first boot {})\n", g_settings.path().string(),
+             g_settings.firstBootDone() ? "done" : "not done");
+}
+
+// Writes g_settings, logging a failure (the choice still applies this run).
+static void saveSettingsFile() {
+  std::string err;
+  if (!g_settings.save(err))
+    fmt::print(stderr, "[settings] not saved: {}\n", err);
 }
 
 // The host handles these keys before the bindings (the SDL event loop), so a
@@ -1028,6 +1140,398 @@ static void loadTurboUpdate(const ps1::Memory &mem) {
   }
 }
 
+// assets/icons beside the executable (a shipped build), or in the working
+// directory or a few levels up (a build tree); PS1_ICONS_DIR first.
+static std::vector<std::string> iconDirCandidates() {
+  std::vector<std::string> dirs;
+  if (const char *e = std::getenv("PS1_ICONS_DIR"))
+    dirs.push_back(e);
+  std::string base;
+  if (char *b = SDL_GetBasePath()) {
+    base = b;
+    SDL_free(b);
+  }
+  for (const char *up : {"", "../", "../../", "../../../", "../../../../"})
+    dirs.push_back(base + up + "assets/icons");
+  dirs.push_back("assets/icons");
+  return dirs;
+}
+
+// --- First Boot menu (runtime/ui/first_boot.h) -----------------------------
+
+static bool g_forceFirstBoot = false; // --first-boot
+
+// The settings the First Boot menu asks about, as the runtime has them now.
+static ps1::ui::FirstBootChoices currentChoices() {
+  const auto &fs = ps1::gpu::filterSettings();
+  ps1::ui::FirstBootChoices c;
+  c.windowMode = fs.currentWindowMode();
+  c.scaling = fs.currentScaling();
+  // A filter counts as chosen only once the player chose one in a menu
+  // (settings.toml): the menu offers no default.
+  if (g_settings.has("display", "filter"))
+    c.filter = fs.current();
+  c.signal = fs.currentSignal();
+  c.crtCurvature = fs.crtCurvature.load(std::memory_order_relaxed);
+  c.confirmModern = g_bindings.confirmSwap;
+  c.chestModern = g_chestLimits == "modern";
+  c.brightness = fs.brightness.load(std::memory_order_relaxed);
+  c.gamma = fs.gamma.load(std::memory_order_relaxed);
+  c.volumePercent =
+      std::clamp(static_cast<int>(std::lround(g_volume.load() * 10.0 / 256.0)) * 10, 0, 100);
+  return c;
+}
+
+// What the runtime had before the menu opened, where currentChoices() can't
+// say it exactly: the filter (no filter counts as chosen until the player
+// picks one, but --filter / PS1_FILTER still show until then) and the exact
+// volume (the menu steps in tens of percent).
+struct ChoicesOrigin {
+  ps1::ui::FirstBootChoices initial;
+  ps1::gpu::ScreenFilter filter = ps1::gpu::ScreenFilter::None;
+  int32_t volume = 128;
+};
+
+// Applies `c` to the running host. `moveWindow`: also switch full screen /
+// windowed (off in scripted captures, which must not take over the desktop).
+static void applyChoices(const ps1::ui::FirstBootChoices &c, const ChoicesOrigin &origin,
+                         bool moveWindow) {
+  auto &fs = ps1::gpu::filterSettings();
+  // Tried once per choice: a failed switch isn't retried every frame.
+  static ps1::gpu::WindowMode lastTried = fs.currentWindowMode();
+  if (moveWindow && c.windowMode != lastTried && g_hostWindow) {
+    lastTried = c.windowMode;
+    if (c.windowMode != fs.currentWindowMode() && applyWindowMode(g_hostWindow, c.windowMode))
+      fmt::print("[display] {}\n", ps1::gpu::windowModeName(c.windowMode));
+  }
+  fs.setScaling(c.scaling);
+  fs.set(c.filter.value_or(origin.filter));
+  fs.setSignal(c.signal);
+  fs.crtCurvature.store(c.crtCurvature, std::memory_order_relaxed);
+  fs.brightness.store(c.brightness, std::memory_order_relaxed);
+  fs.gamma.store(c.gamma, std::memory_order_relaxed);
+  g_volume = c.volumePercent == origin.initial.volumePercent
+                 ? origin.volume
+                 : volumeFromUnit(c.volumePercent / 100.0);
+  g_bindings.confirmSwap = c.confirmModern;
+  g_chestLimits = c.chestModern ? "modern" : "classic";
+  recomp_set_flag("chestmodern", c.chestModern);
+}
+
+// Writes the settings that differ from `before` to settings.toml, in
+// controls.toml's keys. Only what the player changed: values that came from
+// controls.toml, the command line or PS1_* are never written back.
+static void storeChoices(const ps1::ui::FirstBootChoices &c,
+                         const ps1::ui::FirstBootChoices &before) {
+  auto num = [](float v) { return std::round(static_cast<double>(v) * 10.0) / 10.0; };
+  if (c.windowMode != before.windowMode)
+    g_settings.set("display", "mode", std::string(ps1::gpu::windowModeName(c.windowMode)));
+  if (c.scaling != before.scaling)
+    g_settings.set("display", "scaling", std::string(ps1::gpu::scalingName(c.scaling)));
+  if (c.filter && (c.filter != before.filter))
+    g_settings.set("display", "filter", std::string(ps1::gpu::screenFilterName(*c.filter)));
+  if (c.signal != before.signal)
+    g_settings.set("display", "signal", std::string(ps1::gpu::videoSignalName(c.signal)));
+  if (c.crtCurvature != before.crtCurvature)
+    g_settings.set("display", "crt_curvature", num(c.crtCurvature));
+  if (c.brightness != before.brightness)
+    g_settings.set("display", "brightness", num(c.brightness));
+  if (c.gamma != before.gamma)
+    g_settings.set("display", "gamma", num(c.gamma));
+  if (c.confirmModern != before.confirmModern)
+    g_settings.set("menus", "confirm", std::string(c.confirmModern ? "modern" : "original"));
+  if (c.chestModern != before.chestModern)
+    g_settings.set("game", "storage_chest_limits",
+                   std::string(c.chestModern ? "modern" : "classic"));
+  if (c.volumePercent != before.volumePercent)
+    g_settings.set("audio", "volume", c.volumePercent / 100.0);
+}
+
+// Shows the First Boot menu until it is finished (true) or the window is
+// closed (false). Runs on the main thread before the guest starts, drawing
+// through gpu::hostScreen() and the presenter.
+//
+// PS1_FIRST_BOOT_SCRIPT (with --first-boot) drives it without a person, for
+// captures: comma-separated up, down, left, right, confirm, back, wait,
+// shot[:name] (the window's picture, through the filter, as
+// PS1_FIRST_BOOT_SHOTS/<name>.png at 640x480) and quit; one step every few
+// frames. It never switches the window to full screen.
+static bool runFirstBoot(ps1::gpu::Presenter &renderer,
+                         std::vector<SDL_GameController *> &gamepads) {
+  using ps1::ui::Action;
+  fmt::print("[firstboot] showing the First Boot menu ({})\n", g_settings.path().string());
+  ps1::ui::IconAtlas atlas;
+  {
+    std::string err = "no assets/icons directory found";
+    bool loaded = false;
+    for (const auto &d : iconDirCandidates())
+      if (std::filesystem::exists(d + "/icons.toml")) {
+        loaded = atlas.load(d, err);
+        break;
+      }
+    if (!loaded)
+      fmt::print(stderr, "[firstboot] button icons unavailable: {}\n", err);
+  }
+
+  // The script (captures).
+  std::vector<std::string> script;
+  if (const char *s = std::getenv("PS1_FIRST_BOOT_SCRIPT"); s && *s) {
+    std::string t = s;
+    for (size_t p = 0; p <= t.size();) {
+      const size_t q = std::min(t.find(',', p), t.size());
+      if (q > p)
+        script.push_back(t.substr(p, q - p));
+      p = q + 1;
+    }
+  }
+  // A capture must not write the player's own settings: only with
+  // PS1_SETTINGS naming a file of its own.
+  if (!script.empty() && !(std::getenv("PS1_SETTINGS") && *std::getenv("PS1_SETTINGS"))) {
+    fmt::print(stderr, "[firstboot] PS1_FIRST_BOOT_SCRIPT needs PS1_SETTINGS (a scratch file); "
+                       "script ignored\n");
+    script.clear();
+  }
+  const bool scripted = !script.empty();
+  const std::string shotDir =
+      std::getenv("PS1_FIRST_BOOT_SHOTS") ? std::getenv("PS1_FIRST_BOOT_SHOTS") : ".";
+
+  const ps1::ui::FirstBootChoices initial = currentChoices();
+  ps1::ui::FirstBootMenu menu(initial);
+  ps1::ui::FirstBootChoices saved = initial;
+  ChoicesOrigin origin;
+  origin.initial = initial;
+  origin.filter = ps1::gpu::filterSettings().current();
+  origin.volume = g_volume.load();
+  applyChoices(menu.live(), origin, false);
+
+  ps1::input::ActiveDeviceTracker device(
+      g_bindings.prompts, gamepads.empty() ? ps1::input::PromptDevice::Keyboard
+                                           : ps1::input::PromptDevice::Gamepad);
+  if (!gamepads.empty())
+    device.onPadButton(
+        ps1::input::padFamilyFromSdlType(SDL_GameControllerGetType(gamepads.front())), 0);
+  auto familyOf = [](SDL_JoystickID which) {
+    SDL_GameController *c = SDL_GameControllerFromInstanceID(which);
+    return ps1::input::padFamilyFromSdlType(c ? SDL_GameControllerGetType(c)
+                                              : SDL_CONTROLLER_TYPE_UNKNOWN);
+  };
+  const std::string promptsEnv = std::getenv("PS1_PROMPTS") ? std::getenv("PS1_PROMPTS") : "";
+
+  // Held directions repeat (the d-pad, the stick, the arrow keys' own
+  // repeat aside): after 350 ms, every 90 ms.
+  Action heldDir = Action::None;
+  uint64_t heldNextMs = 0;
+  int stickX = 0, stickY = 0; // -1, 0, +1 past half tilt
+
+  ps1::ui::Canvas canvas;
+  size_t scriptPos = 0;
+  int frame = 0, shotNo = 0;
+  bool live = true;
+  while (live && !menu.finished()) {
+    const uint64_t now = SDL_GetTicks64();
+    std::vector<Action> actions;
+    auto press = [&](Action a) {
+      if (a != Action::None)
+        actions.push_back(a);
+    };
+    auto hold = [&](Action a) {
+      if (a == heldDir)
+        return;
+      heldDir = a;
+      heldNextMs = now + 350;
+      press(a);
+    };
+    auto isDir = [](Action a) {
+      return a == Action::Up || a == Action::Down || a == Action::Left || a == Action::Right;
+    };
+    SDL_Event ev;
+    while (SDL_PollEvent(&ev)) {
+      switch (ev.type) {
+      case SDL_QUIT: live = false; break;
+      case SDL_KEYDOWN: {
+        device.onKeyPress(now);
+        const SDL_Keycode k = ev.key.keysym.sym;
+        if (k == SDLK_RETURN || k == SDLK_KP_ENTER) {
+          if (!ev.key.repeat && !(ev.key.keysym.mod & KMOD_ALT))
+            press(Action::Confirm);
+          break;
+        }
+        if (k == SDLK_ESCAPE) {
+          if (!ev.key.repeat)
+            press(Action::Back);
+          break;
+        }
+        Action a = k == SDLK_UP ? Action::Up : k == SDLK_DOWN ? Action::Down
+                 : k == SDLK_LEFT ? Action::Left : k == SDLK_RIGHT ? Action::Right
+                 : ps1::ui::actionForButton(g_bindings.key(k), g_bindings.confirmSwap);
+        if (!ev.key.repeat || isDir(a)) // the OS repeats arrows
+          press(a);
+        break;
+      }
+      case SDL_CONTROLLERBUTTONDOWN: {
+        const auto fam = familyOf(ev.cbutton.which);
+        device.onPadButton(fam, now);
+        const Action a = ps1::ui::actionForButton(g_bindings.pad(ev.cbutton.button, fam),
+                                                  g_bindings.confirmSwap);
+        if (isDir(a))
+          hold(a);
+        else
+          press(a);
+        break;
+      }
+      case SDL_CONTROLLERBUTTONUP: {
+        const Action a = ps1::ui::actionForButton(
+            g_bindings.pad(ev.cbutton.button, familyOf(ev.cbutton.which)), g_bindings.confirmSwap);
+        if (a == heldDir)
+          heldDir = Action::None;
+        break;
+      }
+      case SDL_CONTROLLERAXISMOTION: {
+        device.onPadAxis(familyOf(ev.caxis.which), ev.caxis.value, now);
+        const int v = ev.caxis.value > 16384 ? 1 : ev.caxis.value < -16384 ? -1 : 0;
+        if (ev.caxis.axis == SDL_CONTROLLER_AXIS_LEFTX && v != stickX) {
+          stickX = v;
+          if (v)
+            hold(v < 0 ? Action::Left : Action::Right);
+          else if (heldDir == Action::Left || heldDir == Action::Right)
+            heldDir = Action::None;
+        } else if (ev.caxis.axis == SDL_CONTROLLER_AXIS_LEFTY && v != stickY) {
+          stickY = v;
+          if (v)
+            hold(v < 0 ? Action::Up : Action::Down);
+          else if (heldDir == Action::Up || heldDir == Action::Down)
+            heldDir = Action::None;
+        }
+        break;
+      }
+      case SDL_CONTROLLERDEVICEADDED: {
+        const SDL_JoystickID id = SDL_JoystickGetDeviceInstanceID(ev.cdevice.which);
+        if (SDL_GameControllerFromInstanceID(id))
+          break;
+        if (SDL_GameController *pad = SDL_GameControllerOpen(ev.cdevice.which)) {
+          gamepads.push_back(pad);
+          announceController(pad);
+        }
+        break;
+      }
+      case SDL_CONTROLLERDEVICEREMOVED: {
+        auto it = std::find_if(gamepads.begin(), gamepads.end(), [&](SDL_GameController *c) {
+          return SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(c)) == ev.cdevice.which;
+        });
+        if (it != gamepads.end()) {
+          SDL_GameControllerClose(*it);
+          gamepads.erase(it);
+        }
+        if (gamepads.empty())
+          device.onAllPadsRemoved(now);
+        heldDir = Action::None;
+        break;
+      }
+      default: break;
+      }
+    }
+    if (heldDir != Action::None && now >= heldNextMs) {
+      press(heldDir);
+      heldNextMs = now + 90;
+    }
+
+    // One script step every 4 frames (a few for the presenter to show it).
+    if (scripted && scriptPos < script.size() && frame % 4 == 3) {
+      const std::string step = script[scriptPos++];
+      const std::string verb = step.substr(0, step.find(':'));
+      if (verb == "up") press(Action::Up);
+      else if (verb == "down") press(Action::Down);
+      else if (verb == "left") press(Action::Left);
+      else if (verb == "right") press(Action::Right);
+      else if (verb == "confirm") press(Action::Confirm);
+      else if (verb == "back") press(Action::Back);
+      else if (verb == "quit") live = false;
+      else if (verb == "shot") {
+        const std::string name = step.find(':') != std::string::npos
+                                     ? step.substr(step.find(':') + 1)
+                                     : fmt::format("first_boot_{:02}", shotNo);
+        ++shotNo;
+        std::vector<std::vector<uint8_t>> images;
+        if (renderer.capture({ps1::gpu::filterSettings().params()}, 640, 480, images) &&
+            !images.empty() && !images[0].empty()) {
+          const auto png = ps1::debug::encodePng(images[0].data(), 640, 480);
+          std::filesystem::create_directories(shotDir);
+          std::ofstream(std::filesystem::path(shotDir) / (name + ".png"), std::ios::binary)
+              .write(reinterpret_cast<const char *>(png.data()),
+                     static_cast<std::streamsize>(png.size()));
+          fmt::print("[firstboot] shot {}\n", name);
+        } else {
+          fmt::print(stderr, "[firstboot] shot {} failed\n", name);
+        }
+      } else if (verb != "wait") {
+        fmt::print(stderr, "[firstboot] unknown script step '{}'\n", step);
+      }
+    }
+
+    for (const Action a : actions) {
+      menu.handle(a);
+      if (menu.takeSaveRequest()) {
+        storeChoices(menu.chosen(), saved);
+        saved = menu.chosen();
+        saveSettingsFile();
+      }
+      if (menu.takeToneRequest())
+        startPreviewTone();
+    }
+    applyChoices(menu.live(), origin, !scripted);
+
+    // The icons: the device used last, in the family the prompts setting
+    // picks (as the in-game prompts do).
+    bool keyboard = device.device() == ps1::input::PromptDevice::Keyboard ||
+                    promptsEnv == "keyboard";
+    auto padFamily = device.padFamily();
+    for (auto f : {ps1::input::PadFamily::Generic, ps1::input::PadFamily::Xbox,
+                   ps1::input::PadFamily::PlayStation, ps1::input::PadFamily::Nintendo}) {
+      if (g_bindings.promptStyle == ps1::input::iconFamily(f))
+        padFamily = f;
+      if (promptsEnv == ps1::input::iconFamily(f)) { // PS1_PROMPTS fixes one set
+        padFamily = f;
+        keyboard = false;
+      }
+    }
+    if (g_bindings.promptStyle == "game") // the game's own icons are PlayStation ones
+      padFamily = ps1::input::PadFamily::PlayStation;
+    const std::string family = keyboard ? "keyboard" : ps1::input::iconFamily(padFamily);
+    auto iconFor = [&](uint16_t button) {
+      return ps1::input::promptIconName(g_bindings, button, keyboard, padFamily);
+    };
+    ps1::ui::FirstBootIcons icons;
+    const bool modern = menu.chosen().confirmModern;
+    icons.confirm = iconFor(ps1::ui::confirmButton(modern));
+    icons.back = iconFor(ps1::ui::backButton(modern));
+    icons.left = keyboard ? "key_left" : "dpad_left";
+    icons.right = keyboard ? "key_right" : "dpad_right";
+    icons.cross = iconFor(ps1::input::BTN_CROSS);
+    icons.circle = iconFor(ps1::input::BTN_CIRCLE);
+    if (keyboard) { // Enter and Esc always work, and every keyboard has them
+      icons.confirm = "key_enter";
+      icons.back = "key_esc";
+    }
+
+    ps1::ui::drawView(canvas, menu.view(icons, &atlas, family), atlas, family);
+    ps1::gpu::hostScreen().show(canvas.rgb, static_cast<uint32_t>(canvas.w),
+                                static_cast<uint32_t>(canvas.h));
+    renderer.renderFrame();
+    ++frame;
+    SDL_Delay(16);
+  }
+  ps1::gpu::hostScreen().hide();
+  if (!menu.finished()) {
+    fmt::print("[firstboot] closed before the end; it shows again next time\n");
+    return false;
+  }
+  storeChoices(menu.chosen(), saved);
+  g_settings.setFirstBootDone(true);
+  saveSettingsFile();
+  fmt::print("[firstboot] done: settings saved to {}\n", g_settings.path().string());
+  return true;
+}
+
 static uint32_t nsCategory(ps1::Memory &mem, uint32_t obj) {
   const uint32_t item0 = nsw(mem, obj, 16);
   if ((item0 & 0x1FFFFFFFu) >= 0x200000u)
@@ -1120,6 +1624,8 @@ int main(int argc, char *argv[]) {
       g_skipIntro = true;
     } else if (std::string(argv[i]) == "--debug") {
       g_debug = true;
+    } else if (std::string(argv[i]) == "--first-boot") {
+      g_forceFirstBoot = true; // the First Boot menu, even when done or --debug
     } else if (input_path.empty()) {
       input_path = argv[i];
     } else if (explicit_disc_path.empty()) {
@@ -1178,6 +1684,13 @@ int main(int argc, char *argv[]) {
   fmt::print("ps1Runtime -- PS1 Hardware Simulation (Full Integration)\n");
   loadGameControls(config_path);
   loadControls();
+  loadSettingsFile(config_path);
+  if (const char *s = std::getenv("PS1_VOLUME")) {
+    char *end = nullptr;
+    const double v = std::strtod(s, &end);
+    if (end != s) // unparseable: keep the setting, not silence
+      g_volume = volumeFromUnit(v);
+  }
   applyStorageChest();
   warnReservedKeys();
   // Screen filter: --filter, then PS1_FILTER, override controls.toml.
@@ -1336,23 +1849,9 @@ int main(int argc, char *argv[]) {
   // directory, so saves don't change what the title screen offers).  A
   // missing file is created from a freshly formatted card.
   {
-    std::filesystem::path cardDir = "memcards";
-    const char *cardEnv = std::getenv("PS1_MEMCARD_DIR");
-    if (cardEnv && *cardEnv) {
-      cardDir = cardEnv;
-    } else if (!config_path.empty()) {
-      try {
-        auto cfg = toml::parse(config_path);
-        if (cfg.contains("paths")) {
-          auto &paths = toml::find(cfg, "paths");
-          if (paths.contains("memcard_dir"))
-            cardDir = toml::find<std::string>(paths, "memcard_dir");
-        }
-      } catch (const std::exception &e) {
-        fmt::print(stderr, "Failed to parse config: {}\n", e.what());
-        return 1;
-      }
-    }
+    std::filesystem::path cardDir;
+    if (!memcardDirFor(config_path, cardDir))
+      return 1;
     std::error_code ec;
     std::filesystem::create_directories(cardDir, ec);
     // Bug reports go beside the memory-card folder (bug_reports/), or where
@@ -1506,19 +2005,7 @@ int main(int argc, char *argv[]) {
             }
             iconSwap.setClutColours(family, std::move(colours));
           }
-        // assets/icons beside the executable (a shipped build), or in the
-        // working directory or a few levels up (a build tree).
-        std::vector<std::string> dirs;
-        if (const char *e = std::getenv("PS1_ICONS_DIR"))
-          dirs.push_back(e);
-        std::string base;
-        if (char *b = SDL_GetBasePath()) {
-          base = b;
-          SDL_free(b);
-        }
-        for (const char *up : {"", "../", "../../", "../../../", "../../../../"})
-          dirs.push_back(base + up + "assets/icons");
-        dirs.push_back("assets/icons");
+        const std::vector<std::string> dirs = iconDirCandidates();
         std::string err = "no assets/icons directory found";
         bool loaded = false;
         for (const auto &d : dirs)
@@ -1756,6 +2243,43 @@ int main(int argc, char *argv[]) {
         gamepads.push_back(pad);
         announceController(pad);
       }
+    }
+  }
+
+  // The First Boot menu, before the guest starts (so before any logo): on a
+  // first run, or with --first-boot / PS1_FIRST_BOOT=1. Debug runs and
+  // scripted ones (PS1_INPUT_SCRIPT, lockstep, PS1_AUTO_CROSS; the test tools
+  // also set PS1_FIRST_BOOT=0) skip it without marking it done.
+  {
+    ps1::FirstBootGate gate;
+    gate.forced = g_forceFirstBoot;
+    if (const char *e = std::getenv("PS1_FIRST_BOOT"); e && *e) {
+      const std::string v = e;
+      if (v == "0" || v == "false" || v == "off" || v == "no")
+        gate.disabled = true;
+      else
+        gate.forced = true;
+    }
+    gate.debug = g_debug;
+    auto envSet = [](const char *name) {
+      const char *e = std::getenv(name);
+      return e && *e;
+    };
+    gate.scripted = envSet("PS1_INPUT_SCRIPT") || envSet("PS1_STEP") || envSet("PS1_AUTO_CROSS");
+    gate.done = g_settings.firstBootDone();
+    if (ps1::shouldShowFirstBoot(gate)) {
+      if (!runFirstBoot(renderer, gamepads)) {
+        if (audioDevice > 0)
+          SDL_CloseAudioDevice(audioDevice);
+        for (SDL_GameController *pad : gamepads)
+          SDL_GameControllerClose(pad);
+        renderer.destroy();
+        SDL_Quit();
+        return 0;
+      }
+    } else if (!gate.done) {
+      fmt::print("[firstboot] skipped ({}); not marked done\n",
+                 gate.debug ? "debug" : gate.scripted ? "scripted run" : "PS1_FIRST_BOOT=0");
     }
   }
 

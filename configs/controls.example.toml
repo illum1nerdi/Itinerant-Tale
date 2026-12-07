@@ -7,6 +7,11 @@
 #
 # Errors are printed at start-up ("[input] controls.toml: ...") and the bad
 # line is skipped; the rest still applies.
+#
+# The in-game menus (First Boot, Settings) write what they change to
+# settings.toml, beside the memcards/ folder (PS1_SETTINGS names another
+# file). It uses this file's sections and keys, and a key there wins over the
+# same key here. The command line and PS1_* variables win over both.
 
 [keyboard]
 # Key names are SDL's (https://wiki.libsdl.org/SDL2/SDL_Keycode, "Key Name"
@@ -180,6 +185,11 @@ true_color = false
 #   "off"   never: flat bands instead of the dot pattern
 # F2 switches it on/off in game; --dither <mode> or PS1_DITHER override it.
 dither = "auto"
+
+[audio]
+# Output volume, 0 (silent) to 1 (the PS1's own level); default 0.5.
+# PS1_VOLUME overrides it.
+volume = 0.5
 
 [fast_forward]
 # How fast the game runs while the fast-forward key/button is held (2 to 64).

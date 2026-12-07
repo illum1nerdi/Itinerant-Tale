@@ -111,6 +111,8 @@ add_executable(ps1Runtime_tests
     runtime/test_timers.cpp
     runtime/test_save_state.cpp
     runtime/test_config.cpp
+    runtime/test_settings.cpp
+    runtime/test_menu.cpp
     runtime/test_gpu_screenshot.cpp
     runtime/test_game_validation.cpp
     runtime/test_overlay_manager.cpp
