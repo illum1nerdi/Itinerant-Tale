@@ -149,6 +149,7 @@ void psyq_register_libapi() {
   psyq_register_entry_hook("libpad_PadInitDirect", &hook_libpad_PadInitDirect);
   psyq_register_diag();
   psyq_register_chest();
+  psyq_register_warp();
   psyq_register_listpage();
   psyq_register_savelist();
   psyq_register_confirm_swap();

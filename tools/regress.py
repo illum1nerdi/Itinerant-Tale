@@ -66,14 +66,19 @@ def fixture_path(name):
     return os.path.join(FIXTURES, name + ".mcd")
 
 
-def make_fixture(name, fx):
-    """Play the fixture's script from boot and keep the card it saved to slot 1.
+def make_fixture(name, fx, fixtures=None):
+    """Play the fixture's script from boot (or, with `from_save`, from another
+    fixture's save) and keep the card it saved to slot 1.
 
     Returns an error string, or None once game_assets/test_fixtures/<name>.mcd exists."""
     print(f"  making fixture '{name}' ({fx['seconds']} s) ...", flush=True)
     cp = dict(fx, name="fixture-" + name)
     cp["env"] = list(fx.get("env", []))
-    run_dir, problems = run(cp, False, None)
+    if fx.get("from_save"):
+        # The base fixture's load script goes first; this fixture's own `load`
+        # is for the checkpoints that start from it.
+        cp["load"] = fixtures[fx["from_save"]]["load"]
+    run_dir, problems = run(cp, False, fixtures)
     if not run_dir:
         return "fixture run made no run directory"
     card = os.path.join(run_dir, "memcards", "card1.mcd")
@@ -81,7 +86,8 @@ def make_fixture(name, fx):
         data = open(card, "rb").read()
     except OSError:
         return "fixture run left no card1.mcd"
-    if SAVE_MARK not in data:
+    if SAVE_MARK not in data or (fx.get("from_save") and
+                                 data == open(fixture_path(fx["from_save"]), "rb").read()):
         return f"fixture run saved nothing ({os.path.relpath(run_dir, REPO)})"
     if problems:
         return "fixture run failed: " + "; ".join(problems)
@@ -295,6 +301,7 @@ def main():
             return 1
     fixtures = load_fixtures(a.config)
     made = set()
+    making = set()  # fixtures whose base is being made (from_save cycle check)
 
     def ensure(name):
         """The fixture exists (made now if missing or --make-fixtures); False if it can't be."""
@@ -303,8 +310,18 @@ def main():
         if name not in fixtures:
             print(f"  unknown fixture '{name}'")
             return False
+        if name in making:
+            print(f"  fixture '{name}': from_save cycle")
+            return False
+        base = fixtures[name].get("from_save")
+        if base:
+            making.add(name)
+            ok = ensure(base)
+            making.discard(name)
+            if not ok:
+                return False
         if a.make_fixtures or not os.path.exists(fixture_path(name)):
-            err = make_fixture(name, fixtures[name])
+            err = make_fixture(name, fixtures[name], fixtures)
             if err:
                 print("  " + err)
                 return False

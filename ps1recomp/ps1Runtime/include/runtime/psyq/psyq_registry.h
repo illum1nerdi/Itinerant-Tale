@@ -51,6 +51,10 @@ void psyq_entry_hook_set_arg(int index, uint32_t value);
 void psyq_register_diag();
 /// Vagrant Story instant storage chest hooks (src/psyq/vs_chest.cpp).
 void psyq_register_chest();
+/// Vagrant Story debug warp, PS1_WARP (src/psyq/vs_warp.cpp); its per-frame
+/// step runs from the field frame hook in vs_chest.cpp.
+void psyq_register_warp();
+void vs_warp_frame(recomp_context *ctx);
 /// Vagrant Story L2/R2 list paging hook (src/psyq/vs_listpage.cpp).
 void psyq_register_listpage();
 /// Vagrant Story 50-slot save list hooks (src/psyq/vs_savelist.cpp).

@@ -74,6 +74,7 @@ public:
 
   // Attach the virtual filesystem for reading sectors
   void attachVirtualFs(VirtualFs *vfs);
+  VirtualFs *virtualFs() const { return vfs_; }
 
   // I/O register access (0x1F801800-0x1F801803)
   void writeRegister(uint32_t addr, uint8_t val);
