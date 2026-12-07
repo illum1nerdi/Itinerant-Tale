@@ -5,12 +5,25 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 ---
 
 ## Questions for the user
+- **First Boot menu (2026-12-07; screenshots `C:\tmp\first_boot.png`, local):**
+  1. Should menu choices in settings.toml override hand edits in controls.toml (as now)? The command line and env still beat both.
+  2. Filter page "no default": should the cursor start on nothing (the first press only highlights), or on the top row with nothing marked chosen?
+  3. Should the menu's look be built from the real game font/frames off the user's disc (game_assets/), with the current original style as the fallback?
 - **Display scaling (2026-12-06):**
 - **Screen filters (2026-12-06):**
   - Is the LCD look right? It has about 15% grid gaps and is slightly dimmer than the original.
   - Should F3–F6 be rebindable in controls.toml?
   - The CRT mask, glow and brightness boost (1.25, which slightly clips highlights) are fixed for now: should they be settings like curvature?
 - **Dual-screen layout (asked 2026-12-05).** Which elements should move to the bottom screen by default? My proposal: the area map and HP/MP/RISK always; menus (equipment, inventory, workshop) open on the bottom screen while the game keeps running on top; the Chain/Defense gauges and target info stay on the top screen, because you watch them during combat timing. Not blocking: this needs the Android build, the hardware renderer and the HUD/UI work first.
+
+## Merges, 2026-12-07 (2): First Boot menu, map shortcut proven
+- **First Boot menu:** settings file + shared menu toolkit + the First Boot menu (10 pages, original fallback look).
+  - Checked by headless screenshots (18, contact sheet `C:\tmp\first_boot.png`).
+  - Regress never sees it.
+- **Map shortcut proven on screen:** from a new local `wine-cellar` fixture, hold △ opens the real MAP screen ("Wine Cellar / Entrance to Darkness") and ✕ returns to the field (`C:\tmp\map_shortcut.png`).
+  - Test scripts gained `until:<addr>=<byte>`.
+- **Evidence:** 1553 unit tests, regress 31/31.
+- **Next:** Settings entry on the title screen (reusing the toolkit), the First Boot page-counter fix, then a route to a Snowfly Forest save.
 
 ## Merges, 2026-12-07: chest UI follow-ups, map shortcut
 - **Save list:** the card label is removed (user decision). Save checkpoints 8/8.

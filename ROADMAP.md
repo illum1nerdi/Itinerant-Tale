@@ -386,6 +386,17 @@ Order matters here. Reach gameplay first, then do controller support **before an
   - **Storage:** settings live in a config file next to the save data. Changes apply live where possible, otherwise on restart, with a note saying so.
   - *Done when:* the title menu shows a Settings entry, every category opens and closes with only a controller, and a changed setting survives a restart.
 - [ ] **First Boot menu (user request, 2026-12-06).** A one-time setup screen the first time the game is run.
+  - **First version merged 2026-12-07:**
+    - `settings.toml` beside the memcards, layered over controls.toml;
+    - the shared menu toolkit `src/ui/menu.cpp`, using the original fallback look;
+    - pages: display, scaling, filter, signal, curvature, confirm/cancel, chest limits, brightness/gamma, volume.
+    - Skipped for debug and scripted runs.
+    - Headless shots via `PS1_FIRST_BOOT_SCRIPT`.
+  - **Left:**
+    - the page counter jumps 9→10 when CRT adds the curvature page;
+    - widescreen, window size and controller-check pages;
+    - real disc art;
+    - user questions in PROGRESS.
   - **When:** it shows **before anything else**: before the PS1 logos, the Square logo and the intro movie (user requirement).
     - So it is drawn by the host engine before the guest program starts, or with the guest held at reset, not from inside the game's own code.
     - It doesn't show again once completed: a `first_boot_done` flag in the settings file. It can be reopened from the Settings menu, and with `--first-boot`.
@@ -501,9 +512,8 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - hold △ 0.5 s / touchpad / M request the map where the game's MAP entry is selectable;
     - `hold_menu_for_map(_ms)`;
     - checkpoints map-tap-menu, map-hold-triangle, map-button.
-  - **Still open:**
-    - a regress save where MAP is selectable, to prove and screenshot the map actually opening (not yet seen on screen);
-    - the Settings toggle.
+  - **Proven 2026-12-07:** from a local `wine-cellar` fixture, hold △ / the map button open the real MAP screen and ✕ returns to the field (checkpoints map-field-hold-triangle, map-field-button, map-field-tap-menu).
+  - **Still open:** the Settings toggle.
   - **Hold Triangle (the menu button) on by default.** It works on every controller and is a must for Xbox and Switch pads.
     - A tap opens the menu as before.
     - A deliberate hold of 0.5 s opens the map (user decision: long enough that accidental holds never skip the menu; tunable).
