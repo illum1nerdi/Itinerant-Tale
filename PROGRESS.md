@@ -39,6 +39,16 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - The CRT mask, glow and brightness boost (1.25, which slightly clips highlights) are fixed for now: should they be settings like curvature?
 - **Dual-screen layout (asked 2026-12-05).** Which elements should move to the bottom screen by default? My proposal: the area map and HP/MP/RISK always; menus (equipment, inventory, workshop) open on the bottom screen while the game keeps running on top; the Chain/Defense gauges and target info stay on the top screen, because you watch them during combat timing. Not blocking: this needs the Android build, the hardware renderer and the HUD/UI work first.
 
+## Merge, 2026-12-07 (24): widescreen increments 6-7 (off by default)
+- GTE vertex tagging (3D vs 2D; `PS1_TAG_OVERLAY=1`). Settings → Video "Aspect ratio" 4:3/16:9/16:10/21:9, applied on restart.
+  - 3D is wider; edge-anchored HUD moves to the edges with the 4:3 padding; the title is pillarboxed; scale match 1.0 (no stretch).
+  - Evidence: `C:\tmp\widescreen.png`. 1544 unit tests; regress 48/48 (new `map-field-button-16x9`); 4:3 output unchanged.
+- **Open:**
+  - The battle targeting sphere is partly squeezed: a never-stretch violation, to fix.
+  - The map screen ghosts the HUD. The user decided full-screen menus are pillarboxed 4:3, which fixes it.
+  - Some 16:9 field and COMMAND window shots appear 4:3; to check.
+  - Edge pop-in until increment 8.
+
 ## Merges, 2026-12-07 (22-23): dispatch-target scan; faster tests and parallel regress
 - **Dispatch targets** (`tools/dispatch_targets.py`, `docs/notes/dispatch-targets.md`): no other hand-built $ra target found. 22 real cross-function branch/`j` targets (shared epilogues/tails in BATTLE, MENU0, MENUF) now become entries generically in the recompiler.
   - gen_overlays.py splits only in reachable code; `-addr` drops a wrong start (BATTLE 0x800C2C10).
