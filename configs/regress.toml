@@ -213,15 +213,17 @@ allow = ['wait:0x80000000=0x99/39000:circle@20 TIMED OUT']
 
 [[checkpoint]]
 name = "save-overwrite"  # slot 1, file 1 already holds a save: "Overwrite the file?" > YES
-seconds = 40
+seconds = 30
 shots = 0
 from_save = "opening"
 input = """wait:0x800F51C0=0/1500:triangle@45,\
 +60:down,+30:down,+30:circle,wait:0x800F51C0=0x47/300,\
-+200:circle,+120:circle,+200:circle,+200:up,+60:circle,+300:circle,+200:circle"""
++200:circle,+120:circle,+200:circle,+200:up,+60:circle,+150:circle,wait:0x800F51C0=0x47/61"""
 env = ["PS1_FLAGS=saveanywhere"]
-run_full = true  # the save writes many sectors; ending at the first would cut it short
-expect = ['\[MemCard\] wrote .*card1\.mcd']
+# Card I/O is BIOS-level and instant; "Saving..." becomes "Game saved." within
+# about 45 VBlanks of YES. The circle 150 VBlanks later dismisses it, and the run
+# stops at the marker wait after that: the whole save is on the card by then.
+expect = ['\[MemCard\] wrote .*card1\.mcd', 'wait:0x800F51C0=0x47/61 met']
 card_saved = ["card1.mcd"]
 
 [[checkpoint]]
@@ -235,15 +237,15 @@ expect = ['wait:0x800F51C0=0/1500:triangle@45 met']
 
 [[checkpoint]]
 name = "save-slot2"  # a blank card in slot 2: New save data
-seconds = 40
+seconds = 30
 shots = 0
 from_save = "opening"
 input = """wait:0x800F51C0=0/1500:triangle@45,\
 +60:down,+30:down,+30:circle,wait:0x800F51C0=0x47/300,\
-+200:circle,+120:down,+60:circle,+200:circle,+200:circle,+200:circle"""
++200:circle,+120:down,+60:circle,+200:circle,+150:circle,wait:0x800F51C0=0x47/61"""
 env = ["PS1_FLAGS=saveanywhere"]
-run_full = true  # the save writes many sectors; ending at the first would cut it short
-expect = ['\[MemCard\] wrote .*card2\.mcd']
+# Stops at the marker once "Game saved." is dismissed (see save-overwrite).
+expect = ['\[MemCard\] wrote .*card2\.mcd', 'wait:0x800F51C0=0x47/61 met']
 card_saved = ["card2.mcd"]
 
 [[checkpoint]]
