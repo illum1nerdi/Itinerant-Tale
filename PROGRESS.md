@@ -16,7 +16,7 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - *Answered:* 4:3 cutscenes switch with a hard cut. Every cutscene off the default camera angle goes 4:3; scripted moments at the default camera stay widescreen.
   - *Answered (dither):* three choices in Video settings: Original, High-res dither, True gradient (see ROADMAP "Smooth gradients").
   - *Answered (effects):* the map fade, cutscene glow and menu crossfade at 1x are fine for now.
-  3. A centred 4:3 HUD in widescreen until the "Widescreen UI layout" item. OK?
+  - *Answered (HUD):* in widescreen the HUD moves to the screen edges with the same outer padding as in 4:3 (ROADMAP "Widescreen UI layout").
 - **Snowfly Forest map (2026-12-07; `C:\tmp\forest_map.png`, local):**
   1. Letters only (as built), or lines too? Lines would cross the screen because maze links don't follow the room layout.
   2. When linked rooms sit edge to edge, both letters land on one spot (one "B" between them). OK?
