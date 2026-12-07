@@ -138,3 +138,17 @@ against RAM before it runs (finds a RAM write that bypassed invalidation).
 * The metadata still comes from the recompiler's TOML; a release ships that
   file (addresses and names only) and reads overlay fingerprints from the disc
   instead of `extracted/`.
+* Flagged patches are assumed to be plain ALU words (the four in VS are);
+  a branch in one would end the block in the wrong place.
+
+## Status and speed (first increment)
+
+* Unit tests: `InterpTest.*` (20, plus `DISABLED_Throughput`, about
+  560 MIPS on a synthetic loop on an i9-14900K).
+* `regress.py --env PS1_CPU=interp`: 47/48. `past-the-dragon` misses its
+  deadline at `--speed max` (game time runs ahead of the VBlank-keyed input
+  script differently) but passes at `PS1_SPEED=4` on both executors.
+* In game (1x internal resolution, `--speed max`): field about 265 game
+  frames/s on both executors (8.8x; the renderer, not the CPU, is the
+  limit there), battle about 250 (interp) vs 330 (recomp) frames/s. The
+  interpreter runs 80-100 guest MIPS, about 2.5-3x a real R3000A at full load.

@@ -244,7 +244,8 @@ struct Interpreter::Impl {
   bool flushPending = false;
   size_t liveBlocks = 0;
 
-  std::atomic<bool> extPending{false};
+  // Something to look at before the next block: reported writes, a flush.
+  std::atomic<bool> attention{false};
   std::mutex extMu;
   std::vector<std::pair<uint32_t, uint32_t>> extRanges;
 
@@ -272,7 +273,11 @@ struct Interpreter::Impl {
     if (mem != c->mem) {
       mem = c->mem;
       ram = mem->ramPtr();
-      flushNow();
+      // Never free blocks under a running outer block: flush at the top.
+      if (depth > 0)
+        requestFlush();
+      else
+        flushNow();
     }
   }
 
@@ -338,7 +343,7 @@ struct Interpreter::Impl {
 
   void requestFlush() {
     flushPending = true;
-    extPending.store(true, std::memory_order_relaxed); // look at the top of the next block
+    attention.store(true, std::memory_order_relaxed); // look at the top of the next block
   }
 
   void drainExternal() {
@@ -346,7 +351,6 @@ struct Interpreter::Impl {
     {
       std::lock_guard<std::mutex> lk(extMu);
       ranges.swap(extRanges);
-      extPending.store(false, std::memory_order_relaxed);
     }
     for (auto &[p, n] : ranges)
       invalidateRange(p, n);
@@ -1144,7 +1148,10 @@ Block *Interpreter::Impl::compile(uint32_t pc) {
     if (x.in.load >= 0 && i + 1 < d.size()) {
       const Info &nx = d[i + 1].in;
       const uint32_t rt = x.op.rt;
-      if ((nx.reads & (1u << rt)) && !(nx.lwlr)) {
+      // LWL/LWR merging into the loaded register see the new value (the
+      // hardware forwards it); as a base register it is still the old one.
+      const bool merge = nx.lwlr && d[i + 1].op.rt == rt && d[i + 1].op.rs != rt;
+      if ((nx.reads & (1u << rt)) && !merge) {
         if (nx.writes == static_cast<int>(rt)) {
           x.op.fn = discardLoad(x.in.load); // the next write wins
         } else {
@@ -1250,14 +1257,17 @@ void Interpreter::Impl::run(uint32_t pc, Via via) {
     if (pc == kReturnSentinel)
       return;
     // Writes reported from outside (DMA...) and a pending flush: one check.
-    if (extPending.load(std::memory_order_relaxed)) [[unlikely]] {
+    if (attention.load(std::memory_order_acquire)) [[unlikely]] {
+      // seq_cst exchange orders the clear before the drain's lock, so a
+      // range reported concurrently is either drained now or re-flags us.
+      attention.exchange(false, std::memory_order_seq_cst);
       drainExternal();
       if (flushPending) {
         if (depth == 1) {
           flushNow();
           prev = nullptr;
         } else {
-          extPending.store(true, std::memory_order_relaxed); // again at the next block
+          attention.store(true, std::memory_order_relaxed); // again at the next block
         }
       }
     }
@@ -1437,7 +1447,7 @@ void Interpreter::noteExternalWrite(uint32_t phys, uint32_t len) {
   Impl &I = *p_;
   std::lock_guard<std::mutex> lk(I.extMu);
   I.extRanges.emplace_back(phys, len);
-  I.extPending.store(true, std::memory_order_relaxed);
+  I.attention.store(true, std::memory_order_seq_cst);
 }
 
 void Interpreter::flushAll() {

@@ -63,6 +63,9 @@ CENSUS = {
     "abort": r"(Assertion[^\n]{0,80}|abort\(\))",
     "stall": r"\[stall\] (#\d+[^\n]{0,80})",
     "warp-skip": r"\[warp\] ((?:zone \d+ has|no door leads)[^\n]*)",
+    # The cached interpreter (run with PS1_CPU=interp in the environment).
+    "interp": r"\[interp\] ((?:unknown target|invalid instruction|branch in a delay slot|"
+              r"VERIFY)[^\n]{0,80})",
 }
 
 RX_FROM = re.compile(r"\[warp\] vsync=(\d+) from \S+ .*? to zone (\d+) room (\d+) ")
