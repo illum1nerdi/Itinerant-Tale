@@ -372,7 +372,8 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - The fallback is original art matching the game's native UI resolution and style (assets/README.md "Matching the game's look").
     - The disc is needed for the real art anyway, so the menu can show after the disc is found and verified. A bad dump or wrong disc message (disc verification item) also belongs here.
   - **Contents:** each with a live preview where possible.
-    - video mode (full screen/windowed) and size or scaling (integer/fit);
+    - video mode (full screen/windowed) and size;
+    - **scaling (user decision, 2026-12-06):** "Integer" (sharpest; one shared multiple, so gameplay, menus and the title are always the same size, never shrinking when a menu opens) or "Fill screen" (non-integer `fit`: the 4:3 picture as large as the screen allows, also the same size in every mode). Show both with a live preview. The same toggle is in Video settings; the runtime already has `--scaling integer|fit|stretch` and F7.
     - **screen filter (user decision, 2026-12-06):** there is no default filter. The First Boot menu asks which filter to start with, shows each with a live preview, and has no option preselected as "recommended". Runs that skip First Boot (debug, scripted) use "none". Also CRT curvature and signal type;
     - widescreen on/off, once widescreen exists;
     - brightness/gamma: a calibration screen ("adjust until the symbol is barely visible"), also added to Video settings;

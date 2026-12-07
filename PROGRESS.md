@@ -6,7 +6,6 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 
 ## Questions for the user
 - **Display scaling (2026-12-06):**
-  - (2) Keeping one multiple for every mode costs one step for 224-line gameplay on 2560×1600 (7×→6×), 1600×900, 1440×900 (4×→3×) and 2880×1800. Common screens are unaffected. OK, or prefer the bigger picture with a jump when the game changes mode?
   - (3) On desktops scaled to 125/150%, the windowed size is now in real pixels, so the window looks smaller there. OK?
   - (4) Keep `stretch` as a third scaling choice?
 - **Screen filters (2026-12-06):**
