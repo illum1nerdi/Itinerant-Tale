@@ -8285,6 +8285,11 @@ name = "vs_forest_minimap"
 address = "0x80098F8C"
 module = "BATTLE"
 
+[[entry_hooks]]
+name = "vs_forest_map_spread"
+address = "0x801060E0"
+module = "MENU5"
+
 
 # From configs/patches.txt (tools/regen.py)
 [[patches]]
