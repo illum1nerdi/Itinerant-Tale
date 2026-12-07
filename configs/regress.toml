@@ -702,3 +702,35 @@ expect = ['\[game\] forest map: classic',
           '\[forest\] vsync=\d+ exit taken 40:5 -> 40:10 \(link C\)',
           'wait:0x800F51C0=6/1500:map@120 met']
 forbid = ['\[forest\] map:', '\[forest\] minimap']
+
+# The debug menu (runtime/ui/debug_menu.h; debug mode only), opened in the
+# field with the input script's `debug` (the ` key / Select+L3 for a
+# player), the game paused at a VBlank. PS1_DEBUG_MENU_SCRIPT walks it, one
+# ';'-part per opening. First: Cheats, down twice to "strong", Confirm
+# switches it on. Second: R1 to Warp, which starts on Ashley's zone (9, the
+# first listed); two pages and three rows down is zone 40 (the zones are
+# logged at opening), Confirm lists its rooms, Confirm on the first (40:0,
+# The Hunt Begins) queues the warp and closes the menu. It applies once the
+# field is idle, as PS1_WARP does.
+[[checkpoint]]
+name = "debug-menu-warp"
+seconds = 60
+shots = 0
+from_save = "wine-cellar"
+input = "wait:0x800F196C=1/3000,+120:debug,+300:debug,wait:0x800F1880=40/6000,wait:0x800F196C=1/3000"
+env = ["PS1_DEBUG=1",
+       "PS1_DEBUG_MENU_SCRIPT=down,down,confirm,back;r1,right,right,down,down,down,confirm,confirm"]
+expect = ['\[debugmenu\] cheat strong on', '\[debugmenu\] warp to zone 40 room 0',
+          '\[warp\] vsync=\d+ arrived: zone 40 room 0 \(The Hunt Begins\)',
+          'wait:0x800F1880=40/6000 met', 'wait:0x800F196C=1/3000 met']
+forbid = ['\[debugmenu\] closed \(window closed\)']
+
+# Without debug mode the menu never opens: the same `debug` press is ignored.
+[[checkpoint]]
+name = "debug-menu-off"
+seconds = 30
+shots = 0
+from_save = "wine-cellar"
+input = "wait:0x800F196C=1/3000,+120:debug,+300:triangle,wait:0x800F51C0=0/300:triangle@60"
+expect = ['wait:0x800F51C0=0/300:triangle@60 met']
+forbid = ['\[debugmenu\]']

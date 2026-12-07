@@ -80,6 +80,7 @@ add_library(ps1Runtime_lib STATIC
     src/ui/menu.cpp
     src/ui/first_boot.cpp
     src/ui/settings_menu.cpp
+    src/ui/debug_menu.cpp
     src/settings.cpp
     src/step_control.cpp
     src/overlay_manager.cpp

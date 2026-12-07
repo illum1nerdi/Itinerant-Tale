@@ -44,6 +44,11 @@ bug_report = "F12"
 # Opens the map screen from the field. "none" turns it off.
 map = "M"
 
+# Opens the debug menu (cheats, warp, info) anywhere, pausing the game. Only
+# in debug mode (--debug / PS1_DEBUG=1); otherwise the key does nothing.
+# "none" turns it off.
+debug_menu = "`"
+
 [controller]
 # Buttons are named by *position*, with SDL's (Xbox-style) names:
 #   a = bottom, b = right, x = left, y = top face button
@@ -82,6 +87,10 @@ bug_report = "leftstick+rightstick"
 # the menu button (triangle) for half a second does the same on any pad
 # ([game] hold_menu_for_map). "none" turns it off.
 map = "touchpad"
+
+# Opens the debug menu (debug mode only): these buttons held together, as
+# bug_report. Select+L3 by default. "none" turns it off.
+debug_menu = "back+leftstick"
 
 # On Nintendo pads, trade the bottom/right (and left/top) bindings, so the
 # button labelled A (right) acts as the bottom button.

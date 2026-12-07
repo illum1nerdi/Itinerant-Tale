@@ -28,6 +28,8 @@ uint16_t pseudoOrPad(const std::string &name) {
     return InputScript::kBugReport;
   if (name == "map")
     return InputScript::kMap;
+  if (name == "debug")
+    return InputScript::kDebugMenu;
   if (name == "settings")
     return InputScript::kSettings;
   return padButtonFromName(name);

@@ -30,7 +30,8 @@
 // report (runtime/debug/bug_report.h) when it goes down, and `map`, the
 // dedicated map button (touchpad / M; runtime/input/menu_hold.h), and
 // `settings`, the Settings menu on the title screen (its own steps come from
-// PS1_SETTINGS_SCRIPT). Addresses and values take 0x hex or decimal.
+// PS1_SETTINGS_SCRIPT), and `debug`, the debug menu (debug mode only).
+// Addresses and values take 0x hex or decimal.
 //
 // Waits make menu walks repeatable: game timing drifts between runs, so a
 // press at a fixed VBlank can land before the menu it was meant for.
@@ -53,6 +54,9 @@ public:
   static constexpr uint16_t kMap = 0xFFFD;
   /// The `settings` pseudo-button: open the Settings menu on the title screen.
   static constexpr uint16_t kSettings = 0xFFFC;
+  /// The `debug` pseudo-button: open the debug menu (debug mode only; its
+  /// steps come from PS1_DEBUG_MENU_SCRIPT).
+  static constexpr uint16_t kDebugMenu = 0xFFFB;
 
   struct Step {
     enum Kind : uint8_t { Press, Wait, Until } kind = Press;

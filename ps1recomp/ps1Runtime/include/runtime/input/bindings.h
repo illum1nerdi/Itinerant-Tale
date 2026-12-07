@@ -61,6 +61,14 @@ public:
   /// SDL controller button n); never for an empty chord.
   bool bugReportChordHeld(uint32_t downMask) const;
 
+  /// Opens the debug menu (runtime/ui/debug_menu.h; debug mode only):
+  /// `[keyboard] debug_menu` (SDLK_UNKNOWN: none) and `[controller]
+  /// debug_menu`, a chord like bug_report's ("back+leftstick": Select+L3).
+  SDL_Keycode debugMenuKey = SDLK_BACKQUOTE;
+  std::vector<int> debugMenuChord = {SDL_CONTROLLER_BUTTON_BACK,
+                                     SDL_CONTROLLER_BUTTON_LEFTSTICK};
+  bool debugMenuChordHeld(uint32_t downMask) const;
+
   /// Opens the game's map screen (runtime/input/menu_hold.h): `[keyboard]
   /// map` (SDLK_UNKNOWN: none), `[controller] map` (-1: none).
   SDL_Keycode mapKey = SDLK_m;

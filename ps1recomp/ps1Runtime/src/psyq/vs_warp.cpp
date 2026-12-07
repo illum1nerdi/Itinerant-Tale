@@ -26,8 +26,10 @@
 
 #include <fmt/format.h>
 
+#include <atomic>
 #include <cstdlib>
 #include <map>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <vector>
@@ -53,6 +55,10 @@ constexpr uint32_t kWarpRecord = 0x8000FF40;  // kernel area the HLE BIOS leaves
 constexpr int kSettleFrames = 30;             // idle field frames before a warp
 
 std::vector<vs::WarpSpec> g_queue;
+// The debug menu's requests (main thread), moved to g_queue by the game thread.
+std::mutex g_requestMu;
+std::vector<vs::WarpSpec> g_requests;
+std::atomic<bool> g_hasRequest{false};
 bool g_list = false;
 int g_idle = 0;
 bool g_inFlight = false;
@@ -231,6 +237,12 @@ using namespace ps1::psyq;
 
 // Per field frame (BATTLE's frame swap; called by vs_chest.cpp's hook).
 void vs_warp_frame(recomp_context *ctx) {
+  if (g_hasRequest.load(std::memory_order_acquire)) {
+    std::lock_guard<std::mutex> lock(g_requestMu);
+    g_queue.insert(g_queue.end(), g_requests.begin(), g_requests.end());
+    g_requests.clear();
+    g_hasRequest.store(false, std::memory_order_relaxed);
+  }
   if ((!g_list && g_queue.empty() && !g_inFlight) || !recomp_flag("debug"))
     return;
   ps1::cdrom::VirtualFs *fs = disc(ctx);
@@ -261,6 +273,27 @@ void vs_warp_frame(recomp_context *ctx) {
   g_queue.erase(g_queue.begin());
   g_idle = 0;
   startWarp(ctx, fs, w, now);
+}
+
+void vs_warp_request(int zone, int map) {
+  vs::WarpSpec w;
+  w.zone = zone;
+  w.map = map;
+  std::lock_guard<std::mutex> lock(g_requestMu);
+  g_requests.push_back(w);
+  g_hasRequest.store(true, std::memory_order_release);
+  fmt::print("[warp] queued zone {} room {} (debug menu)\n", zone, map);
+}
+
+std::vector<VsWarpRoom> vs_warp_rooms(ps1::cdrom::VirtualFs *fs) {
+  std::vector<VsWarpRoom> out;
+  if (!fs)
+    return out;
+  readNames(fs);
+  for (const auto &[key, r] : g_names) // std::map: node addresses are stable
+    if (r.map > 0)
+      out.push_back({r.zone, r.map - 1, r.name.c_str()});
+  return out;
 }
 
 void psyq_register_warp() {

@@ -61,6 +61,7 @@
 #include <runtime/gpu/osd.h>
 #include <runtime/gpu/host_screen.h>
 #include <runtime/ui/first_boot.h>
+#include <runtime/ui/debug_menu.h>
 #include <runtime/ui/settings_menu.h>
 #include <runtime/gpu/screen_filter.h>
 #include <runtime/mdec/mdec.h>
@@ -450,9 +451,16 @@ static double parseSpeed(const char *s, double fallback) {
 }
 static double g_baseSpeed = 1.0;
 // Debug mode (`--debug` / PS1_DEBUG=1): enables the game's [[debug.cheats]],
-// which PS1_CHEATS=<name,...|all> switches on (a debug menu comes later).
+// which PS1_CHEATS=<name,...|all> switches on at start and the debug menu
+// (runtime/ui/debug_menu.h) live.
 static bool g_debug = false;
 static ps1::debug::Cheats g_cheats;
+// The debug menu: asked for by the hotkey, the pad chord or the input
+// script's `debug` (any thread); the game thread pauses at its next VBlank
+// (vblankTick) and the main thread shows the menu. 0 running, 1 the game
+// waits, 2 let go (as g_settingsPause).
+static std::atomic<bool> g_debugMenuRequest{false};
+static std::atomic<int> g_debugPause{0};
 static double g_ffSpeed = 4.0;
 static std::atomic<bool> g_fastForwardHeld{false};
 static std::atomic<bool> g_fastForwardScript{false}; // PS1_INPUT_SCRIPT `ff`
@@ -1298,6 +1306,11 @@ struct HostMenu {
   std::function<ps1::ui::View(const ps1::ui::FirstBootIcons &, const ps1::ui::IconAtlas &,
                               const std::string &family)>
       view;
+  /// The script itself, in place of `scriptEnv` (the debug menu's Nth
+  /// opening takes the Nth part of its variable).
+  std::optional<std::string> script;
+  /// The menu may write settings.toml: a scripted run needs PS1_SETTINGS.
+  bool writesSettings = true;
 };
 
 // The prompt-icon atlases, loaded once.
@@ -1333,7 +1346,10 @@ static bool runHostMenu(ps1::gpu::Presenter &renderer,
 
   // The script (captures).
   std::vector<std::string> script;
-  if (const char *s = menu.scriptEnv ? std::getenv(menu.scriptEnv) : nullptr; s && *s) {
+  const char *scriptText = menu.scriptEnv ? std::getenv(menu.scriptEnv) : nullptr;
+  if (menu.script)
+    scriptText = menu.script->c_str();
+  if (const char *s = scriptText; s && *s) {
     std::string t = s;
     for (size_t p = 0; p <= t.size();) {
       const size_t q = std::min(t.find(',', p), t.size());
@@ -1344,7 +1360,8 @@ static bool runHostMenu(ps1::gpu::Presenter &renderer,
   }
   // A capture must not write the player's own settings: only with
   // PS1_SETTINGS naming a file of its own.
-  if (!script.empty() && !(std::getenv("PS1_SETTINGS") && *std::getenv("PS1_SETTINGS"))) {
+  if (!script.empty() && menu.writesSettings &&
+      !(std::getenv("PS1_SETTINGS") && *std::getenv("PS1_SETTINGS"))) {
     fmt::print(stderr, "[{}] {} needs PS1_SETTINGS (a scratch file); script ignored\n", menu.tag,
                menu.scriptEnv);
     script.clear();
@@ -1379,6 +1396,10 @@ static bool runHostMenu(ps1::gpu::Presenter &renderer,
   int frame = 0, shotNo = 0;
   bool live = true;
   while (live && !menu.finished()) {
+    if (g_shutdown_requested) { // SIGTERM (a timed run ending): as a closed window
+      live = false;
+      break;
+    }
     const uint64_t now = SDL_GetTicks64();
     const bool modernNow = menu.confirmModern();
     std::vector<Action> actions;
@@ -1916,6 +1937,168 @@ static bool runSettingsMenu(ps1::gpu::Presenter &renderer,
                   const std::string &) { return sm.view(icons); };
   const bool done = runHostMenu(renderer, gamepads, menu) && sm.finished();
   fmt::print("[settings] Settings menu closed{}\n", done ? "" : " (window closed)");
+  return done;
+}
+
+// --- Debug menu (runtime/ui/debug_menu.h) ----------------------------------
+
+// The rooms the warp page lists: read from the disc by the game thread
+// before it first pauses (vs_warp_rooms), read by the main thread only while
+// it waits (g_debugPause == 1 is published after them).
+static std::vector<VsWarpRoom> g_debugRooms;
+static bool g_debugRoomsRead = false;
+static int g_debugWarpZone = -2; // -2: not read from settings.toml yet
+
+// The game thread's side of the debug menu's pause: called from the VBlank
+// pump (vblankTick) once a request is seen, at the end of a VBlank's work,
+// so the game is held between two of its own instructions with nothing of
+// the host's half done. The main thread shows the menu while it waits.
+static void pauseGameForDebugMenu(ps1::cdrom::VirtualFs *fs) {
+  if (!g_debugRoomsRead) {
+    g_debugRoomsRead = true;
+    g_debugRooms = vs_warp_rooms(fs);
+  }
+  int idle = 0;
+  if (!g_debugPause.compare_exchange_strong(idle, 1, std::memory_order_acq_rel))
+    return; // the host is shutting down (2 stays)
+  // Not on g_shutdown_requested: the menu may still be running a step;
+  // the main thread always lets go (2), or g_hostQuitting does.
+  while (g_debugPause.load(std::memory_order_acquire) == 1 &&
+         !g_hostQuitting.load(std::memory_order_acquire))
+    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+  if (!g_hostQuitting.load(std::memory_order_acquire))
+    g_debugPause.store(0, std::memory_order_release);
+}
+
+// Asks for the debug menu (hotkey, chord, script): debug mode only.
+static void requestDebugMenu(const char *why) {
+  if (!g_debug)
+    return;
+  g_debugMenuRequest.store(true, std::memory_order_release);
+  fmt::print("[debugmenu] requested ({})\n", why);
+}
+
+// The Info page's lines: zone and room, VBlank, speed, control mode, menu.
+// Guest RAM is read with the game paused.
+static std::vector<std::string> debugInfoLines(ps1::Memory &mem) {
+  auto isRam = [](uint32_t a) { return (a & 0x1FFFFFFFu) < 0x200000u; };
+  const uint32_t zone = mem.read32(0x800F1880), map = mem.read32(0x800F18B4);
+  std::string name = "?";
+  for (const auto &r : g_debugRooms)
+    if (static_cast<uint32_t>(r.zone) == zone && static_cast<uint32_t>(r.map) == map)
+      name = r.name;
+  const uint32_t control = mem.read32(0x800F196C);
+  const uint8_t menuId = mem.read8(0x800F51C0);
+  std::vector<std::string> out;
+  out.push_back(fmt::format("Zone {}  room {}  {}", zone, map, name));
+  out.push_back(fmt::format("VBlank {}",
+                            ps1::psyq::psyq_state().vsyncCounter.load(std::memory_order_relaxed)));
+  out.push_back(fmt::format("Speed {}x  (base {}x, fast forward {})", currentSpeed(), g_baseSpeed,
+                            fastForwardActive() ? "held" : "off"));
+  out.push_back(fmt::format("Control mode {}{}", control, control == 1 ? "  (Ashley free)" : ""));
+  out.push_back(fmt::format("Menu 0x{:02X}{}  screen transition {}", menuId,
+                            menuId == 0x3F ? " (none)" : "", mem.read8(0x800F1A48)));
+  // Ashley: vs_battle_actors[0] -> stats (runtime/debug/cheats.h's chain).
+  const uint32_t actor = mem.read32(0x800F1928);
+  const uint32_t stats = isRam(actor) ? mem.read32(actor + 0x3C) : 0;
+  if (isRam(stats) && isRam(stats + 0x24))
+    out.push_back(fmt::format("Ashley HP {}/{}  MP {}/{}  RISK {}  STR {}",
+                              mem.read16(stats + 0x18), mem.read16(stats + 0x1A),
+                              mem.read16(stats + 0x1C), mem.read16(stats + 0x1E),
+                              mem.read16(stats + 0x20), mem.read16(stats + 0x22)));
+  else
+    out.push_back("Ashley's stats: not loaded");
+  std::string on;
+  for (const auto &c : g_cheats.list())
+    if (c.enabled && on.find(c.name) == std::string::npos)
+      on += (on.empty() ? "" : ", ") + c.name;
+  out.push_back("Cheats on: " + (on.empty() ? std::string("none") : on));
+  return out;
+}
+
+// The debug menu over the paused game. False when the window was closed.
+// PS1_DEBUG_MENU_SCRIPT drives it for captures (runHostMenu's steps; the Nth
+// opening runs the Nth ';'-separated part), shots in PS1_DEBUG_MENU_SHOTS.
+static bool runDebugMenu(ps1::gpu::Presenter &renderer,
+                         std::vector<SDL_GameController *> &gamepads, ps1::Memory &mem) {
+  static int opening = 0;
+  std::optional<std::string> script;
+  if (const char *s = std::getenv("PS1_DEBUG_MENU_SCRIPT"); s && *s) {
+    std::string all = s, part;
+    size_t p = 0;
+    for (int n = 0; n <= opening && p <= all.size(); ++n) {
+      const size_t q = std::min(all.find(';', p), all.size());
+      part = n == opening ? all.substr(p, q - p) : std::string();
+      p = q + 1;
+    }
+    // An opening the script has no part for just closes (a capture never
+    // waits for a person).
+    script = part.empty() ? std::string("back,back,back") : part;
+  }
+  ++opening;
+  if (g_debugWarpZone == -2)
+    g_debugWarpZone = static_cast<int>(g_settings.getNumber("debug", "warp_zone", -1));
+  // One row per cheat name (entries that share a name switch together).
+  std::vector<ps1::ui::DebugMenu::Cheat> cheats;
+  for (const auto &c : g_cheats.list()) {
+    auto it = std::find_if(cheats.begin(), cheats.end(),
+                           [&](const auto &x) { return x.name == c.name; });
+    if (it == cheats.end())
+      cheats.push_back({c.name, c.about, c.enabled});
+    else
+      it->on = it->on || c.enabled;
+  }
+  std::vector<ps1::ui::DebugMenu::Room> rooms;
+  for (const auto &r : g_debugRooms)
+    rooms.push_back({r.zone, r.map, r.name});
+  // The warp page starts on the zone picked last (settings.toml [debug]
+  // warp_zone), else the zone Ashley is in. A scripted menu ignores the
+  // remembered one, so its steps land on the same rows every run.
+  const int startZone =
+      !script && g_debugWarpZone >= 0 ? g_debugWarpZone : static_cast<int>(mem.read32(0x800F1880));
+  ps1::ui::DebugMenu dm(std::move(cheats), std::move(rooms), startZone);
+  dm.setInfo(debugInfoLines(mem));
+  std::string zoneList;
+  for (int z : dm.zones())
+    zoneList += fmt::format(" {}", z);
+  fmt::print("[debugmenu] opened at vsync {} ({} cheats, {} rooms; zones{})\n",
+             ps1::psyq::psyq_state().vsyncCounter.load(std::memory_order_relaxed),
+             dm.cheats().size(), g_debugRooms.size(), zoneList);
+
+  bool scriptedRun = false;
+  HostMenu menu;
+  menu.tag = "debugmenu";
+  menu.shotsEnv = "PS1_DEBUG_MENU_SHOTS";
+  menu.shotPrefix = "debug_menu";
+  menu.script = script;
+  menu.writesSettings = false; // only the remembered zone, and never when scripted
+  menu.handle = [&](ps1::ui::Action a) {
+    dm.handle(a);
+    if (auto t = dm.takeCheatToggle()) {
+      g_cheats.setEnabled(t->first, t->second);
+      fmt::print("[debugmenu] cheat {} {}\n", t->first, t->second ? "on" : "off");
+      dm.setInfo(debugInfoLines(mem));
+    }
+  };
+  menu.finished = [&] { return dm.finished(); };
+  menu.confirmModern = [] { return g_bindings.confirmSwap; };
+  menu.apply = [&](bool scripted) { scriptedRun = scripted; };
+  menu.view = [&](const ps1::ui::FirstBootIcons &icons, const ps1::ui::IconAtlas &,
+                  const std::string &) { return dm.view(icons); };
+  const bool done = runHostMenu(renderer, gamepads, menu) && dm.finished();
+  if (const auto w = dm.takeWarp()) {
+    fmt::print("[debugmenu] warp to zone {} room {}\n", w->zone, w->map);
+    vs_warp_request(w->zone, w->map);
+  }
+  const int zone = dm.currentZone();
+  if (dm.visitedWarp() && zone >= 0 && zone != g_debugWarpZone) {
+    g_debugWarpZone = zone;
+    if (!scriptedRun && !script) { // a capture must not write the player's settings
+      g_settings.set("debug", "warp_zone", static_cast<int64_t>(zone));
+      saveSettingsFile();
+    }
+  }
+  fmt::print("[debugmenu] closed{}\n", done ? "" : " (window closed)");
   return done;
 }
 
@@ -3601,6 +3784,11 @@ int main(int argc, char *argv[]) {
               fmt::print(stderr, "[script] vsync={} settings\n", newCount);
               requestTitleSettings("script", 1200);
             }
+          } else if (e.button == ps1::input::InputScript::kDebugMenu) {
+            if (e.down) {
+              fmt::print(stderr, "[script] vsync={} debug menu\n", newCount);
+              requestDebugMenu("script");
+            }
           } else if (e.button == ps1::input::InputScript::kMap) {
             g_mapScriptDown.store(e.down, std::memory_order_relaxed);
             if (e.down)
@@ -3906,6 +4094,13 @@ int main(int argc, char *argv[]) {
         fmt::print(stderr, "[poke] 0x{:08X}: 0x{:X} -> 0x{:X}\n", poke[0],
                    poke[1], poke[2]);
       }
+      // The debug menu: hold the game here, between VBlanks' work, while the
+      // main thread shows it (cheats switched there apply just below). The
+      // frame schedule and the CD's wall-clock slices resync after a long
+      // stall by themselves (see above), so the game carries on as after a
+      // host hitch.
+      if (g_debug && g_debugMenuRequest.exchange(false, std::memory_order_acq_rel))
+        pauseGameForDebugMenu(cdromCtrl.virtualFs());
       // The fast-forward indicator (runtime/gpu/osd.h), for the presenters
       // and the display dumps.
       ps1::gpu::osd().fastForward.store(fastForwardActive(), std::memory_order_relaxed);
@@ -4259,6 +4454,7 @@ int main(int argc, char *argv[]) {
   // buttons down on any pad, one bit each.
   uint32_t padDownMask = 0;
   bool reportChordHeld = false;
+  bool debugChordHeld = false; // the debug menu's pad chord
   while (running) {
     // 1. Poll SDL2 Events.  Wait at most 1 ms for one, so a key press reaches
     // the pad within a millisecond instead of after the next presented frame.
@@ -4383,6 +4579,10 @@ int main(int argc, char *argv[]) {
           fs.setSignal(ps1::gpu::cycleVideoSignal(fs.currentSignal(),
                                                   (event.key.keysym.mod & KMOD_SHIFT) ? -1 : 1));
           fmt::print("[display] signal: {}\n", ps1::gpu::videoSignalName(fs.currentSignal()));
+        } else if (g_debug && g_bindings.debugMenuKey != SDLK_UNKNOWN &&
+                   event.key.keysym.sym == g_bindings.debugMenuKey) {
+          if (!event.key.repeat)
+            requestDebugMenu(SDL_GetKeyName(g_bindings.debugMenuKey));
         } else if (g_bindings.bugReportKey != SDLK_UNKNOWN &&
                    event.key.keysym.sym == g_bindings.bugReportKey) {
           if (!event.key.repeat) {
@@ -4459,6 +4659,10 @@ int main(int argc, char *argv[]) {
               r3.cancel();
           }
           reportChordHeld = chord;
+          const bool debugChord = g_debug && g_bindings.debugMenuChordHeld(padDownMask);
+          if (debugChord && !debugChordHeld)
+            requestDebugMenu("controller");
+          debugChordHeld = debugChord;
         }
         break;
       case SDL_CONTROLLERAXISMOTION:
@@ -4494,7 +4698,7 @@ int main(int argc, char *argv[]) {
         r3.cancel();
         g_mapPadDown.store(false, std::memory_order_relaxed);
         padDownMask = 0;
-        reportChordHeld = false;
+        reportChordHeld = debugChordHeld = false;
         held.releaseSource(ps1::input::HeldButtons::PadButtons, padSink);
         held.releaseSource(ps1::input::HeldButtons::Stick, padSink);
         held.releaseSource(ps1::input::HeldButtons::RightStick, padSink);
@@ -4544,10 +4748,12 @@ int main(int argc, char *argv[]) {
       }
     }
 
-    // The Settings menu, with the game paused on the title screen. What the
-    // pad held when it opened is let go first (its release goes to the menu),
-    // so the title sees no button when it carries on.
-    if (running && g_settingsPause.load(std::memory_order_acquire) == 1) {
+    // The Settings menu, with the game paused on the title screen, or the
+    // debug menu, with it paused anywhere. What the pad held when it opened
+    // is let go first (its release goes to the menu), so the game sees no
+    // button when it carries on.
+    const bool settingsWaits = g_settingsPause.load(std::memory_order_acquire) == 1;
+    if (running && (settingsWaits || g_debugPause.load(std::memory_order_acquire) == 1)) {
       held.releaseSource(ps1::input::HeldButtons::Keyboard, padSink);
       held.releaseSource(ps1::input::HeldButtons::PadButtons, padSink);
       held.releaseSource(ps1::input::HeldButtons::Stick, padSink);
@@ -4555,16 +4761,17 @@ int main(int argc, char *argv[]) {
       g_mapKeyDown.store(false, std::memory_order_relaxed);
       g_mapPadDown.store(false, std::memory_order_relaxed);
       padDownMask = 0;
-      reportChordHeld = false;
+      reportChordHeld = debugChordHeld = false;
       r3.cancel();
       ffByKey = ffByPad = false;
       g_fastForwardHeld.store(false, std::memory_order_relaxed);
       ps1::gpu::osd().hideHint();
       g_audioPaused.store(true, std::memory_order_relaxed);
-      if (!runSettingsMenu(renderer, gamepads))
+      if (!(settingsWaits ? runSettingsMenu(renderer, gamepads)
+                          : runDebugMenu(renderer, gamepads, memory)))
         running = false;
       g_audioPaused.store(false, std::memory_order_relaxed);
-      g_settingsPause.store(2, std::memory_order_release);
+      (settingsWaits ? g_settingsPause : g_debugPause).store(2, std::memory_order_release);
       publishPrompts();
       continue;
     }
@@ -4829,6 +5036,7 @@ int main(int argc, char *argv[]) {
 
   g_hostQuitting.store(true, std::memory_order_release);
   g_settingsPause.store(2, std::memory_order_release); // a paused title lets go
+  g_debugPause.store(2, std::memory_order_release);    // and a paused debug menu
 
   // Wait for game thread (with timeout)
   if (gameThread.joinable()) {

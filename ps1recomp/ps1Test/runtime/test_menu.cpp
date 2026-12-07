@@ -6,6 +6,7 @@
 #include <runtime/input/input.h>
 #include <runtime/ui/first_boot.h>
 #include <runtime/ui/menu.h>
+#include <runtime/ui/debug_menu.h>
 #include <runtime/ui/settings_menu.h>
 
 using namespace ps1::ui;
@@ -367,4 +368,97 @@ TEST(SettingsMenu, EveryCategoryDraws) {
     drawView(canvas, v, none, "playstation");
     m.handle(Action::NextPage);
   }
+}
+
+// --- Debug menu -------------------------------------------------------------
+
+namespace {
+DebugMenu makeDebugMenu(int lastZone = -1) {
+  std::vector<DebugMenu::Room> rooms;
+  for (int m = 0; m < 25; ++m)
+    rooms.push_back({40, m, "Forest " + std::to_string(m)});
+  rooms.push_back({9, 1, "Cellar B"});
+  rooms.push_back({9, 0, "Cellar A"});
+  return DebugMenu({{"invincible", "HP stays up", false}, {"strong", "STR 999", true}},
+                   std::move(rooms), lastZone);
+}
+} // namespace
+
+TEST(DebugMenu, CheatsToggleWithConfirmAndLeftRight) {
+  DebugMenu m = makeDebugMenu();
+  EXPECT_EQ(m.page(), DebugMenu::Page::Cheats);
+  m.handle(Action::Confirm);
+  auto t = m.takeCheatToggle();
+  ASSERT_TRUE(t);
+  EXPECT_EQ(t->first, "invincible");
+  EXPECT_TRUE(t->second);
+  EXPECT_FALSE(m.takeCheatToggle());
+  m.handle(Action::Down);
+  m.handle(Action::Left); // "strong" is on already: no change
+  EXPECT_FALSE(m.takeCheatToggle());
+  m.handle(Action::Right);
+  t = m.takeCheatToggle();
+  ASSERT_TRUE(t);
+  EXPECT_EQ(t->first, "strong");
+  EXPECT_FALSE(t->second);
+  const View v = m.view({});
+  ASSERT_EQ(v.rows.size(), 2u);
+  EXPECT_EQ(v.rows[1].value, "Off");
+  EXPECT_EQ(v.footnote, "STR 999");
+}
+
+TEST(DebugMenu, WarpPicksAZoneThenARoomAndCloses) {
+  DebugMenu m = makeDebugMenu();
+  m.handle(Action::NextPage);
+  EXPECT_EQ(m.page(), DebugMenu::Page::Warp);
+  EXPECT_EQ(m.zones(), (std::vector<int>{9, 40}));
+  EXPECT_EQ(m.currentZone(), 9);
+  m.handle(Action::Down);
+  EXPECT_EQ(m.currentZone(), 40);
+  m.handle(Action::Confirm);
+  EXPECT_TRUE(m.inRooms());
+  // 25 rooms, a window of kVisibleRows; Right pages down.
+  EXPECT_EQ(m.view({}).rows.size(), static_cast<size_t>(DebugMenu::kVisibleRows));
+  m.handle(Action::Right);
+  EXPECT_EQ(m.cursor(), DebugMenu::kVisibleRows);
+  m.handle(Action::Back); // back to the zones, not closed
+  EXPECT_FALSE(m.inRooms());
+  EXPECT_FALSE(m.finished());
+  m.handle(Action::Confirm);
+  m.handle(Action::Down);
+  m.handle(Action::Confirm);
+  EXPECT_TRUE(m.finished());
+  const auto w = m.takeWarp();
+  ASSERT_TRUE(w);
+  EXPECT_EQ(w->zone, 40);
+  EXPECT_EQ(w->map, 1);
+  EXPECT_TRUE(m.visitedWarp());
+}
+
+TEST(DebugMenu, RemembersTheLastZoneAndRoomsAreSorted) {
+  DebugMenu m = makeDebugMenu(40);
+  EXPECT_EQ(m.currentZone(), 40);
+  EXPECT_FALSE(m.visitedWarp());
+  DebugMenu c = makeDebugMenu(9);
+  c.handle(Action::NextPage);
+  c.handle(Action::Confirm);
+  const View v = c.view({});
+  ASSERT_EQ(v.rows.size(), 2u);
+  EXPECT_NE(v.rows[0].label.find("Cellar A"), std::string::npos);
+}
+
+TEST(DebugMenu, InfoPageShowsTheHostsLinesAndBackCloses) {
+  DebugMenu m = makeDebugMenu();
+  m.setInfo({"Zone 40  room 0", "VBlank 1234"});
+  m.handle(Action::PrevPage);
+  EXPECT_EQ(m.page(), DebugMenu::Page::Info);
+  const View v = m.view({});
+  EXPECT_EQ(v.body.size(), 2u);
+  EXPECT_TRUE(v.rows.empty());
+  Canvas canvas;
+  IconAtlas none;
+  drawView(canvas, v, none, "playstation");
+  m.handle(Action::Back);
+  EXPECT_TRUE(m.finished());
+  EXPECT_FALSE(m.takeWarp());
 }
