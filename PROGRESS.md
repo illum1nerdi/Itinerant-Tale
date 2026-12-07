@@ -24,7 +24,11 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - In 40:0 the MAP reads "Snowfly Forest / The Hunt Begins".
   - Forest exits come from the room door records (12 bytes: destination zone/room plus arrival tile; 2 tiles per exit).
   - Evidence: `C:\tmp\warp.png` (local).
-- **Bug found:** in the forest the camera is filled with canopy and Ashley is hidden, even through normal doors. Investigation agent running.
+- **Forest canopy: not a port bug.**
+  - The field camera yaw carries over from the save (0xE00 from the wine-cellar save).
+  - Room 40:0's per-tile canopy cull table only covers yaw ≈0x200, so at 0xE00 nothing is hidden. That is original behaviour; R1 turns the view and the game hides the canopy itself (`C:\tmp\forest_fix.png`).
+  - Explained in `docs/notes/battle-room-render.md`.
+  - Side find: the triangle rasterizer doesn't drop >1023x511 polygons (ROADMAP item added).
 - **Evidence:** 1563 unit tests; regress 35/35.
 
 ## Merges, 2026-12-07 (3): Settings menu on the title screen
