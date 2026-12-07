@@ -463,7 +463,7 @@ Order matters here. Reach gameplay first, then do controller support **before an
 - [x] **One save list of 50 slots (user request, 2026-12-06; on by default).** **Done 2026-12-06** (`vs_savelist.cpp`, 10 entry hooks):
   - The game's own 5-row file screen pages across 10 card files (R1/L1, or wrapping past the first or last row).
   - There is no slot picker; the list opens on the newest save's card.
-  - "S<card>" label, hidden with `save_list_labels`.
+  - No card label on saves (user decision, 2026-12-06: removed; how saves split across cards is documented elsewhere). Rows read NO.01–NO.50 and the header names the card.
   - Classic: `save_list = "classic"`.
   - Regress 20/20, including slots 1, 7 and 50 with reloads.
   - **Follow-ups:**

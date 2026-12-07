@@ -614,10 +614,8 @@ static void loadGameControls(const std::string &configPath) {
 static std::string g_storageChest = "instant";
 // [game] save_list: "list" (default; one list of 50 slots over 10 card
 // files, src/psyq/vs_savelist.cpp) or "classic" (the two-card picker).
-// save_list_labels: the "S#" card label on each save. PS1_SAVE_LIST and
-// PS1_SAVE_LABELS=0|1 override.
+// PS1_SAVE_LIST overrides.
 static std::string g_saveList = "list";
-static bool g_saveListLabels = true;
 
 static void parseGameOptions(const std::string &text) {
   try {
@@ -627,8 +625,6 @@ static void parseGameOptions(const std::string &text) {
       g_storageChest = toml::find<std::string>(doc.at("game"), "storage_chest");
     if (doc.contains("game") && doc.at("game").contains("save_list"))
       g_saveList = toml::find<std::string>(doc.at("game"), "save_list");
-    if (doc.contains("game") && doc.at("game").contains("save_list_labels"))
-      g_saveListLabels = toml::find<bool>(doc.at("game"), "save_list_labels");
   } catch (const std::exception &e) {
     fmt::print(stderr, "[game] controls.toml: {}\n", e.what());
   }
@@ -653,12 +649,8 @@ static void applyStorageChest() {
                g_saveList);
     g_saveList = "list";
   }
-  if (const char *e = std::getenv("PS1_SAVE_LABELS"); e && *e)
-    g_saveListLabels = std::string(e) != "0";
   recomp_set_flag("savelist", g_saveList == "list");
-  recomp_set_flag("savelistlabels", g_saveListLabels);
-  fmt::print("[game] save list: {}{}\n", g_saveList,
-             g_saveList == "list" && !g_saveListLabels ? " (no card labels)" : "");
+  fmt::print("[game] save list: {}\n", g_saveList);
 }
 
 static void loadControls() {

@@ -197,8 +197,6 @@ storage_chest = "instant"
 #              save. Slot 1-5 is card1.mcd and 6-10 card2.mcd, as before.
 #   "classic"  the original two-card picker. PS1_SAVE_LIST overrides this.
 save_list = "list"
-# "S<card>" in the corner of each save's picture in the list (PS1_SAVE_LABELS=0|1).
-save_list_labels = true
 
 [menus]
 # Which button confirms in the game's menus, prompts and card screens:
