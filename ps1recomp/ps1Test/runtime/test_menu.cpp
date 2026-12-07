@@ -446,7 +446,9 @@ TEST(SettingsMenu, GameplayRowsAndBack) {
   m.handle(Action::Down); // hold time is disabled now: onto fast-forward speed
   EXPECT_EQ(m.items()[m.cursor()], Item::FastForwardSpeed);
   m.handle(Action::Right);
-  EXPECT_EQ(m.values().fastForwardSpeed, 6);
+  EXPECT_EQ(m.values().fastForwardSpeed, 8);
+  m.handle(Action::Right); // 8x is the top
+  EXPECT_EQ(m.values().fastForwardSpeed, 8);
   EXPECT_FALSE(m.finished());
   m.handle(Action::Back);
   EXPECT_TRUE(m.finished());

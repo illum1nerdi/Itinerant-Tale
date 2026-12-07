@@ -213,7 +213,7 @@ list_paging = "L2/R2 page up and down through the menus' item lists."
 forest_map = "Modern: forest exits on the map and minimap show a letter once taken (the same letter at the other end), ? until then. Classic: no labels."
 hold_map = "Holding the menu button in the field opens the map; a tap is still the menu."
 hold_time = "How long the menu button must be held to open the map."
-ff_speed = "How fast the game runs while fast forward is held."
+ff_speed = "How fast the game runs while fast forward is held: 2x, 3x, 4x or 8x."
 first_boot = "Shows the First Boot setup pages again, from the first one."
 back_to_title = "Closes Settings. Every change is already saved."
 

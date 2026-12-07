@@ -256,7 +256,7 @@ audio = "Mute"
 TEST(Bindings, BadFastForwardSettingsAreReported) {
   std::vector<std::string> errors;
   const Bindings b = load(R"([fast_forward]
-speed = 1
+speed = "fast"
 audio = "loud"
 turbo = true
 )",
@@ -264,6 +264,19 @@ turbo = true
   EXPECT_EQ(errors.size(), 3u);
   EXPECT_DOUBLE_EQ(b.fastForwardSpeed, 4.0);
   EXPECT_FALSE(b.fastForwardMute);
+}
+
+TEST(Bindings, FastForwardSpeedSnapsToTheChoices) {
+  // An older file allowed 2..64: the speed snaps to 2, 3, 4 or 8.
+  auto speed = [](int v) {
+    return load("[fast_forward]\nspeed = " + std::to_string(v) + "\n").fastForwardSpeed;
+  };
+  EXPECT_DOUBLE_EQ(speed(64), 8.0);
+  EXPECT_DOUBLE_EQ(speed(16), 8.0);
+  EXPECT_DOUBLE_EQ(speed(6), 4.0);
+  EXPECT_DOUBLE_EQ(speed(1), 2.0);
+  EXPECT_DOUBLE_EQ(speed(3), 3.0);
+  EXPECT_EQ(snapFastForwardSpeed(7.0), 8);
 }
 
 TEST(PromptSchedule, OneNameHoldsFromTheStart) {

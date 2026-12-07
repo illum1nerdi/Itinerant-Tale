@@ -85,7 +85,7 @@ public:
     // System
     RunFirstBoot, BackToTitle,
   };
-  static constexpr int kFastForwardSpeeds[] = {2, 3, 4, 6, 8, 16, 32, 64};
+  static constexpr int kFastForwardSpeeds[] = {2, 3, 4, 8}; // as input::kFastForwardSpeeds
 
   SettingsMenu(PortSettings initial, SettingsContext ctx);
 
