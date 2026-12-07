@@ -55,6 +55,11 @@ void psyq_register_chest();
 /// step runs from the field frame hook in vs_chest.cpp.
 void psyq_register_warp();
 void vs_warp_frame(recomp_context *ctx);
+/// Vagrant Story Snowfly Forest map (src/psyq/vs_forestmap.cpp): hooks, the
+/// per-field-frame step and the save notice (both from vs_chest.cpp's hooks).
+void psyq_register_forestmap();
+void vs_forest_frame(recomp_context *ctx);
+void vs_forest_on_save(recomp_context *ctx);
 /// Vagrant Story L2/R2 list paging hook (src/psyq/vs_listpage.cpp).
 void psyq_register_listpage();
 /// Vagrant Story 50-slot save list hooks (src/psyq/vs_savelist.cpp).

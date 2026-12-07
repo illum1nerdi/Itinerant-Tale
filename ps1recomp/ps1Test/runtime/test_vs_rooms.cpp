@@ -109,3 +109,62 @@ TEST(VsRooms, ReadsSceneRoomsAndNames) {
   EXPECT_EQ(rooms[0].name, "Ab 1.");
   EXPECT_EQ(rooms[1].name, "Z");
 }
+
+TEST(VsRooms, ReadsExitTileAndTileGridSize) {
+  std::vector<uint8_t> mpd(0x20);
+  const uint32_t room = 0x20;
+  put32(mpd, 0, room);
+  put32(mpd, room + 0, 8);   // geometry
+  put32(mpd, room + 4, 4);   // collision map: u16 width, height
+  put32(mpd, room + 8, 4);   // tile map
+  put32(mpd, room + 12, 12); // one door
+  mpd.resize(room + 0x60 + 16 + 12);
+  put16(mpd, room + 0x60 + 8, 16);
+  put16(mpd, room + 0x60 + 10, 15);
+  const size_t door = room + 0x60 + 16;
+  put16(mpd, door + 4, static_cast<uint16_t>(9 << 8));   // exit tile x 9
+  put16(mpd, door + 6, static_cast<uint16_t>(13 << 10)); // exit tile z 13
+  const auto doors = vs::mpdDoors(mpd);
+  ASSERT_EQ(doors.size(), 1u);
+  EXPECT_EQ(doors[0].srcX, 9);
+  EXPECT_EQ(doors[0].srcZ, 13);
+  EXPECT_EQ(vs::mpdTileSize(mpd), std::make_pair(16, 15));
+  EXPECT_EQ(vs::mpdTileSize({}), std::make_pair(0, 0));
+}
+
+TEST(VsRooms, ExitEdgesRunOppositeToTheTileGrid) {
+  // A doorway two tiles wide runs along its edge; low tiles are the scene's +.
+  EXPECT_EQ(vs::tileEdge(8, 13, 9, 13, 16, 15), vs::Edge::MinusZ);
+  EXPECT_EQ(vs::tileEdge(10, 2, 11, 2, 11, 17), vs::Edge::PlusZ);
+  EXPECT_EQ(vs::tileEdge(1, 8, 1, 7, 16, 15), vs::Edge::PlusX);
+  EXPECT_EQ(vs::tileEdge(16, 9, 16, 8, 16, 15), vs::Edge::MinusX);
+  // One tile: the nearest edge.
+  EXPECT_EQ(vs::tileEdge(15, 7, 15, 7, 16, 15), vs::Edge::MinusX);
+  EXPECT_EQ(vs::tileEdge(8, 0, 8, 0, 16, 15), vs::Edge::PlusZ);
+}
+
+TEST(VsRooms, GroupsDoorRecordsIntoDoorways) {
+  auto rec = [](int zone, int map, int sx, int sz, int ax, int az) {
+    vs::Door d;
+    d.zone = zone, d.map = map, d.srcX = sx, d.srcZ = sz, d.x = ax, d.z = az;
+    return d;
+  };
+  // Snowfly Forest 40:1: four two-tile exits; then a one-tile one.
+  const std::vector<vs::Door> doors = {
+      rec(40, 0, 7, 1, 8, 14),  rec(40, 0, 8, 1, 9, 14),  rec(40, 2, 16, 9, 0, 8),
+      rec(40, 2, 16, 8, 0, 7),  rec(40, 3, 1, 8, 15, 8),  rec(40, 3, 1, 7, 15, 7),
+      rec(40, 5, 8, 13, 7, 1),  rec(40, 5, 9, 13, 8, 1),  rec(48, 6, 3, 2, 13, 12)};
+  const auto ways = vs::doorways(doors, 16, 15);
+  ASSERT_EQ(ways.size(), 5u);
+  EXPECT_EQ(ways[0].map, 0);
+  EXPECT_EQ(ways[0].edge, vs::Edge::PlusZ);
+  EXPECT_DOUBLE_EQ(ways[0].tx, 7.5);
+  EXPECT_EQ(ways[1].edge, vs::Edge::MinusX);
+  EXPECT_EQ(ways[2].edge, vs::Edge::PlusX);
+  EXPECT_EQ(ways[3].edge, vs::Edge::MinusZ);
+  EXPECT_EQ(ways[3].arrive[0], 7);
+  EXPECT_EQ(ways[3].arrive[2], 8);
+  EXPECT_EQ(ways[4].zone, 48);
+  EXPECT_EQ(ways[4].arrive[0], 13);
+  EXPECT_EQ(ways[4].arrive[2], 13);
+}

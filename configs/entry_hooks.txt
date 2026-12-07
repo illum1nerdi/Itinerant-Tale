@@ -46,3 +46,8 @@ MAINMENU:0x80100A5C  vs_list_page       # vs_mainMenu_renderItemsList
 # Settings from the title screen (vs_title.cpp): TITLE drawTitleMenu, seen from the
 # main wheel loop (ra 0x800716E4), may pause the game for the host Settings menu.
 TITLE:0x8007093C  vs_title_menu      # drawTitleMenu
+# Snowfly Forest map (vs_forestmap.cpp, [game] forest_map = "modern"): exit
+# letters / "?" on the map screen's visited forest rooms and on the minimap.
+MENU5:0x801046B0  vs_forest_map_scene   # renderMap(scene)
+MENU5:0x801082A8  vs_forest_map_labels  # renderMapLabels
+BATTLE:0x80098F8C vs_forest_minimap     # the field minimap (func_80098F8C)

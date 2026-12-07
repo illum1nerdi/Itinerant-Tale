@@ -124,7 +124,29 @@ The map screen draws rooms from the scene file (`SCEN026.ARM`): per room
 `{visited, size, zone, map}`, then outline data (vertices, polys, floor/wall
 lines, `vs_RoomDoor {vertex, id, flags}` points), then `{name[32], prev,
 next}`. Those door points mark exits on the drawn outline; the MPD records
-above are what links rooms.
+above are what links rooms. (In the forest each room has just one door point,
+flags 1, id 255: the exits aren't marked at all.)
+
+### Visited rooms and the forest map (`vs_forestmap.cpp`)
+
+- `visited` in the ARM (and in the MPD's section F scene, which the field
+  minimap draws) is filled at load by `vs_battle_setRoomsUnk0` (BATTLE
+  0x8008B4D8) from `vs_main_mapStatus.roomFlags` (0x8005FFD8, 16 words = 512
+  bits by location id; `areaFlags[2]` at +0x40 by scene id; part of the save).
+  `setRoomSeen` (BATTLE 0x8006F53C) sets the current room's bit on every room
+  entered (gated by `recordRoomSeen` 0x800F19A0, which a room script can clear).
+- Location id = `getLocationId(zone, map)` (0x8007C81C) over
+  `vs_main_locationZoneMapIds` (0x8004F0CC). Zone 40 rooms 0..25 = 179..204,
+  zone 41 rooms 0..2 = 348..350.
+- So the original map has no forest special case: it shows every forest room
+  entered in that save. A fixture made by warping has only its arrival room.
+- The `+4`/`+6` x and z of a door record are the exit's own tile in the room
+  it is in (one tile inside the reverse door's arrival tile). The tile grid
+  runs opposite to the scene's x and z (low tile x = the room's +x side).
+  The tile grid size is the collision map's first two u16s.
+- Field minimap: BATTLE `func_80098F8C(roomData.sectionF)` (0x80098F8C), with
+  translation (0, 0, 256) and the caller's rotation and screen offset; rooms[0]
+  is the current room.
 
 ## Caveats
 

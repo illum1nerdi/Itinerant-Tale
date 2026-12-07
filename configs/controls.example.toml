@@ -241,6 +241,12 @@ hold_menu_for_map_ms = 500
 # of rows, stopping at the first/last row. true (default) or false.
 # PS1_LIST_PAGING=0|1 overrides this.
 list_paging = true
+# The Snowfly Forest map. The map screen shows every forest room you have
+# entered either way; "modern" (default) also labels each exit of those rooms
+# with a letter matching the entrance it leads to once you have taken it ("?"
+# until then), on the map screen and the field minimap. "classic": no labels.
+# PS1_FOREST_MAP overrides this.
+forest_map = "modern"
 
 [menus]
 # Which button confirms in the game's menus, prompts and card screens:

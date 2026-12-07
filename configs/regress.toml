@@ -538,7 +538,7 @@ input = """wait:0x800F51C0=0/1500:triangle@45,+60:cross,wait:0x800F51C0=0x3F/600
 expect = ['\[map\] map requested', '\[map\] menu button: map screen',
           'wait:0x800F51C0=6/300 met', 'wait:0x800F51C0=0x3F/600 met',
           'wait:0x800F51C0=0/300 met']
-forbid = ['\[map\] map not available']
+forbid = ['\[map\] map not available', '\[forest\] map:']  # no forest labels here
 
 [[checkpoint]]
 name = "map-field-button"  # the touchpad / M (script `map`)
@@ -551,7 +551,7 @@ input = """wait:0x800F51C0=0/1500:triangle@45,+60:cross,wait:0x800F51C0=0x3F/600
 expect = ['\[map\] map requested', '\[map\] menu button: map screen',
           'wait:0x800F51C0=6/300 met', 'wait:0x800F51C0=0x3F/600 met',
           'wait:0x800F51C0=0/300 met']
-forbid = ['\[map\] map not available']
+forbid = ['\[map\] map not available', '\[forest\] map:']  # no forest labels here
 
 [[checkpoint]]
 name = "map-field-tap-menu"  # a short △ in the field is still the COMMAND menu
@@ -616,3 +616,60 @@ input = "wait:0x800F1880=40/600,wait:0x800F51C0=6/1500:map@120"
 expect = ['wait:0x800F1880=40/600 met', '\[map\] menu button: map screen',
           'wait:0x800F51C0=6/1500:map@120 met']
 forbid = ['\[map\] map not available']
+
+# The Snowfly Forest map (src/psyq/vs_forestmap.cpp, [game] forest_map).
+# From the snowfly-forest fixture (40:0), the debug warp walks three real
+# doors (40:0 -> 1 -> 5 -> 10; each warp is a door record of the room it
+# leaves), so three exits are taken: links A, B, C. The map screen then shows
+# the four visited rooms, both ends of each link lettered (6 labels) and every
+# other forest exit of them "?". Then COMMAND > DATA > SAVE over file 1 (as
+# the fixture does): the record goes to forest_map.txt with the new save.
+[[checkpoint]]
+name = "forest-map-modern"
+seconds = 120
+shots = 0
+from_save = "snowfly-forest"
+input = """wait:0x800F18B4=10/6000,wait:0x800F51C0=6/1500:map@120,\
++300:cross,wait:0x800F51C0=0x3F/600:cross@60,\
+wait:0x800F51C0=0/3000:triangle@45,\
++60:down,+30:down,+30:down,+30:circle,wait:0x800F51C0=0x47/300,\
++200:circle,+120:circle,+200:circle,+200:up,+60:circle,+150:circle,wait:0x800F51C0=0x47/61"""
+env = ["PS1_FLAGS=saveanywhere", "PS1_SAVE_LIST=classic", "PS1_DEBUG=1",
+       "PS1_CHEATS=invincible", "PS1_WARP=40:1,40:5,40:10"]
+expect = ['\[forest\] vsync=\d+ exit taken 40:0 -> 40:1 \(link A\)',
+          '\[forest\] vsync=\d+ exit taken 40:1 -> 40:5 \(link B\)',
+          '\[forest\] vsync=\d+ exit taken 40:5 -> 40:10 \(link C\)',
+          '\[forest\] map: 4 visited rooms, 6 exit labels with letters, 8 "\?"',
+          '\[MemCard\] wrote .*card1\.mcd', '\[forest\] vsync=\d+ saved: 3 exits taken',
+          'wait:0x800F51C0=0x47/61 met']
+forbid = ['writing forest_map.txt FAILED']
+card_saved = ["card1.mcd"]
+
+# The save forest-map-modern made, loaded back (its cards and forest_map.txt):
+# the record comes back with it, so the map shows the same letters.
+[[checkpoint]]
+name = "forest-map-reload"
+seconds = 40
+shots = 0
+from_save = "snowfly-forest"
+from_card = "forest-map-modern"
+input = "wait:0x800F1880=40/600,wait:0x800F51C0=6/1500:map@120"
+env = ["PS1_CHEATS=invincible"]
+expect = ['\[forest\] vsync=\d+ save \S+: 3 exits taken',
+          '\[forest\] map: 4 visited rooms, 6 exit labels with letters, 8 "\?"',
+          'wait:0x800F51C0=6/1500:map@120 met']
+
+# Classic: the same walk, and the map screen and minimap get no labels (the
+# game's own map: the visited rooms only). The record is still kept.
+[[checkpoint]]
+name = "forest-map-classic"
+seconds = 60
+shots = 0
+from_save = "snowfly-forest"
+input = "wait:0x800F18B4=10/6000,wait:0x800F51C0=6/1500:map@120,+120:cross"
+env = ["PS1_DEBUG=1", "PS1_CHEATS=invincible", "PS1_WARP=40:1,40:5,40:10",
+       "PS1_FOREST_MAP=classic"]
+expect = ['\[game\] forest map: classic',
+          '\[forest\] vsync=\d+ exit taken 40:5 -> 40:10 \(link C\)',
+          'wait:0x800F51C0=6/1500:map@120 met']
+forbid = ['\[forest\] map:', '\[forest\] minimap']

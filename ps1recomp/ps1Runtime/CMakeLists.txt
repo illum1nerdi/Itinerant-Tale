@@ -89,6 +89,7 @@ add_library(ps1Runtime_lib STATIC
     src/psyq/psyq_diag.cpp
     src/psyq/vs_chest.cpp
     src/psyq/vs_warp.cpp
+    src/psyq/vs_forestmap.cpp
     src/psyq/vs_confirm.cpp
     src/psyq/vs_listpage.cpp
     src/psyq/vs_title.cpp

@@ -176,6 +176,10 @@ def run(cp, build, fixtures):
             for card in sorted(glob.glob(os.path.join(src, "memcards", "card*.mcd.chest-*"))):
                 if not card.endswith(".tmp"):
                     cmd += ["--extra-card", card]
+            # The Snowfly Forest map's exits-taken record (forest_map.txt).
+            record = os.path.join(src, "memcards", "forest_map.txt")
+            if os.path.exists(record):
+                cmd += ["--extra-card", record]
         # The default Cross taps would cancel the LOAD screens.
         env = [kv for kv in env if not kv.startswith("PS1_AUTO_CROSS=")]
     if cp.get("from_settings"):
