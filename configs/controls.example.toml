@@ -111,7 +111,8 @@ mode = "fullscreen"
 #              switches mode (224-line scenes just get taller bars).
 #   "fit"      the largest 4:3 picture (the TV's shape) at any scale, pixels
 #              kept even by sharp-bilinear filtering
-#   "stretch"  the whole screen, shape ignored
+#              (an old "stretch" value is read as "fit": the picture is
+#              never scaled in one axis only)
 # F7 / Shift+F7 cycle it in game; --scaling <name> or PS1_SCALING override it.
 scaling = "integer"
 # Screen filter, applied to the picture after it is scaled (above):

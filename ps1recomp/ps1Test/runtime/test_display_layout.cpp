@@ -1,5 +1,5 @@
 // Tests for ps1Runtime -- where the picture goes in the window
-// (runtime/gpu/display_layout.h): integer, fit and stretch scaling, the
+// (runtime/gpu/display_layout.h): integer and fit scaling, the default window size, the
 // logical picture size of each PS1 mode, names, and controls.toml [display]
 // mode / scaling.
 
@@ -140,8 +140,13 @@ TEST(DisplayLayout, FitIsTheFourThreeBox) {
   expectRect(layoutPicture(400, 1000, 320, 224, false, Scaling::Fit), 0, 350, 400, 300);
 }
 
-TEST(DisplayLayout, StretchFillsTheWindow) {
-  expectRect(layoutPicture(1920, 1080, 320, 224, false, Scaling::Stretch), 0, 0, 1920, 1080);
+TEST(DisplayLayout, StretchIsRetiredAndMapsToFit) {
+  Scaling s = Scaling::Integer;
+  EXPECT_TRUE(parseScaling("stretch", s));
+  EXPECT_EQ(s, Scaling::Fit);
+  EXPECT_TRUE(isRetiredStretch("Stretch"));
+  EXPECT_FALSE(isRetiredStretch("fit"));
+  expectRect(layoutPicture(1920, 1080, 320, 224, false, s), 240, 0, 1440, 1080);
 }
 
 TEST(DisplayLayout, EmptyInputsGiveAnEmptyRect) {
@@ -169,7 +174,7 @@ TEST(DisplayLayout, NamesRoundTripAndCycle) {
   EXPECT_EQ(m, WindowMode::Fullscreen);
   EXPECT_FALSE(parseWindowMode("exclusive", m));
   EXPECT_EQ(cycleScaling(Scaling::Integer, 1), Scaling::Fit);
-  EXPECT_EQ(cycleScaling(Scaling::Integer, -1), Scaling::Stretch);
+  EXPECT_EQ(cycleScaling(Scaling::Integer, -1), Scaling::Fit);
 }
 
 TEST(DisplayLayout, DefaultsAreFullscreenInteger) {
@@ -194,4 +199,39 @@ TEST(DisplayLayout, DisplayTomlModeAndScaling) {
   EXPECT_EQ(errors.size(), 2u);
   EXPECT_EQ(bad.currentWindowMode(), WindowMode::Fullscreen);
   EXPECT_EQ(bad.currentScaling(), Scaling::Integer);
+}
+
+TEST(DisplayLayout, WindowSizeAt100PercentKeepsTheOldBehaviour) {
+  auto a = chooseWindowSize(2.0, 1.0, 3456, 1944); // 90% of 3840x2160
+  EXPECT_EQ(a.w, 1600);
+  EXPECT_EQ(a.h, 1200);
+  auto b = chooseWindowSize(2.0, 1.0, 1728, 972); // 90% of 1080p: shrunk, still 4:3
+  EXPECT_EQ(b.h, 972);
+  EXPECT_EQ(b.w, 1296);
+  auto c = chooseWindowSize(1.0, 1.0, 640, 1080); // left third of 1080p
+  EXPECT_EQ(c.w, 640);
+  EXPECT_EQ(c.h, 480);
+}
+
+TEST(DisplayLayout, WindowSizeGrowsWithDesktopScaleInWholeMultiples) {
+  EXPECT_EQ(chooseWindowSize(2.0, 1.25, 4000, 3200).w, 320 * 6);
+  EXPECT_EQ(chooseWindowSize(2.0, 1.5, 4000, 3200).w, 320 * 8);
+  EXPECT_EQ(chooseWindowSize(2.0, 2.0, 4000, 3200).w, 320 * 10);
+  for (double s : {1.25, 1.5, 1.75, 2.0}) {
+    const auto w = chooseWindowSize(2.0, s, 4000, 3200);
+    EXPECT_EQ(w.w % 320, 0);
+    EXPECT_EQ(w.h, w.w * 3 / 4);
+    EXPECT_NEAR(w.w, 1600 * s, 320);
+  }
+}
+
+TEST(DisplayLayout, WindowSizeStepsDownToFitTheArea) {
+  // 2304x1440 room: 8x would be 2560x1920, so it drops to 6x (1920x1440).
+  const auto w = chooseWindowSize(2.0, 1.5, 2304, 1440);
+  EXPECT_EQ(w.w, 1920);
+  EXPECT_EQ(w.h, 1440);
+  // Left third of a 3840x2160 desktop at 200%: 1280 wide -> 4x.
+  EXPECT_EQ(chooseWindowSize(1.0, 2.0, 1280, 2160).w, 1280);
+  // Never below 1x.
+  EXPECT_EQ(chooseWindowSize(2.0, 1.5, 100, 100).w, 320);
 }

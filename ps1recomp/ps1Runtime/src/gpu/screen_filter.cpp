@@ -161,7 +161,7 @@ int applyDisplayToml(std::string_view text, FilterSettings &s, std::vector<std::
       Scaling sc;
       if (!v.is_string() || !parseScaling(v.as_string(), sc)) {
         errors.push_back(
-            fmt::format("{}: expected \"integer\", \"fit\" or \"stretch\"", where));
+            fmt::format("{}: expected \"integer\" or \"fit\"", where));
         continue;
       }
       s.setScaling(sc);

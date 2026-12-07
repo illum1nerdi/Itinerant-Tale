@@ -180,7 +180,7 @@ scale. <kbd>F11</kbd> or
 <kbd>Alt</kbd>+<kbd>Enter</kbd> switches between full screen and a window
 (`PS1_WINDOW_SCALE` x 800x600, default 2). <kbd>F7</kbd>
 (<kbd>Shift</kbd>+<kbd>F7</kbd> backwards) cycles the scaling: integer, fit
-(the largest 4:3 picture, any scale) and stretch. Start-up settings:
+(the largest 4:3 picture, any scale). Start-up settings:
 `--fullscreen` / `--windowed` / `PS1_DISPLAY_MODE` / `[display] mode`, and
 `--scaling <name>` / `PS1_SCALING` / `[display] scaling`.
 

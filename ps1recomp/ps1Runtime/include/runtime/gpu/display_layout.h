@@ -25,7 +25,6 @@ enum class Scaling : int {
                // pixels, centred on black (320x224 -> 4x on 1080p, 6x on 1440p)
   Fit,         // the largest centred 4:3 box (the TV shape), any scale; the
                // sharp-bilinear look keeps pixels even
-  Stretch,     // the whole window, aspect ignored
   Count
 };
 
@@ -36,11 +35,15 @@ enum class WindowMode : int {
   Count
 };
 
-/// "integer", "fit", "stretch".
+/// "integer", "fit". (There is no stretch mode: the picture never scales one
+/// axis without the other.)
 const char *scalingName(Scaling s);
 /// Case-insensitive; "pixel" and "pixel-perfect" also mean integer, "aspect"
-/// and "4:3" mean fit, "fill" means stretch.
+/// "4:3", "fill" and the retired "stretch" mean fit.
 bool parseScaling(std::string_view name, Scaling &out);
+/// True for the retired "stretch" name (parseScaling maps it to fit); callers
+/// log a note.
+bool isRetiredStretch(std::string_view name);
 /// The next scaling (`step` = +1) or the previous one (-1), wrapping.
 Scaling cycleScaling(Scaling s, int step);
 
@@ -86,8 +89,22 @@ int integerScale(int outW, int outH, int srcW, int srcH, bool interlaced);
 ///            than the envelope at 1x scales it down to fit instead (the
 ///            same fraction for every mode).
 ///   Fit:     fitViewport().
-///   Stretch: the whole window.
 /// An empty window or source gives an empty rectangle.
 Viewport layoutPicture(int outW, int outH, int srcW, int srcH, bool interlaced, Scaling s);
+
+/// The default windowed size, in real pixels, for a display whose desktop
+/// scale is `dpiScale` (1.0 = 100%, 1.5 = 150%, ...). `userScale` is
+/// PS1_WINDOW_SCALE times the presenters' 800x600 (default 2). `areaW` x
+/// `areaH` is the room the window may take (90% of the usable area, or its
+/// left third). At 100% the window is 800*userScale x 600*userScale, shrunk
+/// (both axes together) to fit the area. Above 100% it grows by the scale
+/// factor, so it looks the same size beside other apps, and snaps to a whole
+/// multiple of 320x240 (the picture's envelope), so integer scaling stays
+/// exact; it steps down to a smaller multiple until it fits the area. Always
+/// 4:3.
+struct WindowSize {
+  int w, h;
+};
+WindowSize chooseWindowSize(double userScale, double dpiScale, int areaW, int areaH);
 
 } // namespace ps1::gpu

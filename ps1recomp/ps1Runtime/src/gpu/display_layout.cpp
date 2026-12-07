@@ -2,13 +2,14 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <string>
 
 namespace ps1::gpu {
 
 namespace {
 
-constexpr const char *kScalingNames[] = {"integer", "fit", "stretch"};
+constexpr const char *kScalingNames[] = {"integer", "fit"};
 static_assert(sizeof(kScalingNames) / sizeof(kScalingNames[0]) ==
               static_cast<size_t>(Scaling::Count));
 constexpr const char *kModeNames[] = {"fullscreen", "windowed"};
@@ -39,12 +40,8 @@ bool parseScaling(std::string_view name, Scaling &out) {
     out = Scaling::Integer;
     return true;
   }
-  if (n == "aspect" || n == "4:3") {
+  if (n == "aspect" || n == "4:3" || n == "fill" || n == "stretch") {
     out = Scaling::Fit;
-    return true;
-  }
-  if (n == "fill") {
-    out = Scaling::Stretch;
     return true;
   }
   for (int i = 0; i < static_cast<int>(Scaling::Count); ++i)
@@ -54,6 +51,8 @@ bool parseScaling(std::string_view name, Scaling &out) {
     }
   return false;
 }
+
+bool isRetiredStretch(std::string_view name) { return lower(name) == "stretch"; }
 
 Scaling cycleScaling(Scaling s, int step) {
   const int n = static_cast<int>(Scaling::Count);
@@ -125,8 +124,6 @@ Viewport layoutPicture(int outW, int outH, int srcW, int srcH, bool interlaced, 
   if (outW <= 0 || outH <= 0 || srcW <= 0 || srcH <= 0)
     return {0, 0, 0, 0};
   switch (s) {
-  case Scaling::Stretch:
-    return {0, 0, outW, outH};
   case Scaling::Fit:
     return fitViewport(outW, outH);
   case Scaling::Integer:
@@ -142,6 +139,27 @@ Viewport layoutPicture(int outW, int outH, int srcW, int srcH, bool interlaced, 
                    std::clamp(static_cast<int>(p.h * f), 1, outH));
   }
   }
+}
+
+WindowSize chooseWindowSize(double userScale, double dpiScale, int areaW, int areaH) {
+  userScale = std::max(0.25, userScale);
+  dpiScale = std::max(1.0, dpiScale);
+  if (dpiScale < 1.01) {
+    int w = static_cast<int>(800 * userScale), h = static_cast<int>(600 * userScale);
+    if (areaW > 0 && areaH > 0) {
+      const double fit =
+          std::min({1.0, static_cast<double>(areaW) / w, static_cast<double>(areaH) / h});
+      w = static_cast<int>(w * fit);
+      h = static_cast<int>(h * fit);
+    }
+    return {std::max(w, 1), std::max(h, 1)};
+  }
+  // 800x600 is 2.5 multiples of the 320x240 envelope.
+  int k = std::max(1, static_cast<int>(std::lround(userScale * 2.5 * dpiScale)));
+  if (areaW > 0 && areaH > 0)
+    while (k > 1 && (320 * k > areaW || 240 * k > areaH))
+      --k;
+  return {320 * k, 240 * k};
 }
 
 } // namespace ps1::gpu

@@ -717,6 +717,36 @@ static SDL_Window *g_hostWindow = nullptr;
 // leaving full screen). The presenters re-fit the picture from the drawable
 // size every frame. The cursor hides in full screen (handhelds have no
 // mouse). Returns false (and logs) when SDL refuses.
+// The window's display scale (1.0 = 100%). SDL2 on Windows (per-monitor DPI
+// aware) reports the display's DPI; 96 is 100%.
+static double displayScaleOf(SDL_Window *w) {
+  float ddpi = 0, hdpi = 0, vdpi = 0;
+  const int idx = std::max(0, SDL_GetWindowDisplayIndex(w));
+  if (SDL_GetDisplayDPI(idx, &ddpi, &hdpi, &vdpi) == 0 && hdpi > 0)
+    return std::clamp(static_cast<double>(hdpi) / 96.0, 1.0, 4.0);
+  return 1.0;
+}
+
+// Windowed size for the window's current display (see chooseWindowSize);
+// `userScale` is PS1_WINDOW_SCALE, `leftThird` the test tools' placement.
+static ps1::gpu::WindowSize windowSizeFor(SDL_Window *w, double userScale, bool leftThird,
+                                          double *scaleOut = nullptr) {
+  const double dpi = displayScaleOf(w);
+  if (scaleOut)
+    *scaleOut = dpi;
+  SDL_Rect usable{};
+  if (SDL_GetDisplayUsableBounds(std::max(0, SDL_GetWindowDisplayIndex(w)), &usable) == 0 &&
+      usable.w > 0 && usable.h > 0)
+    return ps1::gpu::chooseWindowSize(userScale, dpi,
+                                      static_cast<int>(leftThird ? usable.w / 3.0 : 0.9 * usable.w),
+                                      static_cast<int>(leftThird ? usable.h : 0.9 * usable.h));
+  return ps1::gpu::chooseWindowSize(userScale, dpi, 0, 0);
+}
+
+static double g_windowUserScale = 2.0;
+static double g_windowDpiScale = 1.0;
+static bool g_windowLeftThird = false;
+
 static bool applyWindowMode(SDL_Window *w, ps1::gpu::WindowMode mode) {
   if (!w)
     return false;
@@ -755,7 +785,7 @@ static void printPadBindings() {
                "fast forward (hold)");
   fmt::print("[pad]   {:<12} -> {}\n", "Esc", "quit");
   fmt::print("[pad]   {:<12} -> {}\n", "F2", "dithering on/off");
-  fmt::print("[pad]   {:<12} -> {}\n", "F7", "scaling: integer, fit, stretch");
+  fmt::print("[pad]   {:<12} -> {}\n", "F7", "scaling: integer, fit");
   fmt::print("[pad]   {:<12} -> {}\n", "F9", "true colour on/off");
   fmt::print("[pad]   {:<12} -> {}\n", "F11", "full screen on/off (also Alt+Enter)");
   if (g_bindings.bugReportKey != SDLK_UNKNOWN)
@@ -865,7 +895,7 @@ int main(int argc, char *argv[]) {
   // controls.toml [display] signal, else rgb); PS1_SIGNAL likewise.
   std::string signal_name;
   // --fullscreen / --windowed (default: controls.toml [display] mode, else
-  // fullscreen; PS1_DISPLAY_MODE likewise) and --scaling integer|fit|stretch
+  // fullscreen; PS1_DISPLAY_MODE likewise) and --scaling integer|fit
   // (default: [display] scaling, else integer; PS1_SCALING likewise).
   std::string display_mode_name;
   std::string scaling_name;
@@ -1038,11 +1068,14 @@ int main(int argc, char *argv[]) {
         scaling_name = e;
     ps1::gpu::Scaling sc;
     if (!scaling_name.empty()) {
-      if (ps1::gpu::parseScaling(scaling_name, sc))
+      if (ps1::gpu::parseScaling(scaling_name, sc)) {
         fs.setScaling(sc);
-      else
-        fmt::print(stderr, "[display] unknown scaling '{}' (integer, fit, stretch)\n",
-                   scaling_name);
+        if (ps1::gpu::isRetiredStretch(scaling_name))
+          fmt::print("[display] scaling 'stretch' no longer exists (the picture never scales "
+                     "one axis only); using fit\n");
+      } else {
+        fmt::print(stderr, "[display] unknown scaling '{}' (integer, fit)\n", scaling_name);
+      }
     }
     // Colour depth and dithering: the command line, then PS1_TRUE_COLOR /
     // PS1_DITHER, override controls.toml.
@@ -1395,23 +1428,19 @@ int main(int argc, char *argv[]) {
       if (end != s) // unparseable: keep the default
         scale = std::max(0.25, v);
     }
-    int ww = static_cast<int>(800 * scale), wh = static_cast<int>(600 * scale);
+    g_windowUserScale = scale;
     // `PS1_WINDOW_PLACE=left-third` (the test tools' default): fit the window
     // in the left third of the desktop and put it there, so test runs stay
     // out of the way of whoever is using the machine.
     const char *place = std::getenv("PS1_WINDOW_PLACE");
     const bool leftThird = place && std::strcmp(place, "left-third") == 0;
+    g_windowLeftThird = leftThird;
     SDL_Rect usable{};
     const bool haveUsable =
         SDL_GetDisplayUsableBounds(std::max(0, SDL_GetWindowDisplayIndex(w)), &usable) == 0 &&
         usable.w > 0 && usable.h > 0;
-    if (haveUsable) {
-      const double areaW = leftThird ? usable.w / 3.0 : 0.9 * usable.w;
-      const double areaH = leftThird ? usable.h : 0.9 * usable.h;
-      const double fit = std::min({1.0, areaW / ww, areaH / wh});
-      ww = static_cast<int>(ww * fit);
-      wh = static_cast<int>(wh * fit);
-    }
+    const auto ws = windowSizeFor(w, scale, leftThird, &g_windowDpiScale);
+    const int ww = ws.w, wh = ws.h;
     SDL_SetWindowSize(w, ww, wh);
     if (leftThird && haveUsable) {
       // Below the title bar, which SDL's position excludes.
@@ -2969,6 +2998,21 @@ int main(int argc, char *argv[]) {
       case SDL_QUIT:
         running = false;
         break;
+      case SDL_WINDOWEVENT:
+        // Moved to a display with another desktop scale: pick the default
+        // size again (windowed only; full screen always uses the real
+        // resolution).
+        if (event.window.event == SDL_WINDOWEVENT_DISPLAY_CHANGED && g_hostWindow &&
+            ps1::gpu::filterSettings().currentWindowMode() == ps1::gpu::WindowMode::Windowed) {
+          double dpi = 1.0;
+          const auto ws = windowSizeFor(g_hostWindow, g_windowUserScale, g_windowLeftThird, &dpi);
+          if (std::abs(dpi - g_windowDpiScale) > 0.01) {
+            g_windowDpiScale = dpi;
+            SDL_SetWindowSize(g_hostWindow, ws.w, ws.h);
+            fmt::print("[display] desktop scale {:.2f}: window {}x{}\n", dpi, ws.w, ws.h);
+          }
+        }
+        break;
       case SDL_KEYDOWN:
         if (!event.key.repeat)
           notePromptChange(promptDevice.onKeyPress(eventMs));
@@ -2989,7 +3033,7 @@ int main(int argc, char *argv[]) {
               fmt::print("[display] {}\n", ps1::gpu::windowModeName(next));
           }
         } else if (event.key.keysym.sym == SDLK_F7 && !event.key.repeat) {
-          // Scaling: integer -> fit -> stretch (Shift+F7 backwards).
+          // Scaling: integer <-> fit.
           auto &fs = ps1::gpu::filterSettings();
           fs.setScaling(ps1::gpu::cycleScaling(fs.currentScaling(),
                                                (event.key.keysym.mod & KMOD_SHIFT) ? -1 : 1));
