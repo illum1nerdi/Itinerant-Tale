@@ -1,6 +1,8 @@
 #include "runtime/cdrom/virtual_fs.h"
 #include <fmt/core.h>
 
+#include <algorithm>
+
 namespace ps1::cdrom {
 
 VirtualFs::VirtualFs() {}
@@ -9,6 +11,8 @@ bool VirtualFs::loadDisc(const std::filesystem::path &imagePath) {
   std::lock_guard<std::recursive_mutex> lock(mutex_);
   unloadDisc();
   lastError_.clear();
+  fileTable_.clear();
+  fileTableBuilt_ = false;
   auto img = DiscImage::open(imagePath, &lastError_);
   if (!img) {
     fmt::print(stderr, "[CDROM] {}\n", lastError_);
@@ -64,6 +68,45 @@ VirtualFs::readFile(const std::string &filepath) {
 
   data.resize(entryOpt->data_length);
   return data;
+}
+
+std::string VirtualFs::fileNameForLba(uint32_t lba) {
+  std::lock_guard<std::recursive_mutex> lock(mutex_);
+  if (!isoParser_ || !image_)
+    return {};
+  if (!fileTableBuilt_) {
+    fileTableBuilt_ = true;
+    struct Walk {
+      Iso9660Parser &iso;
+      std::vector<FileSpan> &out;
+      void dir(uint32_t lba, uint32_t len, const std::string &prefix, int depth) {
+        if (depth > 8)
+          return;
+        for (const auto &e : iso.readDirectory(lba, len)) {
+          if (e.name.empty() || e.name == "." || e.name == ".." ||
+              static_cast<unsigned char>(e.name[0]) < 0x20)
+            continue;
+          std::string name = e.name;
+          if (const auto semi = name.find(';'); semi != std::string::npos)
+            name.erase(semi);
+          if (e.is_directory)
+            dir(e.extent_lba, e.data_length, prefix + name + "/", depth + 1);
+          else
+            out.push_back({e.extent_lba, (e.data_length + SECTOR_SIZE_DATA - 1) / SECTOR_SIZE_DATA,
+                           prefix + name});
+        }
+      }
+    } walk{*isoParser_, fileTable_};
+    walk.dir(isoParser_->getRootLba(), isoParser_->getRootLength(), "", 0);
+    std::sort(fileTable_.begin(), fileTable_.end(),
+              [](const FileSpan &a, const FileSpan &b) { return a.lba < b.lba; });
+  }
+  auto it = std::upper_bound(fileTable_.begin(), fileTable_.end(), lba,
+                             [](uint32_t l, const FileSpan &f) { return l < f.lba; });
+  if (it == fileTable_.begin())
+    return {};
+  --it;
+  return lba < it->lba + std::max<uint32_t>(it->sectors, 1) ? it->name : std::string();
 }
 
 std::optional<std::string> VirtualFs::getBootPath() {

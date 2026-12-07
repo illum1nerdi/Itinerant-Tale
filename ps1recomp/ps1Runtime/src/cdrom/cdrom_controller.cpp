@@ -809,6 +809,11 @@ void CdromController::startRead(bool streaming) {
   // The decoder and resampler keep their history (as the hardware's do):
   // resetting it here clicked when a game loops a stream with ReadS.
   CDROM_LOG("[CDROM] ReadN from lba={}\n", currentLba_);
+  // One line per read command, for the bug report's events: the sector and
+  // the disc file that holds it (a streaming ReadS of a movie is one line too).
+  fmt::print("[CDREAD] lba={} file={}{}\n", currentLba_,
+             vfs_ ? vfs_->fileNameForLba(currentLba_) : std::string(),
+             streaming ? " (stream)" : "");
   // Speed: bit7 of mode = double speed
   realCyclesPerSector_ = (mode_ & 0x80) ? (33868800 / 150) : (33868800 / 75);
   applySectorPeriod();

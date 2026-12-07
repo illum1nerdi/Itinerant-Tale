@@ -15,12 +15,15 @@
 // The ring buffer, pad log, naming, JSON and PNG parts are pure and unit
 // tested (test_bug_report.cpp).
 
+#include "runtime/debug/report_rings.h"
+
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <ctime>
 #include <filesystem>
 #include <functional>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -120,9 +123,25 @@ struct BugReportFrame {
   std::vector<uint8_t> rgb;
 };
 
+/// What summary.txt says at the top of a report.
+struct ReportSummary {
+  std::string build, built, time, trigger;
+  uint32_t vblank = 0;
+  int zone = -1, room = -1;        // -1: unknown
+  std::string roomName, areaTitle; // from the disc, "" when not known
+  std::vector<std::string> lastEvents;
+};
+/// summary.txt: what, when and where, the last events, and the files (name,
+/// bytes; the shots folder as one entry).
+std::string summaryText(const ReportSummary &s,
+                        const std::vector<std::pair<std::string, uint64_t>> &files);
+
 /// Everything a report holds, copied on the game thread at one VBlank.
 struct BugReportCapture {
-  std::string trigger; // "key", "pad", "script"
+  std::string trigger; // "key", "pad", "script", "crash", "hang"
+  ReportSummary summary;
+  std::vector<StateRecord> states; // state.csv, oldest first
+  std::string events;              // events.log
   uint32_t vblank = 0;
   std::time_t wallTime = 0;
   JsonObject info; // report.json: build, settings, speed...
@@ -168,6 +187,7 @@ public:
 private:
   std::filesystem::path root_ = "bug_reports";
   std::atomic<bool> busy_{false};
+  std::mutex threadMtx_; // submit() runs on the game thread and, for a hang, the main thread
   std::thread thread_;
 };
 

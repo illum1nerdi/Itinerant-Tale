@@ -9,10 +9,12 @@
 
 #include <runtime/debug/log_ring.h>
 #include <runtime/debug/log_level.h>
+#include <runtime/debug/report_rings.h>
 
 #include <algorithm>
 #include <chrono>
 #include <csignal>
+#include <cwchar>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -236,6 +238,7 @@ void routeLine(std::string_view line, const ps1::log::Filter &f, std::string &ri
   }
   if (!marked)
     lv = ps1::log::classifyLine(line);
+  ps1::debug::noteLogLine(line, static_cast<int>(lv)); // the events ring, whatever the ring keeps
   const std::string tag = ps1::log::tagOf(line);
   if (f.allowsRing(lv, tag)) {
     ringOut.append(line);
@@ -406,6 +409,67 @@ unsigned long threadId() {
 #endif
 }
 
+/// Crash path: writes the state ring and the events ring next to the crash log
+/// as crash_<stamp>.state.csv and crash_<stamp>.events.log (no allocation;
+/// plain text, no game data). `base` is the path without extension.
+#if defined(_WIN32)
+void crashSinkWrite(void *ctx, const char *p, std::size_t n) {
+  const HANDLE h = static_cast<HANDLE>(ctx);
+  while (n > 0) {
+    DWORD got = 0;
+    if (!WriteFile(h, p, static_cast<DWORD>(std::min<std::size_t>(n, 1u << 20)), &got, nullptr) ||
+        got == 0)
+      return;
+    p += got;
+    n -= got;
+  }
+}
+void writeCrashRings(const wchar_t *base) {
+  wchar_t path[1200];
+  for (int which = 0; which < 2; ++which) {
+    if (_snwprintf(path, 1200, which ? L"%ls.events.log" : L"%ls.state.csv", base) <= 0)
+      return;
+    path[1199] = 0;
+    const HANDLE h = CreateFileW(path, GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_NEW,
+                                 FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE)
+      continue;
+    if (which)
+      ps1::debug::eventRing() ? ps1::debug::eventRing()->dumpRaw(crashSinkWrite, h) : void();
+    else
+      ps1::debug::dumpStateRaw(crashSinkWrite, h);
+    CloseHandle(h);
+  }
+}
+#else
+void crashSinkWrite(void *ctx, const char *p, std::size_t n) {
+  const int fd = static_cast<int>(reinterpret_cast<intptr_t>(ctx));
+  while (n > 0) {
+    const ssize_t w = ::write(fd, p, n);
+    if (w <= 0)
+      return;
+    p += w;
+    n -= static_cast<std::size_t>(w);
+  }
+}
+void writeCrashRings(const char *base) {
+  char path[1200];
+  for (int which = 0; which < 2; ++which) {
+    if (std::snprintf(path, sizeof path, which ? "%s.events.log" : "%s.state.csv", base) <= 0)
+      return;
+    const int fd = ::open(path, O_WRONLY | O_CREAT | O_EXCL, 0644);
+    if (fd < 0)
+      continue;
+    void *ctx = reinterpret_cast<void *>(static_cast<intptr_t>(fd));
+    if (which)
+      ps1::debug::eventRing() ? ps1::debug::eventRing()->dumpRaw(crashSinkWrite, ctx) : void();
+    else
+      ps1::debug::dumpStateRaw(crashSinkWrite, ctx);
+    ::close(fd);
+  }
+}
+#endif
+
 /// Keeps every crash: copies the just-written last_played.log to
 /// crashes/crash_YYYYMMDD-HHMMSS.log beside it (no allocation).
 void keepCrashCopy() {
@@ -427,6 +491,15 @@ void keepCrashCopy() {
     std::snprintf(msg, sizeof msg, "[log] crash log kept as %ls\n", dst);
     echoToConsole(msg);
   }
+  // After the log copy: the older artifact must not depend on this one.
+  {
+    wchar_t base[1100];
+    wcsncpy(base, dst, 1099);
+    base[1099] = 0;
+    if (wchar_t *dot = wcsrchr(base, L'.'))
+      *dot = 0;
+    writeCrashRings(base);
+  }
 #else
   const std::time_t now = std::time(nullptr);
   struct tm tmv;
@@ -438,6 +511,17 @@ void keepCrashCopy() {
                               tmv.tm_mday, tmv.tm_hour, tmv.tm_min, tmv.tm_sec);
   if (n <= 0 || n >= static_cast<int>(sizeof dst))
     return;
+  struct RingsAfter { // runs after the log copy, on every exit path
+    const char *dst;
+    int n;
+    ~RingsAfter() {
+      char base[1100];
+      std::memcpy(base, dst, static_cast<std::size_t>(n) + 1);
+      if (char *dot = std::strrchr(base, '.'))
+        *dot = 0;
+      writeCrashRings(base);
+    }
+  } ringsAfter{dst, n};
   const int in = ::open(g_cap->path, O_RDONLY);
   if (in < 0)
     return;
@@ -640,6 +724,7 @@ bool startLogCapture(const LogCaptureOptions &opts) {
   if (!fdUsable(2))
     (void)std::freopen("NUL", "w", stderr);
 #endif
+  ps1::debug::initReportRings();
   g_ring = new LogRing(bytes);
   g_cap = cap;
   setPaths(opts.dir);

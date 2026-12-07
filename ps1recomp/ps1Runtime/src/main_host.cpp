@@ -523,6 +523,54 @@ static double currentSpeed() {
   return g_baseSpeed;
 }
 
+// The state ring's record for this VBlank (report_rings.h for the addresses).
+// Reads guest RAM through the plain accessors; no allocation.
+static ps1::debug::StateRecord sampleGameState(ps1::Memory &mem, uint32_t vblank) {
+  ps1::debug::StateRecord r;
+  r.vblank = vblank;
+  r.zone = static_cast<uint16_t>(mem.read32(0x800F1880));
+  r.room = static_cast<uint8_t>(mem.read32(0x800F18B4));
+  r.control = mem.read32(0x800F196C);
+  r.menu = mem.read8(0x800F51C0);
+  r.transition = mem.read8(0x800F1A48);
+  r.event = mem.read8(0x800F4C34);
+  auto isRam = [](uint32_t a) { return (a & 0x1FFFFFFFu) < 0x200000u; };
+  const uint32_t actor = mem.read32(0x800F1928);
+  const uint32_t stats = isRam(actor) ? mem.read32(actor + 0x3C) : 0;
+  if (isRam(stats) && isRam(stats + 0x24)) {
+    r.hasStats = true;
+    r.hp = mem.read16(stats + 0x18);
+    r.hpMax = mem.read16(stats + 0x1A);
+    r.mp = mem.read16(stats + 0x1C);
+  }
+  return r;
+}
+
+// The plain title of a room for a report's summary, from the disc (the map
+// screen's scene names); read once. Game thread, or the main thread when the
+// game thread is stuck.
+static void fillRoomTitle(ps1::debug::ReportSummary &s, ps1::cdrom::VirtualFs *fs,
+                          bool gameThread) {
+  if (s.zone < 0)
+    return;
+  static std::vector<VsWarpRoom> rooms;
+  static std::atomic<bool> ready{false};
+  if (!ready.load(std::memory_order_acquire)) {
+    // The disc is only read on the game thread; the hang path (main thread)
+    // uses the table only if a game-thread report already made it.
+    if (!gameThread)
+      return;
+    rooms = vs_warp_rooms(fs);
+    ready.store(true, std::memory_order_release);
+  }
+  for (const auto &r : rooms)
+    if (r.zone == s.zone && r.map == s.room) {
+      s.roomName = r.name ? r.name : "";
+      s.areaTitle = r.area ? r.area : "";
+      return;
+    }
+}
+
 // Gameplay bug reports (runtime/debug/bug_report.h, docs/notes/bug-reports.md).
 // The host asks (F12, the L3+R3 chord, the input script's `report`); the game
 // thread copies the state at its next VBlank and hands it to the writer.
@@ -2695,7 +2743,8 @@ int main(int argc, char *argv[]) {
                                     : ps1::gpu::OsdBanner::ReportFailed,
                                  ok ? 3000 : 5000);
       if (ok)
-        fmt::print("[bugreport] saved {}\n", dir.string());
+        fmt::print("[bugreport] saved {} (banner: BUG REPORT SAVED, folder {})\n", dir.string(),
+                   dir.filename().string());
       else
         fmt::print(stderr, "[bugreport] FAILED to write a report under {}\n",
                    g_bugReports.root().string());
@@ -4284,6 +4333,9 @@ int main(int argc, char *argv[]) {
         static ps1::debug::Ring<ps1::debug::BugReportFrame> shotRing(30);
         static std::vector<ps1::gpu::Color16> shotVram;
         padLog.record(newCount, input.buttonState(0), input.buttonState(1));
+        ps1::debug::setCurrentVblank(newCount);
+        if (auto *states = ps1::debug::stateRing())
+          states->push(sampleGameState(memory, newCount));
         auto grab = [&](ps1::debug::BugReportFrame &f) {
           ps1::gpu::DisplayState ds;
           f.vblank = newCount;
@@ -4313,6 +4365,25 @@ int main(int argc, char *argv[]) {
 #endif
             std::strftime(when, sizeof when, "%Y-%m-%d %H:%M:%S", &localNow);
             c.inputs = padLog.changes();
+            if (auto *states = ps1::debug::stateRing()) {
+              c.states.reserve(states->size());
+              for (std::size_t i = 0; i < states->size(); ++i)
+                c.states.push_back(states->at(i));
+            }
+            if (auto *ev = ps1::debug::eventRing()) {
+              c.events = ev->text(newCount);
+              c.summary.lastEvents = ev->last(10);
+            }
+            c.summary.build = ps1::debug::buildGitHash();
+            c.summary.built = ps1::debug::buildDate();
+            c.summary.time = when;
+            c.summary.trigger = c.trigger;
+            c.summary.vblank = newCount;
+            if (!c.states.empty()) {
+              c.summary.zone = c.states.back().zone;
+              c.summary.room = c.states.back().room;
+              fillRoomTitle(c.summary, &fs, true);
+            }
             grab(c.current);
             c.shots = shotRing.items();
             auto blob = [&](const char *name, const void *p, size_t n) {
@@ -4924,6 +4995,75 @@ int main(int argc, char *argv[]) {
   bool reportChordHeld = false;
   bool debugChordHeld = false; // the debug menu's pad chord
   while (running) {
+    // Hang watchdog: the guest's VBlank counter has not moved for 20 s (and
+    // no menu has the game paused) -> save a report once per stall. The
+    // game thread is stuck, so it cannot take the usual copy: this one is
+    // made here, racily (state and event rings, RAM, no picture, no VRAM).
+    {
+      using clk = std::chrono::steady_clock;
+      static uint32_t lastV = 0;
+      static clk::time_point lastMove = clk::now();
+      static bool hangReported = false;
+      static clk::time_point lastIter = clk::now();
+      const uint32_t v = ps1::psyq::psyq_state().vsyncCounter.load(std::memory_order_relaxed);
+      const auto now = clk::now();
+      // The process itself was not running (suspended, asleep, debugger
+      // stop): the stall clock starts over.
+      if (now - lastIter > std::chrono::seconds(1))
+        lastMove = now;
+      lastIter = now;
+      if (v != lastV || g_debugPause.load(std::memory_order_relaxed) != 0 ||
+          g_settingsPause.load(std::memory_order_relaxed) != 0 || step) {
+        lastV = v;
+        lastMove = now;
+        hangReported = false;
+      } else if (!hangReported && v > 0 && now - lastMove > std::chrono::seconds(20) &&
+                 !gameFinished.load(std::memory_order_acquire) && !g_bugReports.busy()) {
+        hangReported = true;
+        ps1::debug::BugReportCapture c;
+        c.trigger = "hang";
+        c.vblank = v;
+        c.wallTime = std::time(nullptr);
+        char when[32] = {};
+        std::tm localNow{};
+#if defined(_WIN32)
+        localtime_s(&localNow, &c.wallTime);
+#else
+        localtime_r(&c.wallTime, &localNow);
+#endif
+        std::strftime(when, sizeof when, "%Y-%m-%d %H:%M:%S", &localNow);
+        if (auto *states = ps1::debug::stateRing())
+          for (std::size_t i = 0; i < states->size(); ++i)
+            c.states.push_back(states->at(i));
+        if (auto *ev = ps1::debug::eventRing()) {
+          c.events = ev->text(v);
+          c.summary.lastEvents = ev->last(10);
+        }
+        c.summary.build = ps1::debug::buildGitHash();
+        c.summary.built = ps1::debug::buildDate();
+        c.summary.time = when;
+        c.summary.trigger = c.trigger;
+        c.summary.vblank = v;
+        if (!c.states.empty()) {
+          c.summary.zone = c.states.back().zone;
+          c.summary.room = c.states.back().room;
+          fillRoomTitle(c.summary, &fs, false);
+        }
+        const auto *ram = static_cast<const uint8_t *>(memory.ramPtr());
+        c.blobs.emplace_back("ram.bin", std::vector<uint8_t>(ram, ram + 2 * 1024 * 1024));
+        c.info.str("build", ps1::debug::buildGitHash())
+            .str("built", ps1::debug::buildDate())
+            .str("time", when)
+            .str("trigger", c.trigger)
+            .num("vblank", v)
+            .str("note", "the game thread stopped advancing VBlanks; no picture, VRAM or "
+                         "registers (it could not take them)");
+        c.texts.emplace_back("setup.txt", runSetupText(argc, argv));
+        fmt::print(stderr, "[bugreport] the game has not advanced a VBlank for 20 s (stuck at {}); "
+                           "saving a hang report\n", v);
+        g_bugReports.submit(std::move(c));
+      }
+    }
     // 1. Poll SDL2 Events.  Wait at most 1 ms for one, so a key press reaches
     // the pad within a millisecond instead of after the next presented frame.
     SDL_Event event;

@@ -42,6 +42,10 @@ public:
   virtual std::optional<std::vector<uint8_t>>
   readFile(const std::string &filepath);
 
+  // The path of the file that holds sector `lba` ("MAP/ZONE009.ZND"), or ""
+  // when no file does. Walks the directory tree once, on first use.
+  std::string fileNameForLba(uint32_t lba);
+
   // Get the boot executable path from SYSTEM.CNF
   virtual std::optional<std::string> getBootPath();
 
@@ -65,6 +69,12 @@ private:
   std::vector<std::filesystem::path> discPaths_;
   uint32_t currentDiscIndex_ = 0;
   std::string lastError_;
+  struct FileSpan {
+    uint32_t lba, sectors;
+    std::string name;
+  };
+  std::vector<FileSpan> fileTable_; // sorted by lba
+  bool fileTableBuilt_ = false;
 };
 
 } // namespace ps1::cdrom
