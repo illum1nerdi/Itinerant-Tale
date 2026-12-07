@@ -6,8 +6,11 @@
 //
 // Pages (L1/R1):
 //   Cheats  each [[debug.cheats]] entry by name, switched on and off live
-//   Warp    a zone, then one of its rooms: Confirm queues the warp (the
-//           game's own door path, src/psyq/vs_warp.cpp) and closes the menu
+//   Warp    a zone (by its area name), then one of its rooms: Confirm
+//           queues the warp (the game's own door path, src/psyq/vs_warp.cpp)
+//           and closes the menu
+//   Actions one-shot actions (Fill inventory, Max level; src/psyq/
+//           vs_actions.cpp): Confirm queues one and closes the menu
 //   Info    cheap readouts for bug triage (zone/room, VBlank, speed, ...)
 //
 // This is the menu's logic only: the host gives it the cheats, the rooms
@@ -27,7 +30,7 @@ namespace ps1::ui {
 
 class DebugMenu {
 public:
-  enum class Page { Cheats, Warp, Info, Count };
+  enum class Page { Cheats, Warp, Actions, Info, Count };
 
   struct Cheat {
     std::string name, about;
@@ -36,6 +39,10 @@ public:
   struct Room {
     int zone = 0, map = 0;
     std::string name;
+    std::string area; // the area the map screen titles it with, or ""
+  };
+  struct ActionItem {
+    std::string id, label, about; // id: what takeAction() returns
   };
   struct Warp {
     int zone = 0, map = 0;
@@ -46,8 +53,9 @@ public:
 
   /// `cheats`: one entry per cheat name (entries sharing a name switch
   /// together). `rooms`: any order. `lastZone`: the zone the warp page starts
-  /// on (-1: the first).
-  DebugMenu(std::vector<Cheat> cheats, std::vector<Room> rooms, int lastZone);
+  /// on (-1: the first). `actions`: the Actions page's rows.
+  DebugMenu(std::vector<Cheat> cheats, std::vector<Room> rooms, int lastZone,
+            std::vector<ActionItem> actions = {});
 
   void handle(Action a);
   bool finished() const { return finished_; }
@@ -56,6 +64,8 @@ public:
   std::optional<std::pair<std::string, bool>> takeCheatToggle();
   /// The warp confirmed (the menu has closed with it).
   std::optional<Warp> takeWarp();
+  /// The action confirmed (the menu has closed with it): its id.
+  std::optional<std::string> takeAction();
   /// The zone the warp page is on (or was last on): the host remembers it.
   int currentZone() const;
   /// The warp page was shown (so currentZone() is the player's choice).
@@ -80,15 +90,17 @@ private:
 
   std::vector<Cheat> cheats_;
   std::vector<Room> rooms_;
+  std::vector<ActionItem> actions_;
   std::vector<int> zones_;
   std::vector<std::string> info_;
   Page page_ = Page::Cheats;
-  int cheatCursor_ = 0, zoneCursor_ = 0, roomCursor_ = 0;
+  int cheatCursor_ = 0, zoneCursor_ = 0, roomCursor_ = 0, actionCursor_ = 0;
   bool inRooms_ = false;
   bool visitedWarp_ = false;
   bool finished_ = false;
   std::optional<std::pair<std::string, bool>> toggle_;
   std::optional<Warp> warp_;
+  std::optional<std::string> action_;
 };
 
 } // namespace ps1::ui

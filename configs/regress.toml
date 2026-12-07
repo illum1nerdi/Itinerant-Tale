@@ -96,6 +96,27 @@ expect = ['\[warp\] vsync=\d+ arrived: zone 40 room 0 ', '\[MemCard\] wrote .*ca
 load = """1300:start/20,1800:circle/20,2400:circle/20,3000:circle/20,\
 wait:0x800F51C0=0x3F/4000"""
 
+[fixture.maxed]
+# The wine-cellar save after the debug actions (src/psyq/vs_actions.cpp,
+# docs/notes/debug-actions.md): PS1_DEBUG_ACTIONS fills the bag and maxes
+# Ashley once the field is idle (artsLearned[0], 0x80060040, reads 4 after
+# max-level); then COMMAND > DATA, now the seventh entry (MAGIC, BREAK ARTS
+# and BATTLE ABILITIES are listed once learned) > SAVE > slot 1 > file 1 >
+# overwrite YES, as the snowfly-forest fixture saves.
+from_save = "wine-cellar"
+seconds = 120
+speed = "8"
+shots = 0
+input = """wait:0x80060040=4/6000,wait:0x800F51C0=0/3000:triangle@45,\
++150:down,+30:down,+30:down,+30:down,+30:down,+30:down,+30:circle,wait:0x800F51C0=0x47/300,\
++200:circle,+120:circle,+200:circle,+200:up,+60:circle,+150:circle,wait:0x800F51C0=0x47/61"""
+env = ["PS1_FLAGS=saveanywhere", "PS1_SAVE_LIST=classic", "PS1_DEBUG=1",
+       "PS1_DEBUG_ACTIONS=fill-inventory,max-level"]
+expect = ['\[actions\] vsync=\d+ fill-inventory: weapons \d+->8', '\[actions\] vsync=\d+ max-level: ',
+          '\[MemCard\] wrote .*card1\.mcd', 'wait:0x800F51C0=0x47/61 met']
+load = """1300:start/20,1800:circle/20,2400:circle/20,3000:circle/20,\
+wait:0x800F51C0=0x3F/4000"""
+
 [defaults]
 speed = "8"
 # Before 21300 the Cross taps (every 240 VBlanks) get through the title,
@@ -734,3 +755,37 @@ from_save = "wine-cellar"
 input = "wait:0x800F196C=1/3000,+120:debug,+300:triangle,wait:0x800F51C0=0/300:triangle@60"
 expect = ['wait:0x800F51C0=0/300:triangle@60 met']
 forbid = ['\[debugmenu\]']
+
+# The debug menu's Actions page (third page: Cheats, Warp, Actions, Info):
+# the first opening runs Fill inventory, the second Max level. Each closes
+# the menu and runs once the field is idle. Then the bag's last misc slot
+# is filled (vs_main_inventory.misc[63].id, 0x80061064) and artsLearned[0]
+# (0x80060040) is 4.
+[[checkpoint]]
+name = "debug-menu-actions"
+seconds = 60
+shots = 0
+from_save = "wine-cellar"
+input = "wait:0x800F196C=1/3000,+120:debug,+300:debug,wait:0x80060040=4/3000,wait:0x80061064!=0/60"
+env = ["PS1_DEBUG=1", "PS1_DEBUG_MENU_SCRIPT=r1,r1,confirm;r1,r1,down,confirm"]
+expect = ['\[debugmenu\] action fill-inventory', '\[debugmenu\] action max-level',
+          '\[actions\] vsync=\d+ fill-inventory: weapons 1->8, blades 1->16, grips 1->16, shields 0->8, armor 6->16',
+          '\[actions\] vsync=\d+ max-level: HP 999/999 .* Break Arts 40/40, abilities 28/28, spells 50/50',
+          'wait:0x80060040=4/3000 met', 'wait:0x80061064!=0/60 met']
+forbid = ['\[debugmenu\] closed \(window closed\)', "doesn't look like", 'nothing written']
+
+# The maxed fixture's save loads back whole: the memory card round-trip
+# (the game's own save packaging and checksum) keeps the filled bag, the
+# stats and everything learned. `report` logs them without changing anything.
+[[checkpoint]]
+name = "debug-actions-reload"
+seconds = 40
+shots = 0
+from_save = "maxed"
+# The load script's last Circle is an attack here (BATTLE MODE, "No target in
+# range!"); Cross backs out of it so the field goes idle for `report`.
+input = "wait:0x800F196C=1/3000,+60:cross,+60:cross,+120:cross,wait:0x80060040=4/60,wait:0x80061064!=0/60"
+env = ["PS1_DEBUG=1", "PS1_DEBUG_ACTIONS=report"]
+expect = ['\[actions\] vsync=\d+ report: bag weapons=8/8 blades=16/16 grips=16/16 shields=8/8 armor=16/16 gems=\d+/48 misc=64/64(?! \()',
+          '\[actions\]   HP 999/999 MP 999/999 STR 999 INT 999 AGL 999 RISK 0; Break Arts 40/40, abilities 28/28, spells 50/50',
+          'wait:0x80060040=4/60 met', 'wait:0x80061064!=0/60 met']

@@ -64,11 +64,19 @@ void vs_warp_request(int zone, int map);
 struct VsWarpRoom {
   int zone, map;
   const char *name; // valid for the run
+  const char *area; // the map screen's area title (MENU5 mapNames), or ""
 };
 namespace ps1::cdrom {
 class VirtualFs;
 }
 std::vector<VsWarpRoom> vs_warp_rooms(ps1::cdrom::VirtualFs *fs);
+/// Vagrant Story debug actions, PS1_DEBUG_ACTIONS (src/psyq/vs_actions.cpp):
+/// fill-inventory, max-level, report. The per-frame step runs from the
+/// field frame hook in vs_chest.cpp; the debug menu queues them from any
+/// thread (a comma list).
+void psyq_register_actions();
+void vs_actions_frame(recomp_context *ctx);
+void vs_actions_request(const std::string &actions);
 /// Vagrant Story Snowfly Forest map (src/psyq/vs_forestmap.cpp): hooks, the
 /// per-field-frame step and the save notice (both from vs_chest.cpp's hooks).
 void psyq_register_forestmap();

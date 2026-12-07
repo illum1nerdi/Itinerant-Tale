@@ -447,6 +447,41 @@ TEST(DebugMenu, RemembersTheLastZoneAndRoomsAreSorted) {
   EXPECT_NE(v.rows[0].label.find("Cellar A"), std::string::npos);
 }
 
+TEST(DebugMenu, ZonesAreLabelledByAreaWhenKnown) {
+  std::vector<DebugMenu::Room> rooms = {{40, 0, "The Hunt Begins", "Snowfly Forest"},
+                                        {40, 1, "Which Way Home", "Snowfly Forest"},
+                                        {9, 0, "Entrance to Darkness", ""}};
+  DebugMenu m({}, std::move(rooms), -1);
+  m.handle(Action::NextPage);
+  const View v = m.view({});
+  ASSERT_EQ(v.rows.size(), 2u);
+  EXPECT_NE(v.rows[0].label.find("Entrance to Darkness"), std::string::npos); // no area
+  EXPECT_NE(v.rows[1].label.find("Snowfly Forest  (+1)"), std::string::npos);
+}
+
+TEST(DebugMenu, ActionsPageRunsOneAndCloses) {
+  DebugMenu m({}, {}, -1,
+              {{"fill-inventory", "Fill inventory", "Fills the bag"},
+               {"max-level", "Max level", "Maxes Ashley"}});
+  m.handle(Action::NextPage);
+  m.handle(Action::NextPage);
+  ASSERT_EQ(m.page(), DebugMenu::Page::Actions);
+  View v = m.view({});
+  ASSERT_EQ(v.rows.size(), 2u);
+  EXPECT_EQ(v.rows[1].label, "Max level");
+  EXPECT_EQ(v.footnote, "Fills the bag");
+  m.handle(Action::Down);
+  EXPECT_EQ(m.view({}).footnote, "Maxes Ashley");
+  EXPECT_FALSE(m.takeAction());
+  m.handle(Action::Confirm);
+  EXPECT_TRUE(m.finished());
+  const auto a = m.takeAction();
+  ASSERT_TRUE(a);
+  EXPECT_EQ(*a, "max-level");
+  EXPECT_FALSE(m.takeAction());
+  EXPECT_FALSE(m.takeWarp());
+}
+
 TEST(DebugMenu, InfoPageShowsTheHostsLinesAndBackCloses) {
   DebugMenu m = makeDebugMenu();
   m.setInfo({"Zone 40  room 0", "VBlank 1234"});

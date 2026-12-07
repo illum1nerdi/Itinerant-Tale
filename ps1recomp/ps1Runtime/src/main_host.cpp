@@ -2050,13 +2050,21 @@ static bool runDebugMenu(ps1::gpu::Presenter &renderer,
   }
   std::vector<ps1::ui::DebugMenu::Room> rooms;
   for (const auto &r : g_debugRooms)
-    rooms.push_back({r.zone, r.map, r.name});
+    rooms.push_back({r.zone, r.map, r.name, r.area ? r.area : ""});
   // The warp page starts on the zone picked last (settings.toml [debug]
   // warp_zone), else the zone Ashley is in. A scripted menu ignores the
   // remembered one, so its steps land on the same rows every run.
   const int startZone =
       !script && g_debugWarpZone >= 0 ? g_debugWarpZone : static_cast<int>(mem.read32(0x800F1880));
-  ps1::ui::DebugMenu dm(std::move(cheats), std::move(rooms), startZone);
+  // The Actions page (src/psyq/vs_actions.cpp; PS1_DEBUG_ACTIONS for scripts).
+  std::vector<ps1::ui::DebugMenu::ActionItem> actions = {
+      {"fill-inventory", "Fill inventory",
+       "Fills the bag's free slots: weapons, blades, grips, shields, armour, gems, keys, "
+       "sigils, items, grimoires."},
+      {"max-level", "Max level",
+       "HP/MP 999, STR/INT/AGL 999, RISK 0; every Break Art, Battle Ability and spell."},
+  };
+  ps1::ui::DebugMenu dm(std::move(cheats), std::move(rooms), startZone, std::move(actions));
   dm.setInfo(debugInfoLines(mem));
   std::string zoneList;
   for (int z : dm.zones())
@@ -2089,6 +2097,10 @@ static bool runDebugMenu(ps1::gpu::Presenter &renderer,
   if (const auto w = dm.takeWarp()) {
     fmt::print("[debugmenu] warp to zone {} room {}\n", w->zone, w->map);
     vs_warp_request(w->zone, w->map);
+  }
+  if (const auto a = dm.takeAction()) {
+    fmt::print("[debugmenu] action {}\n", *a);
+    vs_actions_request(*a);
   }
   const int zone = dm.currentZone();
   if (dm.visitedWarp() && zone >= 0 && zone != g_debugWarpZone) {
