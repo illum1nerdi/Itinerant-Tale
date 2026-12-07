@@ -8,8 +8,9 @@
 
 namespace ps1::ui {
 
-DebugMenu::DebugMenu(std::vector<Cheat> cheats, std::vector<Room> rooms, int lastZone)
-    : cheats_(std::move(cheats)), rooms_(std::move(rooms)) {
+DebugMenu::DebugMenu(std::vector<Cheat> cheats, std::vector<Room> rooms, int lastZone,
+                     std::vector<ActionItem> actions)
+    : cheats_(std::move(cheats)), rooms_(std::move(rooms)), actions_(std::move(actions)) {
   std::sort(rooms_.begin(), rooms_.end(), [](const Room &a, const Room &b) {
     return a.zone != b.zone ? a.zone < b.zone : a.map < b.map;
   });
@@ -38,6 +39,7 @@ int DebugMenu::count() const {
   case Page::Warp:
     return inRooms_ ? static_cast<int>(roomsOf(currentZone()).size())
                     : static_cast<int>(zones_.size());
+  case Page::Actions: return static_cast<int>(actions_.size());
   default: return 0;
   }
 }
@@ -46,6 +48,7 @@ int DebugMenu::cursor() const {
   switch (page_) {
   case Page::Cheats: return cheatCursor_;
   case Page::Warp: return inRooms_ ? roomCursor_ : zoneCursor_;
+  case Page::Actions: return actionCursor_;
   default: return -1;
   }
 }
@@ -60,6 +63,12 @@ std::optional<DebugMenu::Warp> DebugMenu::takeWarp() {
   auto w = warp_;
   warp_.reset();
   return w;
+}
+
+std::optional<std::string> DebugMenu::takeAction() {
+  auto a = std::move(action_);
+  action_.reset();
+  return a;
 }
 
 void DebugMenu::openPage(Page p) {
@@ -79,7 +88,8 @@ void DebugMenu::handle(Action a) {
   int dummy = 0;
   int &cur = page_ == Page::Cheats ? cheatCursor_
            : page_ == Page::Warp   ? (inRooms_ ? roomCursor_ : zoneCursor_)
-                                   : dummy;
+           : page_ == Page::Actions ? actionCursor_
+                                    : dummy;
   switch (a) {
   case Action::Up: move(cur, -1); return;
   case Action::Down: move(cur, +1); return;
@@ -119,6 +129,9 @@ void DebugMenu::handle(Action a) {
         warp_ = Warp{r.zone, r.map};
         finished_ = true;
       }
+    } else if (page_ == Page::Actions && n > 0) {
+      action_ = actions_[actionCursor_].id;
+      finished_ = true;
     }
     return;
   case Action::Back:
@@ -174,15 +187,25 @@ View DebugMenu::view(const FirstBootIcons &icons) const {
         const auto rs = roomsOf(zones_[i]);
         Row r;
         r.kind = Row::Kind::Action;
-        // The zone's first room with a real name (a few scenes' rooms are
-        // named "2", "<3" or nothing).
-        std::string name = rooms_[rs.front()].name;
-        for (int k : rs) {
-          const std::string &n = rooms_[k].name;
-          if (std::count_if(n.begin(), n.end(), [](char ch) { return std::isalpha(
-                                                    static_cast<unsigned char>(ch)); }) >= 3) {
-            name = n;
+        // The area the map screen titles the zone with ("Snowfly Forest"),
+        // from its first room that has one; else the zone's first room with
+        // a real name (a few scenes' rooms are named "2", "<3" or nothing).
+        std::string name;
+        for (int k : rs)
+          if (!rooms_[k].area.empty()) {
+            name = rooms_[k].area;
             break;
+          }
+        if (name.empty()) {
+          name = rooms_[rs.front()].name;
+          for (int k : rs) {
+            const std::string &n = rooms_[k].name;
+            if (std::count_if(n.begin(), n.end(), [](char ch) {
+                  return std::isalpha(static_cast<unsigned char>(ch));
+                }) >= 3) {
+              name = n;
+              break;
+            }
           }
         }
         r.label = fmt::format("Zone {:3}  {}{}", zones_[i], name,
@@ -209,6 +232,21 @@ View DebugMenu::view(const FirstBootIcons &icons) const {
     }
     break;
   }
+  case Page::Actions: {
+    v.heading = "Actions";
+    if (actions_.empty())
+      v.body.push_back("No actions for this game.");
+    for (const ActionItem &a : actions_) {
+      Row r;
+      r.kind = Row::Kind::Action;
+      r.label = a.label;
+      v.rows.push_back(r);
+    }
+    v.cursor = actions_.empty() ? -1 : actionCursor_;
+    if (!actions_.empty())
+      v.footnote = actions_[actionCursor_].about;
+    break;
+  }
   default:
     v.heading = "Info";
     v.body = info_;
@@ -219,6 +257,8 @@ View DebugMenu::view(const FirstBootIcons &icons) const {
     v.prompts.push_back({{icons.left, icons.right}, "Switch"});
   else if (page_ == Page::Warp && !zones_.empty())
     v.prompts.push_back({{icons.confirm}, inRooms_ ? "Warp" : "Rooms"});
+  else if (page_ == Page::Actions && !actions_.empty())
+    v.prompts.push_back({{icons.confirm}, "Run"});
   v.prompts.push_back({{icons.back}, page_ == Page::Warp && inRooms_ ? "Zones" : "Close"});
   return v;
 }

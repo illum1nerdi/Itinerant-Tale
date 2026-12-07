@@ -10,3 +10,4 @@ Write findings in our own words. Never paste disassembly spans, game code or gam
 - [title-movie.md](title-movie.md): TITLE's STR movie player, StCdInterrupt reason codes, stream variables.
 - [input.md](input.md): how the game reads the pad (buffers, decoder, pressed/repeat words), and the VSync(1)/timer 1 wait.
 - [battle-frame.md](battle-frame.md): the BATTLE frame flip, scene gates (render enable, play mode, screen transition), events and sound-load flags.
+- [debug-actions.md](debug-actions.md): the debug Fill inventory and Max level actions: inventory and item record layouts, learned arts/abilities/spells, area names.

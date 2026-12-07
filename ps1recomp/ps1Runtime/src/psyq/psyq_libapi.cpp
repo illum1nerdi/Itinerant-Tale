@@ -150,6 +150,7 @@ void psyq_register_libapi() {
   psyq_register_diag();
   psyq_register_chest();
   psyq_register_warp();
+  psyq_register_actions();
   psyq_register_forestmap();
   psyq_register_listpage();
   psyq_register_savelist();

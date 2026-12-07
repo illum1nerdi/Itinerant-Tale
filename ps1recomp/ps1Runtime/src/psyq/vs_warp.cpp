@@ -26,6 +26,7 @@
 
 #include <fmt/format.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cstdlib>
 #include <map>
@@ -117,6 +118,39 @@ void readNames(cdrom::VirtualFs *fs) {
       g_names.emplace(std::make_pair(r.zone, r.map), r);
   }
 }
+// The map screen's area titles ("MAP" header), by scene: MENU5.PRG's
+// mapNames string table (rood-reverse splat: file offset 0x5BFC, 32 u16
+// offsets in u16 units from the table's start, then the strings), read from
+// the disc once.
+std::map<int, std::string> g_areas;
+bool g_areasRead = false;
+void readAreas(cdrom::VirtualFs *fs) {
+  if (g_areasRead)
+    return;
+  g_areasRead = true;
+  auto prg = fs->readFile("MENU/MENU5.PRG");
+  constexpr size_t kTable = 0x5BFC, kScenes = 32;
+  if (!prg || prg->size() < kTable + 2 * kScenes)
+    return;
+  const uint8_t *t = prg->data() + kTable;
+  // The strings start right after the 32 offsets, which never go down: else
+  // this isn't the table (another build of MENU5.PRG); keep the room names.
+  for (size_t s = 0; s < kScenes; ++s) {
+    const int o = t[2 * s] | (t[2 * s + 1] << 8);
+    const int prev = s ? (t[2 * s - 2] | (t[2 * s - 1] << 8)) : 0;
+    if ((s == 0 && o != static_cast<int>(kScenes)) || o < prev)
+      return;
+  }
+  for (size_t s = 0; s < kScenes; ++s) {
+    const size_t at = kTable + 2 * static_cast<size_t>(t[2 * s] | (t[2 * s + 1] << 8));
+    if (at >= prg->size())
+      continue;
+    std::string name = vs::decodeText(prg->data() + at, std::min<size_t>(40, prg->size() - at));
+    if (!name.empty())
+      g_areas[static_cast<int>(s)] = std::move(name);
+  }
+}
+
 // The scenes number a zone's rooms from 1 (MPD section F's ids); zoneContext,
 // the ZND's MPD list and vs_Warp from 0.
 std::string nameOf(int zone, int map) {
@@ -290,9 +324,14 @@ std::vector<VsWarpRoom> vs_warp_rooms(ps1::cdrom::VirtualFs *fs) {
   if (!fs)
     return out;
   readNames(fs);
-  for (const auto &[key, r] : g_names) // std::map: node addresses are stable
+  readAreas(fs);
+  static const std::string kNone;
+  for (const auto &[key, r] : g_names) { // std::map: node addresses are stable
+    const auto a = g_areas.find(r.scene);
     if (r.map > 0)
-      out.push_back({r.zone, r.map - 1, r.name.c_str()});
+      out.push_back({r.zone, r.map - 1, r.name.c_str(),
+                     a == g_areas.end() ? kNone.c_str() : a->second.c_str()});
+  }
   return out;
 }
 

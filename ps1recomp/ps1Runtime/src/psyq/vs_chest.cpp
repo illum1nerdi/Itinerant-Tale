@@ -1000,6 +1000,7 @@ void hook_chest_menu(recomp_context *ctx) {
 // open a chest where Ashley stands (what a save point's chest does). Test aid.
 void hook_chest_debug(recomp_context *ctx) {
   vs_warp_frame(ctx);   // PS1_WARP (vs_warp.cpp)
+  vs_actions_frame(ctx); // PS1_DEBUG_ACTIONS (vs_actions.cpp)
   vs_forest_frame(ctx); // the Snowfly Forest map's record (vs_forestmap.cpp)
   const uint32_t now = psyq_state().vsyncCounter.load(std::memory_order_relaxed);
   // Also the field's per-frame point for the Modern chest's second half:
