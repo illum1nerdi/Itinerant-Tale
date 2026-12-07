@@ -2,6 +2,7 @@
 // Guest RAM access and guest calls for the Vagrant Story host hooks
 // (vs_chest.cpp, vs_savelist.cpp).
 
+#include "runtime/cpu_exec.h"
 #include "runtime/cpu_context.h"
 #include "runtime/memory.h"
 
@@ -45,7 +46,7 @@ inline uint32_t callGuest(recomp_context *ctx, uint32_t fn, uint32_t a0 = 0, uin
   ctx->r[5] = a1;
   ctx->r[6] = a2;
   ctx->r[7] = a3;
-  recomp_dispatch(ram(ctx), ctx, fn);
+  ps1_guest_call(ram(ctx), ctx, fn);
   const uint32_t v0 = ctx->r[2];
   static_cast<ps1::CPUContext &>(*ctx) = saved;
   return v0;

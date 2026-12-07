@@ -111,6 +111,8 @@ add_library(ps1Runtime_lib STATIC
     src/settings.cpp
     src/step_control.cpp
     src/overlay_manager.cpp
+    src/cpu_exec.cpp
+    src/interp/interpreter.cpp
     src/psyq/psyq_hle.cpp
     src/psyq/psyq_registry.cpp
     src/psyq/psyq_libapi.cpp

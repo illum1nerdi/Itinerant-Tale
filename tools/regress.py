@@ -151,7 +151,7 @@ def run(cp, build, fixtures):
     if build:
         cmd.append("--build")
     steps = script(cp)
-    env = list(cp["env"])
+    env = list(cp["env"]) + EXTRA_ENV
     if cp.get("from_save"):
         load_steps = cp.get("load") or fixtures[cp["from_save"]]["load"]
         if "PS1_CONFIRM=modern" in env:
@@ -323,6 +323,7 @@ def check_pixels(run_dir, log, chk):
 
 RUN_DIRS = {}   # checkpoint name -> its latest run directory (for `from_card`)
 EARLY = {}      # run dir -> smoke.py stopped it once the expects matched
+EXTRA_ENV = []  # --env: added to every run (fixtures too), e.g. PS1_CPU=interp
 REBUILT = set()  # fixtures already remade after a failure in this run
 
 
@@ -338,7 +339,11 @@ def main():
                     help="checkpoints to run at once (default: min(6, cores/4)); each run has "
                          "its own run dir, cards and settings. -j 1 is the old sequential run")
     ap.add_argument("--config", default=CONFIG, help="checkpoint file (default: %(default)s)")
+    ap.add_argument("--env", action="append", default=[], metavar="KEY=VALUE",
+                    help="extra environment for every run, repeatable; e.g. --env PS1_CPU=interp "
+                         "runs the suite on the cached interpreter")
     a = ap.parse_args()
+    EXTRA_ENV.extend(a.env)
     cps = load(a.config)
     if a.list:
         for c in cps:

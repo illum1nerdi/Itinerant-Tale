@@ -1,3 +1,4 @@
+#include "runtime/cpu_exec.h"
 #include "runtime/psyq/psyq_libgpu.h"
 #include "runtime/memory.h"
 #include "runtime/psyq/psyq_hle.h"
@@ -405,7 +406,7 @@ void hle_libgpu__addque2(recomp_context *ctx) {
   uint32_t ra = ctx->r[RA];
   ctx->r[A0] = p1;
   ctx->r[A1] = p2;
-  recomp_dispatch(ctx->mem->ramPtr(), ctx, exec);
+  ps1_guest_call(ctx->mem->ramPtr(), ctx, exec);
   ctx->r[RA] = ra;
   ctx->r[V0] = 0; // immediate path returns 0, not exec's value (0x80042148)
 }
@@ -424,7 +425,7 @@ void hle_libgpu__addque(recomp_context *ctx) {
   uint32_t ra = ctx->r[RA];
   ctx->r[A0] = p1;
   ctx->r[A1] = p2;
-  recomp_dispatch(ctx->mem->ramPtr(), ctx, exec);
+  ps1_guest_call(ctx->mem->ramPtr(), ctx, exec);
   ctx->r[RA] = ra;
   ctx->r[V0] = 0;
 }

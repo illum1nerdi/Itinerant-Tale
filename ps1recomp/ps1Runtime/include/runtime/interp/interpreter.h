@@ -1,0 +1,88 @@
+#pragma once
+/**
+ * @file interpreter.h
+ * @brief Cached R3000A interpreter: the second CPU executor.
+ *
+ * Runs the game's MIPS from guest RAM instead of recompiled C++, so a build
+ * needs no game code. Basic blocks are decoded once into pre-decoded ops
+ * (handler pointer + operands) keyed by PC, and dropped when guest RAM under
+ * them changes (CPU stores into a code page, DMA, CD sector copies).
+ *
+ * It plugs into the runtime exactly where recompiled code does:
+ *  - `call(ctx, addr)` is `recomp_dispatch`: runs the function at `addr` until
+ *    it returns, re-entrantly (interrupts and callbacks nest).
+ *  - addresses the recompiler replaces or instruments (PsyQ HLE functions,
+ *    entry hooks, idle loops, pump-only loops, flagged code patches) come
+ *    from the same metadata the recompiler reads (the generated
+ *    `vagrant_story_recomp.toml`: addresses and names only), and fire the
+ *    same runtime functions;
+ *  - backward conditional branches are the same yield points
+ *    (`Bios::drainPendingCallbacks`), so VBlank/CD/SPU timing behaves alike.
+ *
+ * Portable C++ only (no JIT, no host assembly): it is the executor for
+ * Android/arm64 too. Game thread only, except `noteExternalWrite`.
+ * Design: docs/notes/interpreter.md.
+ */
+
+#include <cstdint>
+#include <memory>
+#include <string>
+
+#include <runtime/cpu_context.h>
+
+namespace ps1::interp {
+
+class Interpreter {
+public:
+  Interpreter();
+  ~Interpreter();
+  Interpreter(const Interpreter &) = delete;
+  Interpreter &operator=(const Interpreter &) = delete;
+
+  /// The runtime's instance (the game has one CPU).
+  static Interpreter &instance();
+
+  /// Reads the recompiler metadata (TOML: [[hle_functions]], [[entry_hooks]],
+  /// [[idle_loops]], [[pump_only]], [[patches]], [[overlays]]). Overlay
+  /// binaries named there give module-scoped hooks a residency fingerprint.
+  /// False with `err` set if the file can't be read.
+  bool loadMetadata(const std::string &path, std::string &err);
+
+  // Metadata added by hand (tests, or a game without a TOML).
+  void addHle(uint32_t addr, const std::string &psyqName);
+  void addEntryHook(uint32_t addr, const std::string &hookName);
+  void addIdleLoop(uint32_t branchAddr);
+  void addPumpOnly(uint32_t branchAddr);
+  void addPatch(uint32_t addr, uint32_t expected, uint32_t replacement,
+                const std::string &flag);
+  void clearMetadata();
+
+  /// Runs the guest function at `addr` until it returns (`jr` to the return
+  /// address this call installs). `ctx->r31` is put back afterwards, as a
+  /// recompiled function that restores its $ra leaves it.
+  void call(recomp_context *ctx, uint32_t addr);
+
+  /// Guest RAM [phys, phys+len) changed behind the CPU's back.
+  void noteExternalWrite(uint32_t phys, uint32_t len);
+  /// Drops every cached block (at the next safe point if one is running).
+  void flushAll();
+
+  struct Stats {
+    uint64_t instructions = 0; // guest instructions executed
+    uint64_t blocks = 0;       // blocks executed
+    uint64_t compiled = 0;     // blocks decoded
+    uint64_t invalidated = 0;  // blocks dropped by writes
+    uint64_t flushes = 0;      // whole-cache flushes
+    uint64_t hleCalls = 0;     // HLE functions run in place of guest code
+  };
+  Stats stats() const;
+  /// Cached block count (tests).
+  size_t cachedBlocks() const;
+
+  struct Impl;
+
+private:
+  std::unique_ptr<Impl> p_;
+};
+
+} // namespace ps1::interp

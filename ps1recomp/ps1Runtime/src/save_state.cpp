@@ -1,3 +1,4 @@
+#include "runtime/cpu_exec.h"
 #include "runtime/save_state.h"
 #include <cstring>
 #include <fmt/format.h>
@@ -143,6 +144,7 @@ bool SaveState::load(const std::string &path, recomp_context &ctx, Memory &mem,
 
   // RAM (2MB)
   readBytes(f, mem.ramPtr(), Memory::RAM_SIZE);
+  ps1_ram_written(0, Memory::RAM_SIZE);
 
   // Scratchpad (1KB)
   readBytes(f, mem.scratchpadPtr(), Memory::SCRATCHPAD_SIZE);

@@ -8,6 +8,7 @@
 // used. Separates "the game culls the room" from "the room's packets are
 // built but never drawn".
 
+#include "runtime/cpu_exec.h"
 #include "runtime/cpu_context.h"
 #include "runtime/memory.h"
 #include "runtime/psyq/psyq_registry.h"
@@ -295,7 +296,7 @@ void callGuest(recomp_context *ctx, uint32_t fn, uint32_t a0, uint32_t a1) {
   const ps1::CPUContext saved = static_cast<const ps1::CPUContext &>(*ctx);
   ctx->r[4] = a0;
   ctx->r[5] = a1;
-  recomp_dispatch(ctx->mem->ramPtr(), ctx, fn);
+  ps1_guest_call(ctx->mem->ramPtr(), ctx, fn);
   static_cast<ps1::CPUContext &>(*ctx) = saved;
 }
 
