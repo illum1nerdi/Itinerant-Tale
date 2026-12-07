@@ -484,7 +484,10 @@ Order matters here. Reach gameplay first, then do controller support **before an
   - The setting is `[menus] confirm` / `PS1_CONFIRM`. Smoke runs default to original, and `every-submenu-modern` covers the modern layout.
   - Regress 14/14.
   - Watch in play-testing: yes/no prompts at doors, save points and chests (examine mode 9 isn't counted as a menu).
-  - **Quick Manual icons (user decision, 2026-12-06): always show the button that really does the described action under the current config.**
+  - **Quick Manual icons (user decision, 2026-12-06): always show the button that really does the described action under the current config.** **Done 2026-12-06:**
+    - The MENUE drawSprite hook (`vs_manual_sprite`) swaps only the tagged menu lines (`kManualIcons`: HELP01 Menu Mode and L2 shortcut, HELP13 Area Map).
+    - Regress: quick-manual-icons-modern/original.
+    - The "blank pages / □ doesn't turn" note was wrong: hold □ and press ↓ to turn pages.
     - A line about a field or battle action (e.g. "○ attacks") keeps the native icon, because those buttons aren't swapped.
     - A line about confirming or cancelling in menus shows the swapped icon.
     - With "original", every icon is native.
