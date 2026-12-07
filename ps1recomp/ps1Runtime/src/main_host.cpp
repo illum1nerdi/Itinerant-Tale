@@ -2408,6 +2408,19 @@ int main(int argc, char *argv[]) {
   g_gpu = &gpu;
   gpu.setDither(ps1::gpu::filterSettings().currentDither());
   gpu.setTrueColor(ps1::gpu::filterSettings().trueColor.load(std::memory_order_relaxed));
+  // PS1_INTERNAL_RES=2..4: polygons are also drawn at that scale into a
+  // shadow buffer (docs/notes/hardware-renderer.md, increment 1). Display
+  // only, and so far only in the filmstrip (hires_<vblank>.ppm); the
+  // presenters still show the 1x picture. Off by default.
+  if (const char *e = std::getenv("PS1_INTERNAL_RES"); e && *e) {
+    const int n = std::atoi(e);
+    if (n >= 2 && n <= 4) {
+      gpu.setInternalRes(n);
+      fmt::print(stderr, "[display] internal resolution {}x (filmstrip only)\n", n);
+    } else if (n != 1) {
+      fmt::print(stderr, "[display] PS1_INTERNAL_RES: expected 1..4, got '{}'\n", e);
+    }
+  }
   ps1::spu::SPU spu;
   ps1::DMA dma;
   ps1::InterruptController irqCtrl;
@@ -4855,6 +4868,13 @@ int main(int argc, char *argv[]) {
       const uint32_t vblanks =
           ps1::psyq::psyq_state().vsyncCounter.load(std::memory_order_acquire);
       const uint32_t bucket = vblanks / shotEvery;
+      // PS1_INTERNAL_RES: the snapshot composes the N x picture only for the
+      // last few VBlanks before a shot (a few ms a VBlank at 4x).
+      if (gpu.internalRes() > 1) {
+        constexpr uint32_t kLead = 4;
+        gpu.wantHiResSnapshot((vblanks + kLead) / shotEvery != lastShotBucket &&
+                              vblanks + kLead >= shotFrom);
+      }
       if (bucket != lastShotBucket && vblanks >= shotFrom) {
         lastShotBucket = bucket;
         ps1::gpu::writeVramPpm(gpu,
@@ -4864,6 +4884,18 @@ int main(int argc, char *argv[]) {
         // window shows.
         ps1::gpu::writeDisplaySnapshotPpm(gpu,
                     fmt::format("{}/disp_{:05}.ppm", shotDir, vblanks).c_str());
+        // PS1_INTERNAL_RES: the same snapshot from the shadow buffer.
+        if (gpu.internalRes() > 1) {
+          std::vector<uint8_t> hi;
+          uint32_t hw = 0, hh = 0;
+          if (gpu.copyHiResSnapshot(hi, hw, hh))
+            if (std::FILE *out = std::fopen(
+                    fmt::format("{}/hires_{:05}.ppm", shotDir, vblanks).c_str(), "wb")) {
+              std::fprintf(out, "P6\n%u %u\n255\n", hw, hh);
+              std::fwrite(hi.data(), 1, hi.size(), out);
+              std::fclose(out);
+            }
+        }
         // The window's look: the same snapshot through the screen filters,
         // rendered by the presenter offscreen at PS1_SHOT_FILTER_SIZE (WxH,
         // default 1280x960) into filt_<vblank>_<filter>.ppm. Which filters:

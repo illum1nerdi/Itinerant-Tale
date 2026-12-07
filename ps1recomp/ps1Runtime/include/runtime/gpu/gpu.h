@@ -139,6 +139,29 @@ public:
   void setTrueColor(bool on) { trueColorReq_.store(on, std::memory_order_relaxed); }
   bool trueColor() const { return trueColorReq_.load(std::memory_order_relaxed); }
 
+  // Internal resolution (docs/notes/hardware-renderer.md, increment 1):
+  // with a scale N of 2..4, polygons are also drawn into a shadow buffer N
+  // times as wide and tall, for display only. VRAM stays the 1x source of
+  // truth (textures, copies, readbacks, the presented picture). Each shadow
+  // block is tagged with the VRAM word it belongs to and is shown only while
+  // that word is still in VRAM; anything else that writes a pixel (sprites,
+  // lines, fills, copies, uploads) drops its block back to the 1x pixel.
+  // Off (1) by default; not combined with true colour yet (true colour wins).
+  // Call before the game thread starts drawing (PS1_INTERNAL_RES).
+  void setInternalRes(int scale);
+  int internalRes() const { return hrScale_; }
+  // The last VBlank snapshot's display area at the internal resolution, as
+  // RGB888 (`w` x `h` = N x the display size). False when the scale is 1 or
+  // the snapshot has no such picture (24-bit, blanked, display off, true
+  // colour).
+  bool copyHiResSnapshot(std::vector<uint8_t> &rgb, uint32_t &w, uint32_t &h) const;
+  // The snapshot composes the N x picture only while one is wanted (it is
+  // costly at 4x): the filmstrip asks a couple of VBlanks before a shot and
+  // stops asking once it has taken it.
+  void wantHiResSnapshot(bool on) { hrWanted_.store(on, std::memory_order_relaxed); }
+  // The same from the live buffers (game thread; tests).
+  bool composeHiResDisplay(std::vector<uint8_t> &rgb, uint32_t &w, uint32_t &h) const;
+
   /// Push accumulated GPU counters into ps1::metrics at shutdown.
   /// `ps1::metrics::count()` accumulates, so this publishes only what has
   /// accrued since the previous call: main_host reaches this from two
@@ -454,7 +477,48 @@ private:
       return;
     c.raw |= maskSet_;
     vram_[idx] = c;
+    if (hrScale_ > 1) // a polygon's own 1x pass keeps its shadow block
+      hrTag_[idx] = hrRetag_ ? c.raw : static_cast<uint16_t>(~c.raw);
   }
+  // Internal resolution (setInternalRes). hrVram_ is (1024*N) x (512*N);
+  // hrTag_ is per VRAM pixel: its N x N block is current while the tag
+  // equals the VRAM word. hrRetag_ is set while a polygon's 1x pass runs
+  // after its shadow pass, so plot() re-tags instead of dropping the block.
+  int hrScale_ = 1;
+  bool hrRetag_ = false;
+  std::atomic<bool> hrWanted_{false};
+  std::vector<Color16> hrVram_;
+  std::vector<uint16_t> hrTag_;
+  std::vector<uint8_t> displayHiRgb_; // snapshot; guarded by displayMutex_
+  uint32_t displayHiW_ = 0, displayHiH_ = 0;
+  void forgetHiRes(uint32_t idx) {
+    if (hrScale_ > 1)
+      hrTag_[idx] = static_cast<uint16_t>(~vram_[idx].raw);
+  }
+  void resetHiResTags();
+  // Fills a stale block with its VRAM word, so a polygon edge drawn into it
+  // keeps the pixel's 1x colour around it.
+  void materializeHiRes(uint32_t idx);
+  // A triangle (already wound counter-clockwise: area > 0) into the shadow
+  // buffer: the same rules as the 1x rasterizers, at N x N samples per pixel.
+  struct HiResTri {
+    Vertex v[3];
+    TexCoord t[3];
+    Color24 c[3];
+    Color16 flat; // untextured, unshaded
+    bool textured, gouraud, raw, blend;
+    uint16_t tpage, clut;
+  };
+  void hiResTriangle(const HiResTri &tri);
+  // Runs a polygon's shadow pass (when on and true colour is off) and arms
+  // the re-tag for its 1x pass; the returned guard disarms it.
+  struct RetagGuard {
+    bool &flag;
+    ~RetagGuard() { flag = false; }
+  };
+  bool hiResActive() const { return hrScale_ > 1 && !trueColor_; }
+  void composeHiRes(const DisplayState &ds, std::vector<uint8_t> &rgb, uint32_t &w,
+                    uint32_t &h) const;
   bool maskCheck_ = false;
   uint16_t maskSet_ = 0; // 0x8000 when E6 bit 0 is set
 
