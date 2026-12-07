@@ -467,7 +467,11 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - **Possible user question:** what happens to field/battle actions on those buttons? Ask under "Questions for the user" if a choice is needed.
   - **Prompts follow it:** the game's own on-screen prompts (icon swap item) draw the swapped icons, so the screen never says "○ OK" when ✕ is OK. The same goes for the First Boot prompt bar. This sits alongside the existing per-position mapping and the Nintendo swap in controls.toml.
   - *Done when:* with the default, ✕ confirms and ○ backs out of every game menu and our menus, the prompts show the matching icons, and "Original" restores the stock behaviour.
-- [ ] **Scaling clean-up (user decisions, 2026-12-06).**
+- [x] **Scaling clean-up (user decisions, 2026-12-06).** **Done 2026-12-06:**
+  - `Scaling::Stretch` is removed, so F7 cycles integer/fit, and "stretch"/"fill" map to fit with a log note.
+  - `chooseWindowSize()` grows the default window by the desktop scale (SDL hdpi/96), snapped to a 320×240 multiple, and re-picks it on a display change.
+  - 1515 tests pass; regress 13/13.
+  - Untested: a real scaled desktop and the monitor move.
   - **Remove `stretch`.** Never scale one axis without the other: any non-integer scaling (`fit`, "Fill screen") scales width and height together and keeps the 4:3 shape (pillarbox or letterbox as needed). Drop `stretch` from `--scaling`, F7's cycle, controls.toml and docs, and treat an old config value as `fit`.
   - **Windowed size on scaled desktops (125/150%…).** Keep per-monitor DPI awareness, so pixels stay sharp and Windows doesn't blur-resize the window. Choose the default window's integer multiple from the monitor's scale factor, so the window looks the expected size beside other apps. Re-pick it when the window moves to a monitor with a different scale. Fullscreen is unaffected: it always uses the monitor's real resolution.
   - *Done when:* F7 cycles only Integer/Fill screen; `--scaling stretch` maps to `fit` with a note; and on a 150% desktop the default window is about 1.5× larger in real pixels than at 100%, still an exact integer multiple.
