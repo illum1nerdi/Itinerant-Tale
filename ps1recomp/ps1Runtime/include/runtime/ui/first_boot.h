@@ -16,6 +16,7 @@
 // calibration, volume, and a last page that ends it.
 
 #include "runtime/gpu/screen_filter.h"
+#include "runtime/ui/first_boot_stills.h"
 #include "runtime/ui/menu.h"
 
 #include <optional>
@@ -44,6 +45,7 @@ struct FirstBootIcons {
   std::string left, right;   // the d-pad (or arrow keys)
   std::string cross, circle; // the buttons bound to the PS1's Cross / Circle
   std::string pageL, pageR;  // the buttons bound to L1 / R1 (Settings categories)
+  std::string stillL, stillR; // the buttons bound to L2 / R2 (the preview's picture)
 };
 
 class FirstBootMenu {
@@ -86,6 +88,15 @@ public:
   int pageNumber() const;
   int pageCount() const;
 
+  /// The game stills the previews show (first_boot_stills.h), owned by the
+  /// caller; none (or nullptr): the procedural scene. L2/R2 flip between
+  /// them on every page with a preview, and the choice stays across pages.
+  void setStills(const std::vector<Still> *stills);
+  /// The still on show (an index into the stills).
+  int still() const { return still_; }
+  /// Whether this page's preview shows a still.
+  bool showsStill() const;
+
   /// The screen for the toolkit to draw. `icons`: names in `family`.
   View view(const FirstBootIcons &icons, const IconAtlas *atlas, const std::string &family) const;
 
@@ -102,13 +113,16 @@ private:
   Page nextPage(Page p, int dir) const;
 
   FirstBootChoices chosen_, live_;
+  const std::vector<Still> *stills_ = nullptr;
+  int still_ = 0;
   Page page_ = Page::Display;
   int cursor_ = 0;
   bool save_ = false, tone_ = false, finished_ = false;
 };
 
-/// Draws the scene the filter/scaling pages preview on: a small night view
-/// with a moon, a stone keep, colour bars and fine detail, all procedural.
+/// Draws the scene the filter/scaling pages preview on without the game's
+/// stills: a small night view with a moon, a stone keep, colour bars and
+/// fine detail, all procedural.
 void drawPreviewScene(Canvas &c, int x, int y, int w, int h);
 /// The brightness calibration panel: a black and a white field, each with a
 /// symbol only just darker/lighter than it.

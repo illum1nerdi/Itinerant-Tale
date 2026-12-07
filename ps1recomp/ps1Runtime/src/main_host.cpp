@@ -1390,6 +1390,7 @@ static bool runHostMenu(ps1::gpu::Presenter &renderer,
   Action heldDir = Action::None;
   uint64_t heldNextMs = 0;
   int stickX = 0, stickY = 0; // -1, 0, +1 past half tilt
+  bool triggerL = false, triggerR = false;
 
   ps1::ui::Canvas canvas;
   size_t scriptPos = 0;
@@ -1463,7 +1464,17 @@ static bool runHostMenu(ps1::gpu::Presenter &renderer,
       case SDL_CONTROLLERAXISMOTION: {
         device.onPadAxis(familyOf(ev.caxis.which), ev.caxis.value, now);
         const int v = ev.caxis.value > 16384 ? 1 : ev.caxis.value < -16384 ? -1 : 0;
-        if (ev.caxis.axis == SDL_CONTROLLER_AXIS_LEFTX && v != stickX) {
+        // The triggers are axes in SDL: L2/R2 flip a preview's still, once
+        // per pull past the bindings' trigger threshold.
+        if (ev.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT ||
+            ev.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT) {
+          const bool left = ev.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT;
+          bool &held = left ? triggerL : triggerR;
+          const bool pulled = ev.caxis.value > 8000;
+          if (pulled && !held)
+            press(left ? Action::PrevStill : Action::NextStill);
+          held = pulled;
+        } else if (ev.caxis.axis == SDL_CONTROLLER_AXIS_LEFTX && v != stickX) {
           stickX = v;
           if (v)
             hold(v < 0 ? Action::Left : Action::Right);
@@ -1521,6 +1532,8 @@ static bool runHostMenu(ps1::gpu::Presenter &renderer,
       else if (verb == "back") press(Action::Back);
       else if (verb == "l1") press(Action::PrevPage);
       else if (verb == "r1") press(Action::NextPage);
+      else if (verb == "l2") press(Action::PrevStill);
+      else if (verb == "r2") press(Action::NextStill);
       else if (verb == "quit") live = false;
       else if (verb == "shot") {
         const std::string name = step.find(':') != std::string::npos
@@ -1578,6 +1591,8 @@ static bool runHostMenu(ps1::gpu::Presenter &renderer,
     icons.circle = iconFor(ps1::input::BTN_CIRCLE);
     icons.pageL = iconFor(ps1::input::BTN_L1);
     icons.pageR = iconFor(ps1::input::BTN_R1);
+    icons.stillL = iconFor(ps1::input::BTN_L2);
+    icons.stillR = iconFor(ps1::input::BTN_R2);
     if (keyboard) { // Enter and Esc always work, and every keyboard has them
       icons.confirm = "key_enter";
       icons.back = "key_esc";
@@ -1594,6 +1609,61 @@ static bool runHostMenu(ps1::gpu::Presenter &renderer,
   return menu.finished();
 }
 
+// The First Boot previews' game stills (runtime/ui/first_boot_stills.h),
+// from the player's disc: read from the cache in game_assets/first_boot/
+// (never shipped, ignored by git) or rendered from the disc and cached.
+// Empty without a readable disc: the menu shows its own procedural scene.
+// PS1_STILLS_ROOM=ZONEnnn:MAPnnn picks another room (measuring; not cached).
+static std::string g_firstBootDisc; // the image the guest will mount
+static std::vector<ps1::ui::Still> firstBootStills(const std::string &discPath) {
+  std::vector<ps1::ui::Still> stills;
+  std::error_code ec;
+  if (discPath.empty() || !std::filesystem::is_regular_file(discPath, ec))
+    return stills;
+  const char *roomEnv = std::getenv("PS1_STILLS_ROOM");
+  const std::string room = roomEnv ? roomEnv : "";
+  // The cache key: the renderer's version and the image's name, size and
+  // modification time.
+  const uint64_t size = std::filesystem::file_size(discPath, ec);
+  const auto mtime = std::filesystem::last_write_time(discPath, ec).time_since_epoch().count();
+  uint64_t key = 0xCBF29CE484222325ull ^ ps1::ui::kStillsVersion;
+  for (char ch : std::filesystem::path(discPath).filename().string() + std::to_string(size) +
+                     ":" + std::to_string(mtime))
+    key = (key ^ static_cast<uint8_t>(ch)) * 0x100000001B3ull;
+  const auto cache = std::filesystem::path("game_assets") / "first_boot" / "stills.bin";
+  if (room.empty() && ps1::ui::loadStills(cache, key, stills)) {
+    fmt::print("[firstboot] {} game stills from {}\n", stills.size(), cache.string());
+    return stills;
+  }
+  // A second GPU would truncate a GPU recording (PS1_GPU_RECORD).
+  if (const char *rec = std::getenv("PS1_GPU_RECORD"); rec && *rec)
+    return stills;
+  const uint64_t t0 = SDL_GetTicks64();
+  ps1::cdrom::VirtualFs disc;
+  if (!disc.loadDisc(discPath))
+    return stills;
+  std::string log;
+  try {
+    stills = ps1::ui::renderFirstBootStills(
+        [&](const std::string &file) { return disc.readFile(file); }, log, room);
+  } catch (const std::exception &e) { // a bad image: the procedural scene
+    fmt::print(stderr, "[firstboot] stills failed: {}\n", e.what());
+    return {};
+  }
+  for (size_t p = 0, q; p < log.size(); p = q + 1) {
+    q = log.find('\n', p);
+    if (q == std::string::npos)
+      q = log.size();
+    if (q > p)
+      fmt::print("[firstboot] stills: {}\n", log.substr(p, q - p));
+  }
+  fmt::print("[firstboot] rendered {} game stills in {} ms\n", stills.size(),
+             SDL_GetTicks64() - t0);
+  if (room.empty() && !stills.empty() && !ps1::ui::saveStills(cache, key, stills))
+    fmt::print(stderr, "[firstboot] can't write {}\n", cache.string());
+  return stills;
+}
+
 // Shows the First Boot menu until it is finished (true) or the window is
 // closed (false). Runs on the main thread, before the guest starts or with it
 // paused, drawing through gpu::hostScreen() and the presenter.
@@ -1604,6 +1674,8 @@ static bool runFirstBoot(ps1::gpu::Presenter &renderer,
   fmt::print("[firstboot] showing the First Boot menu ({})\n", g_settings.path().string());
   const ps1::ui::FirstBootChoices initial = currentChoices();
   ps1::ui::FirstBootMenu fb(initial);
+  const std::vector<ps1::ui::Still> stills = firstBootStills(g_firstBootDisc);
+  fb.setStills(&stills);
   ps1::ui::FirstBootChoices saved = initial;
   ChoicesOrigin origin;
   origin.initial = initial;
@@ -2844,6 +2916,19 @@ int main(int argc, char *argv[]) {
       }
     }
   }
+
+  // The disc as it will be mounted below (PS1_DISC, the config's or the
+  // command line's image, or the one beside a .boot.exe): the First Boot
+  // menu's stills come from it.
+  g_firstBootDisc = explicit_disc_path;
+  if (const char *e = std::getenv("PS1_DISC"); e && *e)
+    g_firstBootDisc = e;
+  else if (g_firstBootDisc.empty() && input_path.ends_with(".boot.exe"))
+    g_firstBootDisc = input_path.substr(0, input_path.size() - 9);
+  else if (g_firstBootDisc.empty() &&
+           (input_path.ends_with(".bin") || input_path.ends_with(".cue") ||
+            input_path.ends_with(".chd") || input_path.ends_with(".ecm")))
+    g_firstBootDisc = input_path;
 
   // The First Boot menu, before the guest starts (so before any logo): on a
   // first run, or with --first-boot / PS1_FIRST_BOOT=1. Debug runs and

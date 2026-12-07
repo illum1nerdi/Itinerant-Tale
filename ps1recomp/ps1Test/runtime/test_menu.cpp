@@ -2,9 +2,11 @@
 // First Boot menu's logic (runtime/ui/first_boot.h).
 
 #include <algorithm>
+#include <filesystem>
 #include <gtest/gtest.h>
 #include <runtime/input/input.h>
 #include <runtime/ui/first_boot.h>
+#include <runtime/ui/first_boot_stills.h>
 #include <runtime/ui/menu.h>
 #include <runtime/ui/debug_menu.h>
 #include <runtime/ui/settings_menu.h>
@@ -250,6 +252,97 @@ TEST(FirstBoot, PromptsUseTheGivenIcons) {
   const View second = m.view(icons, nullptr, "playstation");
   ASSERT_EQ(second.prompts.size(), 2u);
   EXPECT_EQ(second.prompts[1].icons[0], "face_right");
+}
+
+namespace {
+// Stills of one flat colour each (the real ones come from the disc).
+std::vector<Still> flatStills() {
+  std::vector<Still> s(3);
+  const char *names[] = {"Ashley", "Dragon", "Title screen"};
+  for (int i = 0; i < 3; ++i) {
+    s[i].name = names[i];
+    s[i].w = kStillW;
+    s[i].h = kStillH;
+    s[i].rgb[0].assign(static_cast<size_t>(kStillW) * kStillH * 3, static_cast<uint8_t>(40 * (i + 1)));
+  }
+  return s;
+}
+} // namespace
+
+TEST(FirstBoot, L2R2FlipStillsAndTheChoiceStaysAcrossPages) {
+  EXPECT_EQ(actionForButton(ps1::input::BTN_L2, true), Action::PrevStill);
+  EXPECT_EQ(actionForButton(ps1::input::BTN_R2, false), Action::NextStill);
+  const auto stills = flatStills();
+  auto m = fresh();
+  m.setStills(&stills);
+  m.handle(Action::NextStill); // the Display page has no preview: no change
+  EXPECT_EQ(m.still(), 0);
+  m.handle(Action::Confirm); // to Scaling
+  EXPECT_TRUE(m.showsStill());
+  m.handle(Action::NextStill);
+  EXPECT_EQ(m.still(), 1);
+  m.handle(Action::PrevStill);
+  m.handle(Action::PrevStill); // wraps
+  EXPECT_EQ(m.still(), 2);
+  FirstBootIcons icons;
+  icons.stillL = "l2";
+  icons.stillR = "r2";
+  const View v = m.view(icons, nullptr, "playstation");
+  const auto it = std::find_if(v.prompts.begin(), v.prompts.end(),
+                               [](const Prompt &p) { return p.label == "Title screen"; });
+  ASSERT_NE(it, v.prompts.end());
+  EXPECT_EQ(it->icons[0], "l2");
+  EXPECT_EQ(it->icons[1], "r2");
+  m.handle(Action::Confirm); // to Filter: the same still
+  ASSERT_EQ(m.page(), Page::Filter);
+  EXPECT_EQ(m.still(), 2);
+  // The preview draws the still itself.
+  Canvas c;
+  c.clear({0, 0, 0});
+  const View fv = m.view(icons, nullptr, "playstation");
+  ASSERT_TRUE(fv.preview);
+  EXPECT_EQ(fv.previewW, kStillW + 4);
+  drawView(c, fv, IconAtlas{}, "playstation");
+  bool found = false;
+  for (size_t i = 0; i + 2 < c.rgb.size(); i += 3)
+    found = found || (c.rgb[i] == 120 && c.rgb[i + 1] == 120 && c.rgb[i + 2] == 120);
+  EXPECT_TRUE(found);
+}
+
+TEST(FirstBoot, WithoutStillsTheProceduralSceneStays) {
+  auto m = fresh();
+  m.handle(Action::Confirm);
+  EXPECT_FALSE(m.showsStill());
+  m.handle(Action::NextStill);
+  EXPECT_EQ(m.still(), 0);
+  const View v = m.view({}, nullptr, "");
+  EXPECT_EQ(v.previewW, 104);
+  for (const Prompt &p : v.prompts)
+    EXPECT_NE(p.label, "Ashley");
+}
+
+TEST(FirstBootStills, CacheRoundTripsAndChecksTheKey) {
+  auto stills = flatStills();
+  stills[1].rgb[1].assign(stills[1].rgb[0].size(), 7);
+  const auto file = std::filesystem::temp_directory_path() / "itinerant_stills_test.bin";
+  ASSERT_TRUE(saveStills(file, 42, stills));
+  std::vector<Still> back;
+  EXPECT_FALSE(loadStills(file, 43, back));
+  ASSERT_TRUE(loadStills(file, 42, back));
+  ASSERT_EQ(back.size(), 3u);
+  EXPECT_EQ(back[2].name, "Title screen");
+  EXPECT_EQ(back[1].look(StillLook::NoDither)[0], 7);
+  EXPECT_EQ(back[0].look(StillLook::TrueColor)[0], 40); // falls back to Original
+  EXPECT_NEAR(ditheredShare(back[1]), 1.0, 1e-9);
+  std::filesystem::remove(file);
+}
+
+TEST(FirstBootStills, NothingFromAnEmptyDisc) {
+  std::string log;
+  const auto stills =
+      renderFirstBootStills([](const std::string &) { return std::nullopt; }, log);
+  EXPECT_TRUE(stills.empty());
+  EXPECT_NE(log.find("Ashley"), std::string::npos);
 }
 
 // --- Settings menu ----------------------------------------------------------

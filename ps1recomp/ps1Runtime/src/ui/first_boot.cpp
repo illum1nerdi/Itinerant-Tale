@@ -59,6 +59,24 @@ bool FirstBootMenu::takeToneRequest() {
   return t;
 }
 
+void FirstBootMenu::setStills(const std::vector<Still> *stills) {
+  stills_ = stills && !stills->empty() ? stills : nullptr;
+  still_ = 0;
+}
+
+bool FirstBootMenu::showsStill() const {
+  if (!stills_)
+    return false;
+  switch (page_) {
+  case Page::Scaling:
+  case Page::Filter:
+  case Page::Curvature:
+  case Page::Signal:
+  case Page::Calibration: return true;
+  default: return false;
+  }
+}
+
 bool FirstBootMenu::pageShown(Page p) const {
   if (p == Page::Curvature)
     return chosen_.filter == ScreenFilter::Crt;
@@ -255,6 +273,14 @@ void FirstBootMenu::handle(Action a) {
       return;
     enterPage(nextPage(page_, -1), -1);
     return;
+  case Action::PrevStill:
+  case Action::NextStill: {
+    if (!showsStill())
+      return;
+    const int n = static_cast<int>(stills_->size());
+    still_ = (still_ + (a == Action::NextStill ? 1 : n - 1)) % n;
+    return;
+  }
   default: return;
   }
 }
@@ -270,8 +296,17 @@ View FirstBootMenu::view(const FirstBootIcons &icons, const IconAtlas *atlas,
   const Prompt select{{icons.confirm}, "Select"};
   const Prompt next{{icons.confirm}, "Next"};
   const Prompt change{{icons.left, icons.right}, "Change"};
-  auto scenePreview = [](Canvas &c, int x, int y, int w, int h) {
-    drawPreviewScene(c, x, y, w, std::min(h, 84));
+  // The game's stills when the disc gave us some (L2/R2 flip them), else
+  // the procedural scene.
+  const Still *still = showsStill() ? &(*stills_)[still_] : nullptr;
+  const int sceneW = still ? kStillW + 4 : 104;
+  // Pages with value rows ("Brightness < +0.0 >") keep more room for them.
+  const int pickerSceneW = still ? 124 : 104;
+  auto scenePreview = [still](Canvas &c, int x, int y, int w, int h) {
+    if (still)
+      drawStill(c, x, y, w, std::min(h, kStillH + 4), *still);
+    else
+      drawPreviewScene(c, x, y, w, std::min(h, 84));
   };
   switch (page_) {
   case Page::Display:
@@ -286,27 +321,27 @@ View FirstBootMenu::view(const FirstBootIcons &icons, const IconAtlas *atlas,
               "black border.",
               "Fill screen: the 4:3 picture as large as the screen allows. Neither one ever "
               "stretches it."};
-    v.previewW = 104;
+    v.previewW = sceneW;
     v.preview = scenePreview;
     break;
   case Page::Filter:
     v.heading = "Screen filter";
     v.body = {"How should the picture look? Move over each one to see it on this screen, then "
               "pick one."};
-    v.previewW = 104;
+    v.previewW = sceneW;
     v.preview = scenePreview;
     break;
   case Page::Signal:
     v.heading = "Video signal";
     v.body = {"The cable between the console and the TV. RGB is the cleanest; Composite and RF "
               "add the colour bleed of an old TV."};
-    v.previewW = 104;
+    v.previewW = sceneW;
     v.preview = scenePreview;
     break;
   case Page::Curvature:
     v.heading = "Screen filter: CRT curvature";
     v.body = {"How curved the TV's glass is, from flat (0.0) to strongly rounded (1.0)."};
-    v.previewW = 104;
+    v.previewW = pickerSceneW;
     v.preview = scenePreview;
     break;
   case Page::Buttons: {
@@ -352,9 +387,16 @@ View FirstBootMenu::view(const FirstBootIcons &icons, const IconAtlas *atlas,
     v.heading = "Brightness";
     v.body = {"Adjust until each symbol is barely visible: the dark one on black, the light one "
               "on white."};
-    v.previewW = 104;
-    v.preview = [](Canvas &c, int x, int y, int w, int h) {
-      drawCalibration(c, x, y, w, std::min(h, 80));
+    v.previewW = pickerSceneW;
+    v.preview = [still](Canvas &c, int x, int y, int w, int h) {
+      if (!still) {
+        drawCalibration(c, x, y, w, std::min(h, 80));
+        return;
+      }
+      // The still above (to judge a real picture), the symbols below.
+      constexpr int kCalH = 40;
+      drawStill(c, x, y, w, std::min(h - kCalH - 2, kStillH + 4), *still);
+      drawCalibration(c, x, y + std::min(h - kCalH, kStillH + 6), w, kCalH);
     };
     break;
   case Page::Volume:
@@ -375,6 +417,8 @@ View FirstBootMenu::view(const FirstBootIcons &icons, const IconAtlas *atlas,
                       : picker || (cursor_ >= 0 && v.rows[cursor_].kind == Row::Kind::Action)
                           ? next
                           : select);
+  if (still && stills_->size() > 1)
+    v.prompts.push_back(Prompt{{icons.stillL, icons.stillR}, still->name});
   if (page_ != Page::Display)
     v.prompts.push_back(back);
   return v;
