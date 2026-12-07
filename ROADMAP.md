@@ -119,6 +119,9 @@ Order matters here. Reach gameplay first, then do controller support **before an
       - Past-the-wyvern traced at 4×: 184 reads, 0 restarts. Reviewer: fixed as asked. Regress 5/5.
       - **Waiting on the user:** load turbo, a loader patch, or leave it (PROGRESS questions).
 - [ ] **Gameplay bug reports (user request, 2026-12-05).** Once the game looks finished, the user plays it and finds bugs; they need a way to hand over what happened. Design in `docs/notes/bug-reports.md`.
+  - **Ready for playtest (2026-12-07):** F12 / L3+R3 reports include `summary.txt`, the RAM log tail, a 5-minute `state.csv` (zone/room/menu/mode/HP/MP) and `events.log` (warnings, errors, CD reads with file names).
+    - Crashes write the state/event rings; a 20 s hang writes a report automatically.
+    - **Left:** player position (no verified address); input replay (lockstep port); save states.
 - [x] **Fast forward (user request, 2026-12-05; moved up because it speeds up every test run).**
   - **Closed 2026-12-07:**
     - 8×, 16× and max keep starting notes (KON 120–1060/s); checkpoints sound-at-8x and sound-at-max.

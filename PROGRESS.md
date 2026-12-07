@@ -35,6 +35,14 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - The CRT mask, glow and brightness boost (1.25, which slightly clips highlights) are fixed for now: should they be settings like curvature?
 - **Dual-screen layout (asked 2026-12-05).** Which elements should move to the bottom screen by default? My proposal: the area map and HP/MP/RISK always; menus (equipment, inventory, workshop) open on the bottom screen while the game keeps running on top; the Chain/Defense gauges and target info stay on the top screen, because you watch them during combat timing. Not blocking: this needs the Android build, the hardware renderer and the HUD/UI work first.
 
+## Merges, 2026-12-07 (18-19): faster high-res rasterizer, bug reporter ready
+- **Rasterizer (exact-span rows, stepped attributes):** ms per VBlank went 2x 5.7→2.6, 3x 10.0→5.4, 4x 14.0→8.4.
+  - Output check: the gpu_replay hashes of 5864 4x frames are identical; the 4x screenshot differs in 0 pixels.
+  - A worker-thread prototype was not merged (user: don't hyper-optimise).
+- **Bug reporter:** summary, state and event rings, CD-read events, crash rings, hang watchdog.
+  - Smoke report shows "zone 9 room 0 - Entrance to Darkness (Wine Cellar)".
+- 1649 unit tests; regress 46/46.
+
 ## Merge, 2026-12-07 (17): host string table (English)
 - All port-drawn text moved to `assets/lang/en.toml`: 193 ids across First Boot, Game files, Settings, debug menu, prompts, OSD and chest labels.
 - `tools/check_strings.py` catches raw literals and missing or unused ids.
