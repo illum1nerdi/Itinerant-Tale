@@ -61,6 +61,7 @@
 #include <runtime/mdec/mdec.h>
 #include <runtime/memory.h>
 #include <runtime/config.h>
+#include <runtime/settings.h>
 #include <runtime/metrics.h>
 #include <runtime/spu/spu.h>
 #include <runtime/step_control.h>
@@ -558,25 +559,58 @@ static void recordAudio(const uint8_t *data, int len) {
   std::fflush(f);
 }
 
+// Output volume, 0..256 (256 = the SPU's own level): [audio] volume (0..1)
+// in controls.toml or settings.toml, default 0.5 (the faithful level was too
+// loud for the user, 2026-12-06); PS1_VOLUME (0..1) overrides. The menus
+// change it live.
+static std::atomic<int32_t> g_volume{128};
+static int32_t volumeFromUnit(double v) {
+  return static_cast<int32_t>(std::lround(std::clamp(v, 0.0, 1.0) * 256));
+}
+// A short soft tone the menus play when the volume changes (samples left;
+// the audio thread counts it down), so the level can be heard before the
+// game makes any sound.
+static std::atomic<int32_t> g_previewTone{0};
+static void mixPreviewTone(int16_t *pcm, uint32_t frames) {
+  int32_t left = g_previewTone.load(std::memory_order_relaxed);
+  if (left <= 0)
+    return;
+  static uint32_t phase = 0;
+  const int32_t total = 44100 / 5; // the tone's length, as startPreviewTone sets it
+  for (uint32_t i = 0; i < frames && left > 0; ++i, --left) {
+    // 440 Hz triangle, faded in and out over 10 ms so it doesn't click.
+    phase = (phase + 440u * 65536u / 44100u) & 0xFFFFu;
+    const int32_t tri = phase < 32768 ? static_cast<int32_t>(phase) - 16384
+                                      : 49152 - static_cast<int32_t>(phase);
+    const int32_t age = total - left, fade = 441;
+    const int32_t env = std::min({age, left, fade});
+    const int32_t s = tri * env / fade / 2; // about -18 dBFS before the volume
+    for (int c = 0; c < 2; ++c)
+      pcm[i * 2 + c] = static_cast<int16_t>(std::clamp(pcm[i * 2 + c] + s, -32768, 32767));
+  }
+  g_previewTone.store(left, std::memory_order_relaxed);
+}
+static void startPreviewTone() { g_previewTone.store(44100 / 5, std::memory_order_relaxed); }
+
 static void audioCallback(void * /*userdata*/, uint8_t *stream, int len) {
   if (!g_spu || g_spuOnGameThread.load(std::memory_order_relaxed)) {
     std::memset(stream, 0, len);
+    // The menus' volume tone plays before the game starts, too.
+    const uint32_t frames = len / (2 * sizeof(int16_t));
+    mixPreviewTone(reinterpret_cast<int16_t *>(stream), frames);
+    const int32_t volume = g_volume.load(std::memory_order_relaxed);
+    auto *pcm = reinterpret_cast<int16_t *>(stream);
+    for (uint32_t i = 0; i < frames * 2; ++i)
+      pcm[i] = static_cast<int16_t>((pcm[i] * volume) >> 8);
     return;
   }
   uint32_t numSamples = len / (2 * sizeof(int16_t)); // stereo S16
   g_spu->generateSamples(reinterpret_cast<int16_t *>(stream), numSamples);
   recordAudio(stream, len);
+  mixPreviewTone(reinterpret_cast<int16_t *>(stream), numSamples);
   // Output volume, after the hardware-accurate mix (and after the WAV
-  // capture, which keeps the SPU's own level). `PS1_VOLUME`, 0..1, default
-  // 0.5: the faithful level was too loud for the user (2026-12-06).
-  static const int32_t volume = [] {
-    const char *s = std::getenv("PS1_VOLUME");
-    char *end = nullptr;
-    double v = s ? std::strtod(s, &end) : 0.5;
-    if (s && end == s)
-      v = 0.5; // unparseable: the default, not silence
-    return static_cast<int32_t>(std::clamp(v, 0.0, 1.0) * 256);
-  }();
+  // capture, which keeps the SPU's own level): g_volume.
+  const int32_t volume = g_volume.load(std::memory_order_relaxed);
   if (volume != 256) {
     auto *pcm = reinterpret_cast<int16_t *>(stream);
     for (uint32_t i = 0; i < numSamples * 2; ++i)
@@ -651,6 +685,14 @@ static void parseGameOptions(const std::string &text) {
           std::clamp<int64_t>(toml::find<int64_t>(doc.at("game"), "hold_menu_for_map_ms"), 100, 3000));
     if (doc.contains("game") && doc.at("game").contains("list_paging"))
       g_listPaging = toml::find<bool>(doc.at("game"), "list_paging");
+    if (doc.contains("audio") && doc.at("audio").contains("volume")) {
+      const auto &v = doc.at("audio").at("volume");
+      if (v.is_floating() || v.is_integer())
+        g_volume = volumeFromUnit(v.is_floating() ? v.as_floating()
+                                                  : static_cast<double>(v.as_integer()));
+      else
+        fmt::print(stderr, "[audio] volume: expected a number from 0 to 1\n");
+    }
   } catch (const std::exception &e) {
     fmt::print(stderr, "[game] controls.toml: {}\n", e.what());
   }
@@ -721,6 +763,70 @@ static void loadControls() {
   for (const auto &e : errors)
     fmt::print(stderr, "[display] controls.toml: {}\n", e);
   parseGameOptions(text);
+}
+
+// The memory-card folder: `memcards/` beside the config; `[paths]
+// memcard_dir` overrides it, and PS1_MEMCARD_DIR overrides both (test runs
+// use a fresh directory). False (logged) when the config can't be parsed.
+static bool memcardDirFor(const std::string &configPath, std::filesystem::path &cardDir) {
+  cardDir = "memcards";
+  const char *cardEnv = std::getenv("PS1_MEMCARD_DIR");
+  if (cardEnv && *cardEnv) {
+    cardDir = cardEnv;
+  } else if (!configPath.empty()) {
+    try {
+      auto cfg = toml::parse(configPath);
+      if (cfg.contains("paths")) {
+        auto &paths = toml::find(cfg, "paths");
+        if (paths.contains("memcard_dir"))
+          cardDir = toml::find<std::string>(paths, "memcard_dir");
+      }
+    } catch (const std::exception &e) {
+      fmt::print(stderr, "Failed to parse config: {}\n", e.what());
+      return false;
+    }
+  }
+  return true;
+}
+
+// The player's settings file (runtime/settings.h): beside the memory-card
+// folder, or PS1_SETTINGS. Read after controls.toml, through the same
+// parsers, so a key the menus wrote wins over controls.toml; the command line
+// and PS1_* variables are applied after it and still win.
+static ps1::SettingsFile g_settings;
+static void loadSettingsFile(const std::string &configPath) {
+  std::filesystem::path cardDir;
+  if (!memcardDirFor(configPath, cardDir))
+    cardDir = "memcards";
+  g_settings.setPath(ps1::settingsPathFor(cardDir, std::getenv("PS1_SETTINGS")));
+  std::string err;
+  if (!g_settings.load(err)) {
+    fmt::print(stderr, "[settings] {}: {} (ignored; the menus will rewrite it)\n",
+               g_settings.path().string(), err);
+    return;
+  }
+  for (const auto &w : g_settings.warnings())
+    fmt::print(stderr, "[settings] {}: {}\n", g_settings.path().string(), w);
+  if (!g_settings.existed()) {
+    fmt::print("[settings] {} (not written yet)\n", g_settings.path().string());
+    return;
+  }
+  const std::string text = g_settings.text();
+  std::vector<std::string> errors;
+  int applied = g_bindings.applyToml(text, errors);
+  applied += ps1::gpu::applyDisplayToml(text, ps1::gpu::filterSettings(), errors);
+  for (const auto &e : errors)
+    fmt::print(stderr, "[settings] {}: {}\n", g_settings.path().string(), e);
+  parseGameOptions(text);
+  fmt::print("[settings] {} (first boot {})\n", g_settings.path().string(),
+             g_settings.firstBootDone() ? "done" : "not done");
+}
+
+// Writes g_settings, logging a failure (the choice still applies this run).
+static void saveSettingsFile() {
+  std::string err;
+  if (!g_settings.save(err))
+    fmt::print(stderr, "[settings] not saved: {}\n", err);
 }
 
 // The host handles these keys before the bindings (the SDL event loop), so a
@@ -1178,6 +1284,13 @@ int main(int argc, char *argv[]) {
   fmt::print("ps1Runtime -- PS1 Hardware Simulation (Full Integration)\n");
   loadGameControls(config_path);
   loadControls();
+  loadSettingsFile(config_path);
+  if (const char *s = std::getenv("PS1_VOLUME")) {
+    char *end = nullptr;
+    const double v = std::strtod(s, &end);
+    if (end != s) // unparseable: keep the setting, not silence
+      g_volume = volumeFromUnit(v);
+  }
   applyStorageChest();
   warnReservedKeys();
   // Screen filter: --filter, then PS1_FILTER, override controls.toml.
@@ -1336,23 +1449,9 @@ int main(int argc, char *argv[]) {
   // directory, so saves don't change what the title screen offers).  A
   // missing file is created from a freshly formatted card.
   {
-    std::filesystem::path cardDir = "memcards";
-    const char *cardEnv = std::getenv("PS1_MEMCARD_DIR");
-    if (cardEnv && *cardEnv) {
-      cardDir = cardEnv;
-    } else if (!config_path.empty()) {
-      try {
-        auto cfg = toml::parse(config_path);
-        if (cfg.contains("paths")) {
-          auto &paths = toml::find(cfg, "paths");
-          if (paths.contains("memcard_dir"))
-            cardDir = toml::find<std::string>(paths, "memcard_dir");
-        }
-      } catch (const std::exception &e) {
-        fmt::print(stderr, "Failed to parse config: {}\n", e.what());
-        return 1;
-      }
-    }
+    std::filesystem::path cardDir;
+    if (!memcardDirFor(config_path, cardDir))
+      return 1;
     std::error_code ec;
     std::filesystem::create_directories(cardDir, ec);
     // Bug reports go beside the memory-card folder (bug_reports/), or where
