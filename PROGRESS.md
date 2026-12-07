@@ -11,7 +11,6 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - (3) On desktops scaled to 125/150%, the windowed size is now in real pixels, so the window looks smaller there. OK?
   - (4) Keep `stretch` as a third scaling choice?
 - **Screen filters (2026-12-06):**
-  - Should CRT be the default filter? It is "none" for now.
   - Is the LCD look right? It has about 15% grid gaps and is slightly dimmer than the original.
   - Should F3–F6 be rebindable in controls.toml?
   - The CRT mask, glow and brightness boost (1.25, which slightly clips highlights) are fixed for now: should they be settings like curvature?
@@ -20,7 +19,6 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - (b) Patch the loader to start several files per frame.
   - (c) Leave it at about 2 s.
 
-- **Bug-report hotkeys (2026-12-05):** the plan in `docs/notes/bug-reports.md` uses F9 and the controller chord L3+R3 to save a report bundle. (Since L3 is now first person and R3 fast forward, the chord would trigger both, so it may want other buttons.) OK, or different buttons? Should it ask for a one-line note on the spot, or later? Always-on recording costs a few MB an hour of disk; always on, or a setting?
 - **Dual-screen layout (asked 2026-12-05).** Which elements should move to the bottom screen by default? My proposal: the area map and HP/MP/RISK always; menus (equipment, inventory, workshop) open on the bottom screen while the game keeps running on top; the Chain/Defense gauges and target info stay on the top screen, because you watch them during combat timing. Not blocking: this needs the Android build, the hardware renderer and the HUD/UI work first.
 - **DLSS Frame Generation and the GPL (asked 2026-12-05).** NVIDIA's Streamline/DLSS SDK is proprietary. This project is GPL-3.0 (from ps1-recomp), and shipping a GPL program linked to a proprietary SDK is a licence problem; the GPL's system-library exception probably doesn't cover it. Options: (a) FSR 3 only (MIT, works on every vendor's GPU); (b) DLSS loaded as an optional plugin the user installs separately; (c) get ps1-recomp's authors to agree to a licence exception. Nothing is blocked yet: frame generation needs the hardware renderer first. Recommendation: (a) now, revisit (b) later.
 
