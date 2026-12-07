@@ -2344,6 +2344,9 @@ int main(int argc, char *argv[]) {
   std::string input_path;
   std::string explicit_disc_path; // the command line's disc argument
   std::string config_disc_path;   // the config's [disc] image (the default)
+  // input_path is the config's [disc] exe_path (a dev copy of the boot EXE):
+  // the mounted disc's own boot EXE is preferred to it.
+  bool exe_from_config = false;
   std::string config_path;
   std::string renderer_name; // --renderer vulkan|opengl (default: Vulkan)
   // --filter none|bilinear|scanlines|crt|lcd (default: controls.toml
@@ -2442,8 +2445,10 @@ int main(int argc, char *argv[]) {
       auto cfg = toml::parse(config_path);
       if (cfg.contains("disc")) {
         auto &disc = toml::find(cfg, "disc");
-        if (disc.contains("exe_path"))
+        if (disc.contains("exe_path")) {
           input_path = toml::find<std::string>(disc, "exe_path");
+          exe_from_config = true;
+        }
         if (disc.contains("cue_path"))
           config_disc_path = toml::find<std::string>(disc, "cue_path");
         // Any image format (BIN/CUE, CHD, ECM, CCD, MDS, PBP, CSO, CDI, ISO).
@@ -3062,11 +3067,41 @@ int main(int argc, char *argv[]) {
   }
 
   // The player's game files (runtime/cdrom/game_files.h): PS1_DISC, the
-  // command line's disc, settings.toml [disc] path (saved by the game-files
-  // page), then the default: the config's [disc] image, or the image beside
-  // a .boot.exe (PS1_DISC_DEFAULT replaces it, for testing "not found").
-  // The First Boot menu's stills come from it too.
+  // command line's disc, the DISC folder of the install root, settings.toml
+  // [disc] path (saved by the game-files page or a find), the default (the
+  // config's [disc] image, or the image beside a .boot.exe; PS1_DISC_DEFAULT
+  // replaces it, for testing "not found"), then a sweep of the install
+  // folder. The First Boot menu's stills come from it too.
+  g_gameFilesDb = loadDumpDb(config_path);
   ps1::cdrom::GameFilesCandidates discCandidates;
+  // Test and scripted runs (they can't show the game-files page: an input
+  // script, lockstep, PS1_AUTO_CROSS or PS1_FIRST_BOOT=0) keep the old
+  // lookup: the config's image (or the saved one), existence only, so a
+  // populated DISC/ or another image in the tree can't change what they
+  // run. PS1_INSTALL_ROOT turns DISC/ and the sweep on for them.
+  const bool lookupScripted = [] {
+    for (const char *n : {"PS1_INPUT_SCRIPT", "PS1_STEP", "PS1_AUTO_CROSS"})
+      if (const char *e = std::getenv(n); e && *e)
+        return true;
+    if (const char *e = std::getenv("PS1_FIRST_BOOT"); e && *e) {
+      const std::string v = e;
+      return v == "0" || v == "false" || v == "off" || v == "no";
+    }
+    return false;
+  }();
+  const char *rootEnv = std::getenv("PS1_INSTALL_ROOT");
+  const bool rootGiven = rootEnv && *rootEnv;
+  // Only a game that names its known dumps looks in DISC/ and sweeps.
+  if (g_gameFilesDb && (!lookupScripted || rootGiven)) {
+    std::filesystem::path exeDir;
+    if (char *base = SDL_GetBasePath()) {
+      exeDir = std::filesystem::u8path(base);
+      SDL_free(base);
+    } else {
+      exeDir = std::filesystem::current_path();
+    }
+    discCandidates.installRoot = ps1::cdrom::installRoot(exeDir, rootGiven ? rootEnv : "");
+  }
   if (const char *e = std::getenv("PS1_DISC"); e && *e)
     discCandidates.env = e;
   discCandidates.commandLine = explicit_disc_path;
@@ -3080,9 +3115,50 @@ int main(int argc, char *argv[]) {
     discCandidates.fallback = input_path;
   if (const char *e = std::getenv("PS1_DISC_DEFAULT"); e && *e)
     discCandidates.fallback = e;
-  const ps1::cdrom::GameFilesResolution disc = ps1::cdrom::resolveGameFiles(discCandidates);
+  ps1::cdrom::GameFilesProbe discProbe;
+  // Scripted runs without PS1_INSTALL_ROOT: existence only, as before.
+  const bool checkImages = !lookupScripted || rootGiven;
+  discProbe.valid = [checkImages](const std::filesystem::path &p) {
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(p, ec))
+      return false;
+    if (!checkImages)
+      return true;
+    const auto check = ps1::cdrom::checkGameFiles(p, g_gameFilesDb ? &*g_gameFilesDb : nullptr);
+    if (!check.ok)
+      fmt::print("[disc] skipped {}: {}\n", p.string(), check.message);
+    return check.ok;
+  };
+  const auto lookupStart = std::chrono::steady_clock::now();
+  const ps1::cdrom::GameFilesResolution disc =
+      ps1::cdrom::resolveGameFiles(discCandidates, discProbe);
+  {
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::steady_clock::now() - lookupStart)
+                        .count();
+    std::string sweep;
+    if (disc.sweep.ran)
+      sweep = fmt::format("; swept {} entries, {} checked{}{}", disc.sweep.entries,
+                          disc.sweep.checks, disc.sweep.timedOut ? ", out of time" : "",
+                          disc.sweep.capped ? ", capped" : "");
+    if (!discCandidates.installRoot.empty())
+      fmt::print("[disc] install root: {}\n", discCandidates.installRoot.generic_string());
+    fmt::print("[disc] game files {} {}: {} ({} ms{})\n", disc.found ? "found by" : "not found;",
+               ps1::cdrom::gameFilesSourceName(disc.source), disc.path, ms, sweep);
+  }
   g_firstBootDisc = disc.path;
-  g_gameFilesDb = loadDumpDb(config_path);
+  // A find in DISC/ or by the sweep is remembered as [disc] path.
+  if (disc.found && (disc.source == ps1::cdrom::GameFilesSource::DiscFolder ||
+                     disc.source == ps1::cdrom::GameFilesSource::Sweep)) {
+    std::error_code ec;
+    const auto abs = std::filesystem::absolute(disc.path, ec);
+    g_firstBootDisc = (ec ? std::filesystem::path(disc.path) : abs).lexically_normal().string();
+    if (g_settings.getString("disc", "path", "") != g_firstBootDisc) {
+      g_settings.set("disc", "path", g_firstBootDisc);
+      saveSettingsFile();
+      fmt::print("[disc] saved as settings.toml [disc] path\n");
+    }
+  }
 
   // The First Boot menu, before the guest starts (so before any logo): on a
   // first run, or with --first-boot / PS1_FIRST_BOOT=1. Debug runs and
@@ -3116,11 +3192,23 @@ int main(int argc, char *argv[]) {
     // its disc; for others a missing default image only warns, as before.
     const bool discRequired = disc.source != ps1::cdrom::GameFilesSource::None &&
                               (g_gameFilesDb || disc.source != ps1::cdrom::GameFilesSource::Default);
+    const bool explicitDisc = disc.source == ps1::cdrom::GameFilesSource::Env ||
+                              disc.source == ps1::cdrom::GameFilesSource::CommandLine;
+    std::error_code fileEc;
     if (discRequired) {
-      if (!disc.found) {
+      if (!disc.found && !explicitDisc && std::filesystem::is_regular_file(disc.path, fileEc)) {
+        // A saved or default image that's there but failed the check.
+        filesProblem =
+            ps1::cdrom::checkGameFiles(disc.path, g_gameFilesDb ? &*g_gameFilesDb : nullptr)
+                .message;
+      } else if (!disc.found && !explicitDisc && !discCandidates.installRoot.empty() &&
+                 disc.source != ps1::cdrom::GameFilesSource::Settings) {
+        // Looked everywhere: point the player at DISC/.
+        filesProblem = "No disc image found. Copy it into the DISC folder, or choose it here.";
+      } else if (!disc.found) {
         filesProblem =
             fmt::format("Not found: {}", std::filesystem::path(disc.path).generic_string());
-      } else if (interactive) {
+      } else if (interactive && explicitDisc) { // 2..5 were checked already
         const auto check = ps1::cdrom::checkGameFiles(
             disc.path, g_gameFilesDb ? &*g_gameFilesDb : nullptr);
         if (!check.ok)
@@ -3129,8 +3217,9 @@ int main(int argc, char *argv[]) {
     }
     if (filesProblem && !interactive) {
       fmt::print(stderr,
-                 "[disc] ERROR: no game files: {} (from {}). Set PS1_DISC or the config's "
-                 "[disc] image; a scripted run can't ask for them\n",
+                 "[disc] ERROR: no game files: {} (from {}). Put the image in DISC/, or "
+                 "set PS1_DISC or the config's [disc] image; a scripted run can't ask for "
+                 "them\n",
                  *filesProblem, ps1::cdrom::gameFilesSourceName(disc.source));
       if (audioDevice > 0)
         SDL_CloseAudioDevice(audioDevice);
@@ -3148,7 +3237,13 @@ int main(int argc, char *argv[]) {
       GameFilesNeed need;
       if (filesProblem) {
         need.message = *filesProblem;
-        need.startDir = std::filesystem::path(disc.path).parent_path();
+        // Not found after the whole lookup: start in DISC/.
+        need.startDir = !disc.found && !discCandidates.installRoot.empty() &&
+                                disc.source != ps1::cdrom::GameFilesSource::Settings &&
+                                disc.source != ps1::cdrom::GameFilesSource::Env &&
+                                disc.source != ps1::cdrom::GameFilesSource::CommandLine
+                            ? discCandidates.installRoot / "DISC"
+                            : std::filesystem::path(disc.path).parent_path();
       }
       if (!runFirstBoot(renderer, gamepads, filesProblem ? &need : nullptr, showFirstBoot)) {
         if (audioDevice > 0)
@@ -3164,16 +3259,6 @@ int main(int argc, char *argv[]) {
       fmt::print("[firstboot] skipped ({}); not marked done\n",
                  gate.debug ? "debug" : gate.scripted ? "scripted run" : "PS1_FIRST_BOOT=0");
     }
-  }
-
-  // Load ELF or ISO
-
-  ps1recomp::ElfParser parser;
-  if (!parser.load(input_path)) {
-    fmt::print(stderr, "Failed to load ELF: {}\n", parser.getError());
-    renderer.destroy();
-    SDL_Quit();
-    return 1;
   }
 
   // The player's disc image: resolved above (and maybe chosen on the
@@ -3270,6 +3355,43 @@ int main(int argc, char *argv[]) {
         checkDisc(disc_path);
       }
     }
+  }
+
+  // The boot EXE. With the config's exe_path (a dev copy, extracted/) and a
+  // mounted disc that is one of the known dumps' releases ([disc]
+  // known_dumps: the release the code was recompiled from), it is read from
+  // the disc image itself, so the image alone is enough; the file is the
+  // fallback. Another release, another game, or a game without a dump table
+  // keeps the config's file. An EXE given on the command line is used as given.
+  ps1recomp::ElfParser parser;
+  bool exeLoaded = false;
+  const bool discExeKnown = [&] {
+    if (!exe_from_config || !fs.image() || !g_gameFilesDb)
+      return false;
+    auto lock = fs.lockImage();
+    const auto id = ps1::cdrom::identify(*fs.image());
+    return id.filesystem && g_gameFilesDb->knowsSerial(id.serial);
+  }();
+  if (exe_from_config && fs.image() && g_gameFilesDb && !discExeKnown)
+    fmt::print(stderr, "[disc] the mounted disc isn't a known release; boot EXE from {}\n",
+               input_path);
+  if (discExeKnown) {
+    if (auto bytes = fs.readBootExecutable()) {
+      const size_t size = bytes->size();
+      exeLoaded = parser.loadPsExeBytes(std::move(*bytes));
+      if (exeLoaded)
+        fmt::print("[disc] boot EXE read from the disc image ({} bytes)\n", size);
+      else
+        fmt::print(stderr, "[disc] the disc's boot EXE didn't load: {}\n", parser.getError());
+    } else {
+      fmt::print(stderr, "[disc] no boot EXE on the disc image; using {}\n", input_path);
+    }
+  }
+  if (!exeLoaded && !parser.load(input_path)) {
+    fmt::print(stderr, "Failed to load ELF: {}\n", parser.getError());
+    renderer.destroy();
+    SDL_Quit();
+    return 1;
   }
 
   auto sections = parser.getSections();

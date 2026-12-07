@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <elfio/elfio.hpp>
+#include <cstring>
 #include <fmt/format.h>
 #include <fstream>
 
@@ -42,6 +43,19 @@ bool ElfParser::load(const std::string &path) {
   }
 
   return loadElf(path);
+}
+
+bool ElfParser::loadPsExeBytes(std::vector<uint8_t> data) {
+  m_loaded = false;
+  m_error.clear();
+  m_sections.clear();
+  m_symbols.clear();
+  if (data.size() < 0x800 || std::memcmp(data.data(), "PS-X EXE", 8) != 0) {
+    m_error = "Not a PS-X EXE";
+    return false;
+  }
+  m_elfData = std::move(data);
+  return loadPsExe();
 }
 
 // PS-EXE Loader

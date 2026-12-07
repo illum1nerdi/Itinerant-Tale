@@ -4,13 +4,20 @@
 // and the quick check that a chosen image is the right game and readable
 // (ROADMAP "First Boot menu" -> "Game files first").
 //
-// resolveGameFiles() picks the image from, highest first: PS1_DISC, the
-// command line's disc argument, settings.toml [disc] path (what the First
-// Boot menu's game-files page saved), and the default (the game config's
-// [disc] image, or the image beside a .boot.exe). The first one given is the
-// one used: when its file is missing the runtime asks for the game files
-// again (or, in a scripted run, stops with an error) rather than quietly
-// falling back to a lower one.
+// resolveGameFiles() looks for the image before the First Boot menu, in
+// this order (user decision, 2026-12-07):
+//   1. PS1_DISC, then the command line's disc argument (developer use). The
+//      first one given is the one used: when its file is missing the runtime
+//      asks for the game files (or, in a scripted run, stops with an error)
+//      rather than look further.
+//   2. DISC/ in the install root (installRoot()): the first valid image.
+//   3. settings.toml [disc] path (saved by the game-files page or a find).
+//   4. The default: the config's [disc] image (PS1_DISC_DEFAULT for tests).
+//   5. A sweep of the install root's tree (sweepForGameFiles()), bounded by
+//      depth, time and entry count, skipping build, cache and VCS folders.
+// Steps 2..5 only take an image that passes `valid` (checkGameFiles() in the
+// runtime). A find in 2 or 5 is saved as [disc] path by the caller. When
+// nothing is found, the game-files page comes next.
 //
 // checkGameFiles() opens the image with the runtime's own reader, reads
 // SYSTEM.CNF's boot executable, compares its serial with the known dumps
@@ -23,9 +30,12 @@
 
 #include "runtime/cdrom/disc_verify.h"
 
+#include <chrono>
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <string>
+#include <vector>
 
 namespace ps1::cdrom {
 
@@ -34,22 +44,81 @@ struct GameFilesCandidates {
   std::string commandLine; // the disc argument
   std::string settings;    // settings.toml [disc] path
   std::string fallback;    // the config's [disc] image (PS1_DISC_DEFAULT for tests)
+  // The install root (installRoot()): its DISC/ folder and its tree are
+  // searched. Empty: neither.
+  std::filesystem::path installRoot;
 };
 
-enum class GameFilesSource { None, Env, CommandLine, Settings, Default };
+enum class GameFilesSource { None, Env, CommandLine, DiscFolder, Settings, Default, Sweep };
 const char *gameFilesSourceName(GameFilesSource s);
 
-struct GameFilesResolution {
-  GameFilesSource source = GameFilesSource::None; // None: no disc wanted at all
-  std::string path;   // the candidate used (empty with None)
-  bool found = false; // `path` is an existing file
+/// The sweep's bounds.
+struct SweepOptions {
+  int maxDepth = 6;                       // folder levels below the root
+  std::chrono::milliseconds budget{2000}; // wall time
+  size_t maxEntries = 20000;              // folder entries looked at
+  size_t maxChecks = 24;                  // images handed to `valid`
 };
 
-/// The first non-empty candidate, and whether its file exists (`exists`
-/// defaults to std::filesystem::is_regular_file).
-GameFilesResolution
-resolveGameFiles(const GameFilesCandidates &c,
-                 const std::function<bool(const std::string &)> &exists = {});
+struct SweepStats {
+  bool ran = false;
+  size_t entries = 0;
+  size_t checks = 0;
+  bool timedOut = false; // stopped by the time budget
+  bool capped = false;   // stopped by the entry or check cap
+};
+
+struct GameFilesResolution {
+  // Where `path` came from. When nothing was found: the highest candidate
+  // given (Settings, then Default), or None when there was none at all.
+  GameFilesSource source = GameFilesSource::None;
+  std::string path;   // the image used (not found: the one wanted)
+  bool found = false; // `path` is an existing (1) or valid (2..5) image
+  SweepStats sweep;
+};
+
+/// How resolveGameFiles() looks at files (injectable for tests).
+struct GameFilesProbe {
+  /// An existing file (default: std::filesystem::is_regular_file); for the
+  /// explicit candidates (1).
+  std::function<bool(const std::filesystem::path &)> exists;
+  /// A usable image of the game (default: `exists`); for 2..5.
+  std::function<bool(const std::filesystem::path &)> valid;
+};
+
+GameFilesResolution resolveGameFiles(const GameFilesCandidates &c,
+                                     const GameFilesProbe &probe = {},
+                                     const SweepOptions &sweep = {});
+
+/// The instructions shipped in DISC/ (and tracked in the repository).
+inline constexpr const char *kDiscFolderReadme = "disc image goes here.txt";
+
+/// The install root: `override` (PS1_INSTALL_ROOT) when given, else `exeDir`
+/// when it holds a DISC folder, else the first parent (up to 8 levels) whose
+/// DISC folder holds kDiscFolderReadme (in a dev build: the repository root,
+/// which tracks it), else `exeDir`.
+std::filesystem::path installRoot(const std::filesystem::path &exeDir,
+                                  const std::string &override = {});
+
+/// The disc images directly in `dir`, in the order they're tried: the files
+/// a player opens (.cue, .chd, .ccd, .mds, .pbp, ...), then the data files
+/// those name (.bin, .img, .mdf), then .iso (usually cooked: no movies or
+/// voices); each group by name, ignoring case.
+std::vector<std::filesystem::path> discImagesIn(const std::filesystem::path &dir);
+
+/// A folder the sweep never enters: hidden ones (.git, .claude and its
+/// worktrees, .cache), build*, runs, game_assets, external, extracted,
+/// generated, memcards, node_modules, worktrees, __pycache__.
+bool isSweepSkippedDir(const std::string &name);
+
+/// Breadth-first through `root` (depth 0: root's own files): each folder's
+/// images in discImagesIn() order, then its subfolders by name. The first
+/// image `valid` accepts wins. `skip` (DISC/, searched already) isn't entered.
+std::optional<std::filesystem::path>
+sweepForGameFiles(const std::filesystem::path &root,
+                  const std::function<bool(const std::filesystem::path &)> &valid,
+                  const SweepOptions &opt = {}, SweepStats *stats = nullptr,
+                  const std::filesystem::path &skip = {});
 
 struct GameFilesCheck {
   bool ok = false;

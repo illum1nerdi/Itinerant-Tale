@@ -5,6 +5,10 @@
 # ---------------------------------------------------------------------------
 # The user's own disc (bin/cue/boot exe) lives only on the local drive.
 ISO/
+# The install's DISC folder, where the player drops their image: only its
+# instructions are tracked.
+DISC/*
+!DISC/disc image goes here.txt
 # Disc images in any format, anywhere
 *.bin
 *.cue

@@ -7,7 +7,8 @@ assets), may ever be committed. This script runs from .githooks/ on every
 commit and push, and from CI, and rejects anything that looks like game data.
 
 Checks (every mode except where noted):
-  paths        ISO/, extracted/, external/, memcards/, bug_reports/,
+  paths        ISO/, DISC/ (all but its instructions), extracted/,
+               external/, memcards/, bug_reports/,
                game_assets/, build*/,
                and generated/ (only generated/*.toml metadata is allowed)
   extensions   disc images, memory-card saves, executables, and (local only)
@@ -50,6 +51,7 @@ WHOLE_MAX = 4 * 1024 * 1024
 
 BLOCKED_PATHS = [
     (r"^ISO/", "game disc folder"),
+    (r"^DISC/(?!disc image goes here\.txt$)", "the player's disc folder (only its instructions are tracked)"),
     (r"(^|/)extracted/", "files extracted from the disc"),
     (r"^external/", "upstream reference clone"),
     (r"^memcards/", "memory-card saves"),
@@ -124,6 +126,10 @@ def _sources():
         d = ROOT / top
         if d.is_dir():
             out += [p for p in d.rglob("*") if p.is_file()]
+    # The disc image a player dropped into DISC/ (not its instructions).
+    d = ROOT / "DISC"
+    if d.is_dir():
+        out += [p for p in d.rglob("*") if p.is_file() and p.suffix.lower() in BLOCKED_EXTS]
     return sorted(out)
 
 

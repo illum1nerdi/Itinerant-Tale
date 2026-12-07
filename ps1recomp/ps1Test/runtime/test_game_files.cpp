@@ -100,30 +100,203 @@ DumpDb vsDb() {
 
 // --- resolveGameFiles ------------------------------------------------------
 
+namespace {
+GameFilesProbe probeAll(bool ok) {
+  GameFilesProbe p;
+  p.exists = [ok](const fs::path &) { return ok; };
+  p.valid = [ok](const fs::path &) { return ok; };
+  return p;
+}
+GameFilesProbe probeOnly(std::function<bool(const fs::path &)> valid) {
+  GameFilesProbe p;
+  p.valid = std::move(valid);
+  return p;
+}
+} // namespace
+
 TEST(GameFilesResolve, OverridesComeFirst) {
-  auto yes = [](const std::string &) { return true; };
   GameFilesCandidates c{"env.cue", "cli.cue", "saved.cue", "default.cue"};
-  auto r = resolveGameFiles(c, yes);
+  auto r = resolveGameFiles(c, probeAll(true));
   EXPECT_EQ(r.source, GameFilesSource::Env);
   EXPECT_EQ(r.path, "env.cue");
   c.env.clear();
-  EXPECT_EQ(resolveGameFiles(c, yes).source, GameFilesSource::CommandLine);
+  EXPECT_EQ(resolveGameFiles(c, probeAll(true)).source, GameFilesSource::CommandLine);
   c.commandLine.clear();
-  EXPECT_EQ(resolveGameFiles(c, yes).source, GameFilesSource::Settings);
+  EXPECT_EQ(resolveGameFiles(c, probeAll(true)).source, GameFilesSource::Settings);
   c.settings.clear();
-  r = resolveGameFiles(c, yes);
+  r = resolveGameFiles(c, probeAll(true));
   EXPECT_EQ(r.source, GameFilesSource::Default);
   EXPECT_EQ(r.path, "default.cue");
   EXPECT_TRUE(r.found);
 }
 
-TEST(GameFilesResolve, SavedPathMissingIsNotFoundEvenWithADefault) {
-  // The saved path wins and is missing: the page comes back, no silent fallback.
+TEST(GameFilesResolve, ExplicitMissingStopsTheLookup) {
+  // A developer's PS1_DISC / command-line disc is used as given, even missing.
+  GameFilesCandidates c{"", "gone.cue", "saved.cue", "default.cue"};
+  auto r = resolveGameFiles(c, probeOnly([](const fs::path &) { return true; }));
+  EXPECT_EQ(r.source, GameFilesSource::CommandLine);
+  EXPECT_FALSE(r.found);
+}
+
+TEST(GameFilesResolve, SavedPathMissingFallsToTheDefault) {
   GameFilesCandidates c{"", "", "gone.cue", "default.cue"};
-  auto r = resolveGameFiles(c, [](const std::string &p) { return p == "default.cue"; });
+  auto r = resolveGameFiles(c, probeOnly([](const fs::path &p) { return p == "default.cue"; }));
+  EXPECT_EQ(r.source, GameFilesSource::Default);
+  EXPECT_EQ(r.path, "default.cue");
+  EXPECT_TRUE(r.found);
+  // Nothing usable: the saved path is the one reported missing.
+  r = resolveGameFiles(c, probeAll(false));
   EXPECT_EQ(r.source, GameFilesSource::Settings);
   EXPECT_EQ(r.path, "gone.cue");
   EXPECT_FALSE(r.found);
+}
+
+TEST(GameFilesResolve, DiscFolderBeforeSavedPathThenSweep) {
+  const auto root = scratchDir("order");
+  fs::create_directories(root / "DISC");
+  fs::create_directories(root / "games" / "ps1");
+  touch(root / "DISC" / "vs.cue");
+  touch(root / "games" / "ps1" / "found.chd");
+  touch(root / "saved.cue");
+  GameFilesCandidates c;
+  c.installRoot = root;
+  c.settings = (root / "saved.cue").string();
+  c.fallback = (root / "default.cue").string(); // missing
+  auto r = resolveGameFiles(c);
+  EXPECT_EQ(r.source, GameFilesSource::DiscFolder);
+  EXPECT_EQ(fs::path(r.path).filename(), "vs.cue");
+  EXPECT_FALSE(r.sweep.ran);
+  // DISC/ holds only another game: the saved path.
+  auto notVs = [](const fs::path &p) {
+    std::error_code ec;
+    return p.filename() != "vs.cue" && fs::is_regular_file(p, ec);
+  };
+  r = resolveGameFiles(c, probeOnly(notVs));
+  EXPECT_EQ(r.source, GameFilesSource::Settings);
+  // No saved path: the sweep finds the image deeper in the tree.
+  c.settings.clear();
+  fs::remove(root / "saved.cue");
+  r = resolveGameFiles(c, probeOnly(notVs));
+  EXPECT_EQ(r.source, GameFilesSource::Sweep);
+  EXPECT_EQ(fs::path(r.path).filename(), "found.chd");
+  EXPECT_TRUE(r.sweep.ran);
+  // Nothing anywhere: the default is the one reported missing.
+  fs::remove(root / "games" / "ps1" / "found.chd");
+  r = resolveGameFiles(c, probeOnly(notVs));
+  EXPECT_FALSE(r.found);
+  EXPECT_EQ(r.source, GameFilesSource::Default);
+  // Nothing at all given but the install root: DISC/ is where to look.
+  c.fallback.clear();
+  r = resolveGameFiles(c, probeOnly(notVs));
+  EXPECT_FALSE(r.found);
+  EXPECT_EQ(r.source, GameFilesSource::DiscFolder);
+  EXPECT_EQ(fs::path(r.path), root / "DISC");
+  fs::remove_all(root);
+}
+
+TEST(GameFilesResolve, DiscFolderPrefersDescriptorsInNameOrder) {
+  const auto dir = scratchDir("discdir");
+  for (const char *n : {"b.bin", "A.bin", "z.cue", "m.chd", "notes.txt", "x.img", "c.iso"})
+    touch(dir / n);
+  const auto list = discImagesIn(dir);
+  std::vector<std::string> names;
+  for (const auto &p : list)
+    names.push_back(p.filename().string());
+  EXPECT_EQ(names, (std::vector<std::string>{"m.chd", "z.cue", "A.bin", "b.bin", "x.img", "c.iso"}));
+  fs::remove_all(dir);
+}
+
+TEST(GameFilesSweep, SkipRules) {
+  for (const char *n : {".git", ".claude", "build", "build_tests", "Build-x64", "runs",
+                        "game_assets", "external", "extracted", "node_modules", "worktrees",
+                        "__pycache__", "memcards", "generated"})
+    EXPECT_TRUE(isSweepSkippedDir(n)) << n;
+  for (const char *n : {"ISO", "DISC", "games", "Vagrant Story", "rebuild"})
+    EXPECT_FALSE(isSweepSkippedDir(n)) << n;
+}
+
+TEST(GameFilesSweep, SkipsCacheFoldersAndTheSkipFolder) {
+  const auto root = scratchDir("sweepskip");
+  for (const char *d : {"build/game", ".git/x", "runs/r1", "node_modules/a", "DISC", "keep"})
+    fs::create_directories(root / d);
+  for (const char *f : {"build/game/a.cue", ".git/x/b.cue", "runs/r1/c.cue", "node_modules/a/d.cue",
+                        "DISC/e.cue"})
+    touch(root / f);
+  std::vector<std::string> tried;
+  auto none = [&](const fs::path &p) {
+    tried.push_back(p.filename().string());
+    return false;
+  };
+  SweepStats st;
+  EXPECT_FALSE(sweepForGameFiles(root, none, {}, &st, root / "DISC"));
+  EXPECT_TRUE(tried.empty());
+  touch(root / "keep" / "f.cue");
+  EXPECT_FALSE(sweepForGameFiles(root, none, {}, &st, root / "DISC"));
+  EXPECT_EQ(tried, std::vector<std::string>{"f.cue"});
+  fs::remove_all(root);
+}
+
+TEST(GameFilesSweep, BreadthFirstAndBounded) {
+  const auto root = scratchDir("sweepbounds");
+  fs::create_directories(root / "a" / "b" / "c");
+  touch(root / "a" / "b" / "c" / "deep.cue");
+  touch(root / "a" / "b" / "c" / "deep.bin");
+  fs::create_directories(root / "z");
+  touch(root / "z" / "shallow.cue");
+  auto any = [](const fs::path &) { return true; };
+  // Shallower first, though "a" sorts before "z".
+  auto hit = sweepForGameFiles(root, any);
+  ASSERT_TRUE(hit);
+  EXPECT_EQ(hit->filename(), "shallow.cue");
+  fs::remove(root / "z" / "shallow.cue");
+  hit = sweepForGameFiles(root, any);
+  ASSERT_TRUE(hit);
+  EXPECT_EQ(hit->filename(), "deep.cue"); // the .cue before its .bin
+  // Depth limit: c is 3 levels down.
+  SweepOptions o;
+  o.maxDepth = 2;
+  SweepStats st;
+  EXPECT_FALSE(sweepForGameFiles(root, any, o, &st));
+  EXPECT_FALSE(st.capped);
+  // Entry cap.
+  o = {};
+  o.maxEntries = 2;
+  EXPECT_FALSE(sweepForGameFiles(root, any, o, &st));
+  EXPECT_TRUE(st.capped);
+  // Check cap: every image rejected, at most maxChecks tried.
+  o = {};
+  o.maxChecks = 1;
+  size_t calls = 0;
+  EXPECT_FALSE(sweepForGameFiles(root, [&](const fs::path &) { return ++calls, false; }, o, &st));
+  EXPECT_EQ(calls, 1u);
+  EXPECT_TRUE(st.capped);
+  // Time budget: none left, nothing looked at.
+  o = {};
+  o.budget = std::chrono::milliseconds(0);
+  EXPECT_FALSE(sweepForGameFiles(root, any, o, &st));
+  EXPECT_TRUE(st.timedOut);
+  EXPECT_EQ(st.checks, 0u);
+  fs::remove_all(root);
+}
+
+TEST(GameFilesInstallRoot, NearestFolderWithDisc) {
+  const auto root = scratchDir("root");
+  fs::create_directories(root / "DISC");
+  fs::create_directories(root / "build" / "game" / "bin");
+  // A parent's DISC counts only with the shipped instructions in it.
+  EXPECT_EQ(installRoot(root / "build" / "game" / "bin"), root / "build" / "game" / "bin");
+  touch(root / "DISC" / kDiscFolderReadme);
+  EXPECT_EQ(installRoot(root / "build" / "game" / "bin"), root);
+  EXPECT_EQ(installRoot(root), root);
+  // The exe's own DISC folder counts even without them.
+  fs::create_directories(root / "build" / "game" / "bin" / "DISC");
+  EXPECT_EQ(installRoot(root / "build" / "game" / "bin"), root / "build" / "game" / "bin");
+  fs::remove_all(root / "build" / "game" / "bin" / "DISC");
+  EXPECT_EQ(installRoot(root / "build", "/elsewhere"), fs::path("/elsewhere"));
+  fs::remove_all(root / "DISC");
+  // No DISC anywhere up (assuming none above the temp folder): the exe folder.
+  EXPECT_EQ(installRoot(root / "build" / "game"), root / "build" / "game");
+  fs::remove_all(root);
 }
 
 TEST(GameFilesResolve, NothingGivenWantsNoDisc) {
