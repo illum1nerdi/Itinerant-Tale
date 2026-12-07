@@ -107,7 +107,7 @@ class Gdb:
 GTE_FIRST = 73  # DuckStation: GTE registers follow its 73 MIPS registers
 
 
-def trace(g, arm, points, hits, out):
+def trace(g, arm, points, hits, out, mem=None):
     """Break once at `arm` (to align on a frame), then record `hits` stops at
     any of `points`: pc, GPRs and the 64 GTE registers (data 0-31, control
     32-63), one line each. Leaves no breakpoints behind."""
@@ -127,7 +127,10 @@ def trace(g, arm, points, hits, out):
                      for i in range(0, len(regs), 8)]
             gpr, pc = words[:32], words[37]
             gte = words[GTE_FIRST:GTE_FIRST + 64]
-            f.write(f"hit {k} pc={pc:08X} gpr={' '.join(f'{w:08X}' for w in gpr)} "
+            extra = ""
+            if mem is not None:
+                extra = f" mem={int.from_bytes(g.read(mem, 4), 'little'):08X}"
+            f.write(f"hit {k} pc={pc:08X}{extra} gpr={' '.join(f'{w:08X}' for w in gpr)} "
                     f"gte={' '.join(f'{w:08X}' for w in gte)}\n")
     for p in points:
         g.cmd(f"z0,{p:x},4")
@@ -156,6 +159,9 @@ def main():
     ap.add_argument("--trace-arm", default="", help="break here once before tracing (frame start)")
     ap.add_argument("--trace-at", default="", help="comma-separated breakpoints to record")
     ap.add_argument("--hits", type=int, default=40, help="trace stops to record")
+    ap.add_argument("--trace-mem", default="",
+                    help="also record this RAM word at each stop (e.g. libetc's VBlank "
+                         "count 0x80032114, for frame pacing)")
     args = ap.parse_args()
 
     if not os.path.exists(DS_EXE):
@@ -194,7 +200,8 @@ def main():
                 if ok and args.trace_at:
                     trace(g, int(args.trace_arm, 16) if args.trace_arm else None,
                           [int(x, 16) for x in args.trace_at.split(",")], args.hits,
-                          os.path.join(args.out, "trace.txt"))
+                          os.path.join(args.out, "trace.txt"),
+                          int(args.trace_mem, 16) if args.trace_mem else None)
                     print("trace written", flush=True)
                     break
                 if ok and time.time() >= next_at:

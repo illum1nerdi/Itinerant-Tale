@@ -80,8 +80,12 @@ public:
   void writeRegister(uint32_t addr, uint8_t val);
   uint8_t readRegister(uint32_t addr);
 
-  // Tick: advance state machine by N system clock cycles
+  // Tick: advance state machine by N system clock cycles (drive time). The
+  // overrun hold on a sector the game hasn't taken advances by `wallCycles`,
+  // the host's real time for the slice (cycles at 33.8688 MHz, unscaled by
+  // fast forward); the one-argument form takes cycles / speed.
   void tick(uint32_t cycles);
+  void tick(uint32_t cycles, uint32_t wallCycles);
   // Emulation speed (fast forward): drive time runs `speed` times faster than
   // the wall clock, but the game thread's response time doesn't, so the
   // overrun hold below is measured in unscaled time.

@@ -341,6 +341,10 @@ void CdromController::deliverIfDue() {
 }
 
 void CdromController::tick(uint32_t cycles) {
+  tick(cycles, static_cast<uint32_t>(cycles / speed_));
+}
+
+void CdromController::tick(uint32_t cycles, uint32_t wallCycles) {
   std::lock_guard<std::recursive_mutex> lk(mtx_);
   ++tickCalls_;
   // Is the game still taking sectors? (passSectors only moves on once it
@@ -417,12 +421,15 @@ void CdromController::tick(uint32_t cycles) {
     // in XA-ADPCM mode too: only the audio sectors go to the SPU there (and
     // are never announced, below); data sectors, such as STR video, still
     // go through the FIFO. Exempting XA reads skipped video sectors.
-    // The timeout counts drive ticks, which follow wall-clock VBlanks, so a
-    // very slow game thread can still overrun.
+    // The timeout counts host (wall) time, not drive time: the drive runs on
+    // guest time, and when the game thread runs late the VBlank schedule
+    // catches up with full-frame slices microseconds apart, which would
+    // expire the hold before the game had run at all. A very slow game
+    // thread can still overrun.
     if (sectorReady_) {
       // At most one sector time per tick: a single long slice (up to six
       // frames) must not expire the hold before the game had a chance to run.
-      holdCycles_ += std::min(static_cast<uint32_t>(cycles / speed_), realCyclesPerSector_);
+      holdCycles_ += std::min(wallCycles, realCyclesPerSector_);
       if (holdCycles_ < realCyclesPerSector_ * 4)
         return;
       CDROM_LOG("[CDROM] overrun: lba {} never read, dropped\n", currentLba_ - 1);
