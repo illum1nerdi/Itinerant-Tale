@@ -212,9 +212,12 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - pages: Cheats (live), Warp (zone → room, names from the disc), Info;
     - `PS1_DEBUG_MENU_SCRIPT` for scripted runs; checkpoints for the menu warp and cheat, plus debug-menu-off.
     - **Next:**
-      - Fill inventory and Max level (inventory/level addresses still to be mapped);
-      - zone-list labels should be area names, not a zone's first room;
       - save states.
+  - **Debug actions merged 2026-12-07** (`psyq/vs_actions.cpp`, `debug/vs_items.cpp`, `docs/notes/debug-actions.md`):
+    - Fill inventory: real item records from the disc's enemy equipment; the bag ends full (gems 39/48, the disc's total).
+    - Max level: 999 stats; all Break Arts, abilities and spells.
+    - The Warp list shows area names.
+    - The `maxed` fixture survives a card round-trip; regress 44/44.
 - [ ] MDEC/STR FMV playback. User play test 2026-12-06: the intro movie seemed to have no sound. **Sound fixed 2026-12-06 by the XA item below**; video quality still unchecked. Upstream VLC decoding is incomplete. Target `MOV/TITLE.STR` and the ENDING movies.
   *Done when:* the intro FMV plays with correct colours and at its correct speed (the user reports it runs at a fraction of full speed, 2026-12-05).
   - **Merged 2026-12-06:**

@@ -23,6 +23,14 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - The CRT mask, glow and brightness boost (1.25, which slightly clips highlights) are fixed for now: should they be settings like curvature?
 - **Dual-screen layout (asked 2026-12-05).** Which elements should move to the bottom screen by default? My proposal: the area map and HP/MP/RISK always; menus (equipment, inventory, workshop) open on the bottom screen while the game keeps running on top; the Chain/Defense gauges and target info stay on the top screen, because you watch them during combat timing. Not blocking: this needs the Android build, the hardware renderer and the HUD/UI work first.
 
+## Merges, 2026-12-07 (8): debug fill inventory / max level
+- **Fill inventory and max level** (debug Actions page, `PS1_DEBUG_ACTIONS`): the bag ends full and all arts, abilities and spells are learned. A save/reload keeps everything.
+- **Quirks:**
+  - Key/sigil flags persist in later saves.
+  - The Status EQP column can read 1000, which crowds its neighbour.
+- **Evidence:** `C:\tmp\debug_actions.png`; 1584 unit tests; regress 44/44.
+- **In progress:** Snowfly Forest map spacing (user request: rooms too close, letters overlap).
+
 ## Merges, 2026-12-07 (7): debug menu
 - **Debug menu** (debug mode only): Cheats, Warp and Info pages; it pauses the game anywhere.
 - **Run evidence:** the "strong" cheat → STR 999 on the Info page; the menu warp 9 → 40:0 in 161 VBlanks (`runs/20261207-051428-regress-debug-menu-warp`).
