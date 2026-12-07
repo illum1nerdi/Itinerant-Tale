@@ -280,6 +280,11 @@ Order matters here. Reach gameplay first, then do controller support **before an
   - **Merged 2026-12-06:**
     - **Done:** true colour (8 bits per channel through the software renderer), a dither setting (auto/on/off; F2), the GPU recorder + `tools/gpu_replay` for A/B checks, and the flat-textured modulation accuracy fix.
     - **Still open:** the Settings-menu entries (Settings menu item), and the user questions in PROGRESS.md.
+  - **User decision (2026-12-07): one "Dithering" setting with three choices**, replacing on/off/auto and colour depth:
+    1. **Original:** the PS1 4×4 dither at its original pixel size, even at high internal resolution.
+    2. **High-res dither:** the same pattern at the output's pixel size (finer at 2x/3x/4x).
+    3. **True gradient:** no dither; shading and blending stay at 8 bits per channel (the existing true-colour path), so the intended colour is drawn instead of the dither approximation.
+  - Default: Original until the user compares. Settings → Video, and shown with a live preview where possible.
 - [ ] **Sound accuracy pass (after the render bugs).** User, 2026-12-05: music sounds right, but SFX glitch and sometimes the wrong effect plays. Suspects: voice allocation and key-on/key-off ordering within a tick, ADSR, sample start/loop addresses, pitch, noise, reverb, SPU IRQ. Compare against an emulator (PCSX-Redux/DuckStation) on the same scene.
   - [x] ADSR and volume sweeps per psx-spx (Loop 24): sustain level and release-rate fields were misread, and slow rates had no counter.
   - [x] Gaussian interpolation (Loop 24).
