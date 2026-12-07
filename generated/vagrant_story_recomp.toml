@@ -8171,6 +8171,10 @@ name = "vs_chest_debug"
 address = "0x8007629C"
 module = "BATTLE"
 
+[[entry_hooks]]
+name = "vs_pad_read"
+address = "0x80043940"
+
 
 # From configs/patches.txt (tools/regen.py)
 [[patches]]
