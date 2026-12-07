@@ -122,6 +122,8 @@ struct VerifyOptions {
   // Subchannel data for LibCrypt exists beside the image (.sbi/.sub).
   // Only mentioned in the report: LibCrypt isn't emulated yet.
   bool sidecarSubchannel = false;
+  // Most sectors verified (a CD's worth); tests lower it to keep runs short.
+  uint32_t maxSectors = kMaxDiscSectors;
 };
 
 VerifyReport verifyDisc(DiscImage &disc, const DumpDb &db, const VerifyOptions &opt = {});

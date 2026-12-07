@@ -135,15 +135,19 @@ add_executable(ps1Runtime_tests
     runtime/test_psyq_libc.cpp
     runtime/test_psyq_state.cpp
     runtime/test_metrics.cpp
-    runtime/test_gool.cpp
     runtime/test_golden_frame.cpp
     runtime/test_gte_ops.cpp
-    runtime/test_gool_interp.cpp
     runtime/test_gpu_primitives.cpp
     runtime/test_bios_syscalls.cpp
     runtime/test_cdrom_commands.cpp
     runtime/test_step_control.cpp
 )
+
+if(PS1RECOMP_GOOL)
+    target_sources(ps1Runtime_tests PRIVATE
+        runtime/test_gool.cpp
+        runtime/test_gool_interp.cpp)
+endif()
 
 target_include_directories(ps1Runtime_tests
     PRIVATE

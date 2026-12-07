@@ -664,12 +664,17 @@ TEST_F(PsyqCdTest, RegisterLibcdExposesAll12FunctionsViaDispatch) {
   HleConfig cfg{};
   configure(cfg);
 
+  // CdSync/CdReady/CdReadSync block until the stall limit with no VBlank
+  // pump here; they only need to return, so don't burn 5 s of wall time each.
+  psyq_set_cd_wait_stall_limit(std::chrono::milliseconds(5));
+
   for (const char *n : names) {
     ctx.reset();
     ctx.mem = &mem;
     ctx.bios = bios.get();
     EXPECT_NO_FATAL_FAILURE(psyq_dispatch(n, &ctx)) << "dispatch failed: " << n;
   }
+  psyq_set_cd_wait_stall_limit(std::chrono::seconds(5));
 }
 
 // A CD wait gives up after 300 VBlanks (5 s of game time), not 5 s of wall

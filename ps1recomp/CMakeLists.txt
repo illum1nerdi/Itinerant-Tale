@@ -49,6 +49,7 @@ if(PS1RECOMP_BUILD_INTERFACE)
 endif()
 
 # Tests (optional, enabled by default)
+option(PS1RECOMP_GOOL "Build the Crash Bandicoot GOOL interpreter tests" ON)
 option(PS1RECOMP_BUILD_TESTS "Build tests" ON)
 if(PS1RECOMP_BUILD_TESTS)
     # GoogleTest — disable install to avoid polluting the project

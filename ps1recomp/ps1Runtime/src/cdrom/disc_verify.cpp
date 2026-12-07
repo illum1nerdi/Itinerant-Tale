@@ -349,7 +349,7 @@ VerifyReport verifyDisc(DiscImage &disc, const DumpDb &db, const VerifyOptions &
 
   // Data track: everything up to the end of track 1, and never more than a
   // CD holds (the owner table below is sized by it).
-  uint32_t end = std::min(disc.getTotalSectors(), kMaxDiscSectors);
+  uint32_t end = std::min({disc.getTotalSectors(), kMaxDiscSectors, opt.maxSectors});
   if (!disc.tracks().empty()) {
     const auto &t1 = disc.tracks().front();
     end = uint32_t(std::min<uint64_t>(end, uint64_t(t1.start) + t1.length));
