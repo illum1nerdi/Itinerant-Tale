@@ -118,3 +118,26 @@ TEST(InputScript, ReportAsksForABugReport) {
                                          "18-" + rep, "23-" + std::to_string(BTN_CROSS)};
   EXPECT_EQ(ev, want);
 }
+
+TEST(InputScript, UntilDropsTheEarlierPressesOnceTheByteMatches) {
+  std::vector<std::string> errors;
+  InputScript s = InputScript::parse(
+      "10:circle,30:down/20,50:circle,70:circle,until:0x40=9,+5:triangle", &errors);
+  EXPECT_TRUE(errors.empty());
+  std::map<uint32_t, uint8_t> ram{{0x40u, 1}};
+  const auto ev = run(s, ram, 0, 100, [&](uint32_t v) {
+    if (v == 40)
+      ram[0x40u] = 9; // mid-hold of the Down press
+  });
+  const std::string c = std::to_string(BTN_CIRCLE), d = std::to_string(BTN_DOWN);
+  const std::vector<std::string> want = {"10+" + c, "18-" + c, "30+" + d, "40-" + d,
+                                         "45+" + std::to_string(BTN_TRIANGLE),
+                                         "53-" + std::to_string(BTN_TRIANGLE)};
+  EXPECT_EQ(ev, want);
+}
+
+TEST(InputScript, UntilTakesNoRetryOrMax) {
+  std::vector<std::string> errors;
+  InputScript::parse("until:0x40=9/100,until:0x40=9:circle", &errors);
+  EXPECT_EQ(errors.size(), 2u);
+}

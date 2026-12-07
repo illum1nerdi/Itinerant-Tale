@@ -12,6 +12,15 @@
 //                                (default 60) until it does, e.g. Triangle
 //                                until the menu is open: a press the game
 //                                was too busy to take is retried
+//   until:<addr>=<value> (or !=) ends the presses scheduled before
+//                                it: from the moment the byte matches, the
+//                                earlier steps' later presses are dropped
+//                                (a held one is let go), and the next step
+//                                counts from then. Unlike a wait it doesn't
+//                                start after the last earlier press: it is
+//                                watched once the waits before it are met,
+//                                so a long pattern of presses (a fight) can
+//                                run until the game reaches a known state.
 // A press is held for <hold> VBlanks (default 8). A wait starts at the
 // previous step's VBlank and gives up after <max> VBlanks (default: never),
 // which is logged; later steps then count from the give-up point.
@@ -42,7 +51,7 @@ public:
   static constexpr uint16_t kMap = 0xFFFD;
 
   struct Step {
-    enum Kind : uint8_t { Press, Wait } kind = Press;
+    enum Kind : uint8_t { Press, Wait, Until } kind = Press;
     bool relative = false;   // Press: `at` counts from the previous step
     uint32_t at = 0;         // Press: VBlank or offset
     uint16_t button = 0;     // Press: BTN_* mask
@@ -58,6 +67,7 @@ public:
     bool resolved = false;
     uint32_t time = 0;       // Press: the VBlank it goes down; Wait: when it ended
     bool timedOut = false;
+    bool dropped = false;    // Press: ended early by an `until`
   };
 
   /// Parses `spec`; malformed steps are skipped and described in `errors`.

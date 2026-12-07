@@ -67,8 +67,13 @@ InputScript InputScript::parse(const std::string &spec, std::vector<std::string>
     std::string what = item.substr(colon + 1);
     Step s;
     s.text = item;
-    if (when == "wait") {
-      s.kind = Step::Wait;
+    if (when == "wait" || when == "until") {
+      s.kind = when == "wait" ? Step::Wait : Step::Until;
+      if (s.kind == Step::Until &&
+          (what.find(':') != std::string::npos || what.find('/') != std::string::npos)) {
+        bad(item, "until takes no /<max> or retry button");
+        continue;
+      }
       if (const std::size_t c = what.find(':'); c != std::string::npos) {
         std::string retry = what.substr(c + 1);
         what.resize(c);
@@ -100,7 +105,7 @@ InputScript InputScript::parse(const std::string &spec, std::vector<std::string>
       uint32_t value = 0;
       if (op == std::string::npos || !parseNumber(what.substr(0, op), s.addr) ||
           !parseNumber(what.substr(op + opLen), value) || value > 0xFF) {
-        bad(item, "expected wait:<addr>=<byte> or wait:<addr>!=<byte>");
+        bad(item, "expected wait|until:<addr>=<byte> or wait|until:<addr>!=<byte>");
         continue;
       }
       s.value = static_cast<uint8_t>(value);
@@ -135,6 +140,25 @@ InputScript::step(uint32_t vblank, const ReadByte &read,
     if (s.kind == Step::Press) {
       s.time = s.relative ? last_ + s.at : s.at;
       last_ = s.time;
+    } else if (s.kind == Step::Until) {
+      // Watched from now, whatever the earlier steps scheduled.
+      if ((read(s.addr) == s.value) != s.equal)
+        break;
+      for (std::size_t i = 0; i < cursor_; ++i) {
+        Step &p = steps_[i];
+        if (p.kind != Step::Press || p.dropped)
+          continue;
+        if (p.time >= vblank) {
+          p.dropped = true; // not pressed yet: never
+        } else if (vblank < p.time + p.holdFor) {
+          p.dropped = true; // held now: let go
+          events.push_back({p.button, false});
+        }
+      }
+      s.time = vblank;
+      last_ = vblank;
+      if (log)
+        log(fmt::format("[script] vsync={} {} met", vblank, s.text));
     } else {
       if (vblank < last_)
         break;
@@ -161,7 +185,7 @@ InputScript::step(uint32_t vblank, const ReadByte &read,
     ++cursor_;
   }
   for (const Step &s : steps_) {
-    if (!s.resolved || s.kind != Step::Press)
+    if (!s.resolved || s.kind != Step::Press || s.dropped)
       continue;
     if (vblank == s.time)
       events.push_back({s.button, true});
