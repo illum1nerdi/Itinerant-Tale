@@ -61,6 +61,11 @@ public:
   /// SDL controller button n); never for an empty chord.
   bool bugReportChordHeld(uint32_t downMask) const;
 
+  /// Opens the game's map screen (runtime/input/menu_hold.h): `[keyboard]
+  /// map` (SDLK_UNKNOWN: none), `[controller] map` (-1: none).
+  SDL_Keycode mapKey = SDLK_m;
+  int mapButton = SDL_CONTROLLER_BUTTON_TOUCHPAD;
+
   /// [fast_forward] speed: how fast the game runs while it is held (2..64).
   double fastForwardSpeed = 4.0;
   /// [fast_forward] audio = "play" (default) or "mute" while it is held.

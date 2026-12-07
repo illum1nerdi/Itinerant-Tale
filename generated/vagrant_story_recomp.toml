@@ -8250,6 +8250,11 @@ name = "vs_chest_package"
 address = "0x801037E8"
 module = "MENU7"
 
+[[entry_hooks]]
+name = "vs_open_menu"
+address = "0x800CACD0"
+module = "BATTLE"
+
 
 # From configs/patches.txt (tools/regen.py)
 [[patches]]

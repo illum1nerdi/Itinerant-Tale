@@ -8,6 +8,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <optional>
 #include <climits>
 #include <csignal>
 #include <runtime/platform_compat.h>
@@ -51,6 +52,7 @@
 #include <runtime/gpu/vram_dump.h>
 #include <runtime/input/input_script.h>
 #include <runtime/debug/bug_report.h>
+#include <runtime/input/menu_hold.h>
 #include <runtime/debug/log_level.h>
 #include <runtime/debug/log_ring.h>
 #include <runtime/debug/cheats.h>
@@ -459,6 +461,9 @@ static std::atomic<int> g_promptIcons{0};
 // The confirm/cancel swap (controls.toml [menus] confirm, PS1_CONFIRM) is in
 // effect: a menu owns the pad and the modern layout is on. Prompt icons follow.
 static std::atomic<bool> g_confirmSwapped{false};
+// The map shortcut (runtime/input/menu_hold.h): the dedicated map button
+// (controls.toml map: M, touchpad; PS1_INPUT_SCRIPT `map`) is down.
+static std::atomic<bool> g_mapKeyDown{false}, g_mapPadDown{false}, g_mapScriptDown{false};
 static bool g_skipIntro = false;
 static uint64_t g_cdClippedUs = 0; // wall time cdSlice dropped (gaps > 6 frames)
 // Load turbo (`[load_turbo]` in the game TOML, PS1_LOAD_TURBO=<speed|0>):
@@ -620,6 +625,11 @@ static std::string g_chestLimits = "classic";
 // files, src/psyq/vs_savelist.cpp) or "classic" (the two-card picker).
 // PS1_SAVE_LIST overrides.
 static std::string g_saveList = "list";
+// [game] hold_menu_for_map: holding the menu button (Triangle) in the field
+// opens the map; hold_menu_for_map_ms is how long a hold is (default 500).
+// PS1_HOLD_MAP=0|1 and PS1_HOLD_MAP_MS override.
+static bool g_holdMenuForMap = true;
+static uint32_t g_holdMenuForMapMs = 500;
 
 static void parseGameOptions(const std::string &text) {
   try {
@@ -631,6 +641,11 @@ static void parseGameOptions(const std::string &text) {
       g_chestLimits = toml::find<std::string>(doc.at("game"), "storage_chest_limits");
     if (doc.contains("game") && doc.at("game").contains("save_list"))
       g_saveList = toml::find<std::string>(doc.at("game"), "save_list");
+    if (doc.contains("game") && doc.at("game").contains("hold_menu_for_map"))
+      g_holdMenuForMap = toml::find<bool>(doc.at("game"), "hold_menu_for_map");
+    if (doc.contains("game") && doc.at("game").contains("hold_menu_for_map_ms"))
+      g_holdMenuForMapMs = static_cast<uint32_t>(
+          std::clamp<int64_t>(toml::find<int64_t>(doc.at("game"), "hold_menu_for_map_ms"), 100, 3000));
   } catch (const std::exception &e) {
     fmt::print(stderr, "[game] controls.toml: {}\n", e.what());
   }
@@ -2657,6 +2672,10 @@ int main(int argc, char *argv[]) {
             g_fastForwardScript.store(e.down, std::memory_order_relaxed);
             fmt::print(stderr, "[script] vsync={} {} fast forward\n", newCount,
                        e.down ? "down" : "up");
+          } else if (e.button == ps1::input::InputScript::kMap) {
+            g_mapScriptDown.store(e.down, std::memory_order_relaxed);
+            if (e.down)
+              fmt::print(stderr, "[script] vsync={} map button\n", newCount);
           } else if (e.button == ps1::input::InputScript::kBugReport) {
             if (e.down) {
               g_bugReportRequest.store(kReportScript, std::memory_order_relaxed);
@@ -2990,15 +3009,47 @@ int main(int argc, char *argv[]) {
     fmt::print("[input] confirm/cancel: {}\n",
                modern ? "modern (Cross confirms in menus)" : "original (Circle confirms)");
     vs_confirm_set_modern(modern);
-    if (modern)
-      bios.setPadFilter([&memory, swap = ps1::input::ConfirmSwap()](int port,
-                                                                    uint16_t buttons) mutable {
-        if (port != 0)
-          return buttons;
-        const bool menu = vs_menu_owns_pad(memory.ramPtr());
-        g_confirmSwapped.store(menu, std::memory_order_relaxed);
-        return swap.apply(buttons, menu);
-      });
+    // Map shortcut: hold Triangle (or press the map button) in the field
+    // (runtime/input/menu_hold.h, src/psyq/vs_confirm.cpp).
+    if (const char *e = std::getenv("PS1_HOLD_MAP"); e && *e)
+      g_holdMenuForMap = std::string(e) != "0";
+    if (const char *e = std::getenv("PS1_HOLD_MAP_MS"); e && *e)
+      g_holdMenuForMapMs = static_cast<uint32_t>(std::clamp(std::atoi(e), 100, 3000));
+    fmt::print("[input] hold menu for map: {} ({} ms)\n", g_holdMenuForMap ? "on" : "off",
+               g_holdMenuForMapMs);
+    bios.setPadFilter([&memory, modern, swap = ps1::input::ConfirmSwap(),
+                       hold = ps1::input::MenuHold(ps1::input::BTN_TRIANGLE, g_holdMenuForMapMs),
+                       holdOn = g_holdMenuForMap, holdClockUs = uint64_t{0},
+                       lastWall = std::optional<std::chrono::steady_clock::time_point>{}](int port, uint16_t buttons) mutable {
+      if (port != 0)
+        return buttons;
+      const uint8_t *ram = memory.ramPtr();
+      const bool mapDown = g_mapKeyDown.load(std::memory_order_relaxed) ||
+                           g_mapPadDown.load(std::memory_order_relaxed) ||
+                           g_mapScriptDown.load(std::memory_order_relaxed);
+      // The hold clock: game time, 1/60 s per VBlank (this runs once per
+      // VBlank), so scripted runs hold the same at any run speed; while the
+      // player holds fast forward, wall time, so a tap stays a tap.
+      const auto wall = std::chrono::steady_clock::now();
+      if (g_fastForwardHeld.load(std::memory_order_relaxed) && lastWall)
+        holdClockUs += static_cast<uint64_t>(
+            std::chrono::duration_cast<std::chrono::microseconds>(wall - *lastWall).count());
+      else
+        holdClockUs += 1000000 / 60;
+      lastWall = wall;
+      const uint64_t now = holdClockUs / 1000;
+      buttons = hold.apply(buttons, vs_field_menu_allowed(ram), holdOn, mapDown, now,
+                           vs_pad_reads());
+      if (hold.takeMapRequest()) {
+        vs_map_request();
+        fmt::print("[map] map requested (menu button held, or the map button)\n");
+      }
+      if (!modern)
+        return buttons;
+      const bool menu = vs_menu_owns_pad(ram);
+      g_confirmSwapped.store(menu, std::memory_order_relaxed);
+      return swap.apply(buttons, menu);
+    });
   }
 
   // Armed after the ELF loader's bulk copies, so only the running game trips it.
@@ -3245,6 +3296,18 @@ int main(int argc, char *argv[]) {
   // shared: a tap goes to the game, a hold is fast forward (host_bindings.h
   // TapOrHold). Bound to "none" (VS, whose first person moved to L3), it is
   // fast forward the moment it goes down.
+  // The map key/button (controls.toml map) yields to a game binding on the
+  // same key or button.
+  if (g_bindings.mapKey != SDLK_UNKNOWN && g_bindings.key(g_bindings.mapKey)) {
+    fmt::print(stderr, "[input] map key {} is bound to a pad button; map key off\n",
+               SDL_GetKeyName(g_bindings.mapKey));
+    g_bindings.mapKey = SDLK_UNKNOWN;
+  }
+  if (g_bindings.mapButton >= 0 &&
+      g_bindings.pad(static_cast<uint8_t>(g_bindings.mapButton))) {
+    fmt::print(stderr, "[input] map button is bound to a pad button; map button off\n");
+    g_bindings.mapButton = -1;
+  }
   bool ffByKey = false, ffByPad = false, r3ToGame = false;
   uint16_t ffTapButton = 0;
   const bool ffShared = g_bindings.fastForwardButton >= 0 &&
@@ -3381,6 +3444,9 @@ int main(int argc, char *argv[]) {
             g_bugReportRequest.store(kReportKey, std::memory_order_relaxed);
             fmt::print("[bugreport] requested ({})\n", SDL_GetKeyName(g_bindings.bugReportKey));
           }
+        } else if (g_bindings.mapKey != SDLK_UNKNOWN &&
+                   event.key.keysym.sym == g_bindings.mapKey) {
+          g_mapKeyDown.store(true, std::memory_order_relaxed);
         } else if (g_bindings.fastForwardKey != SDLK_UNKNOWN &&
                    event.key.keysym.sym == g_bindings.fastForwardKey) {
           if (!event.key.repeat) {
@@ -3397,7 +3463,9 @@ int main(int argc, char *argv[]) {
         }
         break;
       case SDL_KEYUP:
-        if (g_bindings.fastForwardKey != SDLK_UNKNOWN &&
+        if (g_bindings.mapKey != SDLK_UNKNOWN && event.key.keysym.sym == g_bindings.mapKey)
+          g_mapKeyDown.store(false, std::memory_order_relaxed);
+        else if (g_bindings.fastForwardKey != SDLK_UNKNOWN &&
             event.key.keysym.sym == g_bindings.fastForwardKey) {
           ffByKey = false;
           g_fastForwardHeld.store(ffByPad, std::memory_order_relaxed);
@@ -3409,7 +3477,9 @@ int main(int argc, char *argv[]) {
         if (event.type == SDL_CONTROLLERBUTTONDOWN)
           notePromptChange(
               promptDevice.onPadButton(padFamilyOf(event.cbutton.which), eventMs));
-        if (event.cbutton.button == g_bindings.fastForwardButton) {
+        if (event.cbutton.button == g_bindings.mapButton) {
+          g_mapPadDown.store(event.type == SDL_CONTROLLERBUTTONDOWN, std::memory_order_relaxed);
+        } else if (event.cbutton.button == g_bindings.fastForwardButton) {
           if (event.type == SDL_CONTROLLERBUTTONDOWN) {
             r3.down(eventMs);
           } else {
@@ -3469,6 +3539,7 @@ int main(int argc, char *argv[]) {
         // Whatever the pads held is let go: a button, stick or R3 held as the
         // pad dropped would otherwise stay down.
         r3.cancel();
+        g_mapPadDown.store(false, std::memory_order_relaxed);
         padDownMask = 0;
         reportChordHeld = false;
         held.releaseSource(ps1::input::HeldButtons::PadButtons, padSink);

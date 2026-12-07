@@ -392,3 +392,38 @@ load = """1300:start/20,1800:circle/20,2400:circle/20,wait:0x800F51C0=0x3F/4000"
 input = "wait:0x800F51C0=0/1500:triangle@45"
 env = ["PS1_SAVE_LIST=list"]
 expect = ['\[savelist\] vsync=\d+ load list on card 10', 'wait:0x800F51C0=0/1500:triangle@45 met']
+
+# Map shortcut (ROADMAP "Map shortcut"): in the field, a △ held under 0.5 s
+# and let go still opens the COMMAND menu (on release); a △ held 0.5 s (30
+# VBlanks: game time, so any run speed), or the map button (touchpad / M;
+# script `map`), asks for the map screen (menu 6), which the openMenu hook
+# grants where the ring menu's MAP entry is selectable. The fixture's fight
+# is scene 0, where MAP is greyed out, so there the request must fall back
+# to the COMMAND menu (0) and log why. Each first opens and closes the menu
+# with taps, so the loaded fight is up before the press that counts.
+[[checkpoint]]
+name = "map-tap-menu"
+seconds = 25
+shots = 0
+from_save = "opening"
+input = "wait:0x800F51C0=0/1500:triangle@45,+60:cross,wait:0x800F51C0=0x3F/600:cross@60,+30:triangle/25,wait:0x800F51C0=0/300"
+expect = ['wait:0x800F51C0=0/300 met', 'hold menu for map: on \(500 ms\)']
+forbid = ['\[map\] map requested']
+
+[[checkpoint]]
+name = "map-hold-triangle"
+seconds = 25
+shots = 0
+from_save = "opening"
+input = "wait:0x800F51C0=0/1500:triangle@45,+60:cross,wait:0x800F51C0=0x3F/600:cross@60,+30:triangle/45,wait:0x800F51C0=0/300"
+expect = ['\[map\] map requested', '\[map\] map not available here \(.*scene 0\): menu',
+          'wait:0x800F51C0=0/300 met']
+
+[[checkpoint]]
+name = "map-button"
+seconds = 25
+shots = 0
+from_save = "opening"
+input = "wait:0x800F51C0=0/1500:triangle@45,+60:cross,wait:0x800F51C0=0x3F/600:cross@60,+30:map/8,wait:0x800F51C0=0/300"
+expect = ['\[map\] map requested', '\[map\] map not available here \(.*scene 0\): menu',
+          'wait:0x800F51C0=0/300 met']

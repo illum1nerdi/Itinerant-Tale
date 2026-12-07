@@ -57,6 +57,12 @@ void psyq_register_savelist();
 void psyq_register_confirm_swap();
 /// Whether a Vagrant Story menu or prompt owns the pad now (vs_confirm.cpp).
 bool vs_menu_owns_pad(const uint8_t *ram);
+/// Vagrant Story map shortcut (vs_confirm.cpp): a Triangle press now would
+/// open the field menu; and "the next field menu opening is the map".
+bool vs_field_menu_allowed(const uint8_t *ram);
+void vs_map_request();
+/// How many times the game has read the pad (one per game frame).
+uint32_t vs_pad_reads();
 /// The confirm/cancel layout in use (modern: Cross confirms in menus), for
 /// the Quick Manual's icons (vs_confirm.cpp).
 void vs_confirm_set_modern(bool modern);

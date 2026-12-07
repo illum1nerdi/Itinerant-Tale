@@ -38,3 +38,5 @@ TITLE:0x8006E988  vs_savelist_exists_ti  # saveFileExists (CONTINUE)
 MENUD:0x80108C6C  vs_chest_transfer  # vs_menuD_exec
 MENUD:0x80106464  vs_chest_total     # draws "count/capacity"
 MENU7:0x801037E8  vs_chest_package   # packageGameSaveData
+# Map shortcut: hold Triangle / touchpad / M opens the map (vs_confirm.cpp).
+BATTLE:0x800CACD0 vs_open_menu   # openMenu
