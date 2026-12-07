@@ -680,6 +680,38 @@ to = 'down l3'
 to_offset = -1
 min_width = 428
 
+# 4:3 cutscenes in 16:9 (docs/notes/hardware-renderer.md, increment 9): the
+# opening fixture's load plays a cinematic (the camera sweeps the room; the
+# load script's Circles may cut it short, so it ends anywhere from about
+# VBlank 2600 to 3150) before the fight. It is pillarboxed 4:3 with a hard
+# cut (no wide picture from the load to the scene byte 0x800EB9AF clearing),
+# and the fight after it is wide again in every shot.
+[[checkpoint]]
+name = "cutscene-16x9"
+seconds = 25
+from_save = "opening"
+input = "wait:0x800EB9AF=0/1500,+300:l3/1"
+env = ["PS1_ASPECT=16:9"]
+shots = 10
+expect = ['\[display\] widescreen 16:9 \(428 wide\)', 'cutscene started: 4:3',
+          'cutscene ended: wide', 'wait:0x800EB9AF=0/1500 met', 'vsync=\d+ down l3']
+[[checkpoint.pixels]]
+name = "cinematic 4:3"
+image = "hires"
+from = 'down circle'
+to = 'wait:0x800EB9AF=0/1500 met'
+to_offset = -10
+max_width = 320
+allow_none = true
+[[checkpoint.pixels]]
+name = "fight wide after the cinematic"
+image = "hires"
+from = 'wait:0x800EB9AF=0/1500 met'
+from_offset = 20
+to = 'down l3'
+to_offset = -1
+min_width = 428
+
 # The two framebuffer bugs of the 2026-12-06 play test, checked on screen
 # (`pixels`, tools/regress.py check_pixels; docs/notes/framebuffer-effects.md).
 # Minimap: before adcd35f its DR_AREA was empty and only its red border

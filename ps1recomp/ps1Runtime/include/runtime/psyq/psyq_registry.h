@@ -96,6 +96,12 @@ bool vs_field_menu_allowed(const uint8_t *ram);
 void vs_map_request();
 /// How many times the game has read the pad (one per game frame).
 uint32_t vs_pad_reads();
+/// Widescreen (src/psyq/vs_widescreen.cpp): whether currentMenu (0x800F51C0)
+/// is a full-screen menu, and whether a cutscene is up (shown 4:3); the
+/// cutscene check runs at BATTLE's frame swap (vs_widescreen_frame).
+bool vs_fullscreen_menu(uint8_t currentMenu);
+bool vs_cutscene_43(bool battleResident);
+void vs_widescreen_frame(recomp_context *ctx);
 /// The confirm/cancel layout in use (modern: Cross confirms in menus), for
 /// the Quick Manual's icons (vs_confirm.cpp).
 void vs_confirm_set_modern(bool modern);

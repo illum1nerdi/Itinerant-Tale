@@ -347,6 +347,73 @@ TEST_F(GpuWidescreenTest, FirstFrameIntoANewBufferIsWide) {
   EXPECT_EQ(frameWidth(gpu), 428u);
 }
 
+// A full-screen 2D layer (Vagrant Story's backdrop: a quad over the whole
+// screen sampling a 2x2 texel patch; a flat fade or clear) covers the wide
+// margins; a full-screen picture with real texture detail stays centred, so
+// nothing is stretched.
+TEST_F(GpuWidescreenTest, FullScreenLayerCoversTheMargins) {
+  start();
+  gtetag::setOn(true);
+  gpu.writeGP0(0xA0000000); // a green 15-bit texture page at (640,0)
+  gpu.writeGP0(xy(640, 0));
+  gpu.writeGP0(xy(256, 2));
+  for (int i = 0; i < 256; ++i)
+    gpu.writeGP0((static_cast<uint32_t>(kGreen) << 16) | kGreen);
+  gtetag::record(xy(100, 50), 50); // one 3D triangle: the frame is wide
+  gtetag::record(xy(140, 50), 130);
+  gtetag::record(xy(100, 90), 50);
+  flatTri(gpu, 0x0000F8, xy(100, 50), xy(140, 50), xy(100, 90));
+  auto texQuad = [&](int u1, int y0, int y1) { // raw textured quad, x 0..320
+    gpu.writeGP0(0x2D808080);
+    gpu.writeGP0(xy(0, y0));
+    gpu.writeGP0(0x00000000);            // uv (0,0)
+    gpu.writeGP0(xy(320, y0));
+    gpu.writeGP0(0x010A0000u | u1);      // uv (u1,0), tpage (640,0) 15-bit
+    gpu.writeGP0(xy(0, y1));
+    gpu.writeGP0(0x00000100);            // uv (0,1)
+    gpu.writeGP0(xy(320, y1));
+    gpu.writeGP0(0x00000100u | u1);
+  };
+  texQuad(2, 100, 120);   // a backdrop patch: widened
+  texQuad(255, 130, 150); // a picture: centred
+  flatRect(gpu, 0x00F800, 0, 160, 320, 20); // a flat band: widened
+  flip();
+  gpu.snapshotDisplayBuffer();
+  ASSERT_EQ(frameWidth(gpu), 428u);
+  EXPECT_EQ(wideAt(gpu, 1, 110), kGreen);
+  EXPECT_EQ(wideAt(gpu, 426, 110), kGreen);
+  EXPECT_EQ(wideAt(gpu, 1, 140), 0u);
+  EXPECT_EQ(wideAt(gpu, 426, 140), 0u);
+  EXPECT_EQ(wideAt(gpu, 60, 140), kGreen);
+  EXPECT_EQ(wideAt(gpu, 1, 170), kGreen);
+  EXPECT_EQ(wideAt(gpu, 427, 170), kGreen);
+}
+
+// The cutscene glow's offscreen buffer at (704,256): once a flat clear has
+// covered its margins, the sprites that draw it back sample its wide
+// picture, so 3D drawn into its margins reaches the frame's margins.
+TEST_F(GpuWidescreenTest, OffscreenBufferIsSampledWide) {
+  start();
+  gtetag::setOn(true);
+  drawArea(gpu, 704, 256, 320, 224);
+  flatRect(gpu, 0x000000, 0, 0, 320, 224); // its clear
+  gtetag::record(xy(0, 10), -40);          // a triangle in its left margin
+  gtetag::record(xy(20, 10), -10);
+  gtetag::record(xy(0, 40), -40);
+  flatTri(gpu, 0x0000F8, xy(0, 10), xy(20, 10), xy(0, 40));
+  drawArea(gpu, 0, 0, 320, 240);
+  gpu.writeGP0(0xE100011B); // 15-bit, page (704,256)
+  gpu.writeGP0(0x65808080); // raw sprite at (0,0), uv (0,0), 32x32
+  gpu.writeGP0(xy(0, 0));
+  gpu.writeGP0(0x00000000);
+  gpu.writeGP0(xy(32, 32));
+  flip();
+  gpu.snapshotDisplayBuffer();
+  ASSERT_EQ(frameWidth(gpu), 428u);
+  EXPECT_EQ(wideAt(gpu, 20, 12), kRed); // the margin triangle, copied
+  EXPECT_EQ(wideAt(gpu, 50, 12), 0u);
+}
+
 // The presenters' layout: the scale is chosen for the wide box, so the wide
 // picture and a pillarboxed 4:3 one have the same height and pixel shape.
 TEST(WidescreenLayout, SameHeightForWideAndFourThree) {

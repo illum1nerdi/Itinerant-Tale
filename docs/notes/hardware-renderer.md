@@ -129,7 +129,7 @@ The design held, with one change: the wide picture can't live in the VRAM-shaped
 - Lines and polygons whose vertices the game offsets from GTE output stay 2D.
 
 **Known limits (to fix with later increments):**
-- ~~Popping at the wide edges~~: increment 8 found no 4:3 culling under the squeeze (see Culling); the empty Wine Cellar margins are the void beyond the loaded room (yaw-based hiding still to check). The Snowfly Forest fog layer stops at the 4:3 edge.
+- ~~Popping at the wide edges~~: increment 8 found no 4:3 culling under the squeeze (see Culling); the empty Wine Cellar margins are the void beyond the loaded room (yaw-based hiding still to check). The Snowfly Forest margin seam is fixed (increment 9, full-width layers).
 - Framebuffer-textured polygons and VRAM-to-VRAM copies between display buffers still copy 1x VRAM (only sprites copy wide-to-wide); none seen on screen yet.
 - A game that nudges GP1 05 for screen shake would get new slots each time.
 - The margins are cleared only by a fill across the whole buffer; a frame drawn without one keeps older margins.
@@ -155,7 +155,7 @@ The octant mask may hide whole objects at the new edges. That needs one mips-ana
 - **Actors:** `0x800B28A8` is the per-actor skeleton build and draw, not a cull (mips-analyst). The only geometric gate is `func_800B3A68` (all vertices at SZ 0, i.e. behind the camera); bit 0x2 of actor+0x8 is a script visibility flag (`vs_battle_setActorFlags`); the mesh drawers test NCLIP and OTZ < 1984. No horizontal frustum test anywhere.
 - **Measured:** widening the map renderer's tests by a further 300 px on each side at 16:9 (an RAM-immediate experiment, not shipped) drew the same pictures; it only added off-screen packets (+~100 a frame while turning). GP0 packets a frame in the settled view: Wine Cellar 4:3 ~730, 16:9 ~760, 21:9 ~765; Snowfly Forest 4:3 ~585, 16:9 ~595; first fight 4:3 ~890, 21:9 ~970 (+9%). The room renderer's own budget is 64 KB of packets per draw (`0x8009723C`); a room draw is ~10-15 KB.
 - **What the dark margins are:** the edge of the loaded room. VS draws only the current room, and the 4:3 camera keeps the void beyond its walls out of frame; the wider view shows it (black beyond the Wine Cellar's walls). That is faithful, not culling; filling it would mean drawing neighbouring rooms.
-- **A real margin gap, not culling:** in Snowfly Forest the fog / depth-of-field layer (2D sprites from the blur buffer at VRAM (704,256)) covers only the centre 4:3, so the right margin shows the trees without the fog, with a seam at the 4:3 edge. That needs the blur layer widened (VSR keeps a wide aux layer); next step for the widescreen work.
+- **A real margin gap, not culling:** in Snowfly Forest the right margin showed the trees without the fog colour behind them, with a seam at the 4:3 edge. It was not the (704,256) blur buffer (a GP0 capture of The Hunt Begins never draws to or samples it) but the room's backdrop: the first primitive of every field frame is a 2D quad over the whole screen (0,0)-(320,240) sampling a 2x2 texel patch (the sky or fog colour), and the frame has no other clear. Drawn at its 4:3 position it left the margins with stale pictures. Fixed in increment 9 (full-width layers, below).
 - Regress `map-field-button-16x9` checks the left margin holds lit room geometry ("left margin filled").
 
 ### "4:3 cutscenes" detection (mips-analyst answer, 2026-12-07)
@@ -179,6 +179,20 @@ The octant mask may hide whole objects at the new edges. That needs one mips-ana
 
 **Switching (user decision, 2026-12-07): a hard cut**, no easing. Switch the squeeze and the pillarbox together on the frame the cutscene camera takes over, and back on the frame it lets go. FMV is always 4:3: a 24-bit display means MDEC, which never gets the wide treatment.
 
+### As built (increment 9, 2026-12-07)
+
+**4:3 cutscenes.** Measured on the opening fixture (load cinematic, the wyvern's death and the scenes after it) and Snowfly Forest's room entry, with `PS1_CUTSCENE_TRACE=1` (prints the signals on change):
+- `eventState >= 2 && playMode == 3 && cameraMode == 2` is too wide: it also holds for the in-fight events at the player's camera with the HUD up (the wyvern's lines, ~200 VBlanks each) and for a room's entry script (Snowfly Forest, ~50 VBlanks).
+- The **scene byte** 0x800EB9AF (US; VSP's port map: the byte the camera may not turn under, set by 0x800CB654) is 1 only in the cinematics (and full-screen menus). `scriptSkipMode` 0x800F4C2C is 1 there too, but drops to 0 while the next scene of a cinematic loads (eventState 2-3), where the scene byte stays 1.
+- **In a cutscene** = `eventState >= 2 && playMode == 3 && sceneByte == 1`.
+- **Where:** `vs_widescreen_frame` (ps1Runtime `src/psyq/vs_widescreen.cpp`), from the BATTLE frame-swap entry hook (0x8007629C, the field frame hook in vs_chest.cpp, so the interpreter runs it too). At the swap every projection of the frame just built is done and none of the next one's has started, so the GTE squeeze switches between frames: no frame mixes squeezed and 4:3 projections. Hysteresis: in on the first frame, out after 3 frames without the signal. `main_host`'s VBlank poll ORs the state with the full-screen menus and forgets it when BATTLE is not resident.
+- **On screen** (16:9, opening fixture): the field wide, then the cinematic pillarboxed from the frame the HUD starts fading out (the camera is still at the player's angle for a few frames, then sweeps), then wide again on the frame after the scene byte clears (the camera has tweened back; the HUD fades in wide). No squeezed or stretched frame either side. The in-fight events and Snowfly's room entry stay wide.
+- Regress `cutscene-16x9`: no wide picture from the load to the scene byte clearing, every fight shot after it 428 wide.
+
+**Full-width layers.** A 2D primitive across a wide slot's whole 320 columns is drawn across the whole wide picture (0..320 mapped onto 0..wide) when widening cannot show: untextured (flat or gouraud: fades, clears, bands), or textured with at most 4 texels across (VS's backdrop patch). A full-screen picture with real texture detail stays centred (never stretched). This is VSP's rule ("full-width one-colour layers are not squashed"). A flat opaque one covering the whole buffer, or a full fill, marks the slot `cleared`.
+
+**Offscreen buffers as textures.** A framebuffer-textured sprite may now sample a slot the display never showed (the cutscene glow's buffer at (704,256), a 320x224 draw area) once it is `cleared` and holds squeezed 3D, so 3D drawn into its margins reaches the frame's margins; the copy's edge test allows the glow's ±2 px offsets. Not yet seen on screen at 16:9: the glow seen so far is in cinematics, which are 4:3 now.
+
 ## Increments, in order
 
 | # | Increment | Done when |
@@ -191,7 +205,7 @@ The octant mask may hide whole objects at the new edges. That needs one mips-ana
 | 6 | **GTE tagging of 3D primitives** (done, `PS1_TAG_OVERLAY=1`) (diagnostic overlay colouring 3D vs 2D) | In the first fight, the opening and the menus, every HUD element is 2D and all room/actor geometry is 3D. |
 | 7 | (done, see "As built") **Widescreen projection:** GTE X squeeze plus wide shadow target, 2D centred, the rest pillarboxed | 16:9 shot shows more room left and right, HUD identical to 4:3 and centred, nothing stretched (circle test on a sprite). Title pillarboxed. |
 | 8 | **Culling patches** (map renderer edges, actors; one mips-analyst question per function) | Panning in the Wine Cellar and the first fight shows no popping inside the wide edges, and the primitive census stays under list limits. **Done 2026-12-07: no screen-space patch needed** (the GTE squeeze puts the screen tests in wide-screen space; yaw-based hiding still to check, see Culling). |
-| 9 | **4:3 cutscenes** toggle with the poll above and a **hard cut** into and out of 4:3 (user decision, 2026-12-07: no easing). Only cutscenes that take the camera off the default gameplay camera go 4:3; scripted moments at the default camera stay wide | Opening cutscene after the first fight is 4:3 pillarboxed. Gameplay before and after is wide. FMV always 4:3. |
+| 9 | **4:3 cutscenes** toggle with the poll above and a **hard cut** into and out of 4:3 (user decision, 2026-12-07: no easing). Only cutscenes that take the camera off the default gameplay camera go 4:3; scripted moments at the default camera stay wide | Opening cutscene after the first fight is 4:3 pillarboxed. Gameplay before and after is wide. FMV always 4:3. **Done 2026-12-07** (the scene byte 0x800EB9AF, switched at the frame swap; see "As built (increment 9)"; regress `cutscene-16x9`). |
 
 ## Risks and what to measure
 

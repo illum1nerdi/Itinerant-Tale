@@ -673,6 +673,10 @@ private:
     std::atomic<bool> p43{false};
     uint32_t used = 0;            // LRU (game thread)
     bool shown = false;           // the display has shown it (game thread)
+    // Covered edge to edge by a full-width layer (a fill, a flat rectangle
+    // or a backdrop) since it was allocated: an offscreen buffer (the glow's
+    // at (704,256)) then has no stale margins and may be sampled wide.
+    bool cleared = false;
     std::vector<Color16> pix;     // (wsW_ * N) x (kWideRows * N)
   };
   std::array<WideSlot, kWideSlots> wide_;
@@ -691,6 +695,13 @@ private:
   bool primSprite_ = false;
   bool partialArea(int slot) const;
   int primShift(int slot) const;
+  // A 2D layer across the whole 4:3 picture (a backdrop, a fade, an
+  // offscreen buffer's clear): it covers the wide picture edge to edge.
+  bool fullWidth2D(int slot) const;
+  void markCleared(int slot);
+  // The wide column of 1x column `x` (VRAM) for such a layer: 0..320 maps
+  // onto 0..wsW_.
+  int layerX(int slot, int x) const;
   int primX0_ = 0, primY0_ = 0, primX1_ = 0, primY1_ = 0; // the primitive's box
   void onDisplayArea(uint32_t oldX, uint32_t oldY);
   // A cleared slot for the buffer with this key (the least recently shown).
