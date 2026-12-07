@@ -478,6 +478,18 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - the list scrolls across all 50 slots and shows the S# labels;
     - the toggle hides the labels;
     - Classic works.
+- [ ] **Snowfly Forest map (user request, 2026-12-06; on by default).** The Snowfly Forest is a maze of look-alike rooms, and the original map screen only shows the room you are in.
+  - **Modern:** the map screen shows every forest room visited so far, laid out together.
+  - Each exit is linked to the entrance it leads to, by either a line between them or matching small-font letter labels (A↔A, B↔B…) at both ends, whichever reads better. Letters are likely cleaner where rooms don't sit next to each other. Use the game's small map/menu font.
+  - **Visited rooms:** read from the game's own visited/map-flag data where possible, so the map stays consistent with saves. If the game keeps no per-room flags for the forest, keep a port-side record tied to the save.
+  - **Links:** the exit→entrance connections come from the zone/room door data on the disc (read at runtime, never shipped). Only links the player has actually walked through, or both ends visited, are shown, so the map doesn't spoil unexplored routes. The user may want this changed.
+  - **Classic** keeps the original behaviour.
+  - **First:** mips-analyst work on how the map screen (MENU map overlay, `0x800F51C0 = 0x46`) chooses which rooms to draw, and on how the forest differs from other areas.
+  - *Done when:*
+    - after walking several forest rooms, the map shows them all with correct exit/entrance labels or lines;
+    - the minimap and other areas are unchanged;
+    - Classic matches the original;
+    - a regress checkpoint (save fixture in the forest, which needs a later save) is added.
 - [x] **Swap confirm/cancel (user request, 2026-12-06).** **Done 2026-12-06** (`vs_confirm.cpp` and `input/confirm_swap`):
   - In modern mode, ✕ and ○ swap only during menu time: non-BATTLE frames, a menu id ≠ 0x3F, or control mode 3/5. Field and battle buttons are unchanged, and a held button keeps its routing until it is released.
   - Prompt icons follow the swap.
