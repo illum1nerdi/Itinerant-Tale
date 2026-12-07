@@ -463,7 +463,7 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - **Merged 2026-12-07:** the page, verification, settings path, scripted runs fail fast.
     - **Where the game looks (user decision, 2026-12-07)**, before First Boot:
       1. An explicit command-line or env-var disc, if given (developer use).
-      2. **`DISC/`**, a folder created by the install next to the executable, where the player drops their image. It ships empty with a short readme, and is ignored by git.
+      2. **`DISC/`**, a folder created by the install next to the executable, where the player drops their image. It ships with one file, `disc image goes here.txt` (user request): plain instructions saying which disc image formats are accepted (the formats the Game files page lists; the US release of Vagrant Story), and that the player should copy their disc image into this folder for Itinerant Tale to work correctly. Everything else in the folder is ignored by git.
       3. The saved `[disc] path`.
       4. A sweep of the whole Itinerant Tale install folder tree for disc images, keeping the first valid Vagrant Story image (bounded depth/time; skips build and cache folders).
       5. Only if all of those fail: the Game files page with the file selector.
