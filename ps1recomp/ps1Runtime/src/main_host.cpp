@@ -461,7 +461,36 @@ static std::atomic<int> g_promptIcons{0};
 static std::atomic<bool> g_confirmSwapped{false};
 static bool g_skipIntro = false;
 static uint64_t g_cdClippedUs = 0; // wall time cdSlice dropped (gaps > 6 frames)
-static double currentSpeed() { return fastForwardActive() ? g_ffSpeed : g_baseSpeed; }
+// Load turbo (`[load_turbo]` in the game TOML, PS1_LOAD_TURBO=<speed|0>):
+// while the game's own file-load state says a blocking load is in progress,
+// the guest runs at `speed` x. Root-counter events (Vagrant Story's sound
+// driver tick) and the audio device stay on real time, so music keeps its
+// tempo. Sampled once per VBlank on the game thread (loadTurboUpdate).
+struct LoadTurboConfig {
+  double speed = 0.0;            // 0: off
+  uint32_t busyWord = 0;         // u32, non-zero while files are queued
+  uint32_t stateByte = 0;        // u8 drive state machine
+  std::vector<uint32_t> busyStates;
+  // While every [addr, value] code word matches (an interactive module is
+  // resident), a load also needs gateWord's u32 to be one of gateValues.
+  std::vector<std::pair<uint32_t, uint32_t>> moduleWords;
+  uint32_t gateWord = 0;
+  uint32_t tickWord = 0;        // u16 sound-driver tick counter (log only)
+  std::vector<uint32_t> gateValues;
+  int enterFrames = 2, releaseFrames = 16;
+};
+static LoadTurboConfig g_loadTurboCfg;
+static std::atomic<bool> g_loadTurbo{false};
+static bool loadTurboActive() {
+  return g_loadTurbo.load(std::memory_order_relaxed) && !fastForwardActive();
+}
+static double currentSpeed() {
+  if (fastForwardActive())
+    return g_ffSpeed;
+  if (loadTurboActive())
+    return std::max(g_baseSpeed, g_loadTurboCfg.speed);
+  return g_baseSpeed;
+}
 
 // Gameplay bug reports (runtime/debug/bug_report.h, docs/notes/bug-reports.md).
 // The host asks (F12, the L3+R3 chord, the input script's `report`); the game
@@ -855,6 +884,95 @@ static uint32_t nsw(ps1::Memory &mem, uint32_t obj, uint32_t off) {
     return 0;
   return mem.read32(local + off);
 }
+// Is the game in a blocking file load? (see LoadTurboConfig). Called once a
+// VBlank on the game thread; switches on after enterFrames loading VBlanks in
+// a row and off after releaseFrames idle ones (a load leaves short gaps
+// between files). Each switch is logged with the wall time since the last.
+static void loadTurboUpdate(const ps1::Memory &mem) {
+  const auto &c = g_loadTurboCfg;
+  if (!c.busyWord && !c.stateByte)
+    return; // at speed 0 it still detects, for the [load-turbo] timings
+  bool busy = c.busyWord && mem.read32(c.busyWord) != 0;
+  if (!busy && c.stateByte) {
+    const uint32_t st = mem.read8(c.stateByte);
+    busy = std::find(c.busyStates.begin(), c.busyStates.end(), st) != c.busyStates.end();
+  }
+  bool interactive = !c.moduleWords.empty();
+  for (const auto &[addr, value] : c.moduleWords)
+    interactive = interactive && mem.read32(addr) == value;
+  // In an interactive module, only while the gate word says "transition":
+  // once it clears the player has control again, and the turbo stops at once.
+  const bool gateOpen =
+      !interactive || std::find(c.gateValues.begin(), c.gateValues.end(),
+                                c.gateWord ? mem.read32(c.gateWord) : 0) != c.gateValues.end();
+  const bool loading = busy && gateOpen;
+  const auto now = std::chrono::steady_clock::now();
+  using std::chrono::duration_cast;
+  using std::chrono::milliseconds;
+  static const auto t0 = now; // log times, for placing loads in a recording
+  // Whole transitions (the gate open in an interactive module), start to end.
+  {
+    static bool inTransition = false;
+    static std::chrono::steady_clock::time_point began;
+    const bool t = interactive && gateOpen;
+    if (t && !inTransition)
+      began = now;
+    else if (!t && inTransition)
+      fmt::print("[load-turbo] transition t={} ms: {} ms\n",
+                 duration_cast<milliseconds>(began - t0).count(),
+                 duration_cast<milliseconds>(now - began).count());
+    inTransition = t;
+  }
+  // PS1_LOAD_TRACE=1: every change of the inputs, to tune the predicate.
+  static const bool trace = std::getenv("PS1_LOAD_TRACE") != nullptr;
+  if (trace && c.busyWord && c.stateByte) {
+    static uint64_t prev = ~0ull;
+    const uint32_t gate = c.gateWord ? mem.read32(c.gateWord) : 0;
+    const uint64_t key = (uint64_t{busy} << 40) | (uint64_t{interactive} << 39) |
+                         (uint64_t{mem.read8(c.stateByte)} << 32) | gate;
+    if (key != prev)
+      fmt::print("[load-trace] vsync={} queue=0x{:08X} disk={} battle={} step={}\n",
+                 ps1::psyq::psyq_state().vsyncCounter.load(std::memory_order_relaxed),
+                 mem.read32(c.busyWord), mem.read8(c.stateByte), interactive, gate);
+    prev = key;
+  }
+  static int run = 0; // VBlanks in a row that disagree with the current state
+  static bool on = false;
+  // Wall time of the first and the latest loading VBlank of this load.
+  static std::chrono::steady_clock::time_point first, last;
+  if (loading) {
+    if (!on && run == 0)
+      first = now;
+    last = now;
+  }
+  run = (loading == on) ? 0 : run + 1;
+  if (run < (on ? c.releaseFrames : c.enterFrames) && !(on && !gateOpen))
+    return;
+  on = !on;
+  run = 0;
+  g_loadTurbo.store(on && c.speed > 0.0, std::memory_order_relaxed);
+  const uint32_t vs = ps1::psyq::psyq_state().vsyncCounter.load(std::memory_order_relaxed);
+  // With `tick_u16` (a counter the sound driver bumps every tick), how fast
+  // it ran in wall time while the turbo was on: the music's tempo check.
+  static uint16_t tick0 = 0;
+  static std::chrono::steady_clock::time_point onAt;
+  const uint16_t tick = c.tickWord ? mem.read16(c.tickWord) : 0;
+  if (on) {
+    tick0 = tick;
+    onAt = now;
+    fmt::print("[load-turbo] load start at vsync={} t={} ms ({}x)\n", vs,
+               duration_cast<milliseconds>(first - t0).count(), c.speed);
+  } else {
+    const auto ms = duration_cast<milliseconds>(now - onAt).count();
+    const uint16_t ticks = static_cast<uint16_t>(tick - tick0);
+    fmt::print("[load-turbo] load end at vsync={} t={} ms: {} ms; sound ticks {} in {} ms "
+               "({:.0f}/s)\n",
+               vs, duration_cast<milliseconds>(last - t0).count(),
+               duration_cast<milliseconds>(last - first).count(), ticks, ms,
+               ms > 0 ? ticks * 1000.0 / ms : 0.0);
+  }
+}
+
 static uint32_t nsCategory(ps1::Memory &mem, uint32_t obj) {
   const uint32_t item0 = nsw(mem, obj, 16);
   if ((item0 & 0x1FFFFFFFu) >= 0x200000u)
@@ -1376,6 +1494,61 @@ int main(int argc, char *argv[]) {
           fmt::print("[Config] fast_load: data reads at ~2800 sectors/s\n");
         }
       }
+      // [load_turbo]: see LoadTurboConfig. PS1_LOAD_TURBO=<speed|0> overrides.
+      // Parsed whole into a local: a half-read table (no gate) could turbo
+      // during play, so any error leaves the turbo off.
+      if (cfg.contains("load_turbo")) {
+        try {
+          const auto &lt = toml::find(cfg, "load_turbo");
+          LoadTurboConfig c;
+          auto u32 = [&](const char *k) { return readConfigU32(lt, "load_turbo", k); };
+          auto num = [](const toml::value &x) {
+            if (x.is_string())
+              if (auto n = ps1::parseConfigU32(x.as_string()))
+                return *n;
+            if (!x.is_integer() || x.as_integer() < 0 || x.as_integer() > 0xFFFFFFFF)
+              throw std::runtime_error("expected a 32-bit integer");
+            return static_cast<uint32_t>(x.as_integer());
+          };
+          auto list = [&](const char *k) {
+            std::vector<uint32_t> v;
+            if (lt.contains(k))
+              for (const auto &x : toml::find(lt, k).as_array())
+                v.push_back(num(x));
+            return v;
+          };
+          if (lt.contains("speed")) {
+            const auto &v = toml::find(lt, "speed");
+            const double s =
+                v.is_integer() ? static_cast<double>(v.as_integer()) : v.as_floating();
+            c.speed = s <= 0.0 ? 0.0 : std::clamp(s, 1.0, 64.0);
+          }
+          c.busyWord = u32("busy_word");
+          c.stateByte = u32("state_byte");
+          c.busyStates = list("busy_states");
+          c.gateWord = u32("gate_word");
+          c.tickWord = u32("tick_u16");
+          c.gateValues = list("gate_values");
+          if (lt.contains("module_words"))
+            for (const auto &w : toml::find(lt, "module_words").as_array()) {
+              const auto &pair = w.as_array();
+              if (pair.size() != 2)
+                throw std::runtime_error("module_words: expected [address, value] pairs");
+              c.moduleWords.emplace_back(num(pair[0]), num(pair[1]));
+            }
+          g_loadTurboCfg = std::move(c);
+        } catch (const std::exception &e) {
+          g_loadTurboCfg = LoadTurboConfig{};
+          fmt::print(stderr, "[load_turbo] config error, turbo off: {}\n", e.what());
+        }
+      }
+      if (const char *e = std::getenv("PS1_LOAD_TURBO"); e && *e)
+        g_loadTurboCfg.speed = std::strcmp(e, "0") == 0 ? 0.0 : parseSpeed(e, 0.0);
+      if (!g_loadTurboCfg.busyWord && !g_loadTurboCfg.stateByte)
+        g_loadTurboCfg.speed = 0.0; // nothing to detect a load with
+      if (g_loadTurboCfg.speed > 0.0)
+        fmt::print("[Config] load_turbo: {}x while loading; sound stays real time\n",
+                   g_loadTurboCfg.speed);
     } catch (const std::exception &e) {
       fmt::print(stderr, "Failed to read [runtime] from config: {}\n", e.what());
     }
@@ -1976,7 +2149,11 @@ int main(int argc, char *argv[]) {
   // does. Vagrant Story's sound driver is the handler on counter 2: target
   // 0x44E8 at sysclk/8 = 240 Hz, four ticks a frame. `frameFrac` is how far
   // through the frame guest time is; returns the number delivered.
-  auto rootCounterEvents = [&bios](double frameFrac, bool frameEnd) {
+  // The current frame's share of root-counter time (under the load turbo base/turbo
+  // speed, so the sound driver keeps real time), fixed
+  // per frame like framePeriodUs, so `due` never runs backwards.
+  double rcScale = 1.0, nextRcScale = 1.0;
+  auto rootCounterEvents = [&bios, &rcScale](double frameFrac, bool frameEnd) {
     static uint64_t delivered[3] = {};
     static double owedAtStart[3] = {};
     int count = 0;
@@ -1989,7 +2166,7 @@ int main(int argc, char *argv[]) {
       // Counter 2 counts sysclk/8, 0 and 1 the system clock (dot-clock and
       // hblank sources aren't modelled). Capped so a tiny target can't flood.
       const double clock = n == 2 ? 33868800.0 / 8 : 33868800.0;
-      const double perFrame = std::min(clock / c.target / 60.0, 64.0);
+      const double perFrame = std::min(clock / c.target / 60.0, 64.0) * rcScale;
       const double due = owedAtStart[n] + perFrame * std::clamp(frameFrac, 0.0, 1.0);
       while (static_cast<double>(delivered[n]) + 1.0 <= due) {
         bios.triggerRootCounterEvent(n);
@@ -2103,7 +2280,10 @@ int main(int argc, char *argv[]) {
       // push the next tick back, measured as 58.1 VBlanks/s.  A long stall
       // resyncs rather than replaying a burst of ticks.
       // The frame that starts now, at the current speed.
-      const auto period = microseconds(static_cast<int64_t>(16667 / currentSpeed()));
+      // Speed and root-counter scale from one reading, so they agree.
+      const double frameSpeed = currentSpeed();
+      nextRcScale = loadTurboActive() ? g_baseSpeed / frameSpeed : 1.0;
+      const auto period = microseconds(static_cast<int64_t>(16667 / frameSpeed));
       framePeriodUs.store(period.count(), std::memory_order_relaxed);
       next += period;
       // Resync after six frames of backlog, at any speed (100 ms at 1x).
@@ -2119,6 +2299,10 @@ int main(int argc, char *argv[]) {
     g_hwTicks.fetch_add(1, std::memory_order_relaxed);
     // The rest of the frame's root-counter ticks (all of them in lockstep).
     rootCounterEvents(1.0, true);
+    // The frame that starts now: its period was set above at currentSpeed().
+    rcScale = std::min(nextRcScale, 1.0);
+    if (!step)
+      loadTurboUpdate(memory);
     // Lockstep keeps one deterministic CD tick per VBlank; otherwise the
     // drive gets the wall time since its last slice (see cdSlice above).
     if (step)

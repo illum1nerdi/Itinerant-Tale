@@ -119,3 +119,23 @@ file per game frame, and the game works between files: the gaps from one
 file's Pause to the next ReadN are 15-150 ms, in steps of about a frame
 (2026-12-06, 1x). The New Game load is 21 files, so it takes ~2 s at 1x
 however fast the drive is (~0.7 s at `--speed 4`).
+
+## Load turbo (`[load_turbo]`, 2026-12-06)
+
+While a blocking load runs, the guest goes at `speed` x (8); the sound
+driver's root-counter tick is scaled by base/turbo speed per frame, so it
+stays at 240/s of wall time, and the SPU is mixed by the audio device in real
+time. Detection, once a VBlank (mips-analyst + `PS1_LOAD_TRACE=1` runs):
+
+- busy: `cdQueueCount` (0x80050460) non-zero, or `disk.state` in {1, 2, 5}.
+- The queue is also used in play (music via `vs_main_loadMusicSlot`, MENUn.PRG
+  overlays, actor/background streaming), so while BATTLE is resident (its
+  code words) a load also needs `vs_battle_screenTransitionStep` (0x800F1A48)
+  in {1 map warp, 2 zone warp, 3/4 zone entry: New Game, Continue}. It is 5/6
+  for fade-out and 7 for fade-in, 0 in play; the turbo drops at once on 0.
+- XA (states 6/7/9) is only used by ENDING, so the CD-audio flush on a speed
+  change doesn't cut anything during these loads.
+
+Measured at 1x (log `[load-turbo] transition`): New Game 2719 -> 969 ms,
+zone entry from a save 1796 -> 364 ms, zone warps 687 -> 406 / 374 ms.
+Sound ticks during the turbo: 239-243/s over the long loads.

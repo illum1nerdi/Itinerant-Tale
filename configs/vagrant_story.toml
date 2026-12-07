@@ -30,6 +30,25 @@ native_irq = true
 # real timing. PS1_FAST_LOAD=0 turns it off for a run.
 fast_load = true
 
+# Load turbo: while the game is in a blocking file load, run it at `speed` x
+# (New Game, room and zone changes). The sound driver's tick and the audio
+# stay on real time, so music keeps its tempo. PS1_LOAD_TURBO=<speed|0>
+# overrides. Loading = files queued (cdQueueCount) or the disk state machine
+# seeking/reading; while BATTLE is resident (its code words match), also
+# vs_battle_screenTransitionStep in {1 map warp, 2 zone warp, 3/4 zone entry}: the
+# queue is used in play too (music, menu overlays, actor streaming).
+# Notes: docs/notes/cd-loader.md.
+[load_turbo]
+speed = 8
+busy_word = "0x80050460"
+state_byte = "0x80055D10"
+busy_states = [1, 2, 5]
+module_words = [[0x8009723C, 0x3C071F80], [0x800C8C50, 0x27BDFFD8]]
+gate_word = "0x800F1A48"
+gate_values = [1, 2, 3, 4]
+# The sound driver tick counter (+240/s): logged per load, as a tempo check.
+tick_u16 = "0x8002F54C"
+
 [input]
 # Non-zero while Ashley is in first-person view: the right stick then drives
 # the d-pad (looking around) instead of L1/R1 (camera rotation).
