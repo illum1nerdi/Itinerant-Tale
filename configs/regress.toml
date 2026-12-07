@@ -357,6 +357,35 @@ env = ["PS1_CD_TRACE=100000", "PS1_DEBUG=1", "PS1_CHEATS=invincible,strong"]
 expect = ['\[CD-TRACE\].*target=2846\b']
 allow = ['wait:0x80000000=0x99/39000:circle@20 TIMED OUT']
 
+# Sound keeps playing at high speed: in the first fight the sound driver keeps
+# keying notes on (at least 100 key-ons in one second of PS1_SPU_STATS; about
+# 120-340 at 8x, 300-1000 at max, 60-170 at 4x). Fast forward at 8x and up
+# once started no new notes or effects (ROADMAP "Fast forward").
+[[checkpoint]]
+name = "sound-at-8x"
+seconds = 40
+shots = 0
+from_save = "opening"
+input = "wait:0x80000000=0x99/20000:circle@20"
+env = ["PS1_SPU_STATS=1"]
+expect = ['\[spu-stats\] peak=\d+ active=\d+ keyOnsSeen=[1-9]\d\d']
+allow = ['wait:0x80000000=0x99/20000:circle@20 TIMED OUT']
+
+[[checkpoint]]
+name = "sound-at-max"
+speed = "max"
+seconds = 40
+shots = 0
+from_save = "opening"
+input = "wait:0x80000000=0x99/20000:circle@20"
+env = ["PS1_SPU_STATS=1"]
+expect = ['\[spu-stats\] peak=\d+ active=\d+ keyOnsSeen=[1-9]\d\d']
+allow = ['wait:0x80000000=0x99/20000:circle@20 TIMED OUT']
+
+# Fast forward during FMVs was checked by hand on 2026-12-07 (4x: 60 VBlanks
+# in ~250 ms, back to ~1000 ms with XA in step after release); not a
+# checkpoint, because tests never play the opening and it needs wall-clock time.
+
 # Memory card round-trips. Each save checkpoint starts from the fixture (a
 # save in slot 1, file 1), opens COMMAND > DATA > SAVE (PS1_FLAGS=saveanywhere
 # lets it save in the fight) and saves; the log must show the card file
