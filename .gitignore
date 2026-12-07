@@ -32,6 +32,9 @@ game_assets/
 bug_reports/
 last_played.log
 last_played.prev.log
+# The player's own menu settings (beside memcards/)
+/settings.toml
+/settings.toml.tmp
 crashes/
 bugreports/
 

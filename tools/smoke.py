@@ -185,6 +185,9 @@ def main():
     env.setdefault("PS1_CONFIRM", "original")
     # Never the First Boot setup menu: test runs start the game at once.
     env.setdefault("PS1_FIRST_BOOT", "0")
+    # ...and never the player's own settings.toml (menu choices): each run
+    # gets its own, so only what the run sets applies.
+    env.setdefault("PS1_SETTINGS", os.path.join(out, "settings.toml"))
     if not a.no_permissive:
         env["PS1_HLE_PERMISSIVE"] = "1"
         env["PS1_DISPATCH_PERMISSIVE"] = "1"

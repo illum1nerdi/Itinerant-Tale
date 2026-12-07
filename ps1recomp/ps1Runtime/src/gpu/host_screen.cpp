@@ -9,7 +9,8 @@ HostScreen &hostScreen() {
 
 void HostScreen::show(const std::vector<uint8_t> &rgb, uint32_t w, uint32_t h) {
   std::lock_guard<std::mutex> lock(mu_);
-  if (w == 0 || h == 0 || rgb.size() < static_cast<size_t>(w) * h * 3) {
+  // Both presenters' source textures are VRAM-sized (1024x512).
+  if (w == 0 || h == 0 || w > 1024 || h > 512 || rgb.size() < static_cast<size_t>(w) * h * 3) {
     active_ = false;
     return;
   }

@@ -17,10 +17,11 @@
 //   5. the command line and PS1_* environment variables, which are never
 //      written back.
 //
-// The file holds only what a menu set, plus [setup] first_boot_done. Keys
-// this class doesn't write are kept as they are when it saves (values of
-// other types than bool, integer, float and string are dropped, with a
-// warning from load()).
+// The file holds only what a menu set (what the player changed, never a
+// value that came from controls.toml, the command line or PS1_*), plus
+// [setup] first_boot_done. Hand-added bool, integer, float and string keys
+// are kept when it saves; arrays and nested tables are not (load() warns),
+// so bindings belong in controls.toml.
 //
 // Pure file logic (no SDL), unit-tested in test_settings.cpp.
 

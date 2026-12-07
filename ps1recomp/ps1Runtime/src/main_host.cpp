@@ -573,7 +573,10 @@ static int32_t volumeFromUnit(double v) {
 // the audio thread counts it down), so the level can be heard before the
 // game makes any sound.
 static std::atomic<int32_t> g_previewTone{0};
+static std::atomic<bool> g_previewToneRestart{false}; // set by the menus, taken here
 static void mixPreviewTone(int16_t *pcm, uint32_t frames) {
+  if (g_previewToneRestart.exchange(false, std::memory_order_relaxed))
+    g_previewTone.store(44100 / 5, std::memory_order_relaxed);
   int32_t left = g_previewTone.load(std::memory_order_relaxed);
   if (left <= 0)
     return;
@@ -592,7 +595,8 @@ static void mixPreviewTone(int16_t *pcm, uint32_t frames) {
   }
   g_previewTone.store(left, std::memory_order_relaxed);
 }
-static void startPreviewTone() { g_previewTone.store(44100 / 5, std::memory_order_relaxed); }
+// Only the audio thread writes g_previewTone, so a restart is never lost.
+static void startPreviewTone() { g_previewToneRestart.store(true, std::memory_order_relaxed); }
 
 static void audioCallback(void * /*userdata*/, uint8_t *stream, int len) {
   if (!g_spu || g_spuOnGameThread.load(std::memory_order_relaxed)) {
@@ -1178,50 +1182,68 @@ static ps1::ui::FirstBootChoices currentChoices() {
   return c;
 }
 
+// What the runtime had before the menu opened, where currentChoices() can't
+// say it exactly: the filter (no filter counts as chosen until the player
+// picks one, but --filter / PS1_FILTER still show until then) and the exact
+// volume (the menu steps in tens of percent).
+struct ChoicesOrigin {
+  ps1::ui::FirstBootChoices initial;
+  ps1::gpu::ScreenFilter filter = ps1::gpu::ScreenFilter::None;
+  int32_t volume = 128;
+};
+
 // Applies `c` to the running host. `moveWindow`: also switch full screen /
 // windowed (off in scripted captures, which must not take over the desktop).
-static void applyChoices(const ps1::ui::FirstBootChoices &c, bool moveWindow) {
+static void applyChoices(const ps1::ui::FirstBootChoices &c, const ChoicesOrigin &origin,
+                         bool moveWindow) {
   auto &fs = ps1::gpu::filterSettings();
-  if (moveWindow && c.windowMode != fs.currentWindowMode() && g_hostWindow &&
-      applyWindowMode(g_hostWindow, c.windowMode))
-    fmt::print("[display] {}\n", ps1::gpu::windowModeName(c.windowMode));
+  // Tried once per choice: a failed switch isn't retried every frame.
+  static ps1::gpu::WindowMode lastTried = fs.currentWindowMode();
+  if (moveWindow && c.windowMode != lastTried && g_hostWindow) {
+    lastTried = c.windowMode;
+    if (c.windowMode != fs.currentWindowMode() && applyWindowMode(g_hostWindow, c.windowMode))
+      fmt::print("[display] {}\n", ps1::gpu::windowModeName(c.windowMode));
+  }
   fs.setScaling(c.scaling);
-  fs.set(c.filter.value_or(ps1::gpu::ScreenFilter::None));
+  fs.set(c.filter.value_or(origin.filter));
   fs.setSignal(c.signal);
   fs.crtCurvature.store(c.crtCurvature, std::memory_order_relaxed);
   fs.brightness.store(c.brightness, std::memory_order_relaxed);
   fs.gamma.store(c.gamma, std::memory_order_relaxed);
-  g_volume = volumeFromUnit(c.volumePercent / 100.0);
+  g_volume = c.volumePercent == origin.initial.volumePercent
+                 ? origin.volume
+                 : volumeFromUnit(c.volumePercent / 100.0);
   g_bindings.confirmSwap = c.confirmModern;
   g_chestLimits = c.chestModern ? "modern" : "classic";
   recomp_set_flag("chestmodern", c.chestModern);
 }
 
-// Writes the settings that differ from `before` (or all of them, `all`) to
-// settings.toml, in controls.toml's keys.
-static void storeChoices(const ps1::ui::FirstBootChoices &c, const ps1::ui::FirstBootChoices &before,
-                         bool all) {
+// Writes the settings that differ from `before` to settings.toml, in
+// controls.toml's keys. Only what the player changed: values that came from
+// controls.toml, the command line or PS1_* are never written back.
+static void storeChoices(const ps1::ui::FirstBootChoices &c,
+                         const ps1::ui::FirstBootChoices &before) {
   auto num = [](float v) { return std::round(static_cast<double>(v) * 10.0) / 10.0; };
-  if (all || c.windowMode != before.windowMode)
+  if (c.windowMode != before.windowMode)
     g_settings.set("display", "mode", std::string(ps1::gpu::windowModeName(c.windowMode)));
-  if (all || c.scaling != before.scaling)
+  if (c.scaling != before.scaling)
     g_settings.set("display", "scaling", std::string(ps1::gpu::scalingName(c.scaling)));
-  if (c.filter && (all || c.filter != before.filter))
+  if (c.filter && (c.filter != before.filter))
     g_settings.set("display", "filter", std::string(ps1::gpu::screenFilterName(*c.filter)));
-  if (all || c.signal != before.signal)
+  if (c.signal != before.signal)
     g_settings.set("display", "signal", std::string(ps1::gpu::videoSignalName(c.signal)));
-  if (all || c.crtCurvature != before.crtCurvature)
+  if (c.crtCurvature != before.crtCurvature)
     g_settings.set("display", "crt_curvature", num(c.crtCurvature));
-  if (all || c.brightness != before.brightness)
+  if (c.brightness != before.brightness)
     g_settings.set("display", "brightness", num(c.brightness));
-  if (all || c.gamma != before.gamma)
+  if (c.gamma != before.gamma)
     g_settings.set("display", "gamma", num(c.gamma));
-  if (all || c.confirmModern != before.confirmModern)
+  if (c.confirmModern != before.confirmModern)
     g_settings.set("menus", "confirm", std::string(c.confirmModern ? "modern" : "original"));
-  if (all || c.chestModern != before.chestModern)
+  if (c.chestModern != before.chestModern)
     g_settings.set("game", "storage_chest_limits",
                    std::string(c.chestModern ? "modern" : "classic"));
-  if (all || c.volumePercent != before.volumePercent)
+  if (c.volumePercent != before.volumePercent)
     g_settings.set("audio", "volume", c.volumePercent / 100.0);
 }
 
@@ -1262,6 +1284,13 @@ static bool runFirstBoot(ps1::gpu::Presenter &renderer,
       p = q + 1;
     }
   }
+  // A capture must not write the player's own settings: only with
+  // PS1_SETTINGS naming a file of its own.
+  if (!script.empty() && !(std::getenv("PS1_SETTINGS") && *std::getenv("PS1_SETTINGS"))) {
+    fmt::print(stderr, "[firstboot] PS1_FIRST_BOOT_SCRIPT needs PS1_SETTINGS (a scratch file); "
+                       "script ignored\n");
+    script.clear();
+  }
   const bool scripted = !script.empty();
   const std::string shotDir =
       std::getenv("PS1_FIRST_BOOT_SHOTS") ? std::getenv("PS1_FIRST_BOOT_SHOTS") : ".";
@@ -1269,7 +1298,11 @@ static bool runFirstBoot(ps1::gpu::Presenter &renderer,
   const ps1::ui::FirstBootChoices initial = currentChoices();
   ps1::ui::FirstBootMenu menu(initial);
   ps1::ui::FirstBootChoices saved = initial;
-  applyChoices(menu.live(), false);
+  ChoicesOrigin origin;
+  origin.initial = initial;
+  origin.filter = ps1::gpu::filterSettings().current();
+  origin.volume = g_volume.load();
+  applyChoices(menu.live(), origin, false);
 
   ps1::input::ActiveDeviceTracker device(
       g_bindings.prompts, gamepads.empty() ? ps1::input::PromptDevice::Keyboard
@@ -1438,14 +1471,14 @@ static bool runFirstBoot(ps1::gpu::Presenter &renderer,
     for (const Action a : actions) {
       menu.handle(a);
       if (menu.takeSaveRequest()) {
-        storeChoices(menu.chosen(), saved, false);
+        storeChoices(menu.chosen(), saved);
         saved = menu.chosen();
         saveSettingsFile();
       }
       if (menu.takeToneRequest())
         startPreviewTone();
     }
-    applyChoices(menu.live(), !scripted);
+    applyChoices(menu.live(), origin, !scripted);
 
     // The icons: the device used last, in the family the prompts setting
     // picks (as the in-game prompts do).
@@ -1492,7 +1525,7 @@ static bool runFirstBoot(ps1::gpu::Presenter &renderer,
     fmt::print("[firstboot] closed before the end; it shows again next time\n");
     return false;
   }
-  storeChoices(menu.chosen(), saved, true);
+  storeChoices(menu.chosen(), saved);
   g_settings.setFirstBootDone(true);
   saveSettingsFile();
   fmt::print("[firstboot] done: settings saved to {}\n", g_settings.path().string());
@@ -2221,7 +2254,8 @@ int main(int argc, char *argv[]) {
     ps1::FirstBootGate gate;
     gate.forced = g_forceFirstBoot;
     if (const char *e = std::getenv("PS1_FIRST_BOOT"); e && *e) {
-      if (std::strcmp(e, "0") == 0)
+      const std::string v = e;
+      if (v == "0" || v == "false" || v == "off" || v == "no")
         gate.disabled = true;
       else
         gate.forced = true;

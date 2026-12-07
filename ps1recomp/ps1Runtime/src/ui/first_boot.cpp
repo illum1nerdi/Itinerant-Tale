@@ -281,7 +281,7 @@ View FirstBootMenu::view(const FirstBootIcons &icons, const IconAtlas *atlas,
     v.heading = "Display";
     v.body = {"Welcome. A few choices before the game starts; each one applies at once, and "
               "all of them can be changed later in Settings.",
-              "Play in full screen or in a window? (F11 or Alt+Enter switches at any time.)"};
+              "Play in full screen or in a window? (In the game, F11 or Alt+Enter switches.)"};
     break;
   case Page::Scaling:
     v.heading = "Scaling";
