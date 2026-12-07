@@ -16,3 +16,5 @@ BATTLE:0x8007629C  vs_chest_debug  # PS1_DEBUG_CHEST=<vsync>: open a chest (test
 # Confirm/cancel swap (ps1Runtime src/psyq/vs_confirm.cpp): who reads the pad
 # (BATTLE's frame or TITLE/ENDING), so the swap knows when menus own it.
 0x80043940  vs_pad_read
+# ... and the Quick Manual's page icons: MENUE drawSprite (vs_confirm.cpp).
+MENUE:0x80103E6C  vs_manual_sprite

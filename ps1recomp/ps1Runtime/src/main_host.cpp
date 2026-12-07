@@ -2948,6 +2948,7 @@ int main(int argc, char *argv[]) {
       fmt::print(stderr, "[input] PS1_CONFIRM={} ignored: expected modern or original\n", e);
     fmt::print("[input] confirm/cancel: {}\n",
                modern ? "modern (Cross confirms in menus)" : "original (Circle confirms)");
+    vs_confirm_set_modern(modern);
     if (modern)
       bios.setPadFilter([&memory, swap = ps1::input::ConfirmSwap()](int port,
                                                                     uint16_t buttons) mutable {

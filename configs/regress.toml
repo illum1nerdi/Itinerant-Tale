@@ -110,6 +110,41 @@ expect = [
 ]
 
 [[checkpoint]]
+name = "quick-manual-icons-modern"
+seconds = 50
+shots = 0
+# COMMAND > Quick Manual (fifth entry) > Controls, then □ held with ↓ turns
+# pages to page 14 (lines 130-139, Menu Mode). With modern, the Menu Mode
+# "Execute command"/"Cancel" icons show ✕/○ (vs_confirm.cpp kManualIcons);
+# the Normal/Battle Mode ones (field actions) stay native.
+from_save = "opening"
+input = """wait:0x800F51C0=0/1500:triangle@45,\
++60:down,+30:down,+30:down,+30:down,+30:cross,wait:0x800F51C0=0x4A/300,\
++150:cross,+200:square/400,+20:down,+20:down,+20:down,+20:down,+20:down,+20:down,\
++20:down,+20:down,+20:down,+20:down,+20:down,+20:down,+20:down"""
+env = ["PS1_CONFIRM=modern"]
+expect = [
+    'wait:0x800F51C0=0x4A/300 met',
+    '\[manual\] HELP01 line 136: circle icon shows cross',
+    '\[manual\] HELP01 line 137: cross icon shows circle',
+]
+forbid = ['\[manual\] HELP01 line (38|44|89|92):']
+
+[[checkpoint]]
+name = "quick-manual-icons-original"
+seconds = 40
+shots = 0
+run_full = true
+# The same walk with original: every icon stays native.
+from_save = "opening"
+input = """wait:0x800F51C0=0/1500:triangle@45,\
++60:down,+30:down,+30:down,+30:down,+30:circle,wait:0x800F51C0=0x4A/300,\
++150:circle,+200:square/400,+20:down,+20:down,+20:down,+20:down,+20:down,+20:down,\
++20:down,+20:down,+20:down,+20:down,+20:down,+20:down,+20:down"""
+expect = ['wait:0x800F51C0=0x4A/300 met']
+forbid = ['\[manual\]']
+
+[[checkpoint]]
 name = "l2-shortcut-panel"
 seconds = 40
 shots = 0

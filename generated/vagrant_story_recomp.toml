@@ -8175,6 +8175,11 @@ module = "BATTLE"
 name = "vs_pad_read"
 address = "0x80043940"
 
+[[entry_hooks]]
+name = "vs_manual_sprite"
+address = "0x80103E6C"
+module = "MENUE"
+
 
 # From configs/patches.txt (tools/regen.py)
 [[patches]]
