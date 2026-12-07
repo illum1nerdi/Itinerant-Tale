@@ -35,6 +35,12 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - The CRT mask, glow and brightness boost (1.25, which slightly clips highlights) are fixed for now: should they be settings like curvature?
 - **Dual-screen layout (asked 2026-12-05).** Which elements should move to the bottom screen by default? My proposal: the area map and HP/MP/RISK always; menus (equipment, inventory, workshop) open on the bottom screen while the game keeps running on top; the Chain/Defense gauges and target info stay on the top screen, because you watch them during combat timing. Not blocking: this needs the Android build, the hardware renderer and the HUD/UI work first.
 
+## Merge, 2026-12-07 (17): host string table (English)
+- All port-drawn text moved to `assets/lang/en.toml`: 193 ids across First Boot, Game files, Settings, debug menu, prompts, OSD and chest labels.
+- `tools/check_strings.py` catches raw literals and missing or unused ids.
+- Before/after: 26 headless shots identical (`C:\tmp\strings_en.png`). 1639 unit tests; regress 46/46.
+- Note: the OSD font is upper-case only, so `osd.*` and `chest.*` values must stay upper case until the font grows.
+
 ## Merges, 2026-12-07 (15-16): Dithering two values, DISC folder
 - **Dithering:** Original / High-res dither only. Old True gradient settings load as Original; F2/F9 are removed; the stills cache is at v2.
 - **DISC folder:** `DISC/disc image goes here.txt`. Lookup order: CLI/env → DISC/ → saved path → config → sweep (depth 6, 2 s) → Game files page.

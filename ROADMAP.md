@@ -278,6 +278,7 @@ Order matters here. Reach gameplay first, then do controller support **before an
   - *Done when:* each supported release boots to the title, loads a save and plays the Wine Cellar with the same enhancements as the US release, or a documented subset.
 - [ ] **Translate Itinerant Tale's own text: Japanese and EFIGS (user request, 2026-12-07).** Every string the port adds (First Boot, Settings, debug menu, prompts, messages, the DISC folder's instructions, chest/map labels) in Japanese, English, French, Italian, German and Spanish.
   - **String table:** move host strings into per-language files with ids; no strings left in code.
+    - **Done 2026-12-07 (English):** `assets/lang/en.toml` (193 ids, embedded at build), `tr()`/`trn()`, `tools/check_strings.py` in regress and CI; 26 shots pixel-identical.
   - **Language choice:** follows the disc's language by default, with an override in Settings and on First Boot.
   - **Fonts:** the host menu font needs accented Latin glyphs and Japanese kana/kanji. Use an openly licensed pixel font at native resolution, or glyphs from the disc's own font at runtime, never shipped.
   - **Layout:** longer French/German labels and Japanese line breaking must fit the existing panels.
