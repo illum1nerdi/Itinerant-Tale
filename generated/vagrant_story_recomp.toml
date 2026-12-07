@@ -8156,6 +8156,11 @@ address = "0x8002895C"
 name = "libpad_PadInitDirect"
 address = "0x8002DCC4"
 
+[[entry_hooks]]
+name = "debug_effect_tick"
+address = "0x800CF060"
+module = "BATTLE"
+
 
 # From configs/patches.txt (tools/regen.py)
 [[patches]]
@@ -8547,6 +8552,786 @@ code_ranges = [[0x800F9800, 0x800FA114]]
 smc_immediates = []
 functions = [
   0x800F9800, 0x800F986C, 0x800F9BC0, 0x800F9BD8, 0x800F9DE8, 0x800F9DF8, 0x800F9EBC, 0x800F9FB8,
+]
+
+[[overlays]]
+name = "PLG005"
+ram_base = 0x800F9800
+size = 2920
+binary_path = "../extracted/EFFECT/PLG005.BIN"
+code_ranges = [[0x800F9818, 0x800FA368]]
+smc_immediates = []
+functions = [
+  0x800F9818,
+]
+
+# Also serves PLG048, PLG083, PLG131, PLG133, PLG144, PLG145 (byte-identical files)
+[[overlays]]
+name = "PLG044"
+ram_base = 0x800F9800
+size = 3864
+binary_path = "../extracted/EFFECT/PLG044.BIN"
+code_ranges = [[0x800F9800, 0x800FA6F8]]
+smc_immediates = []
+functions = [
+  0x800F9800,
+]
+
+# Also serves PLG102, PLG140, PLG164, PLG290 (byte-identical files)
+[[overlays]]
+name = "PLG045"
+ram_base = 0x800F9800
+size = 7608
+binary_path = "../extracted/EFFECT/PLG045.BIN"
+code_ranges = [[0x800F9910, 0x800FB5B4]]
+smc_immediates = []
+functions = [
+  0x800F9910, 0x800FA098, 0x800FA2B0, 0x800FA760, 0x800FB320,
+]
+
+# Also serves PLG151, PLG248, PLG251, PLG258 (byte-identical files)
+[[overlays]]
+name = "PLG047"
+ram_base = 0x800F9800
+size = 3980
+binary_path = "../extracted/EFFECT/PLG047.BIN"
+code_ranges = [[0x800F9800, 0x800FA76C]]
+smc_immediates = []
+functions = [
+  0x800F9800,
+]
+
+[[overlays]]
+name = "PLG049"
+ram_base = 0x800F9800
+size = 19480
+binary_path = "../extracted/EFFECT/PLG049.BIN"
+code_ranges = [[0x800F98E0, 0x800FE3D4]]
+smc_immediates = []
+functions = [
+  0x800F98E0, 0x800FA07C, 0x800FA294, 0x800FA76C, 0x800FA8E4, 0x800FAA70, 0x800FB4C0, 0x800FBA00,
+  0x800FC624, 0x800FD51C,
+]
+
+[[overlays]]
+name = "PLG050"
+ram_base = 0x800F9800
+size = 11848
+binary_path = "../extracted/EFFECT/PLG050.BIN"
+code_ranges = [[0x800F98E0, 0x800FC624]]
+smc_immediates = []
+functions = [
+  0x800F98E0, 0x800FA504, 0x800FACA0, 0x800FAEB8, 0x800FB390, 0x800FB508, 0x800FB694, 0x800FC0E4,
+]
+
+# Also serves PLG052, PLG245, PLG259 (byte-identical files)
+[[overlays]]
+name = "PLG051"
+ram_base = 0x800F9800
+size = 3984
+binary_path = "../extracted/EFFECT/PLG051.BIN"
+code_ranges = [[0x800F9800, 0x800FA770]]
+smc_immediates = []
+functions = [
+  0x800F9800,
+]
+
+# Also serves PLG054, PLG055, PLG056, PLG084, PLG136 (byte-identical files)
+[[overlays]]
+name = "PLG053"
+ram_base = 0x800F9800
+size = 6900
+binary_path = "../extracted/EFFECT/PLG053.BIN"
+code_ranges = [[0x800F9818, 0x800FB2D4]]
+smc_immediates = []
+functions = [
+  0x800F9818, 0x800FA368,
+]
+
+# Also serves PLG058, PLG059, PLG060 (byte-identical files)
+[[overlays]]
+name = "PLG057"
+ram_base = 0x800F9800
+size = 25024
+binary_path = "../extracted/EFFECT/PLG057.BIN"
+code_ranges = [[0x800F9AD0, 0x800FF9B4]]
+smc_immediates = []
+functions = [
+  0x800F9AD0, 0x800FA258, 0x800FA470, 0x800FA920, 0x800FB4E0, 0x800FB774, 0x800FBF10, 0x800FC128,
+  0x800FC600, 0x800FC778, 0x800FC904, 0x800FD354, 0x800FD894, 0x800FE030, 0x800FE248, 0x800FE70C,
+  0x800FE884, 0x800FEA10, 0x800FF46C,
+]
+
+# Also serves PLG062, PLG063, PLG064 (byte-identical files)
+[[overlays]]
+name = "PLG061"
+ram_base = 0x800F9800
+size = 13648
+binary_path = "../extracted/EFFECT/PLG061.BIN"
+code_ranges = [[0x800F9818, 0x800FCA90]]
+smc_immediates = []
+functions = [
+  0x800F9818, 0x800FA3B0, 0x800FAF00, 0x800FBB24,
+]
+
+# Also serves PLG066, PLG067, PLG068 (byte-identical files)
+[[overlays]]
+name = "PLG065"
+ram_base = 0x800F9800
+size = 16760
+binary_path = "../extracted/EFFECT/PLG065.BIN"
+code_ranges = [[0x800F98F8, 0x800FD934]]
+smc_immediates = []
+functions = [
+  0x800F98F8, 0x800FA7B0, 0x800FB71C, 0x800FC340, 0x800FCAC8, 0x800FCCE0, 0x800FD190, 0x800FD6C0,
+]
+
+# Also serves PLG070, PLG071, PLG072 (byte-identical files)
+[[overlays]]
+name = "PLG069"
+ram_base = 0x800F9800
+size = 15608
+binary_path = "../extracted/EFFECT/PLG069.BIN"
+code_ranges = [[0x800F98E0, 0x800FD404]]
+smc_immediates = []
+functions = [
+  0x800F98E0, 0x800FA3EC, 0x800FAB88, 0x800FADA0, 0x800FB278, 0x800FB3F0, 0x800FB57C, 0x800FBFCC,
+  0x800FC50C,
+]
+
+# Also serves PLG074, PLG075, PLG076 (byte-identical files)
+[[overlays]]
+name = "PLG073"
+ram_base = 0x800F9800
+size = 22400
+binary_path = "../extracted/EFFECT/PLG073.BIN"
+code_ranges = [[0x800F98F8, 0x800FEF3C]]
+smc_immediates = []
+functions = [
+  0x800F98F8, 0x800FA7F0, 0x800FB414, 0x800FBBB0, 0x800FBDC8, 0x800FC28C, 0x800FC404, 0x800FC590,
+  0x800FCFEC, 0x800FD534, 0x800FE3EC,
+]
+
+# Also serves PLG078, PLG079, PLG080 (byte-identical files)
+[[overlays]]
+name = "PLG077"
+ram_base = 0x800F9800
+size = 17528
+binary_path = "../extracted/EFFECT/PLG077.BIN"
+code_ranges = [[0x800F9818, 0x800FD8E8]]
+smc_immediates = []
+functions = [
+  0x800F9818, 0x800FA324, 0x800FB294, 0x800FBDE4, 0x800FC97C,
+]
+
+# Also serves PLG247 (byte-identical files)
+[[overlays]]
+name = "PLG081"
+ram_base = 0x800F9800
+size = 10892
+binary_path = "../extracted/EFFECT/PLG081.BIN"
+code_ranges = [[0x800F9800, 0x800FC24C]]
+smc_immediates = []
+functions = [
+  0x800F9800, 0x800FA6B8, 0x800FB2DC,
+]
+
+# Also serves PLG280 (byte-identical files)
+[[overlays]]
+name = "PLG082"
+ram_base = 0x800F9800
+size = 14508
+binary_path = "../extracted/EFFECT/PLG082.BIN"
+code_ranges = [[0x800F9928, 0x800FD088]]
+smc_immediates = []
+functions = [
+  0x800F9928, 0x800FA0B0, 0x800FA2C8, 0x800FA778, 0x800FB338, 0x800FB5CC, 0x800FC11C,
+]
+
+[[overlays]]
+name = "PLG085"
+ram_base = 0x800F9800
+size = 6784
+binary_path = "../extracted/EFFECT/PLG085.BIN"
+code_ranges = [[0x800F9818, 0x800FB260]]
+smc_immediates = []
+functions = [
+  0x800F9818, 0x800FA368,
+]
+
+[[overlays]]
+name = "PLG086"
+ram_base = 0x800F9800
+size = 19380
+binary_path = "../extracted/EFFECT/PLG086.BIN"
+code_ranges = [[0x800F98F8, 0x800FE390]]
+smc_immediates = []
+functions = [
+  0x800F98F8, 0x800FA868, 0x800FB720, 0x800FC270, 0x800FCA0C, 0x800FCC24, 0x800FD0E8, 0x800FD260,
+  0x800FD3EC, 0x800FDE48,
+]
+
+[[overlays]]
+name = "PLG087"
+ram_base = 0x800F9800
+size = 25092
+binary_path = "../extracted/EFFECT/PLG087.BIN"
+code_ranges = [[0x800F99F0, 0x800FF75C]]
+smc_immediates = []
+functions = [
+  0x800F99F0, 0x800FA588, 0x800FB4F8, 0x800FC048, 0x800FC7E4, 0x800FC9FC, 0x800FCEC0, 0x800FD038,
+  0x800FD1C4, 0x800FDC20, 0x800FE168, 0x800FE8F0, 0x800FEB08, 0x800FEFB8, 0x800FF4E8,
+]
+
+[[overlays]]
+name = "PLG114"
+ram_base = 0x800F9800
+size = 13480
+binary_path = "../extracted/EFFECT/PLG114.BIN"
+code_ranges = [[0x800F9A08, 0x800FCCA0]]
+smc_immediates = []
+functions = [
+  0x800F9A08, 0x800FA190, 0x800FA3A8, 0x800FA858, 0x800FB418, 0x800FB6AC, 0x800FBE34, 0x800FC04C,
+  0x800FC4FC, 0x800FCA2C,
+]
+
+[[overlays]]
+name = "PLG128"
+ram_base = 0x800F9800
+size = 29204
+binary_path = "../extracted/EFFECT/PLG128.BIN"
+code_ranges = [[0x800F98F8, 0x801004F0]]
+smc_immediates = []
+functions = [
+  0x800F98F8, 0x800FA490, 0x800FB400, 0x800FC2BC, 0x800FCE0C, 0x800FD9A4, 0x800FDA04, 0x800FDC80,
+  0x800FDE78, 0x800FDEC4, 0x800FE3D0, 0x800FEB6C, 0x800FED84, 0x800FF248, 0x800FF3C0, 0x800FF54C,
+  0x800FFFA8,
+]
+
+[[overlays]]
+name = "PLG129"
+ram_base = 0x800F9800
+size = 16696
+binary_path = "../extracted/EFFECT/PLG129.BIN"
+code_ranges = [[0x800F9800, 0x800FD5A8]]
+smc_immediates = []
+functions = [
+  0x800F9800, 0x800FA424, 0x800FAF30, 0x800FBAC8, 0x800FC6EC,
+]
+
+[[overlays]]
+name = "PLG134"
+ram_base = 0x800F9800
+size = 12688
+binary_path = "../extracted/EFFECT/PLG134.BIN"
+code_ranges = [[0x800F98E0, 0x800FC96C]]
+smc_immediates = []
+functions = [
+  0x800F98E0, 0x800FA07C, 0x800FA294, 0x800FA758, 0x800FA8D0, 0x800FAA5C, 0x800FB4B8, 0x800FBA00,
+]
+
+[[overlays]]
+name = "PLG135"
+ram_base = 0x800F9800
+size = 12688
+binary_path = "../extracted/EFFECT/PLG135.BIN"
+code_ranges = [[0x800F98E0, 0x800FC96C]]
+smc_immediates = []
+functions = [
+  0x800F98E0, 0x800FA84C, 0x800FAFE8, 0x800FB200, 0x800FB6D8, 0x800FB850, 0x800FB9DC, 0x800FC42C,
+]
+
+[[overlays]]
+name = "PLG137"
+ram_base = 0x800F9800
+size = 18528
+binary_path = "../extracted/EFFECT/PLG137.BIN"
+code_ranges = [[0x800F98F8, 0x800FDF6C]]
+smc_immediates = []
+functions = [
+  0x800F98F8, 0x800FA404, 0x800FABA0, 0x800FADB8, 0x800FB27C, 0x800FB3F4, 0x800FB580, 0x800FBFDC,
+  0x800FC524, 0x800FD074,
+]
+
+[[overlays]]
+name = "PLG138"
+ram_base = 0x800F9800
+size = 13692
+binary_path = "../extracted/EFFECT/PLG138.BIN"
+code_ranges = [[0x800F9818, 0x800FCD3C]]
+smc_immediates = []
+functions = [
+  0x800F9818, 0x800FA6D0, 0x800FB2F4, 0x800FBE44,
+]
+
+# Also serves PLG155, PLG159, PLG221 (byte-identical files)
+[[overlays]]
+name = "PLG139"
+ram_base = 0x800F9800
+size = 6784
+binary_path = "../extracted/EFFECT/PLG139.BIN"
+code_ranges = [[0x800F9818, 0x800FB260]]
+smc_immediates = []
+functions = [
+  0x800F9818, 0x800FA710,
+]
+
+# Also serves PLG243, PLG269 (byte-identical files)
+[[overlays]]
+name = "PLG141"
+ram_base = 0x800F9800
+size = 8708
+binary_path = "../extracted/EFFECT/PLG141.BIN"
+code_ranges = [[0x800F98E0, 0x800FBA00]]
+smc_immediates = []
+functions = [
+  0x800F98E0, 0x800FA07C, 0x800FA294, 0x800FA758, 0x800FA8D0, 0x800FAA5C, 0x800FB4B8,
+]
+
+[[overlays]]
+name = "PLG142"
+ram_base = 0x800F9800
+size = 13816
+binary_path = "../extracted/EFFECT/PLG142.BIN"
+code_ranges = [[0x800F9818, 0x800FCDB8]]
+smc_immediates = []
+functions = [
+  0x800F9818, 0x800FA368, 0x800FB2D8, 0x800FBEFC,
+]
+
+[[overlays]]
+name = "PLG143"
+ram_base = 0x800F9800
+size = 7844
+binary_path = "../extracted/EFFECT/PLG143.BIN"
+code_ranges = [[0x800F9800, 0x800FB664]]
+smc_immediates = []
+functions = [
+  0x800F9800, 0x800FA6F8,
+]
+
+[[overlays]]
+name = "PLG146"
+ram_base = 0x800F9800
+size = 25412
+binary_path = "../extracted/EFFECT/PLG146.BIN"
+code_ranges = [[0x800F99D8, 0x800FF87C]]
+smc_immediates = []
+functions = [
+  0x800F99D8, 0x800FA8D0, 0x800FB544, 0x800FBCCC, 0x800FBEE4, 0x800FC394, 0x800FC8C4, 0x800FCB38,
+  0x800FD75C, 0x800FDEF8, 0x800FE110, 0x800FE5D4, 0x800FE74C, 0x800FE8D8, 0x800FF334,
+]
+
+[[overlays]]
+name = "PLG147"
+ram_base = 0x800F9800
+size = 9012
+binary_path = "../extracted/EFFECT/PLG147.BIN"
+code_ranges = [[0x800F98F8, 0x800FBB10]]
+smc_immediates = []
+functions = [
+  0x800F98F8, 0x800FA51C, 0x800FACA4, 0x800FAEBC, 0x800FB36C, 0x800FB89C,
+]
+
+[[overlays]]
+name = "PLG148"
+ram_base = 0x800F9800
+size = 12572
+binary_path = "../extracted/EFFECT/PLG148.BIN"
+code_ranges = [[0x800F98E0, 0x800FC8F8]]
+smc_immediates = []
+functions = [
+  0x800F98E0, 0x800FA07C, 0x800FA294, 0x800FA758, 0x800FA8D0, 0x800FAA5C, 0x800FB4B8, 0x800FBA00,
+]
+
+# Also serves PLG157 (byte-identical files)
+[[overlays]]
+name = "PLG149"
+ram_base = 0x800F9800
+size = 3140
+binary_path = "../extracted/EFFECT/PLG149.BIN"
+code_ranges = [[0x800F9800, 0x800FA424]]
+smc_immediates = []
+functions = [
+  0x800F9800,
+]
+
+[[overlays]]
+name = "PLG150"
+ram_base = 0x800F9800
+size = 13532
+binary_path = "../extracted/EFFECT/PLG150.BIN"
+code_ranges = [[0x800F9818, 0x800FCA1C]]
+smc_immediates = []
+functions = [
+  0x800F9818, 0x800FA710, 0x800FB260, 0x800FBDF8,
+]
+
+[[overlays]]
+name = "PLG152"
+ram_base = 0x800F9800
+size = 14508
+binary_path = "../extracted/EFFECT/PLG152.BIN"
+code_ranges = [[0x800F9928, 0x800FD088]]
+smc_immediates = []
+functions = [
+  0x800F9928, 0x800FA478, 0x800FAC00, 0x800FAE18, 0x800FB2C8, 0x800FBE88, 0x800FC11C,
+]
+
+[[overlays]]
+name = "PLG153"
+ram_base = 0x800F9800
+size = 13784
+binary_path = "../extracted/EFFECT/PLG153.BIN"
+code_ranges = [[0x800F9910, 0x800FCCE4]]
+smc_immediates = []
+functions = [
+  0x800F9910, 0x800FA41C, 0x800FB040, 0x800FB7C8, 0x800FB9E0, 0x800FBE90, 0x800FCA50,
+]
+
+[[overlays]]
+name = "PLG154"
+ram_base = 0x800F9800
+size = 7020
+binary_path = "../extracted/EFFECT/PLG154.BIN"
+code_ranges = [[0x800F9800, 0x800FB27C]]
+smc_immediates = []
+functions = [
+  0x800F9800, 0x800FA30C,
+]
+
+[[overlays]]
+name = "PLG156"
+ram_base = 0x800F9800
+size = 10528
+binary_path = "../extracted/EFFECT/PLG156.BIN"
+code_ranges = [[0x800F9928, 0x800FC11C]]
+smc_immediates = []
+functions = [
+  0x800F9928, 0x800FA0B0, 0x800FA2C8, 0x800FA778, 0x800FB338, 0x800FB5CC,
+]
+
+[[overlays]]
+name = "PLG158"
+ram_base = 0x800F9800
+size = 15192
+binary_path = "../extracted/EFFECT/PLG158.BIN"
+code_ranges = [[0x800F9800, 0x800FCE38]]
+smc_immediates = []
+functions = [
+  0x800F9800, 0x800FA398, 0x800FB00C, 0x800FBF7C,
+]
+
+[[overlays]]
+name = "PLG160"
+ram_base = 0x800F9800
+size = 7004
+binary_path = "../extracted/EFFECT/PLG160.BIN"
+code_ranges = [[0x800F9800, 0x800FB31C]]
+smc_immediates = []
+functions = [
+  0x800F9800, 0x800FA6F8,
+]
+
+[[overlays]]
+name = "PLG161"
+ram_base = 0x800F9800
+size = 21676
+binary_path = "../extracted/EFFECT/PLG161.BIN"
+code_ranges = [[0x800F98F8, 0x800FEC68]]
+smc_immediates = []
+functions = [
+  0x800F98F8, 0x800FA7B0, 0x800FB3D4, 0x800FBB70, 0x800FBD88, 0x800FC260, 0x800FC3D8, 0x800FC564,
+  0x800FCFB4, 0x800FD4F4, 0x800FE044,
+]
+
+[[overlays]]
+name = "PLG162"
+ram_base = 0x800F9800
+size = 14828
+binary_path = "../extracted/EFFECT/PLG162.BIN"
+code_ranges = [[0x800F9800, 0x800FD18C]]
+smc_immediates = []
+functions = [
+  0x800F9800, 0x800FA740, 0x800FB5F8, 0x800FC21C,
+]
+
+[[overlays]]
+name = "PLG165"
+ram_base = 0x800F9800
+size = 19376
+binary_path = "../extracted/EFFECT/PLG165.BIN"
+code_ranges = [[0x800F98F8, 0x800FE38C]]
+smc_immediates = []
+functions = [
+  0x800F98F8, 0x800FA094, 0x800FA2AC, 0x800FA784, 0x800FA8FC, 0x800FAA88, 0x800FB4D8, 0x800FBA18,
+  0x800FC8D0, 0x800FD420,
+]
+
+[[overlays]]
+name = "PLG166"
+ram_base = 0x800F9800
+size = 14720
+binary_path = "../extracted/EFFECT/PLG166.BIN"
+code_ranges = [[0x800F9800, 0x800FCEC0]]
+smc_immediates = []
+functions = [
+  0x800F9800, 0x800FA6B8, 0x800FB32C, 0x800FC29C,
+]
+
+[[overlays]]
+name = "PLG167"
+ram_base = 0x800F9800
+size = 16456
+binary_path = "../extracted/EFFECT/PLG167.BIN"
+code_ranges = [[0x800F98E0, 0x800FD824]]
+smc_immediates = []
+functions = [
+  0x800F98E0, 0x800FA84C, 0x800FB704, 0x800FBEA0, 0x800FC0B8, 0x800FC590, 0x800FC708, 0x800FC894,
+  0x800FD2E4,
+]
+
+[[overlays]]
+name = "PLG168"
+ram_base = 0x800F9800
+size = 17500
+binary_path = "../extracted/EFFECT/PLG168.BIN"
+code_ranges = [[0x800F99F0, 0x800FDC54]]
+smc_immediates = []
+functions = [
+  0x800F99F0, 0x800FA18C, 0x800FA3A4, 0x800FA87C, 0x800FA9F4, 0x800FAB80, 0x800FB5D0, 0x800FBB10,
+  0x800FC298, 0x800FC4B0, 0x800FC960, 0x800FCE90, 0x800FD104,
+]
+
+[[overlays]]
+name = "PLG169"
+ram_base = 0x800F9800
+size = 15828
+binary_path = "../extracted/EFFECT/PLG169.BIN"
+code_ranges = [[0x800F98E0, 0x800FD590]]
+smc_immediates = []
+functions = [
+  0x800F98E0, 0x800FA07C, 0x800FA294, 0x800FA76C, 0x800FA8E4, 0x800FAA70, 0x800FB4C0, 0x800FBA00,
+  0x800FC624,
+]
+
+[[overlays]]
+name = "PLG170"
+ram_base = 0x800F9800
+size = 21252
+binary_path = "../extracted/EFFECT/PLG170.BIN"
+code_ranges = [[0x800F9818, 0x800FE5C4]]
+smc_immediates = []
+functions = [
+  0x800F9818, 0x800FA48C, 0x800FB348, 0x800FBF6C, 0x800FCABC, 0x800FD654,
+]
+
+# Also serves PLG199 (byte-identical files)
+[[overlays]]
+name = "PLG198"
+ram_base = 0x800F9800
+size = 3140
+binary_path = "../extracted/EFFECT/PLG198.BIN"
+code_ranges = [[0x800F9800, 0x800FA424]]
+smc_immediates = []
+functions = [
+  0x800F9800,
+]
+
+# Also serves PLG240, PLG241 (byte-identical files)
+[[overlays]]
+name = "PLG224"
+ram_base = 0x800F9800
+size = 5872
+binary_path = "../extracted/EFFECT/PLG224.BIN"
+code_ranges = [[0x800F98F8, 0x800FAEEC]]
+smc_immediates = []
+functions = [
+  0x800F98F8, 0x800FA080, 0x800FA298, 0x800FA748, 0x800FAC78,
+]
+
+[[overlays]]
+name = "PLG232"
+ram_base = 0x800F9800
+size = 8708
+binary_path = "../extracted/EFFECT/PLG232.BIN"
+code_ranges = [[0x800F98E0, 0x800FBA00]]
+smc_immediates = []
+functions = [
+  0x800F98E0, 0x800FA07C, 0x800FA294, 0x800FA76C, 0x800FA8E4, 0x800FAA70, 0x800FB4C0,
+]
+
+[[overlays]]
+name = "PLG236"
+ram_base = 0x800F9800
+size = 14832
+binary_path = "../extracted/EFFECT/PLG236.BIN"
+code_ranges = [[0x800F9800, 0x800FD190]]
+smc_immediates = []
+functions = [
+  0x800F9800, 0x800FA770, 0x800FB62C, 0x800FC56C,
+]
+
+[[overlays]]
+name = "PLG242"
+ram_base = 0x800F9800
+size = 15492
+binary_path = "../extracted/EFFECT/PLG242.BIN"
+code_ranges = [[0x800F98F8, 0x800FD460]]
+smc_immediates = []
+functions = [
+  0x800F98F8, 0x800FA7F0, 0x800FB340, 0x800FBADC, 0x800FBCF4, 0x800FC1B8, 0x800FC330, 0x800FC4BC,
+  0x800FCF18,
+]
+
+[[overlays]]
+name = "PLG246"
+ram_base = 0x800F9800
+size = 3768
+binary_path = "../extracted/EFFECT/PLG246.BIN"
+code_ranges = [[0x800F9800, 0x800FA6B8]]
+smc_immediates = []
+functions = [
+  0x800F9800,
+]
+
+[[overlays]]
+name = "PLG250"
+ram_base = 0x800F9800
+size = 7752
+binary_path = "../extracted/EFFECT/PLG250.BIN"
+code_ranges = [[0x800F9800, 0x800FB628]]
+smc_immediates = []
+functions = [
+  0x800F9800, 0x800FA6BC,
+]
+
+# Also serves PLG271 (byte-identical files)
+[[overlays]]
+name = "PLG255"
+ram_base = 0x800F9800
+size = 14580
+binary_path = "../extracted/EFFECT/PLG255.BIN"
+code_ranges = [[0x800F99D8, 0x800FD0EC]]
+smc_immediates = []
+functions = [
+  0x800F99D8, 0x800FA174, 0x800FA38C, 0x800FA850, 0x800FA9C8, 0x800FAB54, 0x800FB5B0, 0x800FBAF8,
+  0x800FC280, 0x800FC498, 0x800FC948, 0x800FCE78,
+]
+
+[[overlays]]
+name = "PLG260"
+ram_base = 0x800F9800
+size = 3036
+binary_path = "../extracted/EFFECT/PLG260.BIN"
+code_ranges = [[0x800F9800, 0x800FA30C]]
+smc_immediates = []
+functions = [
+  0x800F9800,
+]
+
+[[overlays]]
+name = "PLG263"
+ram_base = 0x800F9800
+size = 18292
+binary_path = "../extracted/EFFECT/PLG263.BIN"
+code_ranges = [[0x800F9910, 0x800FDCB0]]
+smc_immediates = []
+functions = [
+  0x800F9910, 0x800FA4A8, 0x800FB0CC, 0x800FC00C, 0x800FC794, 0x800FC9AC, 0x800FCE5C, 0x800FDA1C,
+]
+
+[[overlays]]
+name = "PLG265"
+ram_base = 0x800F9800
+size = 26052
+binary_path = "../extracted/EFFECT/PLG265.BIN"
+code_ranges = [[0x800F9AE8, 0x800FFD98]]
+smc_immediates = []
+functions = [
+  0x800F9AE8, 0x800FA9E0, 0x800FB168, 0x800FB380, 0x800FB830, 0x800FBD60, 0x800FBFD4, 0x800FC770,
+  0x800FC988, 0x800FCE4C, 0x800FCFC4, 0x800FD150, 0x800FDBAC, 0x800FE0F4, 0x800FE87C, 0x800FEA94,
+  0x800FEF44, 0x800FFB04,
+]
+
+[[overlays]]
+name = "PLG266"
+ram_base = 0x800F9800
+size = 22188
+binary_path = "../extracted/EFFECT/PLG266.BIN"
+code_ranges = [[0x800F9AE8, 0x800FEEA0]]
+smc_immediates = []
+functions = [
+  0x800F9AE8, 0x800FA270, 0x800FA488, 0x800FA938, 0x800FB4F8, 0x800FB78C, 0x800FBF14, 0x800FC12C,
+  0x800FC5DC, 0x800FCB0C, 0x800FCD80, 0x800FD51C, 0x800FD734, 0x800FDBF8, 0x800FDD70, 0x800FDEFC,
+  0x800FE958,
+]
+
+[[overlays]]
+name = "PLG272"
+ram_base = 0x800F9800
+size = 10512
+binary_path = "../extracted/EFFECT/PLG272.BIN"
+code_ranges = [[0x800F9818, 0x800FBE70]]
+smc_immediates = []
+functions = [
+  0x800F9818, 0x800FA368, 0x800FB2D8,
+]
+
+[[overlays]]
+name = "PLG273"
+ram_base = 0x800F9800
+size = 3828
+binary_path = "../extracted/EFFECT/PLG273.BIN"
+code_ranges = [[0x800F9800, 0x800FA474]]
+smc_immediates = []
+functions = [
+  0x800F9800,
+]
+
+[[overlays]]
+name = "PLG291"
+ram_base = 0x800F9800
+size = 15612
+binary_path = "../extracted/EFFECT/PLG291.BIN"
+code_ranges = [[0x800F98F8, 0x800FD4D8]]
+smc_immediates = []
+functions = [
+  0x800F98F8, 0x800FA094, 0x800FA2AC, 0x800FA770, 0x800FA8E8, 0x800FAA74, 0x800FB4D0, 0x800FBA18,
+  0x800FC568,
+]
+
+[[overlays]]
+name = "PLG297"
+ram_base = 0x800F9800
+size = 13872
+binary_path = "../extracted/EFFECT/PLG297.BIN"
+code_ranges = [[0x800F9818, 0x800FCB70]]
+smc_immediates = []
+functions = [
+  0x800F9818, 0x800FA48C, 0x800FB3FC, 0x800FBF4C,
+]
+
+[[overlays]]
+name = "PLG300"
+ram_base = 0x800F9800
+size = 19344
+binary_path = "../extracted/EFFECT/PLG300.BIN"
+code_ranges = [[0x800F9910, 0x800FE0CC]]
+smc_immediates = []
+functions = [
+  0x800F9910, 0x800FA584, 0x800FAD0C, 0x800FAF24, 0x800FB3D4, 0x800FBF94, 0x800FC228, 0x800FD198,
+]
+
+[[overlays]]
+name = "PLG301"
+ram_base = 0x800F9800
+size = 11592
+binary_path = "../extracted/EFFECT/PLG301.BIN"
+code_ranges = [[0x800F9910, 0x800FC524]]
+smc_immediates = []
+functions = [
+  0x800F9910, 0x800FA098, 0x800FA2B0, 0x800FA760, 0x800FB320, 0x800FB5B4,
 ]
 
 [[overlays]]

@@ -1,6 +1,7 @@
 # [<OVERLAY>:]<address> <hook>: run a runtime hook (psyq_register_entry_hook) on entry
 # to a translated function, before its body. The function itself still runs.
 0x8002DCC4  libpad_PadInitDirect   # BOOT: record the pad receive buffers
+BATTLE:0x800CF060  debug_effect_tick  # PS1_DEBUG_EFFECTS: start battle effects on demand (psyq_diag.cpp)
 # Diagnostics (PS1_ROOM_DIAG, docs/notes/battle-room-render.md): uncomment and
 # regenerate; each costs a hook call per room polygon.
 # BATTLE:0x80097388  diag_room_object  # room mesh emitter (PS1_ROOM_DIAG)

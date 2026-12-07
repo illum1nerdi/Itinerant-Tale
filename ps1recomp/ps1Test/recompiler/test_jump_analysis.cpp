@@ -678,10 +678,57 @@ TEST(JumpTable, HoistedEntryPointerWrittenTwiceIsNotATable) {
 }
 
 TEST(JumpTable, HoistedEntryPointerInAnUnsavedTemporaryOfACallerIsNotATable) {
-  // Same shape through $t0, in a function that makes a call: the callee may
-  // clobber $t0, so its single write proves nothing.
+  // Same shape through $t0, with a call between the write and the use: the
+  // callee may clobber $t0, so its single write proves nothing.
   Fade f = fadeFunction();
-  f.code[0] = 0x0C000000u;                // jal 0
+  f.code[6] = 0x0C000000u;                // jal 0 (in the loop body)
+  f.code[4] = addu(8, V1, V0);            // addu t0, v1, v0
+  f.code[f.jrIdx - 2] = lw(V0, 8, 0);     // lw   v0, 0(t0)
+  EXPECT_TRUE(detect(f).empty());
+}
+
+// The effect plugins' sprite helper (PLG005 0x800F9818 in Vagrant Story)
+// keeps its table base in $t8, written once, in a call-free loop of a
+// function that makes calls elsewhere.
+TEST(JumpTable, HoistedTemporaryWithNoCallInBetweenIsResolved) {
+  Fade f = fadeFunction();
+  f.code[0] = 0x0C000000u;                // jal 0, before the write
+  f.code[4] = addu(8, V1, V0);            // addu t0, v1, v0
+  f.code[f.jrIdx - 2] = lw(V0, 8, 0);     // lw   v0, 0(t0)
+  EXPECT_EQ(detect(f).size(), 7u);
+}
+
+TEST(JumpTable, HoistedTemporaryWithACallInTheLoopTailIsNotATable) {
+  // The loop goes on after the cases, calls, and branches back above the use.
+  Fade f = fadeFunction();
+  f.code[4] = addu(8, V1, V0);            // addu t0, v1, v0
+  f.code[f.jrIdx - 2] = lw(V0, 8, 0);     // lw   v0, 0(t0)
+  const size_t tail = f.code.size() - 3;
+  f.code[tail] = 0x0C000000u;             // jal 0
+  // beqz v0, back to the loop body (index 6)
+  f.code[tail + 1] = beqz(V0, static_cast<uint16_t>(6 - static_cast<int>(tail + 2)));
+  EXPECT_TRUE(detect(f).empty());
+  f.code[tail] = kNop;                    // without the call it is a table
+  EXPECT_EQ(detect(f).size(), 7u);
+}
+
+TEST(JumpTable, HoistedTemporaryWithACallAfterTheLatchIsNotATable) {
+  // A block after the loop latch calls, then jumps back to the latch.
+  Fade f = fadeFunction();
+  f.code[4] = addu(8, V1, V0);            // addu t0, v1, v0
+  f.code[f.jrIdx - 2] = lw(V0, 8, 0);     // lw   v0, 0(t0)
+  const size_t latch = f.code.size() - 6;
+  f.code[latch] = beqz(V0, static_cast<uint16_t>(6 - static_cast<int>(latch + 1)));
+  f.code[latch + 2] = 0x0C000000u;        // jal 0
+  const uint32_t latchAddr = kFadeFn + static_cast<uint32_t>(latch) * 4;
+  f.code[latch + 4] = (0x02u << 26) | ((latchAddr >> 2) & 0x03FFFFFFu); // j latch
+  EXPECT_TRUE(detect(f).empty());
+}
+
+TEST(JumpTable, HoistedTemporaryEnteredPastItsWriteIsNotATable) {
+  Fade f = fadeFunction();
+  f.code[0] = beqz(V0, 5);                // skips over the write to index 6
+  f.code.back() = 0x0C000000u;            // jal 0 (the function makes calls)
   f.code[4] = addu(8, V1, V0);            // addu t0, v1, v0
   f.code[f.jrIdx - 2] = lw(V0, 8, 0);     // lw   v0, 0(t0)
   EXPECT_TRUE(detect(f).empty());

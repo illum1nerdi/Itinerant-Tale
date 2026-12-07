@@ -33,8 +33,8 @@ import vsmap  # noqa: E402
 OUT_DIR = os.path.join(vsmap.REPO, "tools", "symbols")
 JR_RA = 0x03E00008
 
-SUBSEG_LIST = re.compile(r"^\s*-\s*\[\s*(0x[0-9A-Fa-f]+)\s*,\s*([\w.]+)\s*(?:,\s*([^\],]+?))?\s*(?:,[^\]]*)?\]")
-SUBSEG_DICT = re.compile(r"^\s*-\s*\{\s*start:\s*(0x[0-9A-Fa-f]+)\s*,\s*type:\s*([\w.]+)(?:\s*,\s*name:\s*([^,}]+))?")
+SUBSEG_LIST = re.compile(r"^\s*-\s*\[\s*(0x[0-9A-Fa-f]+|\d+)\s*,\s*([\w.]+)\s*(?:,\s*([^\],]+?))?\s*(?:,[^\]]*)?\]")
+SUBSEG_DICT = re.compile(r"^\s*-\s*\{\s*start:\s*(0x[0-9A-Fa-f]+|\d+)\s*,\s*type:\s*([\w.]+)(?:\s*,\s*name:\s*([^,}]+))?")
 SYMBOL_LINE = re.compile(r"^\s*([A-Za-z_]\w*)\s*=\s*(0x[0-9A-Fa-f]+)\s*;")
 AUTO_NAME = re.compile(r"^func_([0-9A-Fa-f]{8})$")
 INCLUDE_ASM = re.compile(r"INCLUDE_ASM\s*\(\s*\"[^\"]*\"\s*,\s*(\w+)\s*\)")
@@ -68,7 +68,8 @@ def parse_splat(path):
             continue
         m = SUBSEG_LIST.match(line) or SUBSEG_DICT.match(line)
         if m and seg_vram is not None:
-            off = int(m.group(1), 16)
+            # splat offsets: hex with 0x, decimal without ([0, c] opens PLG047)
+            off = int(m.group(1), 16 if m.group(1).lower().startswith("0x") else 10)
             name = (m.group(3) or "").strip().strip("'\"")
             segs.append((seg_vram + off - seg_start, m.group(2), name or f"{off:X}"))
     return opts, segs

@@ -356,14 +356,67 @@ detectJumpTable(const std::vector<uint32_t> &instrs, size_t jr_idx,
   for (uint32_t w : instrs) {
     Instruction inst = MipsDecoder::decode(w);
     if (inst.id == InstrId::JAL || inst.id == InstrId::JALR ||
+        inst.id == InstrId::BLTZAL || inst.id == InstrId::BGEZAL ||
         inst.id == InstrId::SYSCALL || inst.id == InstrId::BREAK)
       makesCalls = true;
   }
-  // Index of that single write, or -1.
-  auto singleDef = [&](uint8_t reg) {
+  // A temporary written once also holds its value at a use if no call can
+  // run between the write and the use: none in [def, jr], nor in any loop
+  // that branches back from after the `jr` to between the write and the use.
+  // A branch from before the write to after it would reach the use without
+  // the value, so it disqualifies the register. The effect plugins'
+  // sprite helper (PLG005 0x800F9818, shared by 25 plugins) sets
+  // `addiu t8, v0, lo` (the 0x800F9800 table) 50 instructions before its
+  // `jr`, in a call-free inner loop of a function that does make calls.
+  auto callFreeBetween = [&](int def, int use) {
+    auto targetIdx = [&](const Instruction &inst, size_t j) -> int64_t {
+      const uint32_t pc = funcAddr + static_cast<uint32_t>(j * 4);
+      uint32_t t;
+      if (inst.isBranch())
+        t = inst.branchTarget(pc);
+      else if (inst.id == InstrId::J)
+        t = inst.jumpTarget(pc + 4);
+      else
+        return -1;
+      return (static_cast<int64_t>(t) - funcAddr) / 4;
+    };
+    // The region grows to a fixpoint: any branch from after it back into
+    // (def, end] can lead to the use again, so its source joins the region
+    // (a case body after the loop latch that calls and jumps back, say).
+    // Indirect jumps other than this one are not followed.
+    (void)use;
+    size_t end = jr_idx + 1; // the delay slot
+    for (bool grew = true; grew;) {
+      grew = false;
+      for (size_t j = 0; j < instrs.size(); j++) {
+        Instruction inst = MipsDecoder::decode(instrs[j]);
+        const int64_t t = targetIdx(inst, j);
+        if (t <= def || t > static_cast<int64_t>(end))
+          continue;
+        if (static_cast<int64_t>(j) < def)
+          return false; // enters past the write
+        if (j + 1 > end) {
+          end = j + 1;
+          grew = true;
+        }
+      }
+    }
+    for (size_t j = static_cast<size_t>(def); j <= end && j < instrs.size(); j++) {
+      Instruction inst = MipsDecoder::decode(instrs[j]);
+      if (inst.id == InstrId::JAL || inst.id == InstrId::JALR ||
+          inst.id == InstrId::BLTZAL || inst.id == InstrId::BGEZAL ||
+          inst.id == InstrId::SYSCALL || inst.id == InstrId::BREAK)
+        return false;
+    }
+    return true;
+  };
+  // Index of that single write, or -1. `use` is where the value is read.
+  auto singleDef = [&](uint8_t reg, int use) {
     const bool saved = (reg >= 16 && reg <= 23) || reg == 30;
-    const bool leafTemp = !makesCalls && reg >= 1 && reg <= 25;
-    if (!saved && !leafTemp)
+    const bool temp = reg >= 1 && reg <= 25;
+    const bool leafTemp = !makesCalls && temp;
+    const bool loopTemp = makesCalls && temp && !saved;
+    if (!saved && !leafTemp && !loopTemp)
       return -1;
     // The prologue's save slot: `sw reg, off(sp)` before any other write.
     int saveOff = -1;
@@ -385,6 +438,8 @@ detectJumpTable(const std::vector<uint32_t> &instrs, size_t jr_idx,
       def = static_cast<int>(j);
     }
     if (saved && saveOff < 0)
+      return -1;
+    if (loopTemp && def >= 0 && (def >= use || !callFreeBetween(def, use)))
       return -1;
     return def;
   };
@@ -410,7 +465,7 @@ detectJumpTable(const std::vector<uint32_t> &instrs, size_t jr_idx,
   // game hung after the prologue's dragon.
   bool hoisted = false;
   if (addu_idx < 0) {
-    const int def = singleDef(lw_base_reg);
+    const int def = singleDef(lw_base_reg, lw_idx);
     if (def < 0 || def >= lw_idx)
       return {};
     Instruction inst = MipsDecoder::decode(instrs[def]);
@@ -473,7 +528,7 @@ detectJumpTable(const std::vector<uint32_t> &instrs, size_t jr_idx,
   // table 58 instructions later, past the trace window; missing it sent
   // opcode 31 (the menu's sound) to the dispatcher and stopped the game.
   auto constantSavedReg = [&](uint8_t reg) {
-    const int def = singleDef(reg);
+    const int def = singleDef(reg, addu_idx);
     if (def < 0 || def >= addu_idx)
       return false;
     Instruction d = MipsDecoder::decode(instrs[def]);

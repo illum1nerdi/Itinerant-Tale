@@ -10,6 +10,7 @@ add_library(ps1Recomp_lib
     src/dispatch_emitter.cpp
     src/jump_analysis.cpp
     src/code_pointers.cpp
+    src/overlay_discriminator.cpp
 )
 
 target_include_directories(ps1Recomp_lib

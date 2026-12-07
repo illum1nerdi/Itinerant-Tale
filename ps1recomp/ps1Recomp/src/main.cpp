@@ -17,6 +17,7 @@
 #include <ps1recomp/instruction_emitter.h>
 #include <ps1recomp/jump_analysis.h>
 #include <ps1recomp/mips_decoder.h>
+#include <ps1recomp/overlay_discriminator.h>
 #include <ps1recomp/overlay_handler.h>
 #include <string>
 #include <toml.hpp>
@@ -651,8 +652,12 @@ int main(int argc, char *argv[]) {
       // Masks for the first two words: a self-modified immediate there is
       // left out of the w0/w1 compare and the hash.
       uint32_t m0 = 0xFFFFFFFFu, m1 = 0xFFFFFFFFu;
+      // Words elsewhere in the overlay that must also match: set when
+      // another overlay has the same bytes here (overlay_discriminator.h).
+      std::vector<std::pair<uint32_t, uint32_t>> checks;
     };
     std::vector<OverlayCandidate> ovlCandidates;
+    std::map<std::string, OverlayImage> ovlImages;
     OverlayHandler overlayHandler;
     if (config.contains("overlays")) {
       const auto &overlays =
@@ -837,6 +842,10 @@ int main(int argc, char *argv[]) {
             ovl_codeOffset + ovl_codeSize <= ovl_data.size()) {
           const uint8_t *code = ovl_data.data() + ovl_codeOffset;
           curOverlayNames = &ovlNames;
+          OverlayImage &ovlImage = ovlImages[ovl_name];
+          ovlImage.base = ovl_ramBase;
+          ovlImage.bytes.assign(code, code + ovl_codeSize);
+          ovlImage.smc.insert(smcImm.begin(), smcImm.end());
           size_t ovlJumpTables = 0;
           const WordReader ovlReader = [&](uint32_t a, uint32_t &word) {
             if (a < ovl_ramBase || a + 4 > ovl_ramBase + ovl_codeSize)
@@ -982,6 +991,7 @@ int main(int argc, char *argv[]) {
             }
             result_cpp += emitter.emitFunction(rfunc);
             result_cpp += "\n";
+            ovlImage.bodies.emplace_back(bStart, fEnd);
 
             // Identify the function by its own bytes: the first two words
             // for a cheap per-call check, and a hash of up to 256 bytes.
@@ -1068,35 +1078,94 @@ int main(int argc, char *argv[]) {
                 [](const OverlayCandidate &a, const OverlayCandidate &b) {
                   return a.addr < b.addr;
                 });
-      size_t ties = 0;
-      for (size_t i = 1; i < ovlCandidates.size(); ++i) {
-        const auto &a = ovlCandidates[i - 1], &b = ovlCandidates[i];
-        if (a.addr == b.addr && a.len == b.len && a.hash == b.hash) {
-          if (ties++ < 10)
-            fmt::print("  Warning: overlays {} and {} have identical code at "
-                       "0x{:08X}; dispatch takes the first\n",
-                       a.overlay, b.overlay, a.addr);
-        }
+      // Candidates whose own check can't tell them apart (same masked first
+      // words and hash) each get a discriminator word against every such
+      // rival: the first word of its overlay's code that differs.
+      size_t ties = 0, split = 0;
+      for (size_t lo = 0; lo < ovlCandidates.size();) {
+        size_t hi = lo;
+        while (hi < ovlCandidates.size() && ovlCandidates[hi].addr == ovlCandidates[lo].addr)
+          ++hi;
+        for (size_t i = lo; i < hi; ++i)
+          for (size_t j = lo; j < hi; ++j) {
+            auto &a = ovlCandidates[i];
+            const auto &b = ovlCandidates[j];
+            if (i == j || a.len != b.len || a.hash != b.hash || a.w0 != b.w0 ||
+                a.w1 != b.w1 || a.m0 != b.m0 || a.m1 != b.m1 || a.overlay == b.overlay)
+              continue;
+            const auto &ia = ovlImages.at(a.overlay), &ib = ovlImages.at(b.overlay);
+            const auto d = findDiscriminatorWord(ia, ib);
+            if (!d) {
+              if (i < j && ties++ < 10)
+                fmt::print("  Warning: overlays {} and {} have the same code "
+                           "wherever both have it (0x{:08X}); the larger is tried first\n",
+                           a.overlay, b.overlay, a.addr);
+              continue;
+            }
+            uint32_t w = 0;
+            ia.word(*d, w);
+            if (std::none_of(a.checks.begin(), a.checks.end(),
+                             [&](const auto &c) { return c.first == *d; }))
+              a.checks.emplace_back(*d, w);
+            if (i < j)
+              ++split;
+          }
+        lo = hi;
       }
+      // Lookup takes the first candidate that matches. Try those with
+      // discriminators first, then, among ties, the larger overlay: where a
+      // smaller one's code is a prefix of a larger one's (PLG005 of PLG053,
+      // PLG246 of PLG081), the larger translation also runs the smaller
+      // correctly: the instructions it can reach are the same, and any code
+      // of its own past the smaller image's end is unreachable from them. Not
+      // the other way round: the smaller's last function may stop at its
+      // image's end where the larger's code goes on.
+      std::stable_sort(ovlCandidates.begin(), ovlCandidates.end(),
+                       [&](const OverlayCandidate &a, const OverlayCandidate &b) {
+                         if (a.addr != b.addr)
+                           return a.addr < b.addr;
+                         if (a.checks.size() != b.checks.size())
+                           return a.checks.size() > b.checks.size();
+                         return ovlImages.at(a.overlay).bytes.size() >
+                                ovlImages.at(b.overlay).bytes.size();
+                       });
+      if (split)
+        fmt::print("  {} overlay candidate pair(s) with the same bytes told apart by a "
+                   "discriminator word\n", split);
       if (ties)
-        fmt::print("  {} overlay address(es) with identical candidates\n", ties);
+        fmt::print("  {} overlay candidate pair(s) with identical code\n", ties);
 
       result_cpp += "\n// Overlay candidates\n";
-      result_cpp += "#include <algorithm>\n#include <cstring>\n"
+      result_cpp += "#include <algorithm>\n#include <cstdio>\n#include <cstdlib>\n#include <cstring>\n"
                     "#include <unordered_map>\n\n";
       result_cpp += "typedef void (*recomp_ovl_func_t)(uint8_t*, recomp_context*);\n";
       result_cpp += "extern \"C\" uint32_t ps1_code_epoch();\n";
       result_cpp += "struct RecompOvlCand { uint32_t addr; recomp_ovl_func_t fn; "
                     "uint32_t len; uint64_t hash; uint32_t w0, w1, wl; const char* overlay; "
-                    "uint32_t m0, m1; };\n";
-      result_cpp += "static const RecompOvlCand recomp_ovl_cands[] = {\n";
+                    "uint32_t m0, m1; uint32_t chk, nchk; };\n";
+      // Discriminator words: {address, value} pairs, indexed by chk/nchk.
+      result_cpp += "static const uint32_t recomp_ovl_checks[] = {\n";
+      size_t nChecks = 0;
       for (const auto &c : ovlCandidates)
+        for (const auto &[ca, cw] : c.checks) {
+          result_cpp += fmt::format("    0x{:08X}u, 0x{:08X}u,\n", ca, cw);
+          ++nChecks;
+        }
+      if (!nChecks)
+        result_cpp += "    0u, 0u,\n";
+      result_cpp += "};\n";
+      result_cpp += "static const RecompOvlCand recomp_ovl_cands[] = {\n";
+      size_t chk = 0;
+      for (const auto &c : ovlCandidates) {
         result_cpp += fmt::format(
             "    {{ 0x{:08X}u, {}, {}u, 0x{:016X}ull, 0x{:08X}u, 0x{:08X}u, 0x{:08X}u, \"{}\", "
-            "0x{:08X}u, 0x{:08X}u }},\n",
-            c.addr, c.name, c.len, c.hash, c.w0, c.w1, c.wl, c.overlay, c.m0, c.m1);
+            "0x{:08X}u, 0x{:08X}u, {}u, {}u }},\n",
+            c.addr, c.name, c.len, c.hash, c.w0, c.w1, c.wl, c.overlay, c.m0, c.m1, chk,
+            c.checks.size());
+        chk += c.checks.size();
+      }
       if (ovlCandidates.empty())
-        result_cpp += "    { 0u, nullptr, 0u, 0ull, 0u, 0u, 0u, \"\", 0u, 0u },\n";
+        result_cpp += "    { 0u, nullptr, 0u, 0ull, 0u, 0u, 0u, \"\", 0u, 0u, 0u, 0u },\n";
       result_cpp += "};\n";
       result_cpp += fmt::format("static const size_t recomp_ovl_cand_count = {};\n",
                                 ovlCandidates.size());
@@ -1129,15 +1198,28 @@ recomp_ovl_func_t recomp_overlay_lookup(uint8_t* rdram, uint32_t addr) {
     const uint8_t* p = rdram + phys;
     auto word = [p](uint32_t off) { uint32_t w; std::memcpy(&w, p + off, 4); return w; };
     const uint32_t w0 = word(0), w1 = word(4);
-    struct Cached { uint32_t epoch; uint32_t w0, w1, wl, loff; recomp_ovl_func_t fn; };
+    // Discriminator words: the overlay around this function is the right one.
+    auto checks_ok = [rdram](const RecompOvlCand* k) {
+        for (uint32_t i = 0; i < k->nchk; ++i) {
+            const uint32_t a = recomp_ovl_checks[2 * (k->chk + i)] & 0x1FFFFFu;
+            uint32_t w;
+            if (a + 4u > 0x200000u) return false;
+            std::memcpy(&w, rdram + a, 4);
+            if (w != recomp_ovl_checks[2 * (k->chk + i) + 1]) return false;
+        }
+        return true;
+    };
+    struct Cached { uint32_t epoch; uint32_t w0, w1, wl, loff; const RecompOvlCand* cand; };
     static thread_local std::unordered_map<uint32_t, Cached> cache;
     const uint32_t epoch = ps1_code_epoch();
     auto& c = cache[addr];
-    // A hit needs the same CD-load epoch, the same first two words and the
-    // same last hashed word, so a CPU-copied overlay that shares the prologue
-    // is still caught most of the time.
-    if (c.fn && c.epoch == epoch && c.w0 == w0 && c.w1 == w1 && word(c.loff) == c.wl)
-        return c.fn;
+    // A hit needs the same CD-load epoch, the same first two words, the
+    // same last hashed word and its discriminator words, so a CPU-copied
+    // overlay that shares the prologue is still caught most of the time.
+    if (c.cand && c.epoch == epoch && c.w0 == w0 && c.w1 == w1 && word(c.loff) == c.wl &&
+        checks_ok(c.cand))
+        return c.cand->fn;
+    const RecompOvlCand* hashOnly = nullptr;
     for (auto it = lo; it != hi; ++it) {
         if ((w0 & it->m0) != it->w0 || (w1 & it->m1) != it->w1) continue;
         if (phys + it->len > 0x200000u) continue;
@@ -1148,10 +1230,40 @@ recomp_ovl_func_t recomp_overlay_lookup(uint8_t* rdram, uint32_t addr) {
             h ^= v; h *= 1099511628211ull;
         }
         if (h != it->hash) continue;
-        c = Cached{epoch, w0, w1, it->wl, (it->len - 4) & ~3u, it->fn};
+        if (!checks_ok(&*it)) {
+            if (!hashOnly) hashOnly = &*it;
+            continue;
+        }
+        c = Cached{epoch, w0, w1, it->wl, (it->len - 4) & ~3u, &*it};
+        // PS1_OVL_TRACE=1: name each overlay the first time code of it runs.
+        static const bool trace = [] {
+            const char* e = std::getenv("PS1_OVL_TRACE");
+            return e && *e && std::strcmp(e, "0") != 0;
+        }();
+        if (trace) {
+            static thread_local std::unordered_map<const char*, bool> seen;
+            if (!seen[it->overlay]) {
+                seen[it->overlay] = true;
+                std::printf("[OVL] %s first runs at 0x%08X\n", it->overlay, addr);
+                std::fflush(stdout);
+            }
+        }
         return it->fn;
     }
-    c.fn = nullptr;
+    c.cand = nullptr;
+    // The function's own bytes matched but no discriminator did: something
+    // rewrote a discriminator word. Run that candidate rather than nothing
+    // (as before discriminators existed), uncached, and say so once.
+    if (hashOnly) {
+        static thread_local std::unordered_map<uint32_t, bool> warned;
+        if (!warned[addr]) {
+            warned[addr] = true;
+            std::printf("[OVL] 0x%08X: no discriminator matched; running %s's copy\n",
+                        addr, hashOnly->overlay);
+            std::fflush(stdout);
+        }
+        return hashOnly->fn;
+    }
     return nullptr;
 }
 

@@ -1,12 +1,15 @@
 # Overlays the recompiler compiles (tools/gen_overlays.py, appended by tools/regen.py).
-# Names are tools/vsmap.py modules. Effect plugins (PLG*) come with their
-# ROADMAP item, to keep build times down until they're needed.
+# Names are tools/vsmap.py modules; a glob takes every match. Byte-identical
+# files (many PLG numbers are copies) are compiled once.
 TITLE
 BATTLE
 ENDING
 INITBTL
 EFFPURGE
 SCREFF2
+# Battle-effect plugins (spells, Break Arts, Chain abilities): every
+# non-empty EFFECT/PLG###.BIN, all at 0x800F9800.
+PLG*
 # The in-game menu (Triangle): MAINMENU at 0x800F9800, submenus at 0x80102800.
 MAINMENU
 MENU0

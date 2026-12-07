@@ -14,7 +14,9 @@ Usage:  python -I tools/gen_overlays.py            # print the TOML
 """
 import argparse
 import bisect
+import fnmatch
 import glob
+import hashlib
 import os
 import struct
 import sys
@@ -50,13 +52,39 @@ def extra_functions():
 
 
 def wanted_modules():
+    """Modules listed in configs/overlays.txt. A line with a glob (`PLG*`)
+    takes every matching module in tools/vsmap.py, in name order."""
     out = []
     if os.path.exists(LIST):
         for line in open(LIST, encoding="utf-8"):
-            line = line.split("#")[0].strip()
-            if line and line.upper() not in out:
-                out.append(line.upper())
+            line = line.split("#")[0].strip().upper()
+            if not line:
+                continue
+            names = (sorted(m for m in vsmap.OVERLAYS if fnmatch.fnmatchcase(m, line))
+                     if any(c in line for c in "*?[") else [line])
+            out += [m for m in names if m not in out]
     return out
+
+
+def dedupe_identical(modules, images):
+    """Drop modules whose file is byte-identical to an earlier one at the same
+    base (many PLG numbers are copies: PLG044 = PLG048 = PLG083 = ...).
+    Dispatch picks code by the bytes in RAM, so one copy serves all of them.
+    Returns (kept modules, {kept: [dropped aliases]})."""
+    seen, kept, aliases = {}, [], {}
+    for mod in modules:
+        if mod not in images:
+            kept.append(mod)
+            continue
+        data, base = images[mod]
+        key = (base, hashlib.sha1(data).digest())
+        if key in seen:
+            aliases[seen[key]].append(mod)
+        else:
+            seen[key] = mod
+            aliases[mod] = []
+            kept.append(mod)
+    return kept, aliases
 
 
 def splat_code_ranges(module):
@@ -208,6 +236,37 @@ def smc_immediates(data, base, inside):
     return sorted(found)
 
 
+# EFFPURGE.BIN picks the effect plugin and hands BATTLE its entry points
+# (rood-reverse names, CC0): effect N is EFFECT/PLG<N>.BIN, and its entries are
+# effectEntryPoints[effectEntryPointIndices[N] .. [N+1]), absolute addresses
+# (0 = unused), copied into BATTLE's effectRenderers (0x800F56A8) and called
+# with jalr (0x800CF6E4 init, 0x800CEE24 per frame, ...). No jal names them.
+EFF_ENTRY_INDICES = 0x800FCE3C  # u16[]
+EFF_ENTRY_POINTS = 0x800FD15C   # u32[]
+
+
+def effect_entry_points(images):
+    """{"PLG###": {entry address, ...}} from EFFPURGE's tables."""
+    if "EFFPURGE" not in images:
+        return {}
+    data, base = images["EFFPURGE"]
+    if len(data) < EFF_ENTRY_POINTS - base + 4:
+        sys.exit(f"EFFPURGE is {len(data)} bytes: too short for its entry-point tables "
+                 "(another disc version?)")
+    n_idx = (EFF_ENTRY_POINTS - EFF_ENTRY_INDICES) // 2
+    n_ptr = (len(data) - (EFF_ENTRY_POINTS - base)) // 4
+    idx = struct.unpack_from(f"<{n_idx}H", data, EFF_ENTRY_INDICES - base)
+    ptr = struct.unpack_from(f"<{n_ptr}I", data, EFF_ENTRY_POINTS - base)
+    out = {}
+    for n in range(n_idx - 1):
+        lo, hi = idx[n], idx[n + 1]
+        if lo < hi <= n_ptr:
+            got = {p for p in ptr[lo:hi] if p}
+            if got:
+                out[f"PLG{n:03d}"] = got
+    return out
+
+
 JR_RA = 0x03E00008
 
 
@@ -248,6 +307,14 @@ def overlay_tables(modules):
             if not (base <= t < base + len(data)):
                 external.add(t)
 
+    entries = effect_entry_points(images)
+    modules, aliases = dedupe_identical(modules, images)
+    dropped = sorted(a for v in aliases.values() for a in v if a in extra)
+    if dropped:
+        sys.exit("overlay_functions: list identical modules under their first copy: "
+                 + ", ".join(f"{a} -> {k}" for k, v in aliases.items() for a in v
+                             if a in dropped))
+
     out, report = [], []
     for mod in modules:
         if mod not in images:
@@ -261,7 +328,7 @@ def overlay_tables(modules):
                           "compiling the whole file, data included")
             ranges = [(base, base + len(data))]
         inside = lambda a: any(lo <= a < hi for lo, hi in ranges)  # noqa: E731
-        funcs = {a for a in vsmap.symbols(mod) if inside(a)}
+        funcs = {a for m in [mod] + aliases.get(mod, []) for a in vsmap.symbols(m) if inside(a)}
         # The module's own jal targets (the symbol import keeps heuristic
         # starts only inside C files, missing hand-written asm like MDEC).
         funcs |= {t for t in jal_targets(data, base) if inside(t)}
@@ -277,13 +344,21 @@ def overlay_tables(modules):
             sys.exit(f"overlay_functions: {mod} " + ", ".join(f"0x{a:08X}" for a in bad)
                      + " outside its code ranges")
         funcs |= listed
+        # Effect plugins: the entry points EFFPURGE gives BATTLE.
+        plg = {a for m in [mod] + aliases.get(mod, []) for a in entries.get(m, ())}
+        bad = sorted(a for a in plg if not inside(a) or a % 4)
+        if bad:
+            sys.exit(f"{mod}: effect entry point(s) outside its code: "
+                     + ", ".join(f"0x{a:08X}" for a in bad))
+        funcs |= plg
         funcs = {a for a in funcs if a % 4 == 0}
         tails = cross_function_jumps(data, base, funcs, inside)
         smc = smc_immediates(data, base, inside)
         funcs = sorted(funcs | tails)
         rel = os.path.relpath(os.path.join(vsmap.EXTRACTED, path),
                               os.path.join(REPO, "generated")).replace("\\", "/")
-        lines = [
+        same = aliases.get(mod, [])
+        lines = ([f"# Also serves {', '.join(same)} (byte-identical files)"] if same else []) + [
             "[[overlays]]",
             f'name = "{mod}"',
             f"ram_base = 0x{base:08X}",

@@ -11,14 +11,20 @@
 #include "runtime/cpu_context.h"
 #include "runtime/memory.h"
 #include "runtime/psyq/psyq_registry.h"
+#include "runtime/psyq/psyq_state.h"
 
 #include <fmt/format.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <string>
+#include <vector>
+
+extern void recomp_dispatch(uint8_t *rdram, recomp_context *ctx, uint32_t addr);
 
 namespace ps1::psyq {
 namespace {
@@ -234,6 +240,115 @@ void hook_room_mul2(recomp_context *ctx) {
              h(m + 16));
 }
 
+// PS1_DEBUG_EFFECTS=<from>:<every>:<id>[,<id>...] -- Vagrant Story battle
+// effects on demand, to test the effect plugins (EFFECT/PLG###.BIN, one per
+// effect id: 5 Analyze, 44-87 Grimoire spells, ...). Hooked on BATTLE
+// 0x800CF060, the per-frame effect manager. It does what an event script
+// does (rood-reverse names, CC0): opcode A0 startEffect(id, 0) (0x8007BE20)
+// on Ashley; A4, wait until a stage is ready; A1 triggerEffectStage(n)
+// (0x800CEF74) for each stage bit; A2, wait until the effect state
+// (0x800F531C) is 0 again. Effects start no earlier than VBlank <from> and at
+// least <every> VBlanks apart; one that isn't done after 4 * max(<every>, 300) is
+// reported as stuck and cancelled (cancelEffects 0x800CF1A8, as opcode A5),
+// and the next one starts. Debug only: the game calls these
+// from its script interpreter, not from the effect manager's entry.
+struct EffectQueue {
+  uint32_t next = 0, every = 0, started = 0;
+  std::vector<uint32_t> ids;
+  size_t pos = 0;
+  bool running = false;
+  int stages = 0;
+};
+
+EffectQueue parseEffects() {
+  EffectQueue q;
+  const char *e = std::getenv("PS1_DEBUG_EFFECTS");
+  if (!e || !*e)
+    return q;
+  const std::string s(e);
+  const size_t c1 = s.find(':');
+  const size_t c2 = c1 == std::string::npos ? c1 : s.find(':', c1 + 1);
+  if (c2 == std::string::npos) {
+    fmt::print(stderr, "[effects] PS1_DEBUG_EFFECTS wants <from>:<every>:<id,...>\n");
+    return q;
+  }
+  q.next = static_cast<uint32_t>(std::strtoul(s.c_str(), nullptr, 0));
+  q.every = static_cast<uint32_t>(std::strtoul(s.c_str() + c1 + 1, nullptr, 0));
+  for (size_t at = c2 + 1; at < s.size();) {
+    size_t comma = s.find(',', at);
+    if (comma == std::string::npos)
+      comma = s.size();
+    if (comma > at)
+      q.ids.push_back(
+          static_cast<uint32_t>(std::strtoul(s.substr(at, comma - at).c_str(), nullptr, 0)));
+    at = comma + 1;
+  }
+  return q;
+}
+
+EffectQueue g_effects = parseEffects();
+
+// Calls a guest function with two arguments. At the hooked function's entry
+// its frame isn't set up yet, so the guest stack below $sp is free. Every
+// register is put back afterwards.
+void callGuest(recomp_context *ctx, uint32_t fn, uint32_t a0, uint32_t a1) {
+  const ps1::CPUContext saved = static_cast<const ps1::CPUContext &>(*ctx);
+  ctx->r[4] = a0;
+  ctx->r[5] = a1;
+  recomp_dispatch(ctx->mem->ramPtr(), ctx, fn);
+  static_cast<ps1::CPUContext &>(*ctx) = saved;
+}
+
+void hook_effect_tick(recomp_context *ctx) {
+  EffectQueue &q = g_effects;
+  if (q.pos >= q.ids.size() && !q.running)
+    return;
+  const uint32_t now = psyq_state().vsyncCounter.load(std::memory_order_relaxed);
+  const uint8_t *ram = ctx->mem->ramPtr();
+  auto rd = [ram](uint32_t a) {
+    int32_t v;
+    std::memcpy(&v, ram + (a & 0x1FFFFF), 4);
+    return v;
+  };
+  const int32_t state = rd(0x800F531C);
+  if (q.running) {
+    const uint32_t id = q.ids[q.pos - 1];
+    // isEffectStageReady (0x800CEEBC): loaded, and a stage left to trigger.
+    const int32_t mask = rd(0x800F521C);
+    if (static_cast<uint32_t>(state - 4) < 2 && rd(0x800F5224) > rd(0x800F5228) && mask != 0) {
+      int stage = 0;
+      while (!(static_cast<uint32_t>(mask) & (1u << stage)))
+        ++stage;
+      fmt::print("[effects] vsync={} effect {} stage {}\n", now, id, stage);
+      callGuest(ctx, 0x800CEF74, stage, 0);
+      ++q.stages;
+      return;
+    }
+    if (state == 0 && now > q.started + 2) {
+      fmt::print("[effects] vsync={} effect {} done ({} stage(s), {} VBlanks)\n", now, id,
+                 q.stages, now - q.started);
+      q.running = false;
+    } else if (now > q.started + 4 * std::max<uint32_t>(q.every, 300)) {
+      fmt::print("[effects] vsync={} effect {} STUCK (state {}, stage mask 0x{:X}); "
+                 "cancelEffects\n",
+                 now, id, state, static_cast<uint32_t>(mask));
+      callGuest(ctx, 0x800CF1A8, 0, 0); // cancelEffects, as script opcode A5
+      q.running = false;
+    }
+    return;
+  }
+  // Idle: state 0, or 5 after a cancel (what opcode A5 waits for).
+  if (now < q.next || (state != 0 && state != 5))
+    return;
+  const uint32_t id = q.ids[q.pos++];
+  q.next = now + q.every;
+  q.started = now;
+  q.running = true;
+  q.stages = 0;
+  fmt::print("[effects] vsync={} startEffect({}, 0)\n", now, id);
+  callGuest(ctx, 0x8007BE20, id, 0);
+}
+
 } // namespace
 } // namespace ps1::psyq
 
@@ -244,4 +359,5 @@ void psyq_register_diag() {
   psyq_register_entry_hook("diag_room_otz", &hook_room_otz);
   psyq_register_entry_hook("diag_room_rotyxz", &hook_room_rotyxz);
   psyq_register_entry_hook("diag_room_mul2", &hook_room_mul2);
+  psyq_register_entry_hook("debug_effect_tick", &hook_effect_tick);
 }
