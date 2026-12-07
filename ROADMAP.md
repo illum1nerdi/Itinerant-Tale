@@ -382,6 +382,17 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - It reflects the confirm/cancel choice the moment it changes.
   - **Shared code:** shares its widgets and storage with the Settings menu (item below). Build the shared menu toolkit once.
   - *Done when:* deleting the settings file and starting the game shows the menu before the first logo; choices made there are applied and survive a restart; and it is never shown again until reset.
+- [ ] **Instant storage chest (user request, 2026-12-06; on by default).** Opening a Container at a workshop or save point skips the memory-card load screen, and closing it skips the save screen; it just opens.
+  - **Facts (rood-reverse):**
+    - `vs_ContainerData` (0x3C00 bytes) holds weapons 32, shields 32, blades 64, grips 64, armour 64, gems 192 and misc items 256 kinds (stacks of up to 100). Checks are in MENUD `countContainerItems`.
+    - The container lives in the memory-card save (`vs_Savedata.containerData`). The original reads it from the card when you open a chest and writes it back when you leave.
+  - **Plan:**
+    - Keep the container in RAM, loaded with the save.
+    - Open the chest UI directly, with no card screens.
+    - Persist it the way the original does (the card's copy is updated), but silently in the background with no menus.
+    - Keep the original flow as an option ("Classic").
+  - **Design question for the user** if the semantics differ: e.g. whether a chest change should persist without a full game save.
+  - *Done when:* a chest opens and closes with no card screens, items moved in and out survive saving, reloading and a restart, and "Classic" restores the original screens.
 - [ ] **Swap confirm/cancel (user request, 2026-12-06).** A setting in Settings → Controls that flips the confirm and cancel buttons. It is also asked in the First Boot menu.
   - **Default: modern.** Cross (bottom face button) confirms and Circle (right face button) cancels. That is flipped from the game's native layout, where Circle confirms.
   - **Original:** the game's own layout, for purists.
