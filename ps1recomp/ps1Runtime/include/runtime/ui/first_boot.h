@@ -1,0 +1,113 @@
+#pragma once
+// The First Boot menu (ROADMAP "First Boot menu"): a one-time setup the host
+// shows before the guest starts, before the PS1 and Square logos. Built on
+// the menu toolkit (runtime/ui/menu.h).
+//
+// This is the menu's logic only: pages, the cursor, what is previewed and
+// what is chosen. The host feeds it Actions, applies live() to the runtime
+// every frame (so the screen filter, scaling and brightness preview on the
+// menu itself), saves chosen() when takeSaveRequest() says so, and stops when
+// finished(). No SDL; unit-tested in test_first_boot.cpp.
+//
+// Pages: display mode, scaling, screen filter (nothing preselected),
+// video signal, CRT curvature (only with the CRT filter), confirm/cancel
+// layout (Modern preselected), storage chest limits, brightness/gamma
+// calibration, volume, and a last page that ends it.
+
+#include "runtime/gpu/screen_filter.h"
+#include "runtime/ui/menu.h"
+
+#include <optional>
+#include <string>
+
+namespace ps1::ui {
+
+/// Every setting the First Boot menu asks about.
+struct FirstBootChoices {
+  gpu::WindowMode windowMode = gpu::WindowMode::Fullscreen;
+  gpu::Scaling scaling = gpu::Scaling::Integer;
+  /// Empty until the player picks one: the menu preselects no filter.
+  std::optional<gpu::ScreenFilter> filter;
+  gpu::VideoSignal signal = gpu::VideoSignal::Rgb;
+  float crtCurvature = 0.0f;
+  bool confirmModern = true;
+  bool chestModern = false;
+  float brightness = 0.0f;
+  float gamma = 1.0f;
+  int volumePercent = 50; // 0..100, steps of 10
+};
+
+/// Icon names (in the family on show) the pages need.
+struct FirstBootIcons {
+  std::string confirm, back; // the buttons that confirm / go back now
+  std::string left, right;   // the d-pad (or arrow keys)
+  std::string cross, circle; // the buttons bound to the PS1's Cross / Circle
+};
+
+class FirstBootMenu {
+public:
+  enum class Page {
+    Display,
+    Scaling,
+    Filter,
+    Signal,
+    Curvature,
+    Buttons,
+    Chest,
+    Calibration,
+    Volume,
+    Done,
+  };
+
+  explicit FirstBootMenu(FirstBootChoices initial);
+
+  void handle(Action a);
+
+  /// What the runtime should show now: chosen(), with the page's previewed
+  /// option (the one under the cursor) in place of the chosen one.
+  const FirstBootChoices &live() const { return live_; }
+  /// What the player has chosen so far.
+  const FirstBootChoices &chosen() const { return chosen_; }
+  /// True once after each choice: save chosen().
+  bool takeSaveRequest();
+  /// True once after a volume change: play the preview tone.
+  bool takeToneRequest();
+  /// The last page was confirmed: set first_boot_done and start the game.
+  bool finished() const { return finished_; }
+
+  Page page() const { return page_; }
+  int cursor() const { return cursor_; }
+  /// The page's number among the pages shown (1-based) and how many there
+  /// are (Curvature counts only with the CRT filter chosen).
+  int pageNumber() const;
+  int pageCount() const;
+
+  /// The screen for the toolkit to draw. `icons`: names in `family`.
+  View view(const FirstBootIcons &icons, const IconAtlas *atlas, const std::string &family) const;
+
+  /// The footnote of the chest page, exactly as the roadmap words it.
+  static constexpr const char *kChestFootnote =
+      "* A savegame using a Modern chest can't be exported to other versions of the game.";
+
+private:
+  std::vector<Row> rows() const;
+  void enterPage(Page p, int dir);
+  void preview();
+  void choose(int row);
+  bool pageShown(Page p) const;
+  Page nextPage(Page p, int dir) const;
+
+  FirstBootChoices chosen_, live_;
+  Page page_ = Page::Display;
+  int cursor_ = 0;
+  bool save_ = false, tone_ = false, finished_ = false;
+};
+
+/// Draws the scene the filter/scaling pages preview on: a small night view
+/// with a moon, a stone keep, colour bars and fine detail, all procedural.
+void drawPreviewScene(Canvas &c, int x, int y, int w, int h);
+/// The brightness calibration panel: a black and a white field, each with a
+/// symbol only just darker/lighter than it.
+void drawCalibration(Canvas &c, int x, int y, int w, int h);
+
+} // namespace ps1::ui

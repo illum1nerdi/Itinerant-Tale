@@ -1,0 +1,188 @@
+#pragma once
+// The host's menu toolkit, shared by the First Boot menu and the Settings
+// menu (ROADMAP). Menus are drawn by the host, never by the game's code:
+// into a 320x240 RGB888 Canvas, at the PS1's own UI scale, which
+// gpu::hostScreen() then hands to the presenter in place of the game's
+// picture. So the menu scales exactly like the game (one shared multiple, or
+// the same Fill-screen size; never stretched) and gets the screen filter and
+// brightness/gamma as live previews for free.
+//
+// Look: original pixel art matching Vagrant Story's menus (dark blue
+// gradient windows with a thin light frame, light text with a dark drop
+// shadow, 16x16 button icons). The proportional font below is hand-authored
+// for this project (5 px wide capitals, 7 px cap height, 2 px descenders),
+// drawn at 1:1 on the 320x240 grid like the game's own text. When the
+// runtime builds the game's real menu font and frames into game_assets/
+// (CLAUDE.md "Assets"), they can replace these; none is built yet.
+//
+// Button icons are the port's own prompt icons (assets/icons/, the same
+// atlases the in-game icon swap paints), for the device used last.
+//
+// Pure drawing and logic, no SDL: unit-tested in test_menu.cpp.
+
+#include "runtime/gpu/icon_swap.h"
+
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace ps1::ui {
+
+constexpr int kCanvasW = 320, kCanvasH = 240;
+
+struct Rgb {
+  uint8_t r = 0, g = 0, b = 0;
+};
+
+/// An RGB888 picture, top row first.
+struct Canvas {
+  int w = kCanvasW, h = kCanvasH;
+  std::vector<uint8_t> rgb = std::vector<uint8_t>(static_cast<size_t>(kCanvasW) * kCanvasH * 3);
+
+  void clear(Rgb c);
+  void put(int x, int y, Rgb c);
+  Rgb at(int x, int y) const;
+  void fill(int x, int y, int w, int h, Rgb c);
+  /// Mixes `c` over the rect: alpha 0..256.
+  void blend(int x, int y, int w, int h, Rgb c, int alpha);
+  /// A vertical gradient from `top` to `bottom`, mixed at `alpha` (0..256).
+  void gradient(int x, int y, int w, int h, Rgb top, Rgb bottom, int alpha = 256);
+  /// Draws `src` (RGBA) rect (sx, sy, sw, sh) at (x, y); alpha < 128 is
+  /// transparent (the icons are 1-bit alpha pixel art).
+  void blit(const gpu::Image &src, int sx, int sy, int sw, int sh, int x, int y);
+};
+
+// --- Text -----------------------------------------------------------------
+
+constexpr int kLineH = 10;   // text line pitch
+constexpr int kGlyphH = 9;   // cap height 7 + descenders 2
+/// Width in pixels of `text` (proportional; the last glyph's spacing not
+/// counted).
+int textWidth(std::string_view text);
+/// Draws `text` with its top at y: `color` fill, a lighter top row (the
+/// game's text has a soft vertical gradient) and a dark 1px drop shadow.
+/// Unknown characters draw as nothing (a space's width). Returns the width.
+int drawText(Canvas &c, int x, int y, std::string_view text, Rgb color);
+/// Splits `text` into lines no wider than `maxW` (at spaces; '\n' breaks).
+std::vector<std::string> wrapText(std::string_view text, int maxW);
+
+// Text colours, after the game's: light parchment white, a dim grey for
+// what can't be chosen, a gold for headings, an amber for the asterisk.
+constexpr Rgb kTextColor{232, 228, 214};
+constexpr Rgb kDimColor{120, 124, 140};
+constexpr Rgb kHeadColor{236, 206, 128};
+constexpr Rgb kNoteColor{232, 176, 96};
+
+// --- Frames ---------------------------------------------------------------
+
+/// A menu window: a dark blue gradient body, slightly see-through, in a
+/// two-tone frame (light outer edge, dark inner) with clipped corners.
+void drawWindow(Canvas &c, int x, int y, int w, int h);
+/// The highlight behind the row under the cursor.
+void drawHighlight(Canvas &c, int x, int y, int w, int h);
+/// The cursor: a small pointing triangle, its tip at (x, y + 4).
+void drawCursor(Canvas &c, int x, int y);
+/// A left (dir < 0) or right arrow for a value picker; dim when the value
+/// can't move that way.
+void drawArrow(Canvas &c, int x, int y, int dir, bool enabled);
+/// A small diamond marking the setting in use.
+void drawMark(Canvas &c, int x, int y);
+/// The backdrop behind every menu: black, with a faint blue glow at the top.
+void drawBackdrop(Canvas &c);
+
+// --- Button icons ---------------------------------------------------------
+
+/// The prompt-icon atlases (assets/icons/<family>.png and icons.toml), read
+/// for drawing on a Canvas.
+class IconAtlas {
+public:
+  bool load(const std::string &dir, std::string &err);
+  /// For tests: one family from memory.
+  void addFamily(const std::string &family, gpu::Image atlas,
+                 std::map<std::string, std::array<int, 4>> rects);
+  bool has(const std::string &family, const std::string &icon) const;
+  /// Draws the icon with its top-left at (x, y); returns its width, or 0
+  /// when the family or icon is unknown.
+  int draw(Canvas &c, int x, int y, const std::string &family, const std::string &icon) const;
+  /// The icon's size (0 x 0 when unknown).
+  std::array<int, 2> size(const std::string &family, const std::string &icon) const;
+
+private:
+  struct Family {
+    gpu::Image atlas;
+    std::map<std::string, std::array<int, 4>> rects; // the native (16 px) rects
+  };
+  std::map<std::string, Family> families_;
+};
+
+/// One entry of the bottom prompt bar: icons (drawn left to right) and what
+/// they do ("Select", "Back", "Change").
+struct Prompt {
+  std::vector<std::string> icons; // icon names in the shown family
+  std::string label;
+};
+
+/// The prompt bar along the bottom of the screen, right-aligned like the
+/// game's own hints. An icon the family lacks is written as text instead.
+void drawPromptBar(Canvas &c, const IconAtlas &icons, const std::string &family,
+                   const std::vector<Prompt> &prompts);
+
+// --- Menus ----------------------------------------------------------------
+
+/// What a press means to a menu, after the player's bindings and the
+/// confirm/cancel layout.
+enum class Action { None, Up, Down, Left, Right, Confirm, Back, PrevPage, NextPage };
+
+/// The action for a PS1 pad button (runtime/input/input.h BTN_*). `modern`:
+/// Cross confirms and Circle goes back (the port's default); otherwise the
+/// game's original layout, Circle confirms and Cross goes back. L1/R1 page.
+Action actionForButton(uint16_t ps1Button, bool modern);
+/// The PS1 button that confirms / goes back in that layout.
+uint16_t confirmButton(bool modern);
+uint16_t backButton(bool modern);
+
+struct Row {
+  enum class Kind {
+    Choice, // one of a set: the cursor previews it, Confirm picks it
+    Picker, // a value changed with Left/Right, shown "< value >"
+    Action, // does something on Confirm ("Continue")
+  };
+  Kind kind = Kind::Choice;
+  std::string label;
+  std::string value;       // Picker: the value shown
+  bool marked = false;     // Choice: the setting in use (a diamond)
+  bool canLeft = true;     // Picker: arrows lit
+  bool canRight = true;
+  bool enabled = true;
+};
+
+/// One screen of a menu.
+struct View {
+  std::string title;    // the header: "FIRST BOOT", "SETTINGS"
+  std::string heading;  // the page: "Screen filter"
+  std::string pageInfo; // the header's right side: "3/9"
+  std::vector<std::string> body; // paragraphs above the rows
+  std::vector<Row> rows;
+  int cursor = -1; // -1: nothing under the cursor yet
+  /// Width reserved on the right of the rows for `preview` (0: none).
+  int previewW = 0;
+  /// Draws a live preview in the rect it is given.
+  std::function<void(Canvas &, int x, int y, int w, int h)> preview;
+  /// Small print at the bottom of the body window ("* ...").
+  std::string footnote;
+  std::vector<Prompt> prompts;
+};
+
+/// Draws a whole menu screen: backdrop, header, body, rows, preview,
+/// footnote and prompt bar.
+void drawView(Canvas &c, const View &v, const IconAtlas &icons, const std::string &family);
+
+/// The Up/Down cursor over `rows`: skips disabled rows, wraps around; from -1
+/// (nothing yet) Down goes to the first row and Up to the last.
+int moveCursor(const std::vector<Row> &rows, int cursor, int step);
+
+} // namespace ps1::ui

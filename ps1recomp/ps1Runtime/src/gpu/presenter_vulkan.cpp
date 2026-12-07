@@ -1,5 +1,6 @@
 #include "runtime/gpu/presenter_vulkan.h"
 #include "runtime/gpu/vram_dump.h"
+#include "runtime/gpu/host_screen.h"
 #include "runtime/gpu/osd.h"
 #include "runtime/psyq/psyq_state.h"
 
@@ -1191,13 +1192,16 @@ bool PresenterVulkan::capture(const std::vector<FilterParams> &filters, uint32_t
   uint32_t w = 0, h = 0;
   DisplayState ds;
   composeDisplaySnapshot(gpu_, snapVram_, ds, capRgb_, w, h);
+  // A host menu (host_screen.h) replaces the game's picture.
+  const bool hostPic = hostScreen().copy(capRgb_, w, h);
   drawOsd(capRgb_, w, h, osd().fastForward.load(std::memory_order_relaxed),
           osd().banner());
   if (w == 0 || h == 0 || w > kSrcW || h > kSrcH)
     return false;
+  const bool lines480 = !hostPic && displayLines480(ds);
   bool any = false;
   for (size_t i = 0; i < filters.size(); ++i)
-    any = captureOne(filters[i], outW, outH, w, h, displayLines480(ds), images[i]) || any;
+    any = captureOne(filters[i], outW, outH, w, h, lines480, images[i]) || any;
   return any;
 }
 
@@ -1288,6 +1292,8 @@ void PresenterVulkan::renderFrame() {
   uint32_t w = 0, h = 0;
   DisplayState ds;
   composeDisplaySnapshot(gpu_, snapVram_, ds, rgb_, w, h);
+  // A host menu (host_screen.h) replaces the game's picture.
+  const bool hostPic = hostScreen().copy(rgb_, w, h);
   drawOsd(rgb_, w, h, osd().fastForward.load(std::memory_order_relaxed),
           osd().banner());
   if (w == 0 || h == 0 || w > kSrcW || h > kSrcH)
@@ -1324,8 +1330,8 @@ void PresenterVulkan::renderFrame() {
   // Laid out every frame: follows the game's display mode and the window.
   const Viewport vp =
       layoutPicture(static_cast<int>(v.extent.width), static_cast<int>(v.extent.height),
-                    static_cast<int>(w), static_cast<int>(h), displayLines480(ds),
-                    filter.scaling);
+                    static_cast<int>(w), static_cast<int>(h),
+                    !hostPic && displayLines480(ds), filter.scaling);
   if (vp.w <= 0 || vp.h <= 0)
     return;
   const bool shaded =

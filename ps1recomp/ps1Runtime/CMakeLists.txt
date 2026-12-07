@@ -56,6 +56,7 @@ add_library(ps1Runtime_lib STATIC
     src/gpu/vram_dump.cpp
     src/gpu/icon_swap.cpp
     src/gpu/osd.cpp
+    src/gpu/host_screen.cpp
     src/gpu/screen_filter.cpp
     src/gpu/display_layout.cpp
     src/debug/cheats.cpp
@@ -75,6 +76,8 @@ add_library(ps1Runtime_lib STATIC
     src/timers/timers.cpp
     src/save_state.cpp
     src/config.cpp
+    src/ui/menu.cpp
+    src/ui/first_boot.cpp
     src/settings.cpp
     src/step_control.cpp
     src/overlay_manager.cpp
