@@ -64,7 +64,10 @@ Problems, by cause:
    entry `BATTLE:0x800DC274` in `configs/overlay_functions.txt` (as
    0x800E4908 before it); zone 53 and the full sweep are clean after
    regen. Guard: regress `warp-quarry-53-3`. Other places that build `ra` by
-   hand would show the same miss; the sweep found no other.
+   hand would show the same miss; the sweep found no other. The static
+   sweep in [dispatch-targets.md](dispatch-targets.md) found none either,
+   but 22 other non-entry targets (cross-function branches, two bogus
+   splits), now entries.
 2. **49:9 hangs** (the only remaining stall). Its first-visit scene plays its dialogue,
    then the camera holds on a door close-up for good (> 100000 VBlanks;
    also when arriving on its other door's tile). Most likely a warp artefact
