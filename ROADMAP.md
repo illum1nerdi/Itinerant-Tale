@@ -316,6 +316,7 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - The map tracers (fixed by bea34a9, E6 mask) and the border-only minimap (fixed by adcd35f, ResetGraph env) are confirmed fixed on screen; regress `map-field-no-trails` (pixel-count check).
     - The GPU feature use in the fight, menus and map matches psx-spx; 5 new tests.
     - Left: Chain-ability effects and a reference-frame comparison (step 2) if the user sees differences.
+    - **Full-screen blur (2026-12-07):** the user may have seen one but isn't sure; no search until they point to a scene where it appears.
   - **Already known:** both earlier reports are fixed, the logo overlap and the mangled balloons.
   - **User play test, 2026-12-06:**
     - **Map menu:** the screen isn't cleared between frames, so moving around the map leaves tracers.
