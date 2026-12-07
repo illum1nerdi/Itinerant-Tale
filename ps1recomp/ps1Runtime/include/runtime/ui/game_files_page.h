@@ -35,7 +35,7 @@ public:
     std::function<std::vector<std::string>()> drives;
     /// Offer "Open file dialog..." (the host has a native dialog).
     bool dialog = false;
-    std::string game = "the game"; // "Vagrant Story"
+    std::string game; // "Vagrant Story"; empty: "the game"
   };
 
   struct Entry {

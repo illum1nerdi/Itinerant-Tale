@@ -1,0 +1,67 @@
+// Tests for ps1Runtime -- the host string table (runtime/ui/strings.h).
+
+#include <gtest/gtest.h>
+#include <runtime/ui/strings.h>
+
+using namespace ps1::ui;
+
+class StringsTest : public ::testing::Test {
+protected:
+  void SetUp() override { strings::reset(); }
+  void TearDown() override { strings::reset(); }
+};
+
+TEST_F(StringsTest, EmbeddedEnglishIsThere) {
+  EXPECT_EQ(tr("settings.title"), "SETTINGS");
+  EXPECT_EQ(tr("video.filter.crt"), "CRT TV");
+  EXPECT_TRUE(strings::has("prompt.back"));
+}
+
+TEST_F(StringsTest, FillsNamedPlaceholders) {
+  EXPECT_EQ(tr("debug.warp.room_row", {{"zone", 9}, {"map", 3}, {"name", "Cellar"}}),
+            "9:3  Cellar");
+  EXPECT_EQ(tr("game_files.not_found", {{"path", "C:/x/y.bin"}}), "Not found: C:/x/y.bin");
+}
+
+TEST_F(StringsTest, UnknownPlaceholderIsLeftAsWritten) {
+  EXPECT_EQ(strings::fill("a {nope} b", {}), "a {nope} b");
+  EXPECT_EQ(strings::fill("{{literal}} {x}", {{"x", 1}}), "{literal} 1");
+  EXPECT_EQ(strings::fill("open { brace", {}), "open { brace");
+}
+
+TEST_F(StringsTest, PluralsPickOneOrOther) {
+  EXPECT_EQ(trn("chest.kept", 1), "1 ITEM KEPT IN THE MODERN HALF");
+  EXPECT_EQ(trn("chest.kept", 0), "0 ITEMS KEPT IN THE MODERN HALF");
+  EXPECT_EQ(trn("chest.kept", 5), "5 ITEMS KEPT IN THE MODERN HALF");
+}
+
+TEST_F(StringsTest, MissingIdFallsBackToTheIdItself) {
+  EXPECT_FALSE(strings::has("no.such.id"));
+  EXPECT_EQ(tr("no.such.id"), "no.such.id");
+  EXPECT_EQ(tr("no.such.id"), "no.such.id"); // the warning is logged once, not per call
+}
+
+TEST_F(StringsTest, MergedTextOverridesAndKeepsTheRest) {
+  std::string err;
+  ASSERT_TRUE(strings::loadText("[settings]\ntitle = \"EINSTELLUNGEN\"\n\n[extra]\nnew = \"x\"\n",
+                                err))
+      << err;
+  EXPECT_EQ(tr("settings.title"), "EINSTELLUNGEN");
+  EXPECT_EQ(tr("extra.new"), "x");
+  EXPECT_EQ(tr("prompt.back"), "Back"); // untouched
+  strings::reset();
+  EXPECT_EQ(tr("settings.title"), "SETTINGS");
+}
+
+TEST_F(StringsTest, BadTomlChangesNothing) {
+  std::string err;
+  EXPECT_FALSE(strings::loadText("[broken\n", err));
+  EXPECT_FALSE(err.empty());
+  EXPECT_EQ(tr("settings.title"), "SETTINGS");
+}
+
+TEST_F(StringsTest, Utf8Survives) {
+  std::string err;
+  ASSERT_TRUE(strings::loadText("[t]\nja = \"\xE8\xA8\xAD\xE5\xAE\x9A\"\n", err)) << err;
+  EXPECT_EQ(tr("t.ja"), "\xE8\xA8\xAD\xE5\xAE\x9A");
+}

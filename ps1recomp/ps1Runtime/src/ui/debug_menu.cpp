@@ -2,6 +2,8 @@
 
 #include "runtime/ui/debug_menu.h"
 
+#include "runtime/ui/strings.h"
+
 #include <algorithm>
 #include <cctype>
 #include <fmt/format.h>
@@ -146,7 +148,7 @@ void DebugMenu::handle(Action a) {
 
 View DebugMenu::view(const FirstBootIcons &icons) const {
   View v;
-  v.title = "DEBUG";
+  v.title = tr("debug.title");
   v.pageInfo = fmt::format("{}/{}", static_cast<int>(page_) + 1, static_cast<int>(Page::Count));
   // A window of kVisibleRows rows around the cursor.
   auto window = [&](int total, int cur) {
@@ -156,14 +158,14 @@ View DebugMenu::view(const FirstBootIcons &icons) const {
   bool picker = false;
   switch (page_) {
   case Page::Cheats: {
-    v.heading = "Cheats";
+    v.heading = tr("debug.page.cheats");
     if (cheats_.empty())
-      v.body.push_back("No cheats: the game's config lists none ([[debug.cheats]]).");
+      v.body.push_back(tr("debug.empty.cheats"));
     for (const Cheat &c : cheats_) {
       Row r;
       r.kind = Row::Kind::Picker;
       r.label = c.name;
-      r.value = c.on ? "On" : "Off";
+      r.value = tr(c.on ? "common.on" : "common.off");
       r.canLeft = !c.on;
       r.canRight = c.on;
       v.rows.push_back(r);
@@ -176,12 +178,12 @@ View DebugMenu::view(const FirstBootIcons &icons) const {
   }
   case Page::Warp: {
     if (zones_.empty()) {
-      v.heading = "Warp";
-      v.body.push_back("No rooms: the disc's map scenes (SMALL/SCEN*.ARM) could not be read.");
+      v.heading = tr("debug.page.warp");
+      v.body.push_back(tr("debug.empty.rooms"));
       break;
     }
     if (!inRooms_) {
-      v.heading = "Warp: zone";
+      v.heading = tr("debug.page.warp_zone");
       const auto [first, last] = window(static_cast<int>(zones_.size()), zoneCursor_);
       for (int i = first; i < last; ++i) {
         const auto rs = roomsOf(zones_[i]);
@@ -208,34 +210,37 @@ View DebugMenu::view(const FirstBootIcons &icons) const {
             }
           }
         }
-        r.label = fmt::format("Zone {:3}  {}{}", zones_[i], name,
-                              rs.size() > 1 ? fmt::format("  (+{})", rs.size() - 1) : "");
+        r.label = tr("debug.warp.zone_row",
+                     {{"zone", fmt::format("{:3}", zones_[i])},
+                      {"name", name},
+                      {"more", rs.size() > 1 ? tr("debug.warp.more", {{"count", rs.size() - 1}})
+                                             : std::string()}});
         v.rows.push_back(r);
       }
       v.cursor = zoneCursor_ - first;
-      v.footnote = fmt::format("{} zones. Left/Right: a page at a time. The warp applies once "
-                               "the field is idle.",
-                               zones_.size());
+      v.footnote = tr("debug.warp.zones_note", {{"count", zones_.size()}});
     } else {
       const int zone = currentZone();
-      v.heading = fmt::format("Warp: zone {}", zone);
+      v.heading = tr("debug.page.warp_zone_n", {{"zone", zone}});
       const auto rs = roomsOf(zone);
       const auto [first, last] = window(static_cast<int>(rs.size()), roomCursor_);
       for (int i = first; i < last; ++i) {
         Row r;
         r.kind = Row::Kind::Action;
-        r.label = fmt::format("{}:{}  {}", zone, rooms_[rs[i]].map, rooms_[rs[i]].name);
+        r.label = tr("debug.warp.room_row", {{"zone", zone},
+                                           {"map", rooms_[rs[i]].map},
+                                           {"name", rooms_[rs[i]].name}});
         v.rows.push_back(r);
       }
       v.cursor = roomCursor_ - first;
-      v.footnote = "Confirm warps there (through a door into the room) and closes the menu.";
+      v.footnote = tr("debug.warp.room_note");
     }
     break;
   }
   case Page::Actions: {
-    v.heading = "Actions";
+    v.heading = tr("debug.page.actions");
     if (actions_.empty())
-      v.body.push_back("No actions for this game.");
+      v.body.push_back(tr("debug.empty.actions"));
     for (const ActionItem &a : actions_) {
       Row r;
       r.kind = Row::Kind::Action;
@@ -248,18 +253,19 @@ View DebugMenu::view(const FirstBootIcons &icons) const {
     break;
   }
   default:
-    v.heading = "Info";
+    v.heading = tr("debug.page.info");
     v.body = info_;
     break;
   }
-  v.prompts.push_back({{icons.pageL, icons.pageR}, "Page"});
+  v.prompts.push_back({{icons.pageL, icons.pageR}, tr("prompt.page")});
   if (picker)
-    v.prompts.push_back({{icons.left, icons.right}, "Switch"});
+    v.prompts.push_back({{icons.left, icons.right}, tr("prompt.switch")});
   else if (page_ == Page::Warp && !zones_.empty())
-    v.prompts.push_back({{icons.confirm}, inRooms_ ? "Warp" : "Rooms"});
+    v.prompts.push_back({{icons.confirm}, tr(inRooms_ ? "prompt.warp" : "prompt.rooms")});
   else if (page_ == Page::Actions && !actions_.empty())
-    v.prompts.push_back({{icons.confirm}, "Run"});
-  v.prompts.push_back({{icons.back}, page_ == Page::Warp && inRooms_ ? "Zones" : "Close"});
+    v.prompts.push_back({{icons.confirm}, tr("prompt.run")});
+  v.prompts.push_back(
+      {{icons.back}, tr(page_ == Page::Warp && inRooms_ ? "prompt.zones" : "prompt.close")});
   return v;
 }
 

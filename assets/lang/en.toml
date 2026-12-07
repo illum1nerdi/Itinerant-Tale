@@ -1,0 +1,283 @@
+# Itinerant Tale: the port's own player-visible text, English (the source language).
+#
+# Ids are stable: table path + key, e.g. settings.label.dithering. Values are UTF-8.
+# {name} is a placeholder filled at run time; {{ and }} are literal braces.
+# Plurals use _one / _other keys (trn). Embedded into the exe at build time
+# (ps1recomp/ps1Runtime/CMakeLists.txt). Read docs/notes/international.md section 6.
+#
+# Not here: game text (item and room names, the game's own menus), developer log
+# lines, config-file text ([[debug.cheats]] names and descriptions).
+# tools/check_strings.py keeps this file and the code in step.
+
+# Words shared by several screens.
+[common]
+on = "On"
+off = "Off"
+classic = "Classic"
+modern = "Modern"
+original = "Original"
+continue = "Continue"
+brightness = "Brightness"
+gamma = "Gamma"
+volume = "Volume"
+
+# The bottom prompt bar.
+[prompt]
+category = "Category"
+change = "Change"
+select = "Select"
+next = "Next"
+start = "Start"
+back = "Back"
+scroll = "Scroll"
+up_folder = "Up a folder"
+page = "Page"
+switch = "Switch"
+warp = "Warp"
+rooms = "Rooms"
+run = "Run"
+zones = "Zones"
+close = "Close"
+
+# Video options named the same in First Boot and Settings.
+[video.display]
+fullscreen = "Full screen"
+window = "Window"
+
+[video.scaling]
+integer = "Integer"
+fill = "Fill screen"
+
+[video.filter]
+none = "Sharp pixels"
+bilinear = "Smooth"
+scanlines = "Scanlines"
+crt = "CRT TV"
+lcd = "Handheld LCD"
+
+[video.signal]
+rgb = "RGB"
+component = "Component"
+svideo = "S-Video"
+composite = "Composite"
+rf = "RF"
+
+[video.dither]
+original = "Original"
+highres = "High-res dither"
+
+# --- First Boot -------------------------------------------------------------
+[first_boot]
+title = "FIRST BOOT"
+
+[first_boot.display]
+heading = "Display"
+body1 = "Welcome. A few choices before the game starts; each one applies at once, and all of them can be changed later in Settings."
+body2 = "Play in full screen or in a window? (In the game, F11 or Alt+Enter switches.)"
+
+[first_boot.scaling]
+heading = "Scaling"
+body1 = "Integer: the sharpest picture, a whole multiple of the PS1's pixels, with a black border."
+body2 = "Fill screen: the 4:3 picture as large as the screen allows. Neither one ever stretches it."
+
+[first_boot.filter]
+heading = "Screen filter"
+body = "How should the picture look? Move over each one to see it on this screen, then pick one."
+
+[first_boot.signal]
+heading = "Video signal"
+body = "The cable between the console and the TV. RGB is the cleanest; Composite and RF add the colour bleed of an old TV."
+
+[first_boot.curvature]
+heading = "Screen filter: CRT curvature"
+body = "How curved the TV's glass is, from flat (0.0) to strongly rounded (1.0)."
+label = "Curvature"
+
+[first_boot.buttons]
+heading = "Confirm and cancel"
+body = "Which button confirms in menus? Modern: the bottom button. Original: the right button, as on the PS1. Only menus change; field controls stay as they are."
+ok = "OK"
+back = "Back"
+
+[first_boot.chest]
+heading = "Storage chest"
+body1 = "Classic: the PS1's limits (32 weapons, 64 blades, 192 gems, 256 items, ...)."
+body2 = "Modern: twice the room. The second half is kept in its own file beside the memory card."
+footnote = "* A savegame using a Modern chest can't be exported to other versions of the game."
+modern = "Modern *"
+
+[first_boot.calibration]
+heading = "Brightness"
+body = "Adjust until each symbol is barely visible: the dark one on black, the light one on white."
+
+[first_boot.volume]
+heading = "Volume"
+body = "How loud the game plays. A tone plays as the level changes."
+
+[first_boot.done]
+heading = "Ready"
+body = "All set. Everything chosen here is saved and can be changed later from Settings on the title screen."
+start_game = "Start the game"
+
+# The game-files page (also the check's messages: {name} is the image's file name).
+[game_files]
+heading = "Game files"
+the_game = "the game"
+intro = "Choose your {game} disc image (BIN/CUE, CHD, ECM, ISO, PBP, CCD, MDS, CSO or CDI)."
+drives = "Drives"
+open_dialog = "Open file dialog..."
+up_one = "../  (up one folder)"
+quit = "Quit"
+cant_open_folder = "Can't open the folder {path}."
+no_disc_found = "No disc image found. Copy it into the DISC folder, or choose it here."
+not_found = "Not found: {path}"
+no_checker = "No checker"
+unknown_error = "unknown error"
+
+[game_files.check]
+cant_open = "Can't open {name}: {error}"
+not_ps1_disc = "{name} is not a PlayStation game disc ({missing} not found). Choose your {game} disc image."
+other_game = "{name} is another game ({serial}), not {game}."
+cant_read_pvd = "{name} can't be read (sector 16). The dump may be damaged."
+incomplete = "{name} is incomplete: the disc has {volume} sectors, the image only {total}. Dump the disc again."
+cant_read_end = "{name} can't be read to the end (sector {sector}). The dump may be damaged."
+cooked = "{name} has 2048-byte sectors: movies and voices will be missing. A raw BIN/CUE or a CHD made from one has them."
+cant_read = "{name} can't be read: {error}"
+
+# --- Settings ---------------------------------------------------------------
+[settings]
+title = "SETTINGS"
+
+[settings.category]
+video = "Video"
+audio = "Audio"
+gameplay = "Gameplay"
+system = "System"
+
+[settings.label]
+display = "Display"
+scaling = "Scaling"
+filter = "Screen filter"
+scanlines = "Scanline strength"
+signal = "Video signal"
+curvature = "CRT curvature"
+dither = "Dithering"
+internal_res = "Internal resolution"
+ff_audio = "Sound in fast forward"
+confirm = "Confirm / cancel"
+chest = "Storage chest"
+chest_limits = "Chest limits"
+save_list = "Save list"
+list_paging = "List paging (L2/R2)"
+forest_map = "Snowfly Forest map"
+hold_map = "Hold menu for map"
+hold_time = "Hold time"
+ff_speed = "Fast forward speed"
+first_boot = "Run First Boot again"
+back_to_title = "Back to the title"
+
+[settings.value]
+ff_play = "Play"
+ff_mute = "Mute"
+chest_instant = "Instant"
+chest_classic_hidden = "Classic (half 2 hidden)"
+chest_modern = "Modern *"
+save_list_50 = "List of 50"
+percent = "{value}%"
+millis = "{value} ms"
+times = "{value}x"
+internal_res = "{value}x{note}"
+on_restart = " (on restart)"
+
+[settings.help]
+display = "Full screen or a window. F11 or Alt+Enter also switches."
+scaling = "Integer: the sharpest, a whole multiple of the PS1's pixels. Fill screen: the 4:3 picture as large as it fits. Never stretched."
+filter = "How the picture looks once it is scaled."
+scanlines = "How dark the lines between the picture's lines are (Scanlines filter)."
+signal = "The cable to the TV. RGB is the cleanest; Composite and RF add an old TV's colour bleed."
+curvature = "How curved the TV's glass is (CRT TV filter)."
+brightness = "Applied last, to movies too. 0 leaves the picture as it is."
+gamma = "Above 1 lifts the midtones, below darkens them."
+dither = "Original: the PS1's 4x4 dither at its own pixel size. High-res dither: the same pattern at the internal resolution."
+internal_res = "Draws 3D at up to 4x the PS1's resolution: sharper edges, same picture size. Takes effect on the next start."
+volume = "How loud the game plays. A tone plays as it changes."
+ff_audio = "Sound while the fast-forward button is held."
+confirm = "Modern: the bottom button confirms. Original: the right button, as on the PS1. Only menus change."
+chest = "Instant: chests open at once and save on closing. Classic: the original card screens."
+chest_half2 = "Your saves' second chest halves are kept, hidden, and carried along with every save; switch back to Modern to use them again."
+save_list = "List of 50: one list of save slots over ten card files. Classic: the two-card picker."
+list_paging = "L2/R2 page up and down through the menus' item lists."
+forest_map = "Modern: forest exits on the map and minimap show a letter once taken (the same letter at the other end), ? until then. Classic: no labels."
+hold_map = "Holding the menu button in the field opens the map; a tap is still the menu."
+hold_time = "How long the menu button must be held to open the map."
+ff_speed = "How fast the game runs while fast forward is held."
+first_boot = "Shows the First Boot setup pages again, from the first one."
+back_to_title = "Closes Settings. Every change is already saved."
+
+# --- Debug menu (debug mode only) --------------------------------------------
+[debug]
+title = "DEBUG"
+
+[debug.page]
+cheats = "Cheats"
+warp = "Warp"
+warp_zone = "Warp: zone"
+warp_zone_n = "Warp: zone {zone}"
+actions = "Actions"
+info = "Info"
+
+[debug.empty]
+cheats = "No cheats: the game's config lists none ([[debug.cheats]])."
+rooms = "No rooms: the disc's map scenes (SMALL/SCEN*.ARM) could not be read."
+actions = "No actions for this game."
+
+[debug.warp]
+zone_row = "Zone {zone}  {name}{more}"
+more = "  (+{count})"
+zones_note = "{count} zones. Left/Right: a page at a time. The warp applies once the field is idle."
+room_row = "{zone}:{map}  {name}"
+room_note = "Confirm warps there (through a door into the room) and closes the menu."
+
+[debug.action.fill_inventory]
+label = "Fill inventory"
+about = "Fills the bag's free slots: weapons, blades, grips, shields, armour, gems, keys, sigils, items, grimoires."
+
+[debug.action.max_level]
+label = "Max level"
+about = "HP/MP 999, STR/INT/AGL 999, RISK 0; every Break Art, Battle Ability and spell."
+
+[debug.info]
+zone_room = "Zone {zone}  room {room}  {name}"
+vblank = "VBlank {count}"
+speed = "Speed {speed}x  (base {base}x, fast forward {ff})"
+ff_held = "held"
+ff_off = "off"
+control = "Control mode {mode}{free}"
+control_free = "  (Ashley free)"
+menu = "Menu 0x{id}{none}  screen transition {transition}"
+menu_none = " (none)"
+ashley = "Ashley HP {hp}/{hp_max}  MP {mp}/{mp_max}  RISK {risk}  STR {str}"
+ashley_unloaded = "Ashley's stats: not loaded"
+cheats_on = "Cheats on: {list}"
+cheats_none = "none"
+
+# --- On-screen banners (upper case: the banner font has no lower case) -------
+[osd]
+report_saving = "SAVING BUG REPORT"
+report_saved = "BUG REPORT SAVED"
+report_failed = "BUG REPORT FAILED"
+report_busy = "BUG REPORT BUSY"
+brightness = "BRIGHTNESS {value}"
+gamma = "GAMMA {value}"
+
+# --- Title screen -----------------------------------------------------------
+[title]
+settings_hint = "Settings"
+
+# --- Labels the port adds to the game's own screens (the game's upper-case font) ---
+[chest]
+expanded = "CHEST: EXPANDED"
+normal = "CHEST: NORMAL"
+switch = "SWITCH"
+kept_one = "{count} ITEM KEPT IN THE MODERN HALF"
+kept_other = "{count} ITEMS KEPT IN THE MODERN HALF"

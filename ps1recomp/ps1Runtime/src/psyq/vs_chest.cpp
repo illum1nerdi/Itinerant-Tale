@@ -42,6 +42,7 @@
 #include "runtime/psyq/psyq_state.h"
 #include "runtime/psyq/vs_guest.h"
 #include "runtime/psyq/vs_savelist.h"
+#include "runtime/ui/strings.h"
 
 #include <fmt/format.h>
 
@@ -737,7 +738,7 @@ void drawSwitchPrompt(recomp_context *ctx, int x, int y) {
             0x48, 0xA);
   callGuest(ctx, fnRenderButton, kButtonL1, static_cast<uint32_t>(x - 8),
             static_cast<uint32_t>(y - 2), 0);
-  drawText(ctx, "SWITCH", x + 0xC, y);
+  drawText(ctx, ui::tr("chest.switch"), x + 0xC, y);
 }
 
 // A chest list (REMOVE) of the transfer screen, taking input.
@@ -837,7 +838,7 @@ void hook_chest_transfer(recomp_context *ctx) {
       // Which half, in the top-right slot of the "MENU" title (hidden while
       // the chest is up); "L1 SWITCH" wherever L1 switches.
       hideMenuTitle(ctx);
-      const std::string label = g_page ? "CHEST: EXPANDED" : "CHEST: NORMAL";
+      const std::string label = ui::tr(g_page ? "chest.expanded" : "chest.normal");
       drawText(ctx, label, kLabelRight - textWidth(ctx, label), kLabelY);
       if (state == 3 && rd8(ctx, kPickerState) == 3)
         drawSwitchPrompt(ctx, 0x10, 0x26);
@@ -846,8 +847,7 @@ void hook_chest_transfer(recomp_context *ctx) {
     }
   } else if (state >= 2 && state <= 5) {
     if (const int n = totalItems(g_b.data.data()))
-      drawText(ctx, fmt::format("{} ITEM{} KEPT IN THE MODERN HALF", n, n == 1 ? "" : "S"),
-               16, 0xA6);
+      drawText(ctx, ui::trn("chest.kept", n), 16, 0xA6);
   }
 }
 
