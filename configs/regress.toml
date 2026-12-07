@@ -46,6 +46,34 @@ env = ["PS1_AUTO_CROSS=240,21300", "PS1_FLAGS=saveanywhere", "PS1_SAVE_LIST=clas
 load = """1300:start/20,1800:circle/20,2400:circle/20,3000:circle/20,\
 wait:0x800F51C0=0x3F/4000"""
 
+[fixture.wine-cellar]
+# The field: past the dragon (as the past-the-dragon checkpoint plays it) into
+# the Wine Cellar, where the ring menu's MAP is available. The repeat runs
+# until the zone is the Wine Cellar (zoneContext.zndId 0x800F1880 = 9,
+# ZONE009.ZND); Circle then moves its scenes on until Ashley is free to move
+# (control mode 0x800F196C = 1); then COMMAND > DATA (the fourth entry here:
+# MAP is third) > SAVE > slot 1 > file 1. About 100-200 s at max speed: the
+# fight's length varies.
+seconds = 420
+speed = "max"
+shots = 0
+input = "1100:start,1300:cross,21400:circle,wait:0x80000000=0x99/39000:circle@20"
+repeat = { from = 61000, every = 1200, to = 700000, steps = """\
+0:down/30,0:right/30,60:circle,110:circle,160:circle,210:circle,260:circle,\
+300:up/30,300:left/30,360:circle,410:circle,460:circle,510:circle,560:circle,\
+600:down/30,600:left/30,660:circle,710:circle,760:circle,810:circle,860:circle,\
+900:up/30,900:right/30,960:circle,1010:circle,1060:circle,1110:circle,1160:circle""" }
+after = """until:0x800F1880=9,wait:0x800F196C=1/30000:circle@60,\
+wait:0x800F51C0=0/3000:triangle@45,\
++60:down,+30:down,+30:down,+30:circle,wait:0x800F51C0=0x47/300,\
++200:circle,+120:circle,+200:circle,+200:circle,wait:0x800F51C0=0x47/61"""
+env = ["PS1_AUTO_CROSS=240,21300", "PS1_FLAGS=saveanywhere", "PS1_SAVE_LIST=classic",
+       "PS1_DEBUG=1", "PS1_CHEATS=invincible,strong"]
+expect = ['\[MemCard\] wrote .*card1\.mcd', 'wait:0x800F51C0=0x47/61 met']
+allow = ['wait:0x80000000=0x99/39000:circle@20 TIMED OUT']
+load = """1300:start/20,1800:circle/20,2400:circle/20,3000:circle/20,\
+wait:0x800F51C0=0x3F/4000"""
+
 [defaults]
 speed = "8"
 # Before 21300 the Cross taps (every 240 VBlanks) get through the title,
@@ -472,3 +500,43 @@ from_save = "opening"
 input = "wait:0x800F51C0=0/1500:triangle@45,+60:cross,wait:0x800F51C0=0x3F/600:cross@60,+30:map/8,wait:0x800F51C0=0/300"
 expect = ['\[map\] map requested', '\[map\] map not available here \(.*scene 0\): menu',
           'wait:0x800F51C0=0/300 met']
+
+# The same in the field (the wine-cellar fixture: the Wine Cellar's
+# Entrance to Darkness, MAP selectable), where the map screen must open:
+# menu 6 at 0x800F51C0 while it shows, 0x3F once ✕ closes it, and then a
+# tapped △ opens the COMMAND menu (0) again, so the field is back.
+[[checkpoint]]
+name = "map-field-hold-triangle"
+seconds = 30
+shots = 0
+from_save = "wine-cellar"
+input = """wait:0x800F51C0=0/1500:triangle@45,+60:cross,wait:0x800F51C0=0x3F/600:cross@60,\
++60:triangle/45,wait:0x800F51C0=6/300,+300:cross,wait:0x800F51C0=0x3F/600,\
++120:triangle,wait:0x800F51C0=0/300"""
+expect = ['\[map\] map requested', '\[map\] menu button: map screen',
+          'wait:0x800F51C0=6/300 met', 'wait:0x800F51C0=0x3F/600 met',
+          'wait:0x800F51C0=0/300 met']
+forbid = ['\[map\] map not available']
+
+[[checkpoint]]
+name = "map-field-button"  # the touchpad / M (script `map`)
+seconds = 30
+shots = 0
+from_save = "wine-cellar"
+input = """wait:0x800F51C0=0/1500:triangle@45,+60:cross,wait:0x800F51C0=0x3F/600:cross@60,\
++60:map/8,wait:0x800F51C0=6/300,+300:cross,wait:0x800F51C0=0x3F/600,\
++120:triangle,wait:0x800F51C0=0/300"""
+expect = ['\[map\] map requested', '\[map\] menu button: map screen',
+          'wait:0x800F51C0=6/300 met', 'wait:0x800F51C0=0x3F/600 met',
+          'wait:0x800F51C0=0/300 met']
+forbid = ['\[map\] map not available']
+
+[[checkpoint]]
+name = "map-field-tap-menu"  # a short △ in the field is still the COMMAND menu
+seconds = 30
+shots = 0
+from_save = "wine-cellar"
+input = """wait:0x800F51C0=0/1500:triangle@45,+60:cross,wait:0x800F51C0=0x3F/600:cross@60,\
++60:triangle/25,wait:0x800F51C0=0/300,+120:l3/1"""
+expect = ['wait:0x800F51C0=0/300 met', 'vsync=\d+ down l3']
+forbid = ['\[map\] map requested', '\[map\] menu button: map screen']

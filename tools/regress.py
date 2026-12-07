@@ -107,11 +107,13 @@ def display_lit(run_dir, tail=5):
 
 
 def script(cp):
-    """The checkpoint's input script: `input`, then `repeat` expanded.
+    """The checkpoint's input script: `input`, then `repeat` expanded, then `after`.
 
     repeat = { from = 61000, every = 1200, to = 100000, steps = "0:down/30,60:circle" }
     plays `steps` (VBlank offsets into the cycle) once per cycle from `from`
     up to `to`: a pattern too long to write out (moving about in a fight).
+    `after` usually starts with an `until:` step, which ends the repeat early
+    once the game reaches a known state (runtime/input/input_script.h).
     """
     parts = [cp["input"]] if cp.get("input") else []
     rep = cp.get("repeat")
@@ -121,6 +123,8 @@ def script(cp):
             for st in steps:
                 off, rest = st.split(":", 1)
                 parts.append(f"{start + int(off)}:{rest}")
+    if cp.get("after"):
+        parts.append(cp["after"])
     return ",".join(parts)
 
 
