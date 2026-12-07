@@ -54,6 +54,10 @@ Background for every item here is in [docs/references.md](docs/references.md), "
     - Also handle `vs_overlay_jumpToTitle`/`jumpToBattle` (a saved `$sp` followed by `j` into another module).
   - *Done when:* TITLE.PRG runs from recompiled code, with zero `unmapped call` in the slot ranges.
   - Still open: `vs_overlay_jumpToTitle`/`jumpToBattle` become nested calls, not jumps, so the host stack grows by one frame per module switch. CPU-copied overlays aren't tracked by the epoch; only the two-word recheck catches them.
+- **Every-room sweep (2026-12-07; `tools/room_sweep.py`, `docs/notes/room-sweep.md`):** all 360 rooms warped to in 92 s; 355 arrived; zero errors.
+  - Fixed 53:3: an unregistered return target `BATTLE:0x800DC274` caused a dispatch miss, a garbled screen and a freeze. Regress `warp-quarry-53-3`.
+  - 49:9 waits on an actor the skipped story never spawned; likely a warp artefact.
+  - The user is asked to watch 49:9 and 24:2 in the playthrough.
 - [ ] **Self-modifying code and computed jumps.**
   - BATTLE's map renderer rewrites the clip immediates at 0x80097590, 0x800978F8, 0x800980FC and 0x80098114. Emit those as RAM reads.
   - BATTLE's hand-written asm uses `addu t9,0x20; jr t9` into 0x20-byte blocks, and uses `$gp`/`$fp` as general registers. Make sure jump-table detection doesn't treat those targets as function entries.

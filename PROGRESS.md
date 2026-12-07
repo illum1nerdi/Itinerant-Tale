@@ -35,6 +35,15 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - The CRT mask, glow and brightness boost (1.25, which slightly clips highlights) are fixed for now: should they be settings like curvature?
 - **Dual-screen layout (asked 2026-12-05).** Which elements should move to the bottom screen by default? My proposal: the area map and HP/MP/RISK always; menus (equipment, inventory, workshop) open on the bottom screen while the game keeps running on top; the Chain/Defense gauges and target info stay on the top screen, because you watch them during combat timing. Not blocking: this needs the Android build, the hardware renderer and the HUD/UI work first.
 
+## Merge, 2026-12-07 (20): every-room sweep + Limestone Quarry fix
+- **Sweep:** `runs/room_sweep-20261207-124356` (5 processes, 92 s).
+  - 360 rooms: 355 arrived, 1 stuck (49:9), 1 skipped (32:24, no door leads in), 3 moved on by the game's own scenes.
+  - Error census empty. Contact sheets in `C:\tmp\room_sweep\`.
+- **Fix:** `BATTLE:0x800DC274` added to overlay_functions; 53:3 is clean.
+- **Evidence:** regen; 1649 unit tests; regress 47/47.
+  - The first full run was 45/47: the snowfly-forest fixture was stale. It was remade with `--make-fixtures` and the 4 forest checkpoints passed.
+- **Next:** the user's playtest, with F12 / L3+R3 bug reports.
+
 ## Merges, 2026-12-07 (18-19): faster high-res rasterizer, bug reporter ready
 - **Rasterizer (exact-span rows, stepped attributes):** ms per VBlank went 2x 5.7→2.6, 3x 10.0→5.4, 4x 14.0→8.4.
   - Output check: the gpu_replay hashes of 5864 4x frames are identical; the 4x screenshot differs in 0 pixels.
