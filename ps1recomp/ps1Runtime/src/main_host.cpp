@@ -491,7 +491,7 @@ static std::atomic<uint32_t> g_holdMapMsLive{500};
 // (controls.toml map: M, touchpad; PS1_INPUT_SCRIPT `map`) is down.
 static std::atomic<bool> g_mapKeyDown{false}, g_mapPadDown{false}, g_mapScriptDown{false};
 static bool g_skipIntro = false;
-static uint64_t g_cdClippedUs = 0; // wall time cdSlice dropped (gaps > 6 frames)
+static uint64_t g_cdClippedUs = 0; // wall time the VBlank schedule dropped (resyncs)
 // Load turbo (`[load_turbo]` in the game TOML, PS1_LOAD_TURBO=<speed|0>):
 // while the game's own file-load state says a blocking load is in progress,
 // the guest runs at `speed` x. Root-counter events (Vagrant Story's sound
@@ -3836,30 +3836,50 @@ int main(int argc, char *argv[]) {
 
   auto vblankTick = [&](bool waiting) {
     using namespace std::chrono;
-    // The CD drive runs on wall-clock slices between VBlanks. It waits for
-    // the game to acknowledge each sector, so ticking it once per VBlank
-    // capped reads at 60 sectors/s; a 2x stream (STR movies) needs 150.
-    static auto cdLast = steady_clock::now();
+    // The CD drive runs on guest time, in slices between VBlanks: whole
+    // VBlanks so far (g_hwTicks) plus the current frame's progress, the same
+    // clock the scanline counter reads. It waits for the game to acknowledge
+    // each sector, so ticking it once per VBlank capped reads at 60
+    // sectors/s; a 2x stream (STR movies) needs 150.
+    // On guest time the drive turns exactly 2.5 sectors (2x) per VBlank
+    // whatever the host does: when the game thread runs late the VBlank
+    // schedule catches up (up to six frames) and the drive with it; a longer
+    // stall that the schedule drops (resync) is dropped by the drive too.
+    // Fast forward shortens the frame, so the drive speeds up with it. On
+    // wall-clock slices the drive and the VBlanks drifted apart (truncated
+    // microseconds, resyncs), which moved movie frames across VBlank edges:
+    // more 3- and 5-VBlank gaps than on hardware.
+    static uint64_t cdLast = 0;
+    static bool cdStarted = false;
     auto cdSlice = [&] {
-      const auto t = steady_clock::now();
-      const auto us = duration_cast<microseconds>(t - cdLast).count();
-      if (us < 500)
+      const int64_t periodUs = framePeriodUs.load(std::memory_order_relaxed);
+      const auto inFrameUs = duration_cast<microseconds>(steady_clock::now() - frameStart).count();
+      const double frac = std::clamp(static_cast<double>(inFrameUs) / static_cast<double>(periodUs),
+                                     0.0, 1.0);
+      const uint64_t t = g_hwTicks.load(std::memory_order_relaxed) * CYCLES_PER_FRAME +
+                         static_cast<uint64_t>(frac * CYCLES_PER_FRAME);
+      if (!cdStarted) {
+        cdStarted = true;
+        cdLast = t;
+      }
+      // Half a guest millisecond at least per slice (as before, in wall time
+      // at 1x), so the drive's lock isn't taken on every poll.
+      constexpr uint64_t kMinSliceCycles = CPU_CLOCK / 2000;
+      if (t < cdLast + kMinSliceCycles)
         return;
+      const uint64_t cycles = t - cdLast;
       cdLast = t;
-      // A gap of up to six frames is caught up, as the VBlank schedule
-      // replays up to six frames of backlog: with a one-frame cap the drive
-      // lost ~300 ms a second during the intro movie (the game thread often
-      // runs over a frame between pumps) while VBlanks caught up, and the
-      // movie played at ~60% speed. Longer stalls aren't replayed.
-      constexpr int64_t kMaxSliceUs = 6 * 16667;
-      if (us > kMaxSliceUs)
-        g_cdClippedUs += static_cast<uint64_t>(us - kMaxSliceUs);
-      // 33.8688 cycles per guest microsecond (wall time x speed); a long
-      // stall isn't replayed.
-      // Cap the wall-time stall first, then scale: capping after scaling lost
-      // drive time on every gap over 16667/speed us while VBlanks caught up.
+      // Wall time since the last slice, for the drive's overrun hold (see
+      // CdromController::tick): catch-up VBlanks give the drive full frames
+      // microseconds apart, which must not count as the game ignoring a
+      // sector.
+      static auto cdLastWall = steady_clock::now();
+      const auto wallNow = steady_clock::now();
+      const int64_t wallUs = duration_cast<microseconds>(wallNow - cdLastWall).count();
+      cdLastWall = wallNow;
+      const uint32_t wallCycles =
+          static_cast<uint32_t>(std::clamp<int64_t>(wallUs, 0, 6 * 16667) * 338688 / 10000);
       const double speed = currentSpeed();
-      const int64_t guestUs = static_cast<int64_t>(std::min<int64_t>(us, kMaxSliceUs) * speed);
       // CD audio queued at the old speed would play late (or early) for the
       // rest of the stream: start afresh.
       static double lastSpeed = speed;
@@ -3868,7 +3888,10 @@ int main(int argc, char *argv[]) {
         spu.flushCdAudio();
       }
       cdromCtrl.setSpeed(speed);
-      cdromCtrl.tick(static_cast<uint32_t>(guestUs * 338688 / 10000));
+      // Bounded for safety: the VBlank schedule never replays more than six
+      // frames at once.
+      cdromCtrl.tick(static_cast<uint32_t>(std::min<uint64_t>(cycles, 8ull * CYCLES_PER_FRAME)),
+                     wallCycles);
     };
     if (step) {
       // Lockstep: the client decides when the next VBlank happens.
@@ -3942,8 +3965,11 @@ int main(int argc, char *argv[]) {
       framePeriodUs.store(period.count(), std::memory_order_relaxed);
       next += period;
       // Resync after six frames of backlog, at any speed (100 ms at 1x).
-      if (now - next > 6 * period)
+      if (now - next > 6 * period) {
+        // Guest time (VBlanks, and the CD drive with them) not replayed.
+        g_cdClippedUs += static_cast<uint64_t>(duration_cast<microseconds>(now - next).count());
         next = now + period;
+      }
       // The frame that starts now began at its scheduled time, not when this
       // pump happened to run: phasing the line clock to a late pump would
       // shorten the frame and VSync(1) might never reach line 248.
@@ -3959,7 +3985,7 @@ int main(int argc, char *argv[]) {
     if (!step)
       loadTurboUpdate(memory);
     // Lockstep keeps one deterministic CD tick per VBlank; otherwise the
-    // drive gets the wall time since its last slice (see cdSlice above).
+    // drive gets the guest time since its last slice (see cdSlice above).
     if (step)
       cdromCtrl.tick(CYCLES_PER_FRAME);
     else
