@@ -129,7 +129,7 @@ The design held, with one change: the wide picture can't live in the VRAM-shaped
 - Lines and polygons whose vertices the game offsets from GTE output stay 2D.
 
 **Known limits (to fix with later increments):**
-- Popping at the wide edges: the game culls at the 4:3 edges (increment 8). In the Wine Cellar field view the right margin stays mostly empty.
+- ~~Popping at the wide edges~~: increment 8 found no 4:3 culling under the squeeze (see Culling); the empty Wine Cellar margins are the void beyond the loaded room (yaw-based hiding still to check). The Snowfly Forest fog layer stops at the 4:3 edge.
 - Framebuffer-textured polygons and VRAM-to-VRAM copies between display buffers still copy 1x VRAM (only sprites copy wide-to-wide); none seen on screen yet.
 - A game that nudges GP1 05 for screen shake would get new slots each time.
 - The margins are cleared only by a fill across the whole buffer; a frame drawn without one keeps older margins.
@@ -149,6 +149,14 @@ Widen each edge test by the margin, `(320/ws − 320)/2` on each side, with guar
 The self-modifying clip immediates (0x80097590/0x800978F8/0x800980FC/0x80098114) are already emitted as RAM reads, so their patch must go where they are written.
 
 The octant mask may hide whole objects at the new edges. That needs one mips-analyst question per function when the increment gets there.
+
+**Increment 8 result (2026-12-07): no screen-space culling patch is needed with our model.** Still open: the yaw-based hiding (octant mask, per-tile `cullGeometryForView`) never sees SX, so the squeeze does nothing for it. It hides occluders by camera angle, not by field of view, so an object it hides is hidden at 4:3 too; but an object tuned to sit just outside the 4:3 view could be missing from the margins. Not seen in the Wine Cellar, Snowfly Forest or the first fight; to check in a room with section-0x11 records (force `renderAllGeometry` 0x800F186C at 16:9 and diff the margins). The list above is VSR's, whose native-wide model (option B) projects to −54..374 and so must widen the 0..320 tests. Ours squeezes X inside RTPS/RTPT, so every screen-space test the game makes already sees the wide screen as 0..320. What each site actually is in our BATTLE image:
+- **Map renderer** `0x80098014` (quads): rejects a polygon only when all four squeezed SX are < 0 or all ≥ 320 (immediates at 0x80098094.. and 0x800980BC.., self-modified; their setter `0x800981B8` has no caller, so they stay 0/320). `0x80098194` (`setFarClip`, script op `overrideFogDepth`) writes the depth immediates 0x80097590/0x800978F8, not screen edges. 0x800980FC/0x8009810C/0x80098114 are the OTZ range. The sky dome `0x8009820C` tests constant 0/320/224 immediates on squeezed SXY too.
+- **Actors:** `0x800B28A8` is the per-actor skeleton build and draw, not a cull (mips-analyst). The only geometric gate is `func_800B3A68` (all vertices at SZ 0, i.e. behind the camera); bit 0x2 of actor+0x8 is a script visibility flag (`vs_battle_setActorFlags`); the mesh drawers test NCLIP and OTZ < 1984. No horizontal frustum test anywhere.
+- **Measured:** widening the map renderer's tests by a further 300 px on each side at 16:9 (an RAM-immediate experiment, not shipped) drew the same pictures; it only added off-screen packets (+~100 a frame while turning). GP0 packets a frame in the settled view: Wine Cellar 4:3 ~730, 16:9 ~760, 21:9 ~765; Snowfly Forest 4:3 ~585, 16:9 ~595; first fight 4:3 ~890, 21:9 ~970 (+9%). The room renderer's own budget is 64 KB of packets per draw (`0x8009723C`); a room draw is ~10-15 KB.
+- **What the dark margins are:** the edge of the loaded room. VS draws only the current room, and the 4:3 camera keeps the void beyond its walls out of frame; the wider view shows it (black beyond the Wine Cellar's walls). That is faithful, not culling; filling it would mean drawing neighbouring rooms.
+- **A real margin gap, not culling:** in Snowfly Forest the fog / depth-of-field layer (2D sprites from the blur buffer at VRAM (704,256)) covers only the centre 4:3, so the right margin shows the trees without the fog, with a seam at the 4:3 edge. That needs the blur layer widened (VSR keeps a wide aux layer); next step for the widescreen work.
+- Regress `map-field-button-16x9` checks the left margin holds lit room geometry ("left margin filled").
 
 ### "4:3 cutscenes" detection (mips-analyst answer, 2026-12-07)
 
@@ -182,7 +190,7 @@ The octant mask may hide whole objects at the new edges. That needs one mips-ana
 | 5 | **Texture filtering** option (3D only, CLUT-aware, holes kept) | Before/after shots of a fight room. No halo around transparent texels. UI unchanged. |
 | 6 | **GTE tagging of 3D primitives** (done, `PS1_TAG_OVERLAY=1`) (diagnostic overlay colouring 3D vs 2D) | In the first fight, the opening and the menus, every HUD element is 2D and all room/actor geometry is 3D. |
 | 7 | (done, see "As built") **Widescreen projection:** GTE X squeeze plus wide shadow target, 2D centred, the rest pillarboxed | 16:9 shot shows more room left and right, HUD identical to 4:3 and centred, nothing stretched (circle test on a sprite). Title pillarboxed. |
-| 8 | **Culling patches** (map renderer edges, actors; one mips-analyst question per function) | Panning in the Wine Cellar and the first fight shows no popping inside the wide edges, and the primitive census stays under list limits. |
+| 8 | **Culling patches** (map renderer edges, actors; one mips-analyst question per function) | Panning in the Wine Cellar and the first fight shows no popping inside the wide edges, and the primitive census stays under list limits. **Done 2026-12-07: no screen-space patch needed** (the GTE squeeze puts the screen tests in wide-screen space; yaw-based hiding still to check, see Culling). |
 | 9 | **4:3 cutscenes** toggle with the poll above and a **hard cut** into and out of 4:3 (user decision, 2026-12-07: no easing). Only cutscenes that take the camera off the default gameplay camera go 4:3; scripted moments at the default camera stay wide | Opening cutscene after the first fight is 4:3 pillarboxed. Gameplay before and after is wide. FMV always 4:3. |
 
 ## Risks and what to measure

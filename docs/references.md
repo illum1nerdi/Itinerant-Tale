@@ -113,11 +113,11 @@ These are facts and addresses restated in our own words. **[inf]** means the add
   - Re-squash each 2D primitive about a pivot.
   - Only do it while a 3D scene is drawing, i.e. GTE projections have happened since the last draw-area change (DIS `gpu_ws_frame_kind.h`).
 - **Option B: native-wide** (VSR, MAC). Render beyond 0..320 and re-anchor the HUD by walking the ordering table at DrawOTag (SIM).
-- **Culling, either model:** widen the screen-edge tests by the margin and **never force them to keep everything**, because forced keeps overflowed fixed-size primitive lists.
+- **Culling, native-wide model (B):** widen the screen-edge tests by the margin and **never force them to keep everything**, because forced keeps overflowed fixed-size primitive lists.
   - VS's map-renderer tests: quad at 0x80098014, triangle at 0x8009820C.
   - Upper-edge (<320) tests: 0x800980BC/C4/CC/D4 and 0x80098304/0C/14.
   - Lower-edge (<0) tests: 0x80098094/9C/A4/AC and 0x800982E4/EC/F4.
-  - Actor culling: 0x800B28A8.
+  - "Actor culling: 0x800B28A8" (VSR): in our image that is the actor draw, not a cull; with a GTE X squeeze none of these need widening (docs/notes/hardware-renderer.md, Culling).
   - Gate widening on BATTLE being loaded and no full-screen menu open. Switch to 4:3 after 2 frames; back to wide after 10.
 - Depth-of-field blur layer: VRAM (704,256), 320x224.
 
