@@ -35,6 +35,16 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - The CRT mask, glow and brightness boost (1.25, which slightly clips highlights) are fixed for now: should they be settings like curvature?
 - **Dual-screen layout (asked 2026-12-05).** Which elements should move to the bottom screen by default? My proposal: the area map and HP/MP/RISK always; menus (equipment, inventory, workshop) open on the bottom screen while the game keeps running on top; the Chain/Defense gauges and target info stay on the top screen, because you watch them during combat timing. Not blocking: this needs the Android build, the hardware renderer and the HUD/UI work first.
 
+## Merges, 2026-12-07 (12-14): presenters at N×, game files page, international plan
+- **Hardware renderer increment 2:** the Vulkan and OpenGL windows show the 2x-4x picture with the same on-screen rectangle; Settings → Video gains Internal resolution (restart) and a three-way Dithering setting.
+  - Cost of the high-res drawing per VBlank: 5.7 ms at 2x, 10.1 at 3x, 11.8 at 4x. Recommend 2x until the rasterizer gets faster.
+  - Evidence: `C:\tmp\hwr_present.png`; 1607 tests; regress 46/46 (new `map-field-button-2x`).
+  - User then dropped "True gradient": it looked flatter and lighter, and the dither is part of the art. Removal is next.
+- **First Boot game files page:** a browser plus the Windows dialog; serial/length/last-sector check; path saved; returns if the disc goes missing; scripted runs fail fast.
+  - Evidence: `C:\tmp\first_boot_disc.png`; 1624 tests; regress 46/46.
+  - Next: the DISC folder, its readme, the install-tree sweep, and the EXE loaded from the disc.
+- **International design:** `docs/notes/international.md`. About 265 hard-coded US addresses; the EU discs need LibCrypt and 50 Hz first. Questions parked above.
+
 ## Merges, 2026-12-07 (11): First Boot preview stills from the disc
 - **Stills:** four, rendered from the disc in ~20 ms and cached in ignored game_assets. Nothing game-derived is in git.
 - **Dither survey (GPU replay, share of pixels changed on vs off):** maxed Breakroom 43%, Room of Cheap Red Wine 43%, Cleansing Chantry 42%, Snowfly 28%.
