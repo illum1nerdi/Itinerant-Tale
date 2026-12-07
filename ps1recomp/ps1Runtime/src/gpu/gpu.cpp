@@ -153,6 +153,7 @@ void GPU::reset() {
     w.ncopy.store(0, std::memory_order_relaxed);
     w.p43.store(false, std::memory_order_relaxed);
     w.shown = false;
+    w.cleared = false;
   }
   std::fill(packetTags_.begin(), packetTags_.end(), PacketTag{});
   curSlot_ = -2;
@@ -2977,6 +2978,7 @@ void GPU::configureWide() {
     w.ncopy.store(0, std::memory_order_relaxed);
     w.p43.store(false, std::memory_order_relaxed);
     w.shown = false;
+    w.cleared = false;
     w.pix.assign(size, Color16{0});
     if (!size)
       w.pix.shrink_to_fit();
@@ -3129,6 +3131,36 @@ int GPU::primShift(int slot) const {
   return prim3D_ ? 0 : hudShift(slot, primX0_, primY0_, primX1_, primY1_, !primSprite_);
 }
 
+void GPU::markCleared(int slot) {
+  // An offscreen buffer's wide picture counts from its last full clear: its
+  // 3D and copies before it are gone.
+  WideSlot &w = wide_[slot];
+  w.cleared = true;
+  if (!w.shown) {
+    w.n3d.store(0, std::memory_order_relaxed);
+    w.ncopy.store(0, std::memory_order_relaxed);
+  }
+}
+
+bool GPU::fullWidth2D(int slot) const {
+  // Vagrant Story's backdrops are a 2D quad over the whole screen with a
+  // 2x2 texel patch (the sky colour, Snowfly Forest's fog colour), drawn
+  // before the room; the fades and the glow buffer's clear are flat. At 4:3
+  // position the wide margins would keep stale pictures. Only primitives
+  // that look the same at any width (flat, gouraud, or a tiny texture
+  // patch: see wideTriangle) are widened, so nothing is stretched.
+  if (prim3D_ || partialArea(slot))
+    return false;
+  const int ax = static_cast<int>(wide_[slot].key.load(std::memory_order_relaxed) & 0x3FF);
+  return primX0_ <= ax && primX1_ >= ax + 320; // (a polygon's right edge is exclusive)
+}
+
+int GPU::layerX(int slot, int x) const {
+  const int ax = static_cast<int>(wide_[slot].key.load(std::memory_order_relaxed) & 0x3FF);
+  const int64_t rel = x - ax - 160;
+  return wsW_ / 2 + static_cast<int>(rel * wsW_ / 320);
+}
+
 int GPU::wideX(int slot, int x, int y) const {
   const int ax = static_cast<int>(wide_[slot].key.load(std::memory_order_relaxed) & 0x3FF);
   const int shift = primShift(slot);
@@ -3174,6 +3206,7 @@ int GPU::allocSlot(uint32_t key) {
   w.ncopy.store(0, std::memory_order_relaxed);
   w.p43.store(false, std::memory_order_relaxed);
   w.shown = false;
+  w.cleared = false;
   w.used = 0;
   std::fill(w.pix.begin(), w.pix.end(), Color16{0});
   w.key.store(key, std::memory_order_relaxed);
@@ -3188,8 +3221,19 @@ void GPU::wideTriangle(const HiResTri &tri) {
   wide_[s].p43.store(pillarbox_, std::memory_order_relaxed);
   const int ay = static_cast<int>((wide_[s].key.load(std::memory_order_relaxed) >> 16) & 0x1FF);
   HiResTri t = tri;
+  // A full-screen 2D layer covers the margins too, if widening can't show:
+  // untextured, or a texture patch at most 4 texels across.
+  bool layer = fullWidth2D(s);
+  if (layer && tri.textured) {
+    const int u0 = std::min({tri.t[0].u, tri.t[1].u, tri.t[2].u});
+    const int u1 = std::max({tri.t[0].u, tri.t[1].u, tri.t[2].u});
+    layer = u1 - u0 <= 4;
+  }
   for (int i = 0; i < 3; ++i)
-    t.v[i] = {wideX(s, tri.v[i].x, tri.v[i].y), tri.v[i].y - ay};
+    t.v[i] = {layer ? layerX(s, tri.v[i].x) : wideX(s, tri.v[i].x, tri.v[i].y),
+              tri.v[i].y - ay};
+  if (layer && !tri.blend && primY0_ <= ay && primY1_ >= ay + 224)
+    markCleared(s);
   // (The unsqueezed X keeps the winding; rounding could only flatten it.)
   const int64_t area = static_cast<int64_t>(t.v[2].x - t.v[0].x) * (t.v[1].y - t.v[0].y) -
                        static_cast<int64_t>(t.v[2].y - t.v[0].y) * (t.v[1].x - t.v[0].x);
@@ -3235,6 +3279,18 @@ void GPU::wideRect(const Vertex &v, int w, int h, bool textured, bool blend, boo
   primY0_ = v.y;
   primX1_ = v.x + w - 1;
   primY1_ = v.y + h - 1;
+  const int ax = static_cast<int>(wide_[s].key.load(std::memory_order_relaxed) & 0x3FF);
+  if (!textured && !partialArea(s) && v.x <= ax && v.x + w >= ax + 320) {
+    // A flat rectangle across the whole picture (a fade, the glow buffer's
+    // clear) covers the margins too.
+    const int X0 = layerX(s, v.x), X1 = layerX(s, v.x + w), Y0 = v.y - t.dOffY;
+    for (int dy = 0; dy < h; ++dy)
+      for (int x = X0; x < X1; ++x)
+        wideBlock(t, x, Y0 + dy, flat, blend);
+    if (!blend && v.y <= t.dOffY && v.y + h >= t.dOffY + 224)
+      markCleared(s);
+    return;
+  }
   const int X0 = wideX(s, v.x, v.y), Y0 = v.y - t.dOffY;
   for (int dy = 0; dy < h; ++dy)
     for (int dx = 0; dx < w; ++dx) {
@@ -3292,9 +3348,9 @@ bool GPU::wideFramebufferRect(int dst, const Vertex &v, int w, int h, bool blend
   if (sx + w > static_cast<int>(VRAM_WIDTH) || sy + h > static_cast<int>(VRAM_HEIGHT))
     return false;
   const int src = slotHolding(sx, sy, w, h);
-  // Only a buffer the display has shown (an offscreen one, e.g. the cutscene
-  // glow's, keeps its old 1x copy).
-  if (src < 0 || !wide_[src].shown || !slotWide(src))
+  // A buffer the display has shown, or an offscreen one (the cutscene glow's
+  // at (704,256)) once a full-width layer has covered its margins.
+  if (src < 0 || !slotWide(src) || !(wide_[src].shown || wide_[src].cleared))
     return false;
   const uint32_t ks = wide_[src].key.load(std::memory_order_relaxed);
   const uint32_t kd = wide_[dst].key.load(std::memory_order_relaxed);
@@ -3305,10 +3361,11 @@ bool GPU::wideFramebufferRect(int dst, const Vertex &v, int w, int h, bool blend
   // Wide columns of the sprite's first texel in each picture; a sprite at
   // both buffers' left (right) edge also covers the left (right) margin.
   const int sc = sx - sax + wsM_, dc = v.x - dax + wsM_;
+  // (Within a few pixels: the glow draws its buffer back offset by 2.)
   int from = 0, to = w;
-  if (sx == sax && v.x <= dax)
+  if (sx == sax && v.x <= dax + 4)
     from = -wsM_;
-  if (sx + w == sax + 320 && v.x + w >= dax + 320)
+  if (sx + w == sax + 320 && v.x + w >= dax + 320 - 4)
     to = w + wsM_;
   const Color16 *sp = wide_[src].pix.data();
   for (int dy = 0; dy < h; ++dy) {
@@ -3412,6 +3469,8 @@ void GPU::wideFill(int x, int y, int w, int h, Color16 c) {
     if (x <= ax && x + w >= ax + 320) {
       X0 = 0;
       X1 = wsW_;
+      if (y <= ay && y + h >= ay + 224)
+        markCleared(static_cast<int>(&ws - wide_.data()));
     }
     for (int sy = (y0 - ay) * n; sy < (y1 - ay) * n; ++sy)
       std::fill_n(ws.pix.begin() + static_cast<size_t>(sy) * wsW_ * n + X0 * n,

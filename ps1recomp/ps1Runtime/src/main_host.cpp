@@ -553,20 +553,6 @@ static ps1::debug::StateRecord sampleGameState(ps1::Memory &mem, uint32_t vblank
   return r;
 }
 
-// Whether one of Vagrant Story's full-screen menus is up (widescreen shows
-// them pillarboxed 4:3, user decision 2026-12-07). vs_battle_menuState.
-// currentMenu (0x800F51C0, rood-reverse battleUi.h): 0x3F closed, 0x1F
-// closing, 0 the COMMAND menu (a popup over the field: stays wide), else the
-// submenu number (| 0x40 when opened from COMMAND; vs_mainMenu_exec): 1-3
-// the battle lists (magic, break arts, abilities: popups over the field),
-// 4 Items, 5 Status, 6 Map (also the map button), 7 Data, 8 Options,
-// 9 Score, 10 Quick Manual: full-screen.
-static bool vsFullScreenMenu(ps1::Memory &mem) {
-  const uint8_t m = mem.read8(0x800F51C0);
-  const int sub = m & 0x3F;
-  return m != 0x3F && m != 0x1F && m != 0x7F && sub >= 4 && sub <= 10;
-}
-
 // The plain title of a room for a report's summary, from the disc (the map
 // screen's scene names); read once. Game thread, or the main thread when the
 // game thread is stuck.
@@ -4477,11 +4463,17 @@ int main(int argc, char *argv[]) {
         if (auto *states = ps1::debug::stateRing())
           states->push(sampleGameState(memory, newCount));
         if (gpu.wideWidth() > 320) {
-          const bool menu = vsFullScreenMenu(memory);
-          if (menu != gpu.pillarbox())
+          // Full-screen menus and cutscenes are 4:3 (vs_widescreen.cpp; a
+          // cutscene switches at BATTLE's frame swap, this only follows).
+          static bool lastMenu = false;
+          const bool menu = vs_fullscreen_menu(memory.read8(0x800F51C0));
+          if (menu != lastMenu)
             fmt::print(stderr, "[display] vsync={} full-screen menu {}: {}\n", newCount,
                        menu ? "open" : "closed", menu ? "4:3" : "wide");
-          gpu.setPillarbox(menu);
+          lastMenu = menu;
+          const bool battle =
+              memory.read32(0x8009723C) == 0x3C071F80u && memory.read32(0x800C8C50) == 0x27BDFFD8u;
+          gpu.setPillarbox(menu || vs_cutscene_43(battle));
         }
         auto grab = [&](ps1::debug::BugReportFrame &f) {
           ps1::gpu::DisplayState ds;

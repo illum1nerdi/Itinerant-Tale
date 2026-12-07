@@ -1002,6 +1002,7 @@ void hook_chest_debug(recomp_context *ctx) {
   vs_warp_frame(ctx);   // PS1_WARP (vs_warp.cpp)
   vs_actions_frame(ctx); // PS1_DEBUG_ACTIONS (vs_actions.cpp)
   vs_forest_frame(ctx); // the Snowfly Forest map's record (vs_forestmap.cpp)
+  vs_widescreen_frame(ctx); // 4:3 cutscenes (vs_widescreen.cpp)
   const uint32_t now = psyq_state().vsyncCounter.load(std::memory_order_relaxed);
   // Also the field's per-frame point for the Modern chest's second half:
   // close the transfer session, and carry B after a save / pick it up after
