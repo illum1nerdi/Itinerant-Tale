@@ -183,6 +183,8 @@ def main():
     # confirms, Cross cancels. The player default trades them in menus;
     # --env PS1_CONFIRM=modern tests that.
     env.setdefault("PS1_CONFIRM", "original")
+    # Never the First Boot setup menu: test runs start the game at once.
+    env.setdefault("PS1_FIRST_BOOT", "0")
     if not a.no_permissive:
         env["PS1_HLE_PERMISSIVE"] = "1"
         env["PS1_DISPATCH_PERMISSIVE"] = "1"
