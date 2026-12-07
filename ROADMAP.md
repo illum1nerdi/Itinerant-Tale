@@ -221,9 +221,9 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - **Jump tables:** constant-base detection now covers a base register set once inside a loop with no calls.
     - **Forced in the first fight with `PS1_DEBUG_EFFECTS`:** all 119 started from recompiled code, 92 finished cleanly, and 27 stayed in state 4 under the test driver (likely the driver; watch for them in play-testing: 51, 52, 60, 66, 73–82, 87, 221, 248, 258, 259, 263, 265, 272, 273, 291, 297, 300, 301).
     - **Checks:** no dispatch misses; 228 recompiler tests; regress 6/6.
-- [ ] Memory card save/load round-trips.
+- [x] Memory card save/load round-trips.
   - **2026-12-06:** a save in the first fight (via `PS1_FLAGS=saveanywhere`) survives a restart and loads from Continue (see PROGRESS).
-  - Still to check: saving at a real save point, card slot 2, and overwriting a save.
+  - **Done 2026-12-06:** the slot 2 and overwrite saves are covered by regress (save-overwrite(+reload), save-slot2(+reload); 10/10 passed). Saving at a real save point is left for play-testing, since none is reachable from the first fight.
 - [x] Regression suite: recorded input scripts that reach checkpoints (title, first room, first battle, first menu). Run them in CI-like fashion with `tools/smoke.py`.
   - **Done (Loop 22):** `python -I tools/regress.py [--build] [names]`, with checkpoints in `configs/regress.toml`: boot-to-new-game, first-fight-menu, every-submenu and l2-shortcut-panel. All 4 pass (`runs/20261206-0656..0700-regress-*`), and a must-fail config fails with exit 1.
   - Add a checkpoint whenever a new area or feature works, for example the first room after the fight or a save/load round trip.
@@ -304,6 +304,9 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - Track precise values through the GTE (RTPS/RTPT results, SXY FIFO), the GTE register moves and the loads/stores that copy them into GPU packets. Then match each GP0 vertex back to its precise value, and fall back to the integer vertex when there's no match, so 2D/UI primitives stay pixel-exact.
     - Needs the hardware renderer above. Watch for Vagrant Story's hand-written asm in BATTLE: it packs GTE results through the scratchpad and `$gp`/`$fp`, so tracking must follow those copies or fall back cleanly.
   - *Done when:* the same scene captured in both modes shows the original's texture warping on large floor and wall polygons, and none in the clean mode. UI and text are identical in both. The setting can be switched at runtime.
+- [ ] **Title screen and other 2D screens in widescreen (user decision, 2026-12-06):**
+  - The 512×448 title stays stretched to a 4:3 frame, like a real TV and the same as gameplay; this is the current behaviour, so keep it.
+  - In widescreen it is pillarboxed (black bars at the sides), never stretched to fill. This applies to the title and other fixed 2D screens until a later item gives them widened art.
 - [ ] **Widescreen (16:9 / 21:9).** Patch the game's GTE projection (H register / screen offset) and field-of-view culling, and widen the 2D layers. Needs mips-analyst work on the camera setup in BATTLE.PRG.
 - [ ] **Screen filters (user goal).** Selectable output filters, applied to the final image after scaling:
   - **Bilinear** (smooth scaling).

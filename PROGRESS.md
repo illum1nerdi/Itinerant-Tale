@@ -6,7 +6,6 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 
 ## Questions for the user
 - **Display scaling (2026-12-06):**
-  - (1) The 512×448 title screen fills the same frame as gameplay. Its horizontal scale isn't a whole number (sharp-bilinear evens it out). Square pixels would make it noticeably narrower than gameplay. OK?
   - (2) Keeping one multiple for every mode costs one step for 224-line gameplay on 2560×1600 (7×→6×), 1600×900, 1440×900 (4×→3×) and 2880×1800. Common screens are unaffected. OK, or prefer the bigger picture with a jump when the game changes mode?
   - (3) On desktops scaled to 125/150%, the windowed size is now in real pixels, so the window looks smaller there. OK?
   - (4) Keep `stretch` as a third scaling choice?
@@ -21,6 +20,25 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 
 - **Dual-screen layout (asked 2026-12-05).** Which elements should move to the bottom screen by default? My proposal: the area map and HP/MP/RISK always; menus (equipment, inventory, workshop) open on the bottom screen while the game keeps running on top; the Chain/Defense gauges and target info stay on the top screen, because you watch them during combat timing. Not blocking: this needs the Android build, the hardware renderer and the HUD/UI work first.
 - **DLSS Frame Generation and the GPL (asked 2026-12-05).** NVIDIA's Streamline/DLSS SDK is proprietary. This project is GPL-3.0 (from ps1-recomp), and shipping a GPL program linked to a proprietary SDK is a licence problem; the GPL's system-library exception probably doesn't cover it. Options: (a) FSR 3 only (MIT, works on every vendor's GPU); (b) DLSS loaded as an optional plugin the user installs separately; (c) get ps1-recomp's authors to agree to a licence exception. Nothing is blocked yet: frame generation needs the hardware renderer first. Recommendation: (a) now, revisit (b) later.
+
+## Merges, night of 2026-12-06
+- **Battle-effect plugins:** all 119 non-empty PLG effects are compiled (67 images + EFFPURGE).
+  - **Dispatch:** a discriminator word picks between identical-looking plugins.
+  - **Jump tables:** detection now covers a base register set once inside a loop with no calls.
+  - **Forced through `PS1_DEBUG_EFFECTS`:** 119/119 started and 92 finished cleanly; 27 stayed in state 4 under the test driver (listed in ROADMAP).
+  - **Checks:** 228 recompiler tests and 1512 runtime tests passed.
+- **Stairs "freeze" after the dragon:** not a runtime bug. The Lea Monde title card waits for a button press, and the checkpoint's presses had run out.
+  - **Fix:** presses now last the whole window, and `PS1_CD_TRACE=<n>` sets the trace cap.
+  - **Result:** 6/6 from boot and 20/20 from the save reached the Wine Cellar.
+- **Memory-card round trips:** new checkpoints save-overwrite(+reload) and save-slot2(+reload).
+  - **regress.py:** `from_card`, `card_saved`, and per-checkpoint `load` scripts. smoke.py gains `--card2`.
+  - **Regress: 10/10 passed.** The saves run for the full 40 s; a faster-saves item is on the ROADMAP.
+- **User decisions:**
+  - no default screen filter (chosen in First Boot);
+  - the title fills the frame like gameplay, as on a real TV, which answers display question (1);
+  - one 50-slot save list across 10 cards, with an S# card label;
+  - fast saves and loads;
+  - instant storage chest, Classic/Modern limits and tinted extended slots.
 
 ## 2026-12-06: Loop 24, sound accuracy pass (user request: SFX glitch)
 
