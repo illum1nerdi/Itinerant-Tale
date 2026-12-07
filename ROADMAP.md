@@ -58,7 +58,7 @@ Background for every item here is in [docs/references.md](docs/references.md), "
   - Fixed 53:3: an unregistered return target `BATTLE:0x800DC274` caused a dispatch miss, a garbled screen and a freeze. Regress `warp-quarry-53-3`.
   - 49:9 waits on an actor the skipped story never spawned; likely a warp artefact.
   - The user is asked to watch 49:9 and 24:2 in the playthrough.
-- [ ] **Self-modifying code and computed jumps.**
+- [x] **Self-modifying code and computed jumps.** **Ticked 2026-12-07:** the field renders everywhere. The every-room sweep (360 rooms) had zero dispatch misses after the 53:3 return-target fix.
   - BATTLE's map renderer rewrites the clip immediates at 0x80097590, 0x800978F8, 0x800980FC and 0x80098114. Emit those as RAM reads.
   - BATTLE's hand-written asm uses `addu t9,0x20; jr t9` into 0x20-byte blocks, and uses `$gp`/`$fp` as general registers. Make sure jump-table detection doesn't treat those targets as function entries.
   - *Done when:* the field renders without dispatch fallbacks at those sites.
