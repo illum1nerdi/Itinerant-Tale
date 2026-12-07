@@ -296,6 +296,43 @@ TEST(SettingsMenu, LeftRightChangeTheRowUnderTheCursor) {
   EXPECT_FLOAT_EQ(m.values().crtCurvature, 0.1f);
 }
 
+// Dithering is one three-way choice; the internal resolution shows when it
+// takes effect.
+TEST(SettingsMenu, DitheringAndInternalResolution) {
+  SettingsContext ctx;
+  ctx.activeInternalRes = 2;
+  PortSettings s;
+  s.internalRes = 2;
+  SettingsMenu m(s, ctx);
+  const auto its = m.items();
+  const int dither = static_cast<int>(std::find(its.begin(), its.end(), Item::Dither) - its.begin());
+  const int res =
+      static_cast<int>(std::find(its.begin(), its.end(), Item::InternalRes) - its.begin());
+  ASSERT_LT(dither, static_cast<int>(its.size()));
+  ASSERT_EQ(res, dither + 1);
+  EXPECT_EQ(m.view({}).rows[dither].value, "Original");
+  EXPECT_EQ(m.view({}).rows[res].value, "2x");
+  while (m.cursor() < dither)
+    m.handle(Action::Down);
+  m.handle(Action::Right);
+  EXPECT_EQ(m.values().dithering, ps1::gpu::DitherStyle::HighRes);
+  m.handle(Action::Right);
+  EXPECT_EQ(m.values().dithering, ps1::gpu::DitherStyle::TrueGradient);
+  EXPECT_EQ(m.view({}).rows[dither].value, "True gradient");
+  m.handle(Action::Right); // the end: stays
+  EXPECT_EQ(m.values().dithering, ps1::gpu::DitherStyle::TrueGradient);
+  m.handle(Action::Down);
+  m.handle(Action::Right);
+  EXPECT_EQ(m.values().internalRes, 3);
+  EXPECT_EQ(m.view({}).rows[res].value, "3x (on restart)");
+  m.handle(Action::Right);
+  m.handle(Action::Right);
+  EXPECT_EQ(m.values().internalRes, 4);
+  m.handle(Action::Left);
+  m.handle(Action::Left);
+  EXPECT_EQ(m.view({}).rows[res].value, "2x");
+}
+
 TEST(SettingsMenu, GameplayRowsAndBack) {
   SettingsMenu m(PortSettings{}, SettingsContext{});
   m.handle(Action::NextPage);

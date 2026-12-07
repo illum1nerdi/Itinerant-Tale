@@ -149,6 +149,9 @@ struct VulkanState {
   VkImage pre = VK_NULL_HANDLE;
   VkDeviceMemory preMem = VK_NULL_HANDLE;
   uint32_t preW = 0, preH = 0;
+  // The source image's (and staging's) size: 1024x512, or at an internal
+  // resolution GPU::kHiResMaxW x kHiResMaxH (the largest N x picture).
+  uint32_t srcW = 1024, srcH = 512;
 
   // Screen filters (any filter but "none"): a fragment-shader pass that
   // samples the source image and draws into the swapchain image's viewport.
@@ -202,8 +205,9 @@ struct FilterPush {
   float frame;
   int32_t stage; // 0: screen filter, 1: video-signal pass
   float gain, invGamma; // brightness gain, gamma exponent
+  float res;            // texels per PS1 pixel (the internal resolution)
 };
-static_assert(sizeof(FilterPush) == 64);
+static_assert(sizeof(FilterPush) == 68);
 
 namespace {
 
@@ -780,7 +784,11 @@ bool PresenterVulkan::init(const std::string &windowTitle) {
 
   // Staging buffer, persistently mapped.
   VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-  bci.size = static_cast<VkDeviceSize>(kSrcW) * kSrcH * 4;
+  if (gpu_.internalRes() > 1) {
+    v.srcW = std::max(kSrcW, GPU::kHiResMaxW);
+    v.srcH = std::max(kSrcH, GPU::kHiResMaxH);
+  }
+  bci.size = static_cast<VkDeviceSize>(v.srcW) * v.srcH * 4;
   bci.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
   bci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
   if (v.vkCreateBuffer(v.device, &bci, nullptr, &v.staging) != VK_SUCCESS)
@@ -800,7 +808,7 @@ bool PresenterVulkan::init(const std::string &windowTitle) {
     return fail("staging memory");
   v.stagingPtr = static_cast<uint8_t *>(mapped);
 
-  if (!createImage(v, kSrcW, kSrcH, v.src, v.srcMem,
+  if (!createImage(v, v.srcW, v.srcH, v.src, v.srcMem,
                    VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
                        VK_IMAGE_USAGE_SAMPLED_BIT))
     return fail("source image");
@@ -1085,15 +1093,19 @@ static void recordBlit(VulkanState &v, VkImage dst, const Viewport &vp, uint32_t
   v.vkCmdBlitImage(v.cmd, v.pre, SRC, dst, DST, 1, &down, VK_FILTER_LINEAR);
 }
 
+// `w` x `h`: the picture's logical (PS1) size; `res` texels per PS1 pixel
+// of a `texW` x `texH` source.
 static FilterPush makePush(const FilterParams &filter, uint32_t w, uint32_t h, const Viewport &vp,
-                           int32_t stage) {
+                           int32_t stage, uint32_t res = 1, uint32_t texW = kSrcW,
+                           uint32_t texH = kSrcH) {
   FilterPush push{};
   push.srcW = static_cast<float>(w);
   push.srcH = static_cast<float>(h);
   push.outW = static_cast<float>(vp.w);
   push.outH = static_cast<float>(vp.h);
-  push.texW = static_cast<float>(kSrcW);
-  push.texH = static_cast<float>(kSrcH);
+  push.texW = static_cast<float>(texW);
+  push.texH = static_cast<float>(texH);
+  push.res = static_cast<float>(res);
   push.outX = static_cast<float>(vp.x);
   push.outY = static_cast<float>(vp.y);
   push.mode = screenFilterMode(filter.filter);
@@ -1118,7 +1130,10 @@ static bool wantsSignal(const VulkanState &v, const FilterParams &filter) {
 
 // The video-signal pass: the source image (w x h at (0,0)) through
 // signalPixel() into sigImg, left SHADER_READ_ONLY for the filter pass.
-static void recordSignal(VulkanState &v, const FilterParams &filter, uint32_t w, uint32_t h) {
+// (`w` x `h` logical; an internal-resolution source, `res` > 1, is averaged
+// per PS1 pixel on the way in: the signal runs at PS1 resolution.)
+static void recordSignal(VulkanState &v, const FilterParams &filter, uint32_t w, uint32_t h,
+                         uint32_t res) {
   VkClearValue clear{};
   clear.color = {{0.0f, 0.0f, 0.0f, 1.0f}};
   VkRenderPassBeginInfo rbi{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
@@ -1136,7 +1151,7 @@ static void recordSignal(VulkanState &v, const FilterParams &filter, uint32_t w,
   v.vkCmdSetViewport(v.cmd, 0, 1, &viewport);
   const VkRect2D scissor{{0, 0}, {w, h}};
   v.vkCmdSetScissor(v.cmd, 0, 1, &scissor);
-  const FilterPush push = makePush(filter, w, h, vp, 1);
+  const FilterPush push = makePush(filter, w, h, vp, 1, res, v.srcW, v.srcH);
   v.vkCmdPushConstants(v.cmd, v.pipeLayout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof push, &push);
   v.vkCmdDraw(v.cmd, 3, 1, 0, 0);
   v.vkCmdEndRenderPass(v.cmd);
@@ -1149,11 +1164,12 @@ static void recordSignal(VulkanState &v, const FilterParams &filter, uint32_t w,
 // A screen filter: clear `fb` (`ext`) to black and draw the picture through
 // the shader into the viewport (left in COLOR_ATTACHMENT_OPTIMAL). With a
 // video signal, the signal pass runs first and the filter reads its output.
+// `w` x `h`: the logical size; the source holds `res` texels per pixel.
 static void recordFilter(VulkanState &v, VkFramebuffer fb, VkExtent2D ext, const Viewport &vp,
-                         const FilterParams &filter, uint32_t w, uint32_t h) {
+                         const FilterParams &filter, uint32_t w, uint32_t h, uint32_t res) {
   const bool sig = wantsSignal(v, filter);
   if (sig)
-    recordSignal(v, filter, w, h);
+    recordSignal(v, filter, w, h, res);
   VkClearValue clear{};
   clear.color = {{0.0f, 0.0f, 0.0f, 1.0f}};
   VkRenderPassBeginInfo rbi{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
@@ -1171,7 +1187,9 @@ static void recordFilter(VulkanState &v, VkFramebuffer fb, VkExtent2D ext, const
   v.vkCmdSetViewport(v.cmd, 0, 1, &viewport);
   const VkRect2D scissor{{vp.x, vp.y}, {static_cast<uint32_t>(vp.w), static_cast<uint32_t>(vp.h)}};
   v.vkCmdSetScissor(v.cmd, 0, 1, &scissor);
-  const FilterPush push = makePush(filter, w, h, vp, 0);
+  // The signal pass's output is at PS1 resolution, in its own image.
+  const FilterPush push =
+      sig ? makePush(filter, w, h, vp, 0) : makePush(filter, w, h, vp, 0, res, v.srcW, v.srcH);
   v.vkCmdPushConstants(v.cmd, v.pipeLayout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof push, &push);
   v.vkCmdDraw(v.cmd, 3, 1, 0, 0);
   v.vkCmdEndRenderPass(v.cmd);
@@ -1191,23 +1209,28 @@ bool PresenterVulkan::capture(const std::vector<FilterParams> &filters, uint32_t
   // OSD. Taken once, so every filter shows the same frame.
   uint32_t w = 0, h = 0;
   DisplayState ds;
-  composeDisplaySnapshot(gpu_, snapVram_, ds, capRgb_, w, h);
+  uint32_t scale = 1;
+  composePresentSnapshot(gpu_, snapVram_, ds, capRgb_, w, h, scale);
   // A host menu (host_screen.h) replaces the game's picture.
   const bool hostPic = hostScreen().copy(capRgb_, w, h);
+  if (hostPic)
+    scale = 1;
   drawOsd(capRgb_, w, h, osd().fastForward.load(std::memory_order_relaxed),
           osd().banner());
-  if (w == 0 || h == 0 || w > kSrcW || h > kSrcH)
+  if (w == 0 || h == 0 || w > v.srcW || h > v.srcH)
     return false;
   const bool lines480 = !hostPic && displayLines480(ds);
   bool any = false;
   for (size_t i = 0; i < filters.size(); ++i)
-    any = captureOne(filters[i], outW, outH, w, h, lines480, images[i]) || any;
+    any = captureOne(filters[i], outW, outH, w, h, scale, lines480, images[i]) || any;
   return any;
 }
 
 // One filter of capture(): capRgb_ (w x h) through `filter` into `out`.
+// `w` x `h` is the picture in texels, `scale` texels per PS1 pixel.
 bool PresenterVulkan::captureOne(const FilterParams &filter, uint32_t outW, uint32_t outH, uint32_t w,
-                                 uint32_t h, bool lines480, std::vector<uint8_t> &out) {
+                                 uint32_t h, uint32_t scale, bool lines480,
+                                 std::vector<uint8_t> &out) {
   VulkanState &v = *vk_;
   // A signal shot without the signal pass would be the plain picture saved
   // under the signal's name.
@@ -1226,9 +1249,10 @@ bool PresenterVulkan::captureOne(const FilterParams &filter, uint32_t outW, uint
   const VkFormat format = v.pipeline ? v.passFormat : kImageFormat;
   if (!ensureCapture(v, outW, outH, format) || (shaded && !v.capFb))
     return false;
+  // Laid out by the logical size: the internal resolution never changes it.
   const Viewport vp = layoutPicture(static_cast<int>(outW), static_cast<int>(outH),
-                                    static_cast<int>(w), static_cast<int>(h), lines480,
-                                    filter.scaling);
+                                    static_cast<int>(w / scale), static_cast<int>(h / scale),
+                                    lines480, filter.scaling);
   if (vp.w <= 0 || vp.h <= 0)
     return false;
   if (!shaded && !preparePrescale(vp, w, h))
@@ -1242,7 +1266,7 @@ bool PresenterVulkan::captureOne(const FilterParams &filter, uint32_t outW, uint
   recordUpload(w, h, shaded);
   constexpr VkPipelineStageFlags T = VK_PIPELINE_STAGE_TRANSFER_BIT;
   if (shaded) {
-    recordFilter(v, v.capFb, {outW, outH}, vp, filter, w, h);
+    recordFilter(v, v.capFb, {outW, outH}, vp, filter, w / scale, h / scale, scale);
     barrier(v, v.capImg, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
             VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
             VK_ACCESS_TRANSFER_READ_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, T);
@@ -1291,12 +1315,17 @@ void PresenterVulkan::renderFrame() {
   // exactly as the display dump does.
   uint32_t w = 0, h = 0;
   DisplayState ds;
-  composeDisplaySnapshot(gpu_, snapVram_, ds, rgb_, w, h);
+  // At an internal resolution, the N x picture (composed here, on the
+  // presenter's thread), `scale` texels per PS1 pixel.
+  uint32_t scale = 1;
+  composePresentSnapshot(gpu_, snapVram_, ds, rgb_, w, h, scale);
   // A host menu (host_screen.h) replaces the game's picture.
   const bool hostPic = hostScreen().copy(rgb_, w, h);
+  if (hostPic)
+    scale = 1;
   drawOsd(rgb_, w, h, osd().fastForward.load(std::memory_order_relaxed),
           osd().banner());
-  if (w == 0 || h == 0 || w > kSrcW || h > kSrcH)
+  if (w == 0 || h == 0 || w > v.srcW || h > v.srcH)
     return;
 
   // One frame in flight: the previous submit must be done before the
@@ -1330,7 +1359,7 @@ void PresenterVulkan::renderFrame() {
   // Laid out every frame: follows the game's display mode and the window.
   const Viewport vp =
       layoutPicture(static_cast<int>(v.extent.width), static_cast<int>(v.extent.height),
-                    static_cast<int>(w), static_cast<int>(h),
+                    static_cast<int>(w / scale), static_cast<int>(h / scale),
                     !hostPic && displayLines480(ds), filter.scaling);
   if (vp.w <= 0 || vp.h <= 0)
     return;
@@ -1360,7 +1389,7 @@ void PresenterVulkan::renderFrame() {
   v.vkBeginCommandBuffer(v.cmd, &bi);
   recordUpload(w, h, shaded);
   if (shaded) {
-    recordFilter(v, v.framebuffers[idx], v.extent, vp, filter, w, h);
+    recordFilter(v, v.framebuffers[idx], v.extent, vp, filter, w / scale, h / scale, scale);
     barrier(v, swapImg, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
             VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, 0,
             VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT);

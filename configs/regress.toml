@@ -604,6 +604,23 @@ expect = ['\[map\] map requested', '\[map\] menu button: map screen',
           'wait:0x800F51C0=0/300 met']
 forbid = ['\[map\] map not available', '\[forest\] map:']  # no forest labels here
 
+[[checkpoint]]
+# The same at a 2x internal resolution (docs/notes/hardware-renderer.md): the
+# shadow raster and the presenters' N x picture through the field, the menu
+# and the map screen's framebuffer fade; nothing game-visible may change.
+name = "map-field-button-2x"
+seconds = 30
+shots = 0
+from_save = "wine-cellar"
+input = """wait:0x800F51C0=0/1500:triangle@45,+60:cross,wait:0x800F51C0=0x3F/600:cross@60,\
++60:map/8,wait:0x800F51C0=6/300,+300:cross,wait:0x800F51C0=0x3F/600,\
++120:triangle,wait:0x800F51C0=0/300"""
+env = ["PS1_INTERNAL_RES=2"]
+expect = ['\[display\] internal resolution 2x', '\[map\] map requested',
+          '\[map\] menu button: map screen', 'wait:0x800F51C0=6/300 met',
+          'wait:0x800F51C0=0x3F/600 met', 'wait:0x800F51C0=0/300 met']
+forbid = ['\[map\] map not available', '\[forest\] map:']
+
 # The two framebuffer bugs of the 2026-12-06 play test, checked on screen
 # (`pixels`, tools/regress.py check_pixels; docs/notes/framebuffer-effects.md).
 # Minimap: before adcd35f its DR_AREA was empty and only its red border

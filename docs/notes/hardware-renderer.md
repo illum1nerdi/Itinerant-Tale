@@ -66,9 +66,14 @@ DuckStation-style "the GPU owns VRAM" needs readback downsampling and dirty-rect
 ### Internal resolution (3a), step by step
 
 1. **Shadow raster on the CPU** (done, increment 1): `PS1_INTERNAL_RES=2..4`, filmstrip only.
-2. **Presenters take an N× picture:** the layout uses the logical size, the texture region uses N×.
+2. **Presenters take an N× picture** (done, increment 2): the layout uses the logical size, the texture region uses N×.
    - `layoutPicture()` keeps using the 1x display size (so Integer scaling picks the same window rectangle). The shader samples an N× texture over it.
    - Sharp-bilinear and the filters must use the logical pixel size for scanlines and CRT. Otherwise a 4x picture gets 4× the scanlines.
+   - As built: the VBlank snapshot copies the display area's shadow samples, tags and words into a `HiResFrame` (a memcpy per row, before taking the display lock; the lock only swaps a `shared_ptr`). The presenter composes it to RGB888 on its own thread (`composePresentSnapshot`), paints the OSD at that scale, and uploads it.
+   - Shaders get `uRes` (texels per PS1 pixel). `srcLinear` takes PS1-pixel coordinates and samples the N× texture; sharp-bilinear runs on the N× grid. Scanlines, CRT beam lines and mask, LCD cells and the video signal still go by `uSrcSize` (logical); `srcFetch` returns the bilinear sample at a PS1 pixel's centre (the box average at 2x), so CRT, LCD and the signal pass see a supersampled 1x picture.
+   - Falls back to the 1x picture: host menus (Settings, First Boot, debug menu replace the picture at 320×240 as before), true colour (it wins), 24-bit (MDEC), blanked or switched-off displays, 480-line interlaced modes, and any mode whose N× picture would exceed 2048×1024 (512/640-wide modes at high N). A display-mode change between the shadow copy and the snapshot drops the frame for that VBlank.
+   - Settings → Video "Internal resolution: 1x–4x" (`[display] internal_resolution`, default 1), applied on the next start; `PS1_INTERNAL_RES` overrides it.
+   - Cost, Wine Cellar battle mode, 8-core baseline (`PS1_PRESENT_TIMING=1`): see the table under "Risks and what to measure".
 3. **Settings:** "Internal resolution: 1x / 2x / 3x / 4x / Auto (match window)". Runtime switch: reallocate on the game thread at a GP0 boundary, as `syncTrueColor` does.
 4. **GPU replay** of the primitive stream (above). Measure first: if CPU 2x/3x holds 60 fps game-side headroom on the 8-core baseline, this can wait.
 5. **Combine with true colour:** the shadow stores RGB888 instead of 15-bit.
@@ -76,6 +81,8 @@ DuckStation-style "the GPU owns VRAM" needs readback downsampling and dirty-rect
 ### Texture filtering and dither (3b)
 
 - **Dither:** the F2 toggle already exists (`DitherMode`). The shadow dithers by the 1x pixel (the original pattern, scaled). A "scaled dither" option (the pattern per shadow sample) is a user look question.
+  - **User decision (2026-12-07), built in increment 2:** one Settings → Video "Dithering" choice replaces the old dither on/off/auto and colour-depth rows (`[display] dithering`, `PS1_DITHERING`): **Original** (default: the 4x4 pattern at its original pixel size, also at 2x–4x), **High-res dither** (`GPU::setHiResDither`: the shadow pass indexes the pattern by its own sample, so it is finer at N×; the same as Original at 1x), **True gradient** (true colour, no dither). The old `true_color` / `dither` keys are written alongside, consistent with it; F2/F9 remain debug toggles.
+  - Left: True gradient shows the 1x picture at 2x–4x until true colour and the shadow combine (step 5 below).
 - **Texture filtering** (bilinear, or xBR-style on 2D) only makes sense in the shadow. Sampling must respect the CLUT (filter after the lookup, four taps), the texture window, and transparent texels (colour 0 stays a hole: the "JINC/3-point N64-style" pitfalls). Do it after increment 2, behind a toggle, 3D polygons only. UI sprites are not polygons, so they stay sharp automatically.
 
 ## Widescreen
@@ -138,7 +145,7 @@ The octant mask may hide whole objects at the new edges. That needs one mips-ana
 | # | Increment | Done when |
 |---|---|---|
 | 1 | **CPU shadow raster** behind `PS1_INTERNAL_RES=2..4` (default off); filmstrip writes `hires_<vblank>.ppm` | Unit tests: VRAM byte-identical with it on and off; lattice samples equal 1x; edges finer; sprites, fills and uploads drop blocks. Regress 45/45 with it off. A field shot at 2x shows sharp polygon edges with 1x UI. **Done 2026-12-07.** |
-| 2 | **Presenters show the N× picture** (GL and Vulkan), with logical-size layout and filters | Same window rect and same filter look at 1x and 2x, apart from sharpness. `PS1_SHOT_WINDOW` shots compare. Fps measured at 2x/3x/4x in the first fight. |
+| 2 | **Presenters show the N× picture** (GL and Vulkan), with logical-size layout and filters | Same window rect and same filter look at 1x and 2x, apart from sharpness. `PS1_SHOT_WINDOW` shots compare. Fps measured at 2x/3x/4x in the first fight. **Done 2026-12-07** (measured in the Wine Cellar; Settings rows "Dithering" and "Internal resolution", the latter on restart; regress checkpoint `map-field-button-2x`). |
 | 3 | **Runtime setting** (F-key, then the Settings menu) plus the dither option for the shadow | Switches live without a crash or a black frame. Memory is released at 1x. |
 | 4 | **GPU replay** of the primitive stream into an N× Vulkan target (GL fallback), with the dirty mask from the CPU | Frame matches increment 2's picture within a tolerance on the regress shots. CPU time per frame drops. |
 | 5 | **Texture filtering** option (3D only, CLUT-aware, holes kept) | Before/after shots of a fight room. No halo around transparent texels. UI unchanged. |
@@ -150,10 +157,20 @@ The octant mask may hide whole objects at the new edges. That needs one mips-ana
 ## Risks and what to measure
 
 - **CPU cost of increment 1:** (1+N²)× polygon fill. Measure fps and frame time in the first fight and on the heaviest field room at 2x/3x/4x before making it a user setting. That number decides whether increment 4 comes before increment 3.
+  - **Measured 2026-12-07** (Wine Cellar, battle mode, real speed, Vulkan, 800×600 window; `PS1_PRESENT_TIMING=1`, averages over 600 VBlanks / 300 frames):
+
+    | Scale | Shadow pass (game thread) | Snapshot (VBlank thread) | Presenter (compose + upload + draw) |
+    |---|---|---|---|
+    | 1x | 0 | 0.07 ms | 0.30 ms |
+    | 2x | 5.7 ms per VBlank | 0.12 ms | 0.74 ms |
+    | 3x | 10.1 ms per VBlank | 0.19 ms | 1.35 ms |
+    | 4x | 11.8 ms per VBlank | 0.31 ms | 2.25 ms |
+
+  - The game held 60 VBlanks/s at every scale, but the shadow pass is the cost that matters: at 3x–4x it takes most of a 16.7 ms VBlank on the game thread (at `--speed max` the field ran 1290 VBlanks/s at 1x, 220 at 2x, 147 at 3x, 117 at 4x). The presenter side is cheap. So before 3x/4x are recommended: speed up the shadow raster (incremental edge and attribute stepping instead of per-sample 64-bit multiplies and divides, tight spans instead of the bounding box), or bring increment 4 forward.
 - **Half-pixel bias:** shadow samples are at (x + k/N), not centred. The shadow shifts by (N−1)/2N of a pixel down-right against VRAM. That is invisible at the shown scale, but must be remembered when comparing against DuckStation.
 - **Framebuffer-feedback effects stay 1x** until increment 4 can sample the scaled target. Check the MAP fade and the glow for low-res pixels standing out.
 - **Self-sampling polygons:** the shadow pass samples textures before the 1x pass writes. A textured polygon whose texture page overlaps its own target therefore reads older texels in the shadow than at 1x. That is display only (VRAM is unaffected), and VS isn't known to do it.
-- **Changing the scale at runtime:** `setInternalRes` reallocates buffers that the VBlank thread reads. It is startup-only until increment 3 moves the switch to a GP0 boundary with a handshake. The snapshot composes the N× picture only while one is wanted (`wantHiResSnapshot`, a few VBlanks before each filmstrip shot), so its cost stays off ordinary VBlanks.
+- **Changing the scale at runtime:** `setInternalRes` reallocates buffers that the VBlank thread reads. It is startup-only until increment 3 moves the switch to a GP0 boundary with a handshake (the Settings row says "on restart"). Since increment 2 the snapshot copies the raw shadow samples every VBlank (about 0.1–0.2 ms on the VBlank thread at 2x–4x) and the RGB composition runs on the presenter's thread.
 - **Coincidental tag match:** a block is shown while tag == word. Every 1x write path drops the tag (plot, fill, upload), so a stale block can only reappear if the same word comes back through a path that bypasses them. Today the only such path is true colour, which resets all tags when it switches.
 - **Widescreen 2D/3D misclassification:** a 2D element built from GTE output (lens flares, damage numbers in 3D space, the targeting circle) would squeeze with the 3D. Increment 6's overlay exists to find these.
 - **Culling overflow:** never force-keep. Watch the census (`clipped_tri`, list overflow) per run.

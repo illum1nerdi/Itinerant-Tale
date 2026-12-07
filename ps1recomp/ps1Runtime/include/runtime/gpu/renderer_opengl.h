@@ -56,13 +56,21 @@ private:
   void setupGeometry();
   void setupTexture();
 
-  // The picture to draw: the w x h area at (x, y) of texture `tex`;
+  // The internal-resolution picture (GPU::setInternalRes), up to
+  // GPU::kHiResMaxW x kHiResMaxH; made on first use.
+  GLuint hiTexture_ = 0;
+
+  // The picture to draw: the w x h area at (x, y) of texture `tex` (a
+  // texW x texH texture), in logical PS1 pixels; with `scale` N the
+  // texture holds N x N texels per pixel (the internal resolution).
   // `lines480`: a 480-line interlaced mode (displayLines480).
   struct Source {
     GLuint tex;
     float x, y;
     int w, h;
     bool lines480 = false;
+    int scale = 1;
+    int texW = GPU::VRAM_WIDTH, texH = GPU::VRAM_HEIGHT;
   };
   Source uploadSnapshot();
   void drawPicture(const Source &src, int fbW, int fbH, const FilterParams &filter);

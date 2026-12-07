@@ -74,14 +74,22 @@ uniform int uSignal;
 uniform float uFrame;
 uniform int uStage; // 0: screen filter, 1: video-signal pass
 uniform vec2 uAdjust; // brightness gain, inverse gamma exponent
+uniform float uRes;   // texels per PS1 pixel (the internal resolution)
 
+// One PS1 pixel; at an internal resolution, the bilinear sample at its
+// centre (the average of its middle texels).
 vec3 srcFetch(ivec2 p) {
-    return texelFetch(srcTex, ivec2(uOrigin) + clamp(p, ivec2(0), ivec2(uSrcSize) - 1), 0).rgb;
+    p = clamp(p, ivec2(0), ivec2(uSrcSize) - 1);
+    if (uRes <= 1.0)
+        return texelFetch(srcTex, ivec2(uOrigin) + p, 0).rgb;
+    return texture(srcTex, (uOrigin + (vec2(p) + 0.5) * uRes) / uTexSize).rgb;
 }
 
-// Stays inside the picture, so the other framebuffer never bleeds in.
+// p in PS1 pixels. Stays inside the picture, so the other framebuffer never
+// bleeds in.
 vec3 srcLinear(vec2 p) {
-    return texture(srcTex, (uOrigin + clamp(p, vec2(0.5), uSrcSize - 0.5)) / uTexSize).rgb;
+    return texture(srcTex, (uOrigin + clamp(p * uRes, vec2(0.5), uSrcSize * uRes - 0.5)) /
+                           uTexSize).rgb;
 }
 )";
 
@@ -275,7 +283,9 @@ RendererOpenGL::Source RendererOpenGL::uploadSnapshot() {
   // false even though VRAM has valid content.
   DisplayState ds;
   // rgbBuf_: the true-colour picture, if true colour drew this snapshot.
-  gpu_.copyDisplaySnapshot(snapVram_, ds, rgbBuf_);
+  // hi: the internal-resolution frame, if this snapshot has one.
+  std::shared_ptr<const HiResFrame> hi;
+  gpu_.copyDisplaySnapshot(snapVram_, ds, rgbBuf_, hi);
   glBindTexture(GL_TEXTURE_2D, vramTexture_);
   glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, GPU::VRAM_WIDTH, GPU::VRAM_HEIGHT,
                   GL_RGBA, GL_UNSIGNED_SHORT_1_5_5_5_REV,
@@ -314,6 +324,31 @@ RendererOpenGL::Source RendererOpenGL::uploadSnapshot() {
   uint32_t hostW = 0, hostH = 0;
   // (Its pictures are at most 640x480, inside the VRAM-sized texture.)
   const bool hostPic = hostScreen().copy(rgbBuf_, hostW, hostH);
+  // The internal-resolution picture: composed here (the presenter's
+  // thread), with the OSD painted at its scale; the layout and the filters
+  // still go by the logical size.
+  if (!hostPic && hi) {
+    composeHiResFrame(*hi, rgbBuf_);
+    const uint32_t cw = hi->w * hi->n, ch = hi->h * hi->n;
+    drawOsd(rgbBuf_, cw, ch, ff, banner);
+    if (!hiTexture_) {
+      glGenTextures(1, &hiTexture_);
+      glBindTexture(GL_TEXTURE_2D, hiTexture_);
+      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+      glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB8, GPU::kHiResMaxW, GPU::kHiResMaxH, 0, GL_RGB,
+                   GL_UNSIGNED_BYTE, nullptr);
+    }
+    glBindTexture(GL_TEXTURE_2D, hiTexture_);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, cw, ch, GL_RGB, GL_UNSIGNED_BYTE, rgbBuf_.data());
+    src = {hiTexture_, 0.0f, 0.0f, static_cast<int>(hi->w), static_cast<int>(hi->h), false,
+           static_cast<int>(hi->n), static_cast<int>(GPU::kHiResMaxW),
+           static_cast<int>(GPU::kHiResMaxH)};
+    return src;
+  }
   if (hostPic || trueColor || (ds.modeSet && (ds.stat & (1u << 21))) || ff ||
       banner != OsdBanner::None || osd().hintShown()) {
     uint32_t cw = 0, ch = 0;
@@ -352,8 +387,9 @@ void RendererOpenGL::drawPicture(const Source &srcIn, int fbW, int fbH,
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, s.tex);
     glUniform1i(glGetUniformLocation(shaderProgram_, "srcTex"), 0);
-    glUniform2f(glGetUniformLocation(shaderProgram_, "uTexSize"),
-                static_cast<float>(GPU::VRAM_WIDTH), static_cast<float>(GPU::VRAM_HEIGHT));
+    glUniform2f(glGetUniformLocation(shaderProgram_, "uTexSize"), static_cast<float>(s.texW),
+                static_cast<float>(s.texH));
+    glUniform1f(glGetUniformLocation(shaderProgram_, "uRes"), static_cast<float>(s.scale));
     glUniform2f(glGetUniformLocation(shaderProgram_, "uOrigin"), s.x, s.y);
     glUniform2f(glGetUniformLocation(shaderProgram_, "uSrcSize"), static_cast<float>(s.w),
                 static_cast<float>(s.h));
@@ -383,6 +419,8 @@ void RendererOpenGL::drawPicture(const Source &srcIn, int fbW, int fbH,
     glBindVertexArray(vao_);
     glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_INT, 0);
     glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(target));
+    // (The signal runs at PS1 resolution: an internal-resolution picture
+    // is averaged per PS1 pixel on the way in, as the cable would.)
     src = {sigTex_, 0.0f, 0.0f, src.w, src.h, src.lines480};
   }
 
@@ -490,6 +528,10 @@ void RendererOpenGL::destroy() {
   if (rgbTexture_) {
     glDeleteTextures(1, &rgbTexture_);
     rgbTexture_ = 0;
+  }
+  if (hiTexture_) {
+    glDeleteTextures(1, &hiTexture_);
+    hiTexture_ = 0;
   }
   if (sigFbo_) {
     glDeleteFramebuffers(1, &sigFbo_);

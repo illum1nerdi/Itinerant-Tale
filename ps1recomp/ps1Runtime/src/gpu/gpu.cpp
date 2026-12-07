@@ -7,6 +7,7 @@
 #include <atomic>
 #include <array>
 #include <cstdio>
+#include <chrono>
 #include <cstring>
 #include <cstdint>
 #include <fmt/format.h>
@@ -149,7 +150,7 @@ void GPU::reset() {
   resetHiResTags();
   std::lock_guard<std::mutex> lock(displayMutex_);
   displayRgb_.clear();
-  displayHiRgb_.clear();
+  displayHi_.reset();
 }
 
 void GPU::setInternalRes(int scale) {
@@ -167,7 +168,7 @@ void GPU::setInternalRes(int scale) {
     resetHiResTags();
   }
   std::lock_guard<std::mutex> lock(displayMutex_);
-  displayHiRgb_.clear();
+  displayHi_.reset();
 }
 
 void GPU::resetHiResTags() {
@@ -191,6 +192,20 @@ void GPU::materializeHiRes(uint32_t idx) {
 }
 
 void GPU::hiResTriangle(const HiResTri &tri) {
+  // PS1_PRESENT_TIMING: the shadow pass's own cost (game thread).
+  struct Timer {
+    const GPU &g;
+    std::chrono::steady_clock::time_point t0;
+    ~Timer() {
+      if (g.hrTiming_)
+        g.hrNanos_.fetch_add(static_cast<uint64_t>(
+                                 std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                     std::chrono::steady_clock::now() - t0)
+                                     .count()),
+                             std::memory_order_relaxed);
+    }
+  } timer{*this, hrTiming_ ? std::chrono::steady_clock::now()
+                           : std::chrono::steady_clock::time_point{}};
   const int n = hrScale_;
   const Vertex a{tri.v[0].x * n, tri.v[0].y * n}, b{tri.v[1].x * n, tri.v[1].y * n},
       c{tri.v[2].x * n, tri.v[2].y * n};
@@ -215,13 +230,16 @@ void GPU::hiResTriangle(const HiResTri &tri) {
   auto lerp = [&](int64_t w0, int64_t w1, int64_t w2, int q0, int q1, int q2) {
     return static_cast<int>((w0 * q0 + w1 * q1 + w2 * q2) / area);
   };
+  const bool hrDitherOn = hrDither_.load(std::memory_order_relaxed);
   for (int sy = minY; sy <= maxY; ++sy) {
     for (int sx = minX; sx <= maxX; ++sx) {
       const int64_t w0 = edge(b, c, sx, sy), w1 = edge(c, a, sx, sy), w2 = edge(a, b, sx, sy);
       if (!(inside(w0, b, c) && inside(w1, c, a) && inside(w2, a, b)))
         continue;
-      // The 1x pixel this sample belongs to (dither and the tag go by it).
+      // The 1x pixel this sample belongs to (the tag goes by it, and the
+      // dither too unless it is the high-res one, by sample).
       const int x = sx / n, y = sy / n;
+      const int dx = hrDitherOn ? sx : x, dy = hrDitherOn ? sy : y;
       Color16 out = tri.flat;
       if (tri.textured) {
         const int u = lerp(w0, w1, w2, tri.t[0].u, tri.t[1].u, tri.t[2].u);
@@ -243,14 +261,14 @@ void GPU::hiResTriangle(const HiResTri &tri) {
           }
           out = shade((((tex.raw & 0x1F) << 3) * r) / 128,
                       ((((tex.raw >> 5) & 0x1F) << 3) * g) / 128,
-                      ((((tex.raw >> 10) & 0x1F) << 3) * bl) / 128, x, y, true,
+                      ((((tex.raw >> 10) & 0x1F) << 3) * bl) / 128, dx, dy, true,
                       tex.raw & 0x8000);
         }
       } else if (tri.gouraud) {
         out = shade(std::clamp(lerp(w0, w1, w2, tri.c[0].r, tri.c[1].r, tri.c[2].r), 0, 255),
                     std::clamp(lerp(w0, w1, w2, tri.c[0].g, tri.c[1].g, tri.c[2].g), 0, 255),
-                    std::clamp(lerp(w0, w1, w2, tri.c[0].b, tri.c[1].b, tri.c[2].b), 0, 255), x,
-                    y, true);
+                    std::clamp(lerp(w0, w1, w2, tri.c[0].b, tri.c[1].b, tri.c[2].b), 0, 255), dx,
+                    dy, true);
       }
       const uint32_t idx = (y % VRAM_HEIGHT) * VRAM_WIDTH + (x % VRAM_WIDTH);
       materializeHiRes(idx);
@@ -267,30 +285,77 @@ void GPU::hiResTriangle(const HiResTri &tri) {
   }
 }
 
-void GPU::composeHiRes(const DisplayState &ds, std::vector<uint8_t> &rgb, uint32_t &w,
-                       uint32_t &h) const {
+bool GPU::hiResDisplayable(const DisplayState &ds) const {
+  if (hrScale_ <= 1 || ds.blanked || (ds.modeSet && (ds.stat & (1u << 21))) ||
+      displayLines480(ds))
+    return false;
   uint32_t dw = 0, dh = 0;
   displaySize(ds, dw, dh);
   const uint32_t n = static_cast<uint32_t>(hrScale_);
-  w = dw * n;
-  h = dh * n;
-  rgb.resize(static_cast<size_t>(w) * h * 3);
-  const size_t hw = static_cast<size_t>(VRAM_WIDTH) * n;
-  auto x5 = [](uint32_t c) { return static_cast<uint8_t>((c << 3) | (c >> 2)); };
-  for (uint32_t sy = 0; sy < h; ++sy) {
-    const uint32_t py = (ds.y0 + sy / n) % VRAM_HEIGHT;
-    const size_t hrow = (static_cast<size_t>(py) * n + sy % n) * hw;
-    uint8_t *out = rgb.data() + static_cast<size_t>(sy) * w * 3;
-    for (uint32_t sx = 0; sx < w; ++sx) {
-      const uint32_t px = (ds.x0 + sx / n) % VRAM_WIDTH;
-      const uint32_t idx = py * VRAM_WIDTH + px;
-      const uint16_t word = vram_[idx].raw;
-      const uint16_t p = hrTag_[idx] == word ? hrVram_[hrow + px * n + sx % n].raw : word;
-      out[sx * 3 + 0] = x5(p & 0x1F);
-      out[sx * 3 + 1] = x5((p >> 5) & 0x1F);
-      out[sx * 3 + 2] = x5((p >> 10) & 0x1F);
+  return dw > 0 && dh > 0 && dw * n <= kHiResMaxW && dh * n <= kHiResMaxH;
+}
+
+void GPU::buildHiResFrame(const DisplayState &ds, HiResFrame &f) const {
+  uint32_t dw = 0, dh = 0;
+  displaySize(ds, dw, dh);
+  const uint32_t n = static_cast<uint32_t>(hrScale_);
+  f.n = n;
+  f.w = dw;
+  f.h = dh;
+  f.word.resize(static_cast<size_t>(dw) * dh);
+  f.tag.resize(f.word.size());
+  f.pix.resize(f.word.size() * n * n);
+  const uint32_t hw = VRAM_WIDTH * n, sw = dw * n;
+  // Row by row in at most two pieces (the display area may wrap at x=1024).
+  const uint32_t firstW = std::min(dw, VRAM_WIDTH - ds.x0 % VRAM_WIDTH);
+  for (uint32_t y = 0; y < dh; ++y) {
+    const uint32_t line = ((ds.y0 + y) % VRAM_HEIGHT) * VRAM_WIDTH, x0 = ds.x0 % VRAM_WIDTH;
+    uint16_t *word = f.word.data() + static_cast<size_t>(y) * dw;
+    uint16_t *tag = f.tag.data() + static_cast<size_t>(y) * dw;
+    std::memcpy(word, &vram_[line + x0], firstW * 2);
+    std::memcpy(tag, &hrTag_[line + x0], firstW * 2);
+    if (firstW < dw) {
+      std::memcpy(word + firstW, &vram_[line], (dw - firstW) * 2);
+      std::memcpy(tag + firstW, &hrTag_[line], (dw - firstW) * 2);
+    }
+    for (uint32_t j = 0; j < n; ++j) {
+      const size_t src = (static_cast<size_t>(line / VRAM_WIDTH) * n + j) * hw;
+      uint16_t *out = f.pix.data() + (static_cast<size_t>(y) * n + j) * sw;
+      std::memcpy(out, &hrVram_[src + x0 * n], firstW * n * 2);
+      if (firstW < dw)
+        std::memcpy(out + firstW * n, &hrVram_[src], (dw - firstW) * n * 2);
     }
   }
+}
+
+void composeHiResFrame(const HiResFrame &f, std::vector<uint8_t> &rgb) {
+  const uint32_t n = f.n, w = f.w * n, h = f.h * n;
+  rgb.resize(static_cast<size_t>(w) * h * 3);
+  auto x5 = [](uint32_t c) { return static_cast<uint8_t>((c << 3) | (c >> 2)); };
+  for (uint32_t sy = 0; sy < h; ++sy) {
+    const size_t line = static_cast<size_t>(sy / n) * f.w;
+    const uint16_t *pix = f.pix.data() + static_cast<size_t>(sy) * w;
+    uint8_t *out = rgb.data() + static_cast<size_t>(sy) * w * 3;
+    for (uint32_t x = 0; x < f.w; ++x) {
+      const uint16_t word = f.word[line + x];
+      const bool valid = f.tag[line + x] == word;
+      for (uint32_t k = 0; k < n; ++k, out += 3) {
+        const uint16_t p = valid ? pix[x * n + k] : word;
+        out[0] = x5(p & 0x1F);
+        out[1] = x5((p >> 5) & 0x1F);
+        out[2] = x5((p >> 10) & 0x1F);
+      }
+    }
+  }
+}
+
+void GPU::composeHiRes(const DisplayState &ds, std::vector<uint8_t> &rgb, uint32_t &w,
+                       uint32_t &h) const {
+  HiResFrame f;
+  buildHiResFrame(ds, f);
+  composeHiResFrame(f, rgb);
+  w = f.w * f.n;
+  h = f.h * f.n;
 }
 
 bool GPU::composeHiResDisplay(std::vector<uint8_t> &rgb, uint32_t &w, uint32_t &h) const {
@@ -302,12 +367,16 @@ bool GPU::composeHiResDisplay(std::vector<uint8_t> &rgb, uint32_t &w, uint32_t &
 }
 
 bool GPU::copyHiResSnapshot(std::vector<uint8_t> &rgb, uint32_t &w, uint32_t &h) const {
-  std::lock_guard<std::mutex> lock(displayMutex_);
-  if (displayHiRgb_.empty())
+  std::shared_ptr<const HiResFrame> f;
+  {
+    std::lock_guard<std::mutex> lock(displayMutex_);
+    f = displayHi_;
+  }
+  if (!f)
     return false;
-  rgb.assign(displayHiRgb_.begin(), displayHiRgb_.end());
-  w = displayHiW_;
-  h = displayHiH_;
+  composeHiResFrame(*f, rgb);
+  w = f->w * f->n;
+  h = f->h * f->n;
   return true;
 }
 
@@ -408,6 +477,32 @@ void GPU::writeVramWords(int x, int y, int w, int h, const uint16_t *words) {
 }
 
 void GPU::snapshotDisplayBuffer() {
+  // Internal resolution: the display area's shadow samples, copied before
+  // taking the lock into a frame no consumer holds (the composition to RGB
+  // runs later, on the presenter's thread). The game thread may be drawing
+  // meanwhile, so the frame can be half drawn, as the VRAM copy can; the
+  // scale is fixed at startup. Not for true colour (it wins), a 24-bit,
+  // blanked, switched-off, interlaced or too-wide display: those show 1x.
+  std::shared_ptr<HiResFrame> hi;
+  const DisplayState builtFor = liveDisplayState();
+  {
+    const DisplayState &ds = builtFor;
+    if (hiResDisplayable(ds) && !explicitDisplayOff_ &&
+        !trueColorShown_.load(std::memory_order_acquire)) {
+      if (hrSpare_ && hrSpare_.use_count() == 1) {
+        // Pairs with the last consumer's release of its reference, so its
+        // reads of the frame happen before these writes.
+        std::atomic_thread_fence(std::memory_order_acquire);
+        hi = std::move(hrSpare_);
+      } else {
+        hi = std::make_shared<HiResFrame>();
+      }
+      buildHiResFrame(ds, *hi);
+    }
+  }
+  // Released after the lock (declared before it): no frame is freed under it.
+  std::shared_ptr<const HiResFrame> old;
+  std::shared_ptr<HiResFrame> unused;
   std::lock_guard<std::mutex> lock(displayMutex_);
   // Copy the full VRAM to the display buffer.
   // The renderer will select the display region from this buffer.
@@ -427,14 +522,30 @@ void GPU::snapshotDisplayBuffer() {
     composeTrueColor(displaySnap_, displayRgb_);
   else
     displayRgb_.clear();
-  // Internal resolution: the display area from the shadow buffer (fixed at
-  // startup, so only the frame can be half drawn, as with the VRAM copy).
-  if (hrScale_ > 1 && hrWanted_.load(std::memory_order_relaxed) &&
-      !trueColorShown_.load(std::memory_order_acquire) &&
-      !explicitDisplayOff_ && !rgb24 && !displaySnap_.blanked)
-    composeHiRes(displaySnap_, displayHiRgb_, displayHiW_, displayHiH_);
-  else
-    displayHiRgb_.clear();
+  // The frame must match this snapshot's display state. If the game flipped
+  // (or changed mode) while it was copied, it is copied again here, under
+  // the lock: rare, and better than a 1x frame popping in.
+  const DisplayState &a = displaySnap_, &b = builtFor;
+  const bool want = hiResDisplayable(a) && !explicitDisplayOff_ &&
+                    !trueColorShown_.load(std::memory_order_acquire);
+  // (GPUSTAT's display-mode bits only: the others move with drawing.)
+  const bool moved = ((a.stat ^ b.stat) & 0x00FF0000u) != 0 || a.x0 != b.x0 || a.y0 != b.y0 ||
+                     a.x1 != b.x1 || a.x2 != b.x2 || a.y1 != b.y1 || a.y2 != b.y2 ||
+                     a.modeSet != b.modeSet || a.blanked != b.blanked;
+  if (!want) {
+    unused = std::move(hi);
+  } else if (!hi || moved) {
+    if (!hi)
+      hi = std::make_shared<HiResFrame>();
+    buildHiResFrame(a, *hi);
+  }
+  old = std::move(displayHi_);
+  displayHi_ = hi;
+  // The previous frame becomes the spare (reused once no consumer holds it).
+  if (old)
+    hrSpare_ = std::const_pointer_cast<HiResFrame>(std::move(old));
+  else if (unused && !hrSpare_)
+    hrSpare_ = std::move(unused);
 }
 
 DisplayState GPU::liveDisplayState() const {

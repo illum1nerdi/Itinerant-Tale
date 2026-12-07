@@ -47,6 +47,7 @@ private:
   bool ensurePrescale(uint32_t w, uint32_t h);
   bool filtersReady() const;
   bool captureOne(const FilterParams &filter, uint32_t outW, uint32_t outH, uint32_t w, uint32_t h,
+                  uint32_t scale,
                   bool lines480, std::vector<uint8_t> &out);
   bool preparePrescale(const Viewport &vp, uint32_t w, uint32_t h);
   void fillStaging(const std::vector<uint8_t> &rgb, uint32_t w, uint32_t h);

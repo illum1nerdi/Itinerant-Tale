@@ -23,6 +23,7 @@ layout(push_constant) uniform Push {
   float frame;
   int stage; // 0: screen filter, 1: video-signal pass
   vec2 adjust; // brightness gain, inverse gamma exponent
+  float res;   // texels per PS1 pixel (the internal resolution)
 } pc;
 
 #define uSrcSize pc.srcSize
@@ -33,13 +34,20 @@ layout(push_constant) uniform Push {
 #define uSignal pc.signal
 #define uFrame pc.frame
 #define uAdjust pc.adjust
+#define uRes pc.res
 
+// One PS1 pixel; at an internal resolution, the bilinear sample at its
+// centre (the average of its middle texels).
 vec3 srcFetch(ivec2 p) {
-  return texelFetch(srcTex, clamp(p, ivec2(0), ivec2(pc.srcSize) - 1), 0).rgb;
+  p = clamp(p, ivec2(0), ivec2(pc.srcSize) - 1);
+  if (pc.res <= 1.0)
+    return texelFetch(srcTex, p, 0).rgb;
+  return texture(srcTex, (vec2(p) + 0.5) * pc.res / pc.texSize).rgb;
 }
 
+// p in PS1 pixels.
 vec3 srcLinear(vec2 p) {
-  return texture(srcTex, clamp(p, vec2(0.5), pc.srcSize - 0.5) / pc.texSize).rgb;
+  return texture(srcTex, clamp(p * pc.res, vec2(0.5), pc.srcSize * pc.res - 0.5) / pc.texSize).rgb;
 }
 
 #include "screen_filters.glsl"
