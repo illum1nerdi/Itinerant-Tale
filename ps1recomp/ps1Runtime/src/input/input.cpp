@@ -156,8 +156,10 @@ bool MemoryCard::attachFile(const std::string &path) {
 void MemoryCard::flush() {
   if (!dirty_ || backingPath_.empty())
     return;
-  if (saveToFile(backingPath_))
+  if (saveToFile(backingPath_)) {
     dirty_ = false;
+    fmt::print("[MemCard] wrote {}\n", backingPath_);
+  }
 }
 
 // One byte of an SIO exchange.

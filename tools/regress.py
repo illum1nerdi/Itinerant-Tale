@@ -136,8 +136,19 @@ def run(cp, build, fixtures):
     steps = script(cp)
     env = list(cp["env"])
     if cp.get("from_save"):
-        steps = ",".join(p for p in (fixtures[cp["from_save"]]["load"], steps) if p)
+        load_steps = cp.get("load") or fixtures[cp["from_save"]]["load"]
+        steps = ",".join(p for p in (load_steps, steps) if p)
         cmd += ["--card", fixture_path(cp["from_save"])]
+        src = RUN_DIRS.get(cp.get("from_card"))
+        if src:
+            # The cards a previous checkpoint left behind replace the fixture's.
+            for flag, name in (("--card", "card1.mcd"), ("--card2", "card2.mcd")):
+                card = os.path.join(src, "memcards", name)
+                if os.path.exists(card):
+                    if flag in cmd:
+                        cmd[cmd.index(flag) + 1] = card
+                    else:
+                        cmd += [flag, card]
         # The default Cross taps would cancel the LOAD screens.
         env = [kv for kv in env if not kv.startswith("PS1_AUTO_CROSS=")]
     if steps:
@@ -185,11 +196,30 @@ def run(cp, build, fixtures):
         hit = next((l for l in lines if r.search(l)), None)
         if hit:
             problems.append(f"found: {hit[:120]}")
+    # `card_saved = ["card1.mcd"]`: the run left a save on that card, and it
+    # differs from the one the run started with (the fixture's, or from_card's).
+    for name in cp.get("card_saved", []):
+        after = os.path.join(run_dir, "memcards", name)
+        before = None
+        if cp.get("from_card") and RUN_DIRS.get(cp["from_card"]):
+            before = os.path.join(RUN_DIRS[cp["from_card"]], "memcards", name)
+        elif cp.get("from_save") and name == "card1.mcd":
+            before = fixture_path(cp["from_save"])
+        try:
+            data = open(after, "rb").read()
+        except OSError:
+            problems.append(f"no {name} in the run")
+            continue
+        if SAVE_MARK not in data:
+            problems.append(f"{name} holds no save")
+        elif before and os.path.exists(before) and open(before, "rb").read() == data:
+            problems.append(f"{name} is unchanged: nothing was written")
     if cp.get("lit") and not display_lit(run_dir):
         problems.append("last display frames are black")
     return run_dir, problems
 
 
+RUN_DIRS = {}   # checkpoint name -> its latest run directory (for `from_card`)
 EARLY = {}      # run dir -> smoke.py stopped it once the expects matched
 REBUILT = set()  # fixtures already remade after a failure in this run
 
@@ -214,7 +244,14 @@ def main():
         if unknown:
             print("unknown checkpoint(s): " + ", ".join(sorted(unknown)))
             return 2
-        cps = [c for c in cps if c["name"] in a.names]
+        # A checkpoint that continues from another's cards (`from_card`) needs
+        # that one to run first.
+        want, byname = set(a.names), {c["name"]: c for c in cps}
+        for n in list(want):
+            while byname[n].get("from_card"):
+                n = byname[n]["from_card"]
+                want.add(n)
+        cps = [c for c in cps if c["name"] in want]
     if a.build:
         # Build once, up front. A failed build must stop the run: otherwise
         # every checkpoint quietly tests the previous executable (on Windows
@@ -253,7 +290,7 @@ def main():
             print("  FAIL")
             continue
         run_dir, problems = run(cp, False, fixtures)
-        if problems and fx and fx not in REBUILT:
+        if problems and fx and fx not in REBUILT and not cp.get("from_card"):
             # The save may be stale (the game's save format or the load path
             # changed): remake it once and retry before calling it a failure.
             REBUILT.add(fx)
@@ -264,6 +301,8 @@ def main():
             a.make_fixtures = False
             if ok:
                 run_dir, problems = run(cp, False, fixtures)
+        if run_dir and not problems:
+            RUN_DIRS[cp["name"]] = run_dir
         timings.append((cp["name"], time.time() - t0, EARLY.get(run_dir, False)))
         results.append((cp["name"], run_dir, problems))
         print(("  PASS" if not problems else "  FAIL") +
