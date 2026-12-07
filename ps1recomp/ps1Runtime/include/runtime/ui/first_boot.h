@@ -9,8 +9,9 @@
 // menu itself), saves chosen() when takeSaveRequest() says so, and stops when
 // finished(). No SDL; unit-tested in test_first_boot.cpp.
 //
-// Pages: display mode, scaling, screen filter (nothing preselected),
-// video signal, CRT curvature (only with the CRT filter), confirm/cancel
+// Pages: display mode, scaling, screen filter (nothing preselected), CRT
+// curvature (only with the CRT filter: a second step of the filter page,
+// under the same page number), video signal, confirm/cancel
 // layout (Modern preselected), storage chest limits, brightness/gamma
 // calibration, volume, and a last page that ends it.
 
@@ -42,6 +43,7 @@ struct FirstBootIcons {
   std::string confirm, back; // the buttons that confirm / go back now
   std::string left, right;   // the d-pad (or arrow keys)
   std::string cross, circle; // the buttons bound to the PS1's Cross / Circle
+  std::string pageL, pageR;  // the buttons bound to L1 / R1 (Settings categories)
 };
 
 class FirstBootMenu {
@@ -50,8 +52,8 @@ public:
     Display,
     Scaling,
     Filter,
+    Curvature, // a sub-step of Filter (CRT only): it shares Filter's number
     Signal,
-    Curvature,
     Buttons,
     Chest,
     Calibration,
@@ -77,8 +79,10 @@ public:
 
   Page page() const { return page_; }
   int cursor() const { return cursor_; }
-  /// The page's number among the pages shown (1-based) and how many there
-  /// are (Curvature counts only with the CRT filter chosen).
+  /// The page's number (1-based) and how many pages there are. Both stay
+  /// put whatever filter is chosen: CRT curvature is a second step of the
+  /// filter page and shows the filter page's number, so the count never
+  /// jumps when CRT adds it.
   int pageNumber() const;
   int pageCount() const;
 

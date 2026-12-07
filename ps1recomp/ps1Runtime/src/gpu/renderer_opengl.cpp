@@ -315,7 +315,7 @@ RendererOpenGL::Source RendererOpenGL::uploadSnapshot() {
   // (Its pictures are at most 640x480, inside the VRAM-sized texture.)
   const bool hostPic = hostScreen().copy(rgbBuf_, hostW, hostH);
   if (hostPic || trueColor || (ds.modeSet && (ds.stat & (1u << 21))) || ff ||
-      banner != OsdBanner::None) {
+      banner != OsdBanner::None || osd().hintShown()) {
     uint32_t cw = 0, ch = 0;
     if (hostPic) {
       cw = hostW;

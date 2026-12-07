@@ -8265,6 +8265,11 @@ name = "vs_list_page"
 address = "0x80100A5C"
 module = "MAINMENU"
 
+[[entry_hooks]]
+name = "vs_title_menu"
+address = "0x8007093C"
+module = "TITLE"
+
 
 # From configs/patches.txt (tools/regen.py)
 [[patches]]

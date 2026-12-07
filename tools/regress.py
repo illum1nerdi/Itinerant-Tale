@@ -22,6 +22,7 @@ import argparse
 import glob
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -171,6 +172,17 @@ def run(cp, build, fixtures):
                     cmd += ["--extra-card", card]
         # The default Cross taps would cancel the LOAD screens.
         env = [kv for kv in env if not kv.startswith("PS1_AUTO_CROSS=")]
+    if cp.get("from_settings"):
+        # The settings.toml another checkpoint's run left (its menus' choices),
+        # copied, so this run reads what that one saved without changing it.
+        src = RUN_DIRS.get(cp["from_settings"])
+        settings = os.path.join(src, "settings.toml") if src else None
+        if not settings or not os.path.exists(settings):
+            return None, [f"no settings.toml from '{cp['from_settings']}'"]
+        os.makedirs(os.path.join(REPO, "runs"), exist_ok=True)
+        copy = os.path.join(REPO, "runs", f"_settings-{tag}.toml")
+        shutil.copyfile(settings, copy)
+        env.append("PS1_SETTINGS=" + copy)
     if steps:
         if len(steps) > 8000:
             # Too long for a command line or an environment variable: hand it
@@ -264,12 +276,12 @@ def main():
         if unknown:
             print("unknown checkpoint(s): " + ", ".join(sorted(unknown)))
             return 2
-        # A checkpoint that continues from another's cards (`from_card`) needs
-        # that one to run first.
+        # A checkpoint that continues from another's cards (`from_card`) or
+        # settings (`from_settings`) needs that one to run first.
         want, byname = set(a.names), {c["name"]: c for c in cps}
         for n in list(want):
-            while byname[n].get("from_card"):
-                n = byname[n]["from_card"]
+            while byname[n].get("from_card") or byname[n].get("from_settings"):
+                n = byname[n].get("from_card") or byname[n]["from_settings"]
                 want.add(n)
         cps = [c for c in cps if c["name"] in want]
     if a.build:

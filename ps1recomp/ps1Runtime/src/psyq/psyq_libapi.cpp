@@ -152,6 +152,7 @@ void psyq_register_libapi() {
   psyq_register_listpage();
   psyq_register_savelist();
   psyq_register_confirm_swap();
+  psyq_register_title_settings();
   psyq_register("libapi_ChangeClearPAD",       &hle_libapi_ChangeClearPAD);
   psyq_register("libapi_InitHeap",             &hle_libapi_InitHeap);
   psyq_register("libapi_GPU_cw",               &hle_libapi_GPU_cw);

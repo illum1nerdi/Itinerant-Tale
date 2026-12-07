@@ -73,19 +73,16 @@ FirstBootMenu::Page FirstBootMenu::nextPage(Page p, int dir) const {
   return static_cast<Page>(std::clamp(i, 0, static_cast<int>(Page::Done)));
 }
 
+// Curvature is numbered as part of the filter page, so neither number moves
+// when the CRT filter adds it.
 int FirstBootMenu::pageNumber() const {
   int n = 0;
   for (int i = 0; i <= static_cast<int>(page_); ++i)
-    n += pageShown(static_cast<Page>(i)) ? 1 : 0;
+    n += static_cast<Page>(i) != Page::Curvature ? 1 : 0;
   return n;
 }
 
-int FirstBootMenu::pageCount() const {
-  int n = 0;
-  for (int i = 0; i <= static_cast<int>(Page::Done); ++i)
-    n += pageShown(static_cast<Page>(i)) ? 1 : 0;
-  return n;
-}
+int FirstBootMenu::pageCount() const { return static_cast<int>(Page::Done); }
 
 // The cursor starts on the setting in use; on the filter page it starts on
 // nothing until one has been chosen (no default is offered).
@@ -307,7 +304,7 @@ View FirstBootMenu::view(const FirstBootIcons &icons, const IconAtlas *atlas,
     v.preview = scenePreview;
     break;
   case Page::Curvature:
-    v.heading = "CRT curvature";
+    v.heading = "Screen filter: CRT curvature";
     v.body = {"How curved the TV's glass is, from flat (0.0) to strongly rounded (1.0)."};
     v.previewW = 104;
     v.preview = scenePreview;

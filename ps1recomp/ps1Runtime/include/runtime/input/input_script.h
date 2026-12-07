@@ -28,7 +28,9 @@
 // l1 r1 l2 r2 l3 r3, and two host pseudo-buttons the game never sees:
 // `ff`, fast forward, held like a button, and `report`, which saves a bug
 // report (runtime/debug/bug_report.h) when it goes down, and `map`, the
-// dedicated map button (touchpad / M; runtime/input/menu_hold.h). Addresses and values take 0x hex or decimal.
+// dedicated map button (touchpad / M; runtime/input/menu_hold.h), and
+// `settings`, the Settings menu on the title screen (its own steps come from
+// PS1_SETTINGS_SCRIPT). Addresses and values take 0x hex or decimal.
 //
 // Waits make menu walks repeatable: game timing drifts between runs, so a
 // press at a fixed VBlank can land before the menu it was meant for.
@@ -49,6 +51,8 @@ public:
   static constexpr uint16_t kBugReport = 0xFFFE;
   /// The `map` pseudo-button: the dedicated map button (touchpad, M).
   static constexpr uint16_t kMap = 0xFFFD;
+  /// The `settings` pseudo-button: open the Settings menu on the title screen.
+  static constexpr uint16_t kSettings = 0xFFFC;
 
   struct Step {
     enum Kind : uint8_t { Press, Wait, Until } kind = Press;

@@ -166,7 +166,8 @@ void drawBanner(std::vector<uint8_t> &rgb, uint32_t w, uint32_t h, int sx, int s
 
 void drawOsd(std::vector<uint8_t> &rgb, uint32_t w, uint32_t h, bool fastForward,
              OsdBanner banner) {
-  if ((!fastForward && banner == OsdBanner::None) || w == 0 || h == 0 ||
+  const bool hintOn = osd().hintShown();
+  if ((!fastForward && banner == OsdBanner::None && !hintOn) || w == 0 || h == 0 ||
       rgb.size() < static_cast<size_t>(w) * h * 3)
     return;
   // One glyph pixel per PS1 pixel at 320x240; 640-wide modes get 2 across,
@@ -174,6 +175,27 @@ void drawOsd(std::vector<uint8_t> &rgb, uint32_t w, uint32_t h, bool fastForward
   const int sx = std::max(1, static_cast<int>((w + 160) / 320));
   const int sy = std::max(1, static_cast<int>((h + 120) / 240));
   drawBanner(rgb, w, h, sx, sy, banner);
+  OsdPicture pic;
+  if (hintOn && osd().hint(pic) && pic.rgba.size() >= static_cast<size_t>(pic.w) * pic.h * 4) {
+    const int hx = static_cast<int>(w) - (pic.w + 8) * sx;
+    const int hy = static_cast<int>(h) - (pic.h + 8) * sy;
+    for (int py = 0; py < pic.h; ++py)
+      for (int px = 0; px < pic.w; ++px) {
+        const uint8_t *src = &pic.rgba[(static_cast<size_t>(py) * pic.w + px) * 4];
+        if (src[3] < 128)
+          continue;
+        for (int ky = 0; ky < sy; ++ky)
+          for (int kx = 0; kx < sx; ++kx) {
+            const int x = hx + px * sx + kx, y = hy + py * sy + ky;
+            if (x < 0 || y < 0 || x >= static_cast<int>(w) || y >= static_cast<int>(h))
+              continue;
+            uint8_t *p = &rgb[(static_cast<size_t>(y) * w + x) * 3];
+            p[0] = src[0];
+            p[1] = src[1];
+            p[2] = src[2];
+          }
+      }
+  }
   if (!fastForward)
     return;
   const int x0 = static_cast<int>(w) - (kGlyphW + 8) * sx;
