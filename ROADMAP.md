@@ -330,10 +330,9 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - **Review:** three reviewer passes, with the fixes applied (shader compile errors fail the build; Vulkan 1.0 SPIR-V). The CRT warp credits Lottes (public domain), and the noise hash credits Wellons (public domain).
     - **On main:** 1350 tests, regress 5/5.
     - **Still open:** the settings-menu UI with live preview, and the user's questions in PROGRESS.
-- [ ] **Frame generation: DLSS / FSR (user goal).** Generate in-between frames on the host, for example to show Vagrant Story's 30 fps 3D at 60 fps or more.
-  - Needs the hardware renderer, plus motion vectors and depth from it. Both SDKs need Vulkan or D3D12, which the Vulkan-first renderer provides; frame generation is not offered on the OpenGL fallback.
+- [ ] **Frame generation: FSR (user goal).** Generate in-between frames on the host, for example to show Vagrant Story's 30 fps 3D at 60 fps or more.
+  - Needs the hardware renderer, plus motion vectors and depth from it. FSR needs Vulkan or D3D12, which the Vulkan-first renderer provides; frame generation is not offered on the OpenGL fallback.
   - **FSR 3 frame generation** (AMD FidelityFX SDK, MIT) works on any modern GPU.
-  - **DLSS Frame Generation** (NVIDIA Streamline) works on RTX 40-series and later only. Its SDK is proprietary, which may not be compatible with our GPL-3.0 licence: see "Questions for the user" in PROGRESS.md.
   - Mind the 2D layers: menus and the HUD should be composited after frame generation so text doesn't smear.
   - Compare with the 60 fps item below: real 60 fps game logic gives lower latency than generated frames, and the two can be combined.
   - *Done when:* frame generation can be switched on in settings and doubles the presented frame rate in the field, with the HUD and text unsmeared.
