@@ -1,7 +1,8 @@
 # Gameplay bug reports: design
 
-Status: first version in (2026-12-06; see "How to use" and "What the first
-version does"). The user asked for this ahead of time. Once the game looks
+Status: first version in (2026-12-06), then the state ring, the event ring,
+summary.txt and the automatic crash and hang reports (2026-12-07). The user
+asked for this ahead of time. Once the game looks
 complete they will play it, find bugs, and hand over logs, so the logs have to
 carry enough for a deep dive into the code without a live session.
 
@@ -23,11 +24,10 @@ carry enough for a deep dive into the code without a live session.
    `.gitignore` ignores `bug_reports/` and `bugreports/` anywhere, and
    `tools/guard_game_data.py` refuses any path inside them.
 
-For the best log, start the game from a terminal with its output going to a
-file (`ItinerantTale.exe --config configs/vagrant_story.toml > play.log 2>&1`):
-the report then copies the last 4 MB of that file. Started in a console
-window, it copies the console's scrollback instead (usually the last few
-thousand lines).
+The log needs nothing from you: the report takes it from the game's own
+in-RAM log (50 MB, see logging.md), so no terminal, redirect or console window
+is involved. If the game hangs or crashes, a report is written by itself (see
+"Crash and hang").
 
 Rebinding: `[keyboard] bug_report` and `[controller] bug_report` in
 `controls.toml` (configs/controls.example.toml); "none" turns either off.
@@ -44,7 +44,10 @@ into the run's folder (`runs/<run>/bug_reports/`).
 | `inputs.csv` | every pad state since boot, as changes only: VBlank, both pads' raw words and the held buttons by name |
 | `screen.png` | the frame on screen at the report, as the window shows it (true colour included) |
 | `shots/vblank_<n>.png` | one picture per 60 VBlanks, the last 30 |
-| `log_tail.txt` | the end of the log (see above) |
+| `summary.txt` | read this first: build, time, where (zone and room, with the room's title read from the disc), the last 10 events, the files list |
+| `state.csv` | one row per VBlank for the last 5 minutes: `vblank,zone,room,control,menu,transition,event,hp,hp_max,mp` (zone 9 = Wine Cellar; menu is hex; hp columns empty when Ashley's stats aren't loaded) |
+| `events.log` | runtime events of the last 5 minutes, each with its VBlank: warnings and errors (dispatch misses, unknown GP0/GP1 opcodes, HLE/BIOS warnings), CD reads (`[CDREAD] lba=N file=MAP/ZONE009.ZND`), overlay changes, stalls, warps. Repeats collapse to `(xN)` |
+| `log_tail.txt` | the last 4 MB of the in-RAM log (everything the game printed, not only events) |
 | `ram.bin`, `scratchpad.bin` | main RAM (2 MB) and the scratchpad (1 KB) |
 | `vram.bin` | VRAM, 1024x512 16-bit words, little-endian (bit 15 kept) |
 | `spu_ram.bin` | the SPU's 512 KB of sound RAM |
@@ -73,10 +76,43 @@ A report is about 4 MB plus the PNGs (a busy frame is ~90 KB).
   disk is written until a report is asked for.
 - **Note on the spot or later:** later. The game keeps running; `note.txt` is
   a template to fill in whenever.
-- **Not yet:** the state, runtime-event, call-trace and timing rings, the
-  current frame's GP0 packets, `tools/bugreport.py`, and replaying
-  `inputs.csv` (it needs the lockstep port; see "Reproduction" below). The
-  log tail and RAM cover most of what the rings would hold for now.
+- **State ring** (`debug/report_rings.*`). Every VBlank the game thread
+  stores a 24-byte record into a fixed ring of 18000 (5 minutes, ~430 KB,
+  allocated once). Zone and room are `zoneContext.zndId` (0x800F1880) and
+  `.mapId` (0x800F18B4); control mode 0x800F196C; menu id 0x800F51C0;
+  transition step 0x800F1A48; event state 0x800F4C34; HP/MP through
+  0x800F1928 -> +0x3C (+0x18, +0x1A, +0x1C; the debug menu's chain). **Not
+  recorded:** the player's position (no verified address yet) and the overlay
+  set (the overlay manager is not what VS's loads go through here; the
+  `[CDREAD]` events show the PRG/ZND/MPD files that were loaded instead).
+- **Event ring.** Not a second set of call sites: the log pump
+  (`log_ring.cpp routeLine`) passes every line it routes to `noteLogLine`,
+  which keeps those that are warnings/errors or carry one of the tags in
+  `isEventLine` (overlay, stall, cdread, cdrom, gpu, bios, dispatch, warp,
+  crash, bugreport, load-turbo, savelist), stamped with the current VBlank.
+  It sees lines before the log level filter, so debug-level `[stall]` lines
+  count even when the log ring drops them. 4096 slots of 200 characters, fixed
+  memory. A new event is one more tag in that list. The one new log line is
+  `[CDREAD] lba=N file=NAME` per ReadN/ReadS command (`VirtualFs::fileNameForLba`
+  walks the ISO directory once).
+- **Crash and hang.** On a crash (exception, signal, terminate, abort) the
+  existing crash dump also writes `crashes/crash_<stamp>.state.csv` and
+  `.events.log` beside the crash log, using only fixed buffers and raw writes
+  (no allocation, no locks), so it is safe in the handler. No RAM or pictures
+  there (`crashes/` is ignored; keeping it game-data free). A hang watchdog on
+  the main thread (the guest VBlank counter has not moved for 20 s, no menu
+  pausing the game) writes a full `bug_reports/<stamp>/` with trigger `hang`:
+  state, events, summary, log tail, RAM (a racy copy: the stuck thread keeps
+  running), no picture/VRAM/registers. Once per stall.
+- **What cannot be done.** The F12/L3+R3 request is served by the game thread
+  at its next VBlank, so while the game is hung or after it crashed the keys
+  do nothing: the 20 s watchdog and the crash files are what you get. The
+  hotkeys work in menus (settings, debug menu: the host pauses the game, a
+  report waits for it to resume). A hard freeze of the whole process (the host
+  thread too) can't be reported.
+- **Not yet:** the call-trace and timing rings, the current frame's GP0
+  packets, `tools/bugreport.py`, and replaying `inputs.csv` (it needs the
+  lockstep port; see "Reproduction" below).
 
 ## Goals
 
@@ -97,8 +133,8 @@ A report is about 4 MB plus the PNGs (a busy frame is ~90 KB).
 | Stream | Rate | Contents | Kept |
 |---|---|---|---|
 | Inputs | every VBlank | pad 1/2 buttons and sticks, host hotkeys (fast forward) | whole session, on disk |
-| Game state | every VBlank | VBlank number, overlay set, map/room/zone ids, event script id and pc, game mode, player position and HP (addresses from rood-reverse and our notes) | ring, 5 min |
-| Runtime events | as they happen | dispatch misses, unknown GP0 opcodes, HLE warnings, CD commands (with LBA and file), overlay loads, sound commands (`Sound_ExecuteSoundVm2Function` args), SPU key-ons, stalls | ring, 5 min |
+| Game state | every VBlank | VBlank number, zone/room, control mode, menu, transition, event state, HP/MP (done; overlay set and player position not yet) | ring, 5 min, `state.csv` |
+| Runtime events | as they happen | dispatch misses, unknown GP0 opcodes, HLE warnings, CD reads (LBA and file), overlay loads, stalls (done; sound commands and SPU key-ons not yet) | ring, 5 min, `events.log` |
 | Call trace | every dispatch | last ~64k guest function entries (address, VBlank) | ring |
 | Screenshots | 1 per second | displayed frame, small PNG | ring, 60 s |
 | Timing | every second | host fps, speed, CD state, audio queue depth | ring, 5 min |

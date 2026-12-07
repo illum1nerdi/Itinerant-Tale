@@ -1,5 +1,6 @@
 // ps1Runtime -- gameplay bug reports (runtime/debug/bug_report.h).
 
+#include <algorithm>
 #include <runtime/debug/bug_report.h>
 #include <runtime/debug/log_ring.h>
 #include <runtime/input/bindings.h>
@@ -223,8 +224,8 @@ std::string readLogTail(std::size_t maxBytes, std::string &where) {
     where = "console scrollback";
     return out;
   }
-  where = "standard output is a pipe or nothing (start the game with `> play.log 2>&1` to keep "
-          "the log)";
+  where = "the in-RAM log is not running and standard output is a pipe or nothing (unit tests only; "
+          "the game always runs it)";
   return {};
 #else
   std::error_code ec;
@@ -260,6 +261,38 @@ std::string noteTemplate(const BugReportCapture &c) {
       "\n",
       c.vblank, c.trigger);
 }
+
+// --- summary ---------------------------------------------------------------
+
+std::string summaryText(const ReportSummary &s,
+                        const std::vector<std::pair<std::string, uint64_t>> &files) {
+  std::string out = "Bug report summary\n\n";
+  out += fmt::format("build:    {} (compiled {})\n", s.build, s.built);
+  out += fmt::format("time:     {}\n", s.time);
+  out += fmt::format("trigger:  {}\n", s.trigger);
+  out += fmt::format("VBlank:   {}\n", s.vblank);
+  if (s.zone >= 0) {
+    out += fmt::format("where:    zone {} room {}", s.zone, s.room);
+    if (!s.roomName.empty())
+      out += fmt::format(" - {}", s.roomName);
+    if (!s.areaTitle.empty())
+      out += fmt::format(" ({})", s.areaTitle);
+    out += '\n';
+  } else {
+    out += "where:    unknown\n";
+  }
+  out += "\nlast events (events.log has the whole 5 minutes):\n";
+  if (s.lastEvents.empty())
+    out += "  (none)\n";
+  for (const auto &e : s.lastEvents)
+    out += "  " + e + "\n";
+  out += "\nfiles:\n";
+  for (const auto &[name, size] : files)
+    out += fmt::format("  {:<18} {}\n", name, size);
+  out += "\nstate.csv is one row per VBlank for the last 5 minutes. note.txt is yours to fill in.\n";
+  return out;
+}
+
 
 // --- writer ----------------------------------------------------------------
 
@@ -314,18 +347,48 @@ fs::path BugReportWriter::write(const BugReportCapture &c) const {
     ok &= png(dir / "screen.png", c.current);
   for (const auto &f : c.shots)
     ok &= png(dir / "shots" / fmt::format("vblank_{:07}.png", f.vblank), f);
+  if (!c.states.empty()) {
+    std::string csv = stateCsvHeader();
+    csv.reserve(csv.size() + c.states.size() * 40);
+    char row[128];
+    for (const auto &r : c.states)
+      csv.append(row, formatStateRow(row, sizeof row, r));
+    ok &= writeText(dir / "state.csv", csv);
+  }
+  ok &= writeText(dir / "events.log", c.events.empty() ? std::string("(no events)\n") : c.events);
   // The log last, so it includes what this report printed so far.
   std::string where;
   std::string log = readLogTail(4u << 20, where);
   if (log.empty())
     log = "(no log: " + where + ")\n";
   ok &= writeText(dir / "log_tail.txt", log);
+  // The summary after everything it lists.
+  {
+    std::vector<std::pair<std::string, uint64_t>> files;
+    for (const auto &e : fs::directory_iterator(dir, ec)) {
+      const std::string name = e.path().filename().string();
+      if (e.is_directory(ec)) {
+        uint64_t n = 0;
+        for (const auto &f : fs::directory_iterator(e.path(), ec)) {
+          (void)f;
+          ++n;
+        }
+        files.emplace_back(name + "/ (" + std::to_string(n) + " files)", 0);
+      } else {
+        files.emplace_back(name, static_cast<uint64_t>(e.file_size(ec)));
+      }
+    }
+    std::sort(files.begin(), files.end());
+    files.emplace_back("summary.txt", 0);
+    ok &= writeText(dir / "summary.txt", summaryText(c.summary, files));
+  }
   return ok ? dir : fs::path{};
 }
 
 bool BugReportWriter::submit(BugReportCapture capture) {
   if (busy_.exchange(true, std::memory_order_acq_rel))
     return false;
+  std::lock_guard<std::mutex> lk(threadMtx_);
   if (thread_.joinable())
     thread_.join(); // finished: busy_ was false
   try {
@@ -364,6 +427,7 @@ bool BugReportWriter::waitIdle(int timeoutMs) const {
 }
 
 void BugReportWriter::wait() {
+  std::lock_guard<std::mutex> lk(threadMtx_);
   if (thread_.joinable())
     thread_.join();
 }

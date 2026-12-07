@@ -86,6 +86,7 @@ add_library(ps1Runtime_lib STATIC
     src/debug/vs_items.cpp
     src/debug/bug_report.cpp
     src/debug/log_ring.cpp
+    src/debug/report_rings.cpp
     src/debug/log_level.cpp
     src/spu/spu.cpp
     src/dma/dma.cpp

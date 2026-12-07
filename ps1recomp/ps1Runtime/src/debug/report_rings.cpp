@@ -1,0 +1,184 @@
+// The state and event rings of a bug report. See runtime/debug/report_rings.h.
+
+#include "runtime/debug/report_rings.h"
+
+#include "runtime/debug/log_level.h"
+
+#include <algorithm>
+#include <atomic>
+#include <cstdio>
+#include <cstring>
+
+namespace ps1::debug {
+
+// --- state ring ------------------------------------------------------------
+
+StateRing::StateRing(std::size_t capacity)
+    : buf_(new StateRecord[std::max<std::size_t>(capacity, 1)]),
+      cap_(std::max<std::size_t>(capacity, 1)) {}
+
+void StateRing::push(const StateRecord &r) {
+  buf_[head_] = r;
+  head_ = (head_ + 1) % cap_;
+  if (count_ < cap_)
+    ++count_;
+}
+
+const char *stateCsvHeader() {
+  return "vblank,zone,room,control,menu,transition,event,hp,hp_max,mp\n";
+}
+
+std::size_t formatStateRow(char *buf, std::size_t n, const StateRecord &r) {
+  int w;
+  if (r.hasStats)
+    w = std::snprintf(buf, n, "%u,%u,%u,%u,%02X,%u,%u,%u,%u,%u\n", r.vblank, r.zone, r.room,
+                      r.control, r.menu, r.transition, r.event, r.hp, r.hpMax, r.mp);
+  else
+    w = std::snprintf(buf, n, "%u,%u,%u,%u,%02X,%u,%u,,,\n", r.vblank, r.zone, r.room, r.control,
+                      r.menu, r.transition, r.event);
+  return (w > 0 && static_cast<std::size_t>(w) < n) ? static_cast<std::size_t>(w) : 0;
+}
+
+std::string stateCsv(const StateRing &ring) {
+  std::string out = stateCsvHeader();
+  out.reserve(out.size() + ring.size() * 40);
+  char row[128];
+  for (std::size_t i = 0; i < ring.size(); ++i)
+    out.append(row, formatStateRow(row, sizeof row, ring.at(i)));
+  return out;
+}
+
+// --- event ring ------------------------------------------------------------
+
+EventRing::EventRing(std::size_t capacity)
+    : buf_(new Slot[std::max<std::size_t>(capacity, 1)]),
+      cap_(std::max<std::size_t>(capacity, 1)) {}
+
+void EventRing::push(uint32_t vblank, std::string_view text) {
+  while (!text.empty() && (text.back() == '\n' || text.back() == '\r'))
+    text.remove_suffix(1);
+  if (text.size() > kTextMax)
+    text = text.substr(0, kTextMax);
+  std::lock_guard<std::mutex> lk(mtx_);
+  if (count_ > 0) {
+    Slot &last = buf_[(head_ + cap_ - 1) % cap_];
+    if (last.len == text.size() && std::memcmp(last.text, text.data(), text.size()) == 0) {
+      ++last.repeat;
+      return;
+    }
+  }
+  Slot &s = buf_[head_];
+  s.vblank = vblank;
+  s.repeat = 1;
+  s.len = static_cast<uint16_t>(text.size());
+  std::memcpy(s.text, text.data(), text.size());
+  head_ = (head_ + 1) % cap_;
+  if (count_ < cap_)
+    ++count_;
+}
+
+std::size_t EventRing::formatSlot(char *out, std::size_t n, const Slot &s) {
+  // "vblank  text (xN)\n"; truncated, never overrun.
+  int w = std::snprintf(out, n, "%7u  %.*s", s.vblank, static_cast<int>(s.len), s.text);
+  if (w < 0)
+    return 0;
+  std::size_t len = std::min<std::size_t>(static_cast<std::size_t>(w), n - 1);
+  if (s.repeat > 1 && len + 16 < n)
+    len += static_cast<std::size_t>(std::snprintf(out + len, n - len, " (x%u)", s.repeat));
+  if (len + 1 < n)
+    out[len++] = '\n';
+  return len;
+}
+
+std::string EventRing::text(uint32_t nowVblank, uint32_t windowVblanks) const {
+  std::lock_guard<std::mutex> lk(mtx_);
+  const uint32_t from = nowVblank > windowVblanks ? nowVblank - windowVblanks : 0;
+  std::string out;
+  char line[kTextMax + 48];
+  for (std::size_t i = 0; i < count_; ++i) {
+    const Slot &s = at(i);
+    if (s.vblank < from)
+      continue;
+    out.append(line, formatSlot(line, sizeof line, s));
+  }
+  return out;
+}
+
+std::vector<std::string> EventRing::last(std::size_t n) const {
+  std::lock_guard<std::mutex> lk(mtx_);
+  std::vector<std::string> out;
+  char line[kTextMax + 48];
+  for (std::size_t i = count_ > n ? count_ - n : 0; i < count_; ++i) {
+    std::string l(line, formatSlot(line, sizeof line, at(i)));
+    if (!l.empty() && l.back() == '\n')
+      l.pop_back();
+    out.push_back(std::move(l));
+  }
+  return out;
+}
+
+void EventRing::dumpRaw(void (*write)(void *, const char *, std::size_t), void *ctx) const {
+  char line[kTextMax + 48];
+  const std::size_t count = std::min(count_, cap_);
+  for (std::size_t i = 0; i < count; ++i)
+    if (const std::size_t n = formatSlot(line, sizeof line, at(i)))
+      write(ctx, line, n);
+}
+
+// --- what counts as an event -----------------------------------------------
+
+bool isEventLine(std::string_view line, int level) {
+  if (level >= ps1::log::Warn)
+    return true;
+  // Tags whose every line is an event: overlay (de)activation, stalls, CD
+  // reads, warps, report and crash notes, load timing, the GPU and BIOS
+  // layers. Add a tag here to pick up a new log line.
+  static constexpr std::string_view kTags[] = {"overlay",  "stall",     "cdread", "cdrom",
+                                               "gpu",      "bios",      "dispatch", "warp",
+                                               "crash",    "bugreport", "load-turbo", "savelist"};
+  const std::string tag = ps1::log::tagOf(line);
+  for (const auto t : kTags)
+    if (tag == t)
+      return true;
+  return false;
+}
+
+// --- globals ---------------------------------------------------------------
+
+namespace {
+std::atomic<uint32_t> g_vblank{0};
+StateRing *g_state = nullptr;
+EventRing *g_events = nullptr;
+} // namespace
+
+void setCurrentVblank(uint32_t v) { g_vblank.store(v, std::memory_order_relaxed); }
+uint32_t currentVblank() { return g_vblank.load(std::memory_order_relaxed); }
+
+void initReportRings() {
+  if (!g_state)
+    g_state = new StateRing(kRingVblanks);
+  if (!g_events)
+    g_events = new EventRing(4096);
+}
+
+StateRing *stateRing() { return g_state; }
+EventRing *eventRing() { return g_events; }
+
+void noteLogLine(std::string_view line, int level) {
+  if (g_events && isEventLine(line, level))
+    g_events->push(currentVblank(), line);
+}
+
+void dumpStateRaw(void (*write)(void *, const char *, std::size_t), void *ctx) {
+  if (!g_state)
+    return;
+  const char *h = stateCsvHeader();
+  write(ctx, h, std::strlen(h));
+  char row[128];
+  const std::size_t count = std::min(g_state->size(), g_state->capacity());
+  for (std::size_t i = 0; i < count; ++i)
+    if (const std::size_t n = formatStateRow(row, sizeof row, g_state->at(i)))
+      write(ctx, row, n);
+}
+
+} // namespace ps1::debug
