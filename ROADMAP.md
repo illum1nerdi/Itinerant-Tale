@@ -119,7 +119,11 @@ Order matters here. Reach gameplay first, then do controller support **before an
       - Past-the-wyvern traced at 4×: 184 reads, 0 restarts. Reviewer: fixed as asked. Regress 5/5.
       - **Waiting on the user:** load turbo, a loader patch, or leave it (PROGRESS questions).
 - [ ] **Gameplay bug reports (user request, 2026-12-05).** Once the game looks finished, the user plays it and finds bugs; they need a way to hand over what happened. Design in `docs/notes/bug-reports.md`.
-- [ ] **Fast forward (user request, 2026-12-05; moved up because it speeds up every test run).** Run the game faster than real time while a button is held, or as a toggle, for example 2×, 4× or unlimited.
+- [x] **Fast forward (user request, 2026-12-05; moved up because it speeds up every test run).**
+  - **Closed 2026-12-07:**
+    - 8×, 16× and max keep starting notes (KON 120–1060/s); checkpoints sound-at-8x and sound-at-max.
+    - FMV: 4× held plays 60 VBlanks in ~250 ms, and after release it is back to ~1000 ms with XA in step (checked by hand, not in regress).
+    - The settings entry exists (Settings → Gameplay fast-forward speed, Audio sound during fast forward). Run the game faster than real time while a button is held, or as a toggle, for example 2×, 4× or unlimited.
   - **How:** stop pacing the host loop to 60 Hz and run several guest frames per presented frame. The guest's timers stay tied to guest frames, so the game logic doesn't notice.
   - **Audio:** mute it, or play it sped up, while fast forward is active (a setting).
   - **Bindings and settings:** a hotkey and a controller binding (rebindable), with the speed set in the Settings menu (Gameplay).
@@ -256,7 +260,7 @@ Order matters here. Reach gameplay first, then do controller support **before an
   - **Rebuilder / runtime loader:** the game loads a translation pack (a folder of those files plus a font) and substitutes strings when the game reads them, so the disc image is never modified. Needs the game's text encoding and font table (rood-reverse documents the formats); new glyphs (accents, other scripts) go into a pack font that's built into VRAM at runtime like the other real-art UI.
   - **Layout:** the speech balloons size themselves from the text, so longer translations must fit; check line widths and offer automatic wrapping.
   - *Done when:* a dumped and re-imported English pack round-trips byte-identically, and a test pack with changed lines and accented characters shows in-game.
-- [ ] **GPU accuracy: drop oversized polygons (found 2026-12-07).** Real hardware skips triangles/quads wider than 1023 or taller than 511 pixels; `gpu.cpp` drops only such lines. Match hardware, with a unit test; check no regress screenshot changes.
+- [x] **GPU accuracy: drop oversized polygons (found 2026-12-07).** **Done 2026-12-07:** all four triangle rasterizers; each quad half checked separately; 6 unit tests; regress unchanged. Left: polygon vertices aren't sign-extended to 11 bits as lines are (matters only for hand-built primitives). Real hardware skips triangles/quads wider than 1023 or taller than 511 pixels; `gpu.cpp` drops only such lines. Match hardware, with a unit test; check no regress screenshot changes.
 - [ ] **Smooth gradients and a dithering toggle (user request, 2026-12-05).** The PS1 draws Gouraud shading and blending in 15-bit colour, with a 4×4 dither to hide the banding.
   - **High-precision colour:** an option to shade, blend and store colour at 8 bits per channel (or more) in the hardware renderer, so gradients (sky, fog, lighting, the red gradient backgrounds) are smooth.
   - **Original dithering:** a toggle for the PS1 dither pattern, default on until we've compared how both look (user's call). Off in high-precision mode unless chosen.
