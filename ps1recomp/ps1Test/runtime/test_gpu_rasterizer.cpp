@@ -66,3 +66,64 @@ TEST_F(GpuRasterizerTest, MonochromeQuadDrawsTwoTriangles) {
   // Outside
   EXPECT_EQ(vram[9 * GPU::VRAM_WIDTH + 10].raw, 0);
 }
+
+// Hardware skips polygons whose vertices are 1024+ apart horizontally or 512+
+// vertically (each triangle of a quad on its own).
+namespace {
+constexpr uint16_t kGreen = 31 << 5;
+uint32_t xy(int x, int y) { return ((y & 0x7FF) << 16) | (x & 0x7FF); }
+} // namespace
+
+TEST_F(GpuRasterizerTest, OversizedWidthTriangleDropped) {
+  gpu.writeGP0(0x2000FF00);
+  gpu.writeGP0(xy(0, 0));
+  gpu.writeGP0(xy(1024, 0));
+  gpu.writeGP0(xy(0, 100));
+  EXPECT_EQ(gpu.getVRAM()[10 * GPU::VRAM_WIDTH + 10].raw, 0);
+}
+
+TEST_F(GpuRasterizerTest, MaxWidthTriangleDrawn) {
+  gpu.writeGP0(0x2000FF00);
+  gpu.writeGP0(xy(0, 0));
+  gpu.writeGP0(xy(1023, 0));
+  gpu.writeGP0(xy(0, 100));
+  EXPECT_EQ(gpu.getVRAM()[10 * GPU::VRAM_WIDTH + 10].raw, kGreen);
+}
+
+TEST_F(GpuRasterizerTest, OversizedHeightTriangleDropped) {
+  gpu.writeGP0(0x2000FF00);
+  gpu.writeGP0(xy(0, 0));
+  gpu.writeGP0(xy(100, 0));
+  gpu.writeGP0(xy(0, 512));
+  EXPECT_EQ(gpu.getVRAM()[10 * GPU::VRAM_WIDTH + 10].raw, 0);
+}
+
+TEST_F(GpuRasterizerTest, MaxHeightTriangleDrawn) {
+  gpu.writeGP0(0x2000FF00);
+  gpu.writeGP0(xy(0, 0));
+  gpu.writeGP0(xy(100, 0));
+  gpu.writeGP0(xy(0, 511));
+  EXPECT_EQ(gpu.getVRAM()[10 * GPU::VRAM_WIDTH + 10].raw, kGreen);
+}
+
+TEST_F(GpuRasterizerTest, OversizedGouraudTriangleDropped) {
+  gpu.writeGP0(0x3000FF00);
+  gpu.writeGP0(xy(0, 0));
+  gpu.writeGP0(0x0000FF00);
+  gpu.writeGP0(xy(1024, 0));
+  gpu.writeGP0(0x0000FF00);
+  gpu.writeGP0(xy(0, 100));
+  EXPECT_EQ(gpu.getVRAM()[10 * GPU::VRAM_WIDTH + 10].raw, 0);
+}
+
+TEST_F(GpuRasterizerTest, QuadDropsOnlyOversizedHalf) {
+  // Halves are (v0,v1,v2) and (v1,v2,v3); only the second spans 1030 px.
+  gpu.writeGP0(0x2800FF00);
+  gpu.writeGP0(xy(0, 0));
+  gpu.writeGP0(xy(10, 0));
+  gpu.writeGP0(xy(0, 10));
+  gpu.writeGP0(xy(1030, 10));
+  const Color16 *vram = gpu.getVRAM();
+  EXPECT_EQ(vram[2 * GPU::VRAM_WIDTH + 2].raw, kGreen);
+  EXPECT_EQ(vram[9 * GPU::VRAM_WIDTH + 500].raw, 0);
+}
