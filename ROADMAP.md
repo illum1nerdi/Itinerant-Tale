@@ -460,6 +460,15 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - **Check:** the chosen file is verified (right game, readable; see the disc-image item); a clear message if it's wrong, and the player stays on the page.
     - **Storage:** the path is saved in settings.toml. If the saved path later goes missing, this page comes back even after First Boot is done.
     - **No back door:** there is no "skip" or "continue without disc" choice; the only way out is Quit.
+    - **Merged 2026-12-07:** the page, verification, settings path, scripted runs fail fast.
+    - **Where the game looks (user decision, 2026-12-07)**, before First Boot:
+      1. An explicit command-line or env-var disc, if given (developer use).
+      2. **`DISC/`**, a folder created by the install next to the executable, where the player drops their image. It ships empty with a short readme, and is ignored by git.
+      3. The saved `[disc] path`.
+      4. A sweep of the whole Itinerant Tale install folder tree for disc images, keeping the first valid Vagrant Story image (bounded depth/time; skips build and cache folders).
+      5. Only if all of those fail: the Game files page with the file selector.
+      - A valid find in 2 or 4 is saved as `[disc] path`.
+    - **Follow-up:** load the game EXE from the disc image instead of `extracted/`, so a disc image alone is enough.
   - **Look:** made in engine, out of the game's own assets or art that looks like them.
     - Use the real menu frames and font built at runtime from the user's disc into `game_assets/` (CLAUDE.md "Assets").
     - The fallback is original art matching the game's native UI resolution and style (assets/README.md "Matching the game's look").
