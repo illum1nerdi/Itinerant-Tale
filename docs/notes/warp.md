@@ -20,6 +20,12 @@ Debug mode only (`--debug` / `PS1_DEBUG=1`).
   (the door from Z:R)`, then `[warp] vsync=N arrived: zone Z room R (name), n
   VBlanks` and one `[warp]   exit -> Z:R name tile x,z door d lock f>=v` per
   exit of the room arrived in.
+- For the room sweep (`tools/room_sweep.py`, [room-sweep.md](room-sweep.md)):
+  `PS1_WARP_DWELL=<n>` keeps each room at least n VBlanks before the next
+  warp of a list (the 30 idle frames still apply), and
+  `PS1_WARP_SHOT=<dir>[:<n>]` writes the displayed frame to
+  `<dir>/warp_<zone>_<room>.ppm` n VBlanks (default 120) after each arrival
+  (log: `[warp] vsync=N shot Z:R`).
 - Regress: `warp-snowfly` (wine-cellar fixture → 40:0), and the
   `snowfly-forest` fixture (a save in 40:0, made by regress.py from the
   wine-cellar save with the warp) with `snowfly-forest-map` (map screen opens
