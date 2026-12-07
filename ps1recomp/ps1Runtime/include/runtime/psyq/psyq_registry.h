@@ -22,6 +22,8 @@
 
 #include "runtime/cpu_context.h"
 
+#include <string>
+
 using PsyqHleFn = void (*)(recomp_context *);
 
 /// Register an HLE implementation under the canonical PsyQ name.
@@ -43,6 +45,8 @@ void psyq_entry_hook(const char *name, recomp_context *ctx);
 void psyq_register_diag();
 /// Vagrant Story instant storage chest hooks (src/psyq/vs_chest.cpp).
 void psyq_register_chest();
+/// Vagrant Story 50-slot save list hooks (src/psyq/vs_savelist.cpp).
+void psyq_register_savelist();
 /// Vagrant Story pad-read hook for the confirm/cancel swap (src/psyq/vs_confirm.cpp).
 void psyq_register_confirm_swap();
 /// Whether a Vagrant Story menu or prompt owns the pad now (vs_confirm.cpp).
@@ -53,6 +57,8 @@ bool vs_menu_owns_pad(const uint8_t *ram);
 // instruction and picks one with recomp_flag("<name>"). Flags come from
 // PS1_FLAGS (comma-separated) and recomp_set_flag (e.g. --skipintro).
 bool recomp_flag(const char *name);
+/// Where the 50-slot save list finds card1.mcd .. card10.mcd (vs_savelist.cpp).
+void psyq_savelist_set_card_dir(const std::string &dir);
 void recomp_set_flag(const char *name, bool on);
 
 /// Register the built-in HLE implementations that ship with ps1Runtime.

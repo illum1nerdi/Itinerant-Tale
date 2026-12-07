@@ -188,6 +188,17 @@ audio = "play"
 #   "classic"  the original: "Check container?", the memory-card access and
 #              the SAVE screen. PS1_CHEST=classic|instant overrides this.
 storage_chest = "instant"
+# Saving and loading:
+#   "list"     the default: no "Memory Card Slot 1/2" picker. SAVE and LOAD
+#              open one list of 50 slots, 5 per card file (memcards/card1.mcd
+#              .. card10.mcd; slot N is on card ceil(N/5)). R1/L1, or Down on
+#              the last row and Up on the first, go to the next/previous card.
+#              Each card file is a standard PS1 card, created with its first
+#              save. Slot 1-5 is card1.mcd and 6-10 card2.mcd, as before.
+#   "classic"  the original two-card picker. PS1_SAVE_LIST overrides this.
+save_list = "list"
+# "S<card>" in the corner of each save's picture in the list (PS1_SAVE_LABELS=0|1).
+save_list_labels = true
 
 [menus]
 # Which button confirms in the game's menus, prompts and card screens:

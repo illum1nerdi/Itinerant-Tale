@@ -150,6 +150,30 @@ bool MemoryCard::attachFile(const std::string &path) {
   return saveToFile(path);
 }
 
+bool MemoryCard::remount(const std::string &path) {
+  if (path == backingPath_)
+    return true;
+  if (cmd_ != Cmd::None)
+    return false; // an SIO command is mid-transfer
+  if (!flush()) {
+    fmt::print(stderr, "[MemCard] {} has unsaved changes; not switching cards\n",
+               backingPath_);
+    return false;
+  }
+  const uint8_t flag = flag_;
+  std::error_code ec;
+  if (std::filesystem::exists(path, ec)) {
+    if (!loadFromFile(path))
+      return false;
+  } else {
+    formatImage();
+  }
+  backingPath_ = path;
+  dirty_ = false;
+  flag_ = flag;
+  return true;
+}
+
 // Called after every completed card operation (an SIO sector, a BIOS file
 // write) so a crash, or the fast exit that skips destructors, cannot lose a
 // save -- but once per operation, not once per 128-byte sector of it.

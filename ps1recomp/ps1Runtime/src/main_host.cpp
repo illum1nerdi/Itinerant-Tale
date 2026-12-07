@@ -612,6 +612,12 @@ static void loadGameControls(const std::string &configPath) {
 
 // [game] storage_chest: "instant" (default) or "classic". PS1_CHEST overrides.
 static std::string g_storageChest = "instant";
+// [game] save_list: "list" (default; one list of 50 slots over 10 card
+// files, src/psyq/vs_savelist.cpp) or "classic" (the two-card picker).
+// save_list_labels: the "S#" card label on each save. PS1_SAVE_LIST and
+// PS1_SAVE_LABELS=0|1 override.
+static std::string g_saveList = "list";
+static bool g_saveListLabels = true;
 
 static void parseGameOptions(const std::string &text) {
   try {
@@ -619,6 +625,10 @@ static void parseGameOptions(const std::string &text) {
     const auto doc = toml::parse(in, "controls.toml");
     if (doc.contains("game") && doc.at("game").contains("storage_chest"))
       g_storageChest = toml::find<std::string>(doc.at("game"), "storage_chest");
+    if (doc.contains("game") && doc.at("game").contains("save_list"))
+      g_saveList = toml::find<std::string>(doc.at("game"), "save_list");
+    if (doc.contains("game") && doc.at("game").contains("save_list_labels"))
+      g_saveListLabels = toml::find<bool>(doc.at("game"), "save_list_labels");
   } catch (const std::exception &e) {
     fmt::print(stderr, "[game] controls.toml: {}\n", e.what());
   }
@@ -636,6 +646,19 @@ static void applyStorageChest() {
   }
   recomp_set_flag("instantchest", g_storageChest == "instant");
   fmt::print("[game] storage chest: {}\n", g_storageChest);
+  if (const char *e = std::getenv("PS1_SAVE_LIST"); e && *e)
+    g_saveList = e;
+  if (g_saveList != "list" && g_saveList != "classic") {
+    fmt::print(stderr, "[game] save_list: unknown \"{}\" (list, classic); using list\n",
+               g_saveList);
+    g_saveList = "list";
+  }
+  if (const char *e = std::getenv("PS1_SAVE_LABELS"); e && *e)
+    g_saveListLabels = std::string(e) != "0";
+  recomp_set_flag("savelist", g_saveList == "list");
+  recomp_set_flag("savelistlabels", g_saveListLabels);
+  fmt::print("[game] save list: {}{}\n", g_saveList,
+             g_saveList == "list" && !g_saveListLabels ? " (no card labels)" : "");
 }
 
 static void loadControls() {
@@ -1321,9 +1344,19 @@ int main(int argc, char *argv[]) {
         fmt::print(stderr, "[bugreport] FAILED to write a report under {}\n",
                    g_bugReports.root().string());
     };
+    // The 50-slot list (vs_savelist.cpp) mounts card<N>.mcd, N = 1..10, in
+    // port 1 as it needs them; port 2 is then empty.
+    psyq_savelist_set_card_dir(cardDir.string());
+    const bool saveList = recomp_flag("savelist");
     for (int slot = 0; slot < 2; ++slot) {
       const auto file = cardDir / fmt::format("card{}.mcd", slot + 1);
       auto &card = input.getMemoryCard(slot);
+      if (slot == 1 && saveList) {
+        // card2.mcd is slots 6-10, mounted in port 1 when needed: no second
+        // MemoryCard may back the same file.
+        card.setPresent(false);
+        continue;
+      }
       if (card.attachFile(file.string()))
         fmt::print("[MemCard] slot {} -> {}\n", slot + 1, file.string());
       else

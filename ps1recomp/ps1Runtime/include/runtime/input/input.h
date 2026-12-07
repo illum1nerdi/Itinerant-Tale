@@ -60,6 +60,13 @@ public:
   /// created from the formatted card.  Later writes are flushed there.
   bool attachFile(const std::string &path);
 
+  /// Swap in the card file `path` as if the same card stayed inserted (the
+  /// FLAG byte is kept). A missing file is a formatted card that is only
+  /// written to disk once something is saved on it. Pending writes to the
+  /// previous file are flushed first. False if `path` exists but is unusable.
+  bool remount(const std::string &path);
+  const std::string &backingPath() const { return backingPath_; }
+
   bool loadFromFile(const std::string &path);
   bool saveToFile(const std::string &path) const;
 

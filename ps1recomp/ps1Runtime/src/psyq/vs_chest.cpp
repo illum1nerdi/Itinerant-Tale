@@ -39,6 +39,8 @@
 #include "runtime/memory.h"
 #include "runtime/psyq/psyq_registry.h"
 #include "runtime/psyq/psyq_state.h"
+#include "runtime/psyq/vs_guest.h"
+#include "runtime/psyq/vs_savelist.h"
 
 #include <fmt/format.h>
 
@@ -50,10 +52,9 @@
 #include <string>
 #include <vector>
 
-extern void recomp_dispatch(uint8_t *rdram, recomp_context *ctx, uint32_t addr);
-
 namespace ps1::psyq {
 namespace {
+using namespace guest;
 
 // --- Game addresses (USA). MENU7 lives at 0x80102800. -----------------------
 constexpr uint32_t kSettings = 0x80060020;        // vs_main_settings (0x20 bytes)
@@ -108,44 +109,7 @@ bool g_findTried = false;   // ... and the silent card read   // this chest visi
 // PS1_DEBUG_CHEST=<vsync>[,<vsync>...]: open a chest at each (test aid).
 std::vector<uint32_t> g_debugOpenAt;
 
-uint8_t *ram(recomp_context *ctx) { return ctx->mem->ramPtr(); }
-uint32_t rd32(recomp_context *ctx, uint32_t a) {
-  uint32_t v;
-  std::memcpy(&v, ram(ctx) + (a & 0x1FFFFF), 4);
-  return v;
-}
-uint16_t rd16(recomp_context *ctx, uint32_t a) {
-  uint16_t v;
-  std::memcpy(&v, ram(ctx) + (a & 0x1FFFFF), 2);
-  return v;
-}
-uint8_t rd8(recomp_context *ctx, uint32_t a) { return ram(ctx)[a & 0x1FFFFF]; }
-void wr8(recomp_context *ctx, uint32_t a, uint8_t v) { ram(ctx)[a & 0x1FFFFF] = v; }
-void wr16(recomp_context *ctx, uint32_t a, uint16_t v) {
-  std::memcpy(ram(ctx) + (a & 0x1FFFFF), &v, 2);
-}
-void wr32(recomp_context *ctx, uint32_t a, uint32_t v) {
-  std::memcpy(ram(ctx) + (a & 0x1FFFFF), &v, 4);
-}
-
-// Calls a guest function; up to six arguments (the last two on the stack).
-// At the hooked function's entry its frame isn't built yet, so the stack
-// below $sp is free. Every register is put back; returns v0.
-uint32_t callGuest(recomp_context *ctx, uint32_t fn, uint32_t a0 = 0, uint32_t a1 = 0,
-                   uint32_t a2 = 0, uint32_t a3 = 0, uint32_t s4 = 0, uint32_t s5 = 0) {
-  const ps1::CPUContext saved = static_cast<const ps1::CPUContext &>(*ctx);
-  ctx->r[29] -= 0x40;
-  wr32(ctx, ctx->r[29] + 16, s4);
-  wr32(ctx, ctx->r[29] + 20, s5);
-  ctx->r[4] = a0;
-  ctx->r[5] = a1;
-  ctx->r[6] = a2;
-  ctx->r[7] = a3;
-  recomp_dispatch(ram(ctx), ctx, fn);
-  const uint32_t v0 = ctx->r[2];
-  static_cast<ps1::CPUContext &>(*ctx) = saved;
-  return v0;
-}
+// ram/rd*/wr*/callGuest: runtime/psyq/vs_guest.h.
 
 // The save format's key stream (rood-reverse memcard.h "decode").
 void decode(uint32_t key, uint8_t *p, size_t n) {
@@ -184,7 +148,7 @@ Identity settingsIdentity(recomp_context *ctx) {
 
 // --- ChestStore: the card side. ---------------------------------------------
 struct SaveRef {
-  int slot = 0; // card 0/1
+  int slot = 0; // card 0/1 (with the 50-slot list: card file 0..9)
   int file = 0; // 1..5 ("BASLUS-01040VAG<file>")
 };
 
@@ -194,6 +158,8 @@ input::MemoryCard *card(recomp_context *ctx, int slot) {
   input::InputController *in = ctx->mem->input();
   if (!in)
     return nullptr;
+  if (savelist::on())
+    return savelist::mount(in, slot);
   input::MemoryCard &c = in->getMemoryCard(slot);
   return c.isPresent() ? &c : nullptr;
 }
@@ -252,10 +218,10 @@ bool matches(const std::array<uint8_t, kInfoSize> &info, const Identity &id) {
          saves == id.cumulativeSaveCount && generation == id.generation;
 }
 
-// findCurrentSave: card 1, then card 2.
+// findCurrentSave: card 1, then card 2 (with the 50-slot list: every card file).
 std::optional<SaveRef> findCurrentSave(recomp_context *ctx) {
   const Identity id = settingsIdentity(ctx);
-  for (int slot = 0; slot < 2; ++slot) {
+  for (int slot = 0; slot < (savelist::on() ? savelist::kCards : 2); ++slot) {
     const input::MemoryCard *c = card(ctx, slot);
     if (!c)
       continue;
@@ -449,6 +415,15 @@ void hook_chest_debug(recomp_context *ctx) {
 }
 
 } // namespace
+
+// For the 50-slot list (vs_savelist.cpp): the decoded info frame of a save.
+bool savelist::readSaveInfo(const input::MemoryCard &c, int file, uint8_t out[0x80]) {
+  const auto info = readInfo(c, file);
+  if (info)
+    std::memcpy(out, info->data(), kInfoSize);
+  return info.has_value();
+}
+
 } // namespace ps1::psyq
 
 void psyq_register_chest() {

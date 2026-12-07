@@ -134,6 +134,9 @@ def main():
                          "directory (a regress fixture: a save to load from)")
     ap.add_argument("--card2", default="",
                     help="memory card image copied to card2.mcd (see --card)")
+    ap.add_argument("--extra-card", action="append", default=[], metavar="PATH",
+                    help="memory card image copied under its own name (e.g. card7.mcd, "
+                         "for the 50-slot save list); repeatable")
     ap.add_argument("--stop-when", action="append", default=[], metavar="REGEX",
                     help="end the run early once every REGEX (repeatable) has matched a line of "
                          "output; the run then settles 2 s and ends as a normal timeout. -s stays "
@@ -196,6 +199,9 @@ def main():
     if a.card2:
         os.makedirs(env["PS1_MEMCARD_DIR"], exist_ok=True)
         shutil.copyfile(a.card2, os.path.join(env["PS1_MEMCARD_DIR"], "card2.mcd"))
+    for extra in a.extra_card:
+        os.makedirs(env["PS1_MEMCARD_DIR"], exist_ok=True)
+        shutil.copyfile(extra, os.path.join(env["PS1_MEMCARD_DIR"], os.path.basename(extra)))
     if a.input:
         env["PS1_INPUT_SCRIPT"] = a.input
     if not a.full_intro:

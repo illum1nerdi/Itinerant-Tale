@@ -8175,6 +8175,56 @@ module = "BATTLE"
 name = "vs_pad_read"
 address = "0x80043940"
 
+[[entry_hooks]]
+name = "vs_savelist_save_m7"
+address = "0x80107268"
+module = "MENU7"
+
+[[entry_hooks]]
+name = "vs_savelist_save_ti"
+address = "0x8006E00C"
+module = "TITLE"
+
+[[entry_hooks]]
+name = "vs_savelist_load_m7"
+address = "0x801081DC"
+module = "MENU7"
+
+[[entry_hooks]]
+name = "vs_savelist_load_ti"
+address = "0x8006CABC"
+module = "TITLE"
+
+[[entry_hooks]]
+name = "vs_savelist_sfiles_m7"
+address = "0x80106554"
+module = "MENU7"
+
+[[entry_hooks]]
+name = "vs_savelist_sfiles_ti"
+address = "0x8006D2F8"
+module = "TITLE"
+
+[[entry_hooks]]
+name = "vs_savelist_lfiles_m7"
+address = "0x8010787C"
+module = "MENU7"
+
+[[entry_hooks]]
+name = "vs_savelist_lfiles_ti"
+address = "0x8006C15C"
+module = "TITLE"
+
+[[entry_hooks]]
+name = "vs_savelist_int_m7"
+address = "0x801047A8"
+module = "MENU7"
+
+[[entry_hooks]]
+name = "vs_savelist_int_ti"
+address = "0x8006A860"
+module = "TITLE"
+
 
 # From configs/patches.txt (tools/regen.py)
 [[patches]]

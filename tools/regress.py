@@ -31,7 +31,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CONFIG = os.path.join(REPO, "configs", "regress.toml")
 FIXTURES = os.path.join(REPO, "game_assets", "test_fixtures")
 # What the card holds after a save: the directory entry of VS's save file.
-SAVE_MARK = b"BASLUS-01040VAG1"
+SAVE_MARK = b"BASLUS-01040VAG"  # any VS save file (VAG1..VAG5)
 
 # Failures in any checkpoint.
 GLOBAL_FORBID = [
@@ -155,6 +155,11 @@ def run(cp, build, fixtures):
                         cmd[cmd.index(flag) + 1] = card
                     else:
                         cmd += [flag, card]
+            # The 50-slot save list's other card files (card3..card10.mcd).
+            for n in range(3, 11):
+                card = os.path.join(src, "memcards", f"card{n}.mcd")
+                if os.path.exists(card):
+                    cmd += ["--extra-card", card]
         # The default Cross taps would cancel the LOAD screens.
         env = [kv for kv in env if not kv.startswith("PS1_AUTO_CROSS=")]
     if steps:

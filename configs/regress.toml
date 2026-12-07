@@ -39,7 +39,7 @@ shots = 0
 input = """1100:start,1300:cross,21500:circle,wait:0x800F51C0=0/1500:triangle@45,\
 +60:down,+30:down,+30:circle,wait:0x800F51C0=0x47/300,\
 +200:circle,+120:circle,+200:circle,+200:circle"""
-env = ["PS1_AUTO_CROSS=240,21300", "PS1_FLAGS=saveanywhere"]
+env = ["PS1_AUTO_CROSS=240,21300", "PS1_FLAGS=saveanywhere", "PS1_SAVE_LIST=classic"]
 # From a fresh boot: START on the title (CONTINUE is the cursor once a save
 # exists) opens LOAD; circle confirms (cross cancels). The last circle
 # dismisses "Game loaded."; then the fight starts with its menu closed.
@@ -49,8 +49,10 @@ wait:0x800F51C0=0x3F/4000"""
 [defaults]
 speed = "8"
 # Before 21300 the Cross taps (every 240 VBlanks) get through the title,
-# NEW GAME and the opening scenes into the first fight.
-env = ["PS1_AUTO_CROSS=240,21300"]
+# NEW GAME and the opening scenes into the first fight. The scripts here walk
+# the classic two-card SAVE/LOAD screens; the save-list-* checkpoints turn the
+# 50-slot list (the player default) back on.
+env = ["PS1_AUTO_CROSS=240,21300", "PS1_SAVE_LIST=classic"]
 
 [[checkpoint]]
 name = "boot-to-new-game"  # the Cross taps start NEW GAME; ends in the opening
@@ -258,3 +260,77 @@ load = """1300:start/20,1800:circle/20,2200:down,2500:circle/20,3000:up,3100:cir
 3700:circle/20,wait:0x800F51C0=0x3F/4000"""
 input = "wait:0x800F51C0=0/1500:triangle@45"
 expect = ['wait:0x800F51C0=0/1500:triangle@45 met']
+
+# The 50-slot save list (vs_savelist.cpp; the player default). No card picker:
+# SAVE and LOAD open the file list on the card of the newest save; R1/L1 page
+# to the next/previous card file (5 slots each, wrapping 10 -> 1). Slot N is
+# on card<ceil(N/5)>.mcd. The fixture's save is slot 1 (card1.mcd, file 1).
+# Title > START > the list (on that newest save) > circle loads it.
+[[checkpoint]]
+name = "save-list-slot1"  # overwrite slot 1 (card 1 file 1): "Overwrite?" > YES
+seconds = 30
+shots = 0
+from_save = "opening"
+load = """1300:start/20,1800:circle/20,2400:circle/20,wait:0x800F51C0=0x3F/4000"""
+input = """wait:0x800F51C0=0/1500:triangle@45,+60:down,+30:down,+30:circle,wait:0x800F51C0=0x47/300,+200:circle,+200:circle,+200:up,+60:circle,+150:circle,wait:0x800F51C0=0x47/61"""
+env = ["PS1_FLAGS=saveanywhere", "PS1_SAVE_LIST=list"]
+expect = ['\[savelist\] vsync=\d+ save list on card 1', '\[MemCard\] wrote .*card1\.mcd',
+          'wait:0x800F51C0=0x47/61 met']
+card_saved = ["card1.mcd"]
+
+[[checkpoint]]
+name = "save-list-slot1-reload"
+seconds = 30
+shots = 0
+from_save = "opening"
+from_card = "save-list-slot1"
+load = """1300:start/20,1800:circle/20,2400:circle/20,wait:0x800F51C0=0x3F/4000"""
+input = "wait:0x800F51C0=0/1500:triangle@45"
+env = ["PS1_SAVE_LIST=list"]
+expect = ['\[savelist\] vsync=\d+ load list on card 1', 'wait:0x800F51C0=0/1500:triangle@45 met']
+
+[[checkpoint]]
+name = "save-list-slot7"  # R1 to card 2, down to its file 2: slot 7, a new save on a new card file
+seconds = 30
+shots = 0
+from_save = "opening"
+load = """1300:start/20,1800:circle/20,2400:circle/20,wait:0x800F51C0=0x3F/4000"""
+input = """wait:0x800F51C0=0/1500:triangle@45,+60:down,+30:down,+30:circle,wait:0x800F51C0=0x47/300,+200:circle,+200:r1,+60:down,+60:circle,+200:circle,+150:circle,wait:0x800F51C0=0x47/61"""
+env = ["PS1_FLAGS=saveanywhere", "PS1_SAVE_LIST=list"]
+expect = ['\[savelist\] vsync=\d+ card 2 \(slots 6-10\)', '\[MemCard\] wrote .*card2\.mcd',
+          'wait:0x800F51C0=0x47/61 met']
+card_saved = ["card2.mcd"]
+
+[[checkpoint]]
+name = "save-list-slot7-reload"  # the list opens on the newest save (slot 7)
+seconds = 30
+shots = 0
+from_save = "opening"
+from_card = "save-list-slot7"
+load = """1300:start/20,1800:circle/20,2400:circle/20,wait:0x800F51C0=0x3F/4000"""
+input = "wait:0x800F51C0=0/1500:triangle@45"
+env = ["PS1_SAVE_LIST=list"]
+expect = ['\[savelist\] vsync=\d+ load list on card 2', 'wait:0x800F51C0=0/1500:triangle@45 met']
+
+[[checkpoint]]
+name = "save-list-slot50"  # L1 wraps to card 10, down x4 to its file 5: slot 50
+seconds = 30
+shots = 0
+from_save = "opening"
+load = """1300:start/20,1800:circle/20,2400:circle/20,wait:0x800F51C0=0x3F/4000"""
+input = """wait:0x800F51C0=0/1500:triangle@45,+60:down,+30:down,+30:circle,wait:0x800F51C0=0x47/300,+200:circle,+200:l1,+60:down,+30:down,+30:down,+30:down,+60:circle,+200:circle,+150:circle,wait:0x800F51C0=0x47/61"""
+env = ["PS1_FLAGS=saveanywhere", "PS1_SAVE_LIST=list"]
+expect = ['\[savelist\] vsync=\d+ card 10 \(slots 46-50\)', '\[MemCard\] wrote .*card10\.mcd',
+          'wait:0x800F51C0=0x47/61 met']
+card_saved = ["card10.mcd"]
+
+[[checkpoint]]
+name = "save-list-slot50-reload"
+seconds = 30
+shots = 0
+from_save = "opening"
+from_card = "save-list-slot50"
+load = """1300:start/20,1800:circle/20,2400:circle/20,wait:0x800F51C0=0x3F/4000"""
+input = "wait:0x800F51C0=0/1500:triangle@45"
+env = ["PS1_SAVE_LIST=list"]
+expect = ['\[savelist\] vsync=\d+ load list on card 10', 'wait:0x800F51C0=0/1500:triangle@45 met']

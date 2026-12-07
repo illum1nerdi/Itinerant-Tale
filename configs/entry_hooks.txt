@@ -16,3 +16,16 @@ BATTLE:0x8007629C  vs_chest_debug  # PS1_DEBUG_CHEST=<vsync>: open a chest (test
 # Confirm/cancel swap (ps1Runtime src/psyq/vs_confirm.cpp): who reads the pad
 # (BATTLE's frame or TITLE/ENDING), so the swap knows when menus own it.
 0x80043940  vs_pad_read
+# One save list of 50 slots (ps1Runtime src/psyq/vs_savelist.cpp): skip the card
+# picker, page the file list over 10 card files, slot numbers and "S#" labels.
+# [game] save_list = "classic" / PS1_SAVE_LIST=classic turns them off.
+MENU7:0x80107268  vs_savelist_save_m7    # showSaveMenu
+TITLE:0x8006E00C  vs_savelist_save_ti
+MENU7:0x801081DC  vs_savelist_load_m7    # loadFileMenu
+TITLE:0x8006CABC  vs_savelist_load_ti
+MENU7:0x80106554  vs_savelist_sfiles_m7  # showSaveFilesMenu
+TITLE:0x8006D2F8  vs_savelist_sfiles_ti
+MENU7:0x8010787C  vs_savelist_lfiles_m7  # showLoadFilesMenu
+TITLE:0x8006C15C  vs_savelist_lfiles_ti
+MENU7:0x801047A8  vs_savelist_int_m7     # drawInteger
+TITLE:0x8006A860  vs_savelist_int_ti
