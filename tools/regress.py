@@ -160,6 +160,11 @@ def run(cp, build, fixtures):
                 card = os.path.join(src, "memcards", f"card{n}.mcd")
                 if os.path.exists(card):
                     cmd += ["--extra-card", card]
+            # The Modern chest's second halves, beside their cards
+            # (card<n>.mcd.chest-<key>).
+            for card in sorted(glob.glob(os.path.join(src, "memcards", "card*.mcd.chest-*"))):
+                if not card.endswith(".tmp"):
+                    cmd += ["--extra-card", card]
         # The default Cross taps would cancel the LOAD screens.
         env = [kv for kv in env if not kv.startswith("PS1_AUTO_CROSS=")]
     if steps:

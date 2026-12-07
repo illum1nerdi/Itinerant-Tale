@@ -620,6 +620,9 @@ static std::string g_chestLimits = "classic";
 // files, src/psyq/vs_savelist.cpp) or "classic" (the two-card picker).
 // PS1_SAVE_LIST overrides.
 static std::string g_saveList = "list";
+// [game] list_paging: L2/R2 page through the menus' item lists
+// (src/psyq/vs_listpage.cpp); default true. PS1_LIST_PAGING=0/1 overrides.
+static bool g_listPaging = true;
 
 static void parseGameOptions(const std::string &text) {
   try {
@@ -631,6 +634,8 @@ static void parseGameOptions(const std::string &text) {
       g_chestLimits = toml::find<std::string>(doc.at("game"), "storage_chest_limits");
     if (doc.contains("game") && doc.at("game").contains("save_list"))
       g_saveList = toml::find<std::string>(doc.at("game"), "save_list");
+    if (doc.contains("game") && doc.at("game").contains("list_paging"))
+      g_listPaging = toml::find<bool>(doc.at("game"), "list_paging");
   } catch (const std::exception &e) {
     fmt::print(stderr, "[game] controls.toml: {}\n", e.what());
   }
@@ -667,6 +672,10 @@ static void applyStorageChest() {
   }
   recomp_set_flag("savelist", g_saveList == "list");
   fmt::print("[game] save list: {}\n", g_saveList);
+  if (const char *e = std::getenv("PS1_LIST_PAGING"); e && *e)
+    g_listPaging = std::string(e) != "0" && std::string(e) != "false" && std::string(e) != "off";
+  recomp_set_flag("listpaging", g_listPaging);
+  fmt::print("[game] list paging (L2/R2): {}\n", g_listPaging ? "on" : "off");
 }
 
 static void loadControls() {

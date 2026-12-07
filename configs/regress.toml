@@ -212,6 +212,51 @@ expect = [
 ]
 
 [[checkpoint]]
+name = "modern-chest-save-screen"
+seconds = 150
+shots = 0
+# Modern limits, then a save from the SAVE screen. The first chest stores Cure
+# Root (as instant-chest); the second fills half 2's misc section, opens
+# REMOVE > Misc on the PS1 half, switches to half 2 inside the list (L1), pages
+# it with R2/R2/L2 and closes (triangle). Then COMMAND > DATA > SAVE overwrites
+# slot 1 file 1: half 2 goes beside the new save when its card write ends
+# (the card rename), and the chest's own sidecar of the old save is dropped.
+from_save = "opening"
+input = """wait:0x800F51C0=14/1500,+200:down,+60:circle,+150:left,+100:circle,+100:circle,+100:circle,+100:circle,+250:cross,+300:cross,+300:circle,+300:cross,wait:0x800F51C0=0x3F/3000,\
+wait:0x800F51C0=14/3000,+200:up,+100:circle,+150:left,+200:l1,+200:r2,+60:r2,+60:l2,+150:triangle,wait:0x800F51C0=0x3F/3000,\
+wait:0x800F51C0=0/1500:triangle@45,+60:down,+30:down,+30:circle,wait:0x800F51C0=0x47/300,\
++200:circle,+120:circle,+200:circle,+200:up,+60:circle,+150:circle,wait:0x800F51C0=0x47/61"""
+env = ["PS1_DEBUG_CHEST=3005,6000", "PS1_DEBUG=1", "PS1_CHEATS=invincible",
+       "PS1_CHEST_LIMITS=modern", "PS1_DEBUG_CHEST_FILL=256", "PS1_FLAGS=saveanywhere"]
+expect = [
+    'debug: half 2 filled with 256 misc entries',
+    'showing half 2 \(in the list\)',
+    '\[list\] page down to row 9 of 256',
+    '\[list\] page down to row 17 of 256',
+    '\[list\] page up to row 9 of 256',
+    '\[chest\] vsync=\d+ half 2 saved beside card 1 file 1 \[.*misc=256\]',
+    '\[chest\] half 2 saved beside .*card1\.mcd file 1 on its card write \[.*misc=256\]',
+    'wait:0x800F51C0=0x47/61 met',
+]
+card_saved = ["card1.mcd"]
+
+[[checkpoint]]
+name = "modern-chest-save-screen-reload"
+seconds = 40
+shots = 0
+# The cards (and sidecars) modern-chest-save-screen left: loading the save the
+# SAVE screen wrote finds half 2 beside it, and a chest shows both halves.
+from_save = "opening"
+from_card = "modern-chest-save-screen"
+input = "wait:0x800F51C0=14/1500"
+env = ["PS1_DEBUG_CHEST=3005", "PS1_DEBUG=1", "PS1_CHEATS=invincible", "PS1_CHEST_LIMITS=modern"]
+expect = [
+    '\[chest\] vsync=\d+ half 2 from card 1 file 1 sidecar \[.*misc=256\]',
+    '\[chest\] vsync=\d+ container from card 1 file 1 \[.*misc=1\]',
+    '\[chest\] vsync=\d+ modern: half 2 \[.*misc=256\]',
+]
+
+[[checkpoint]]
 name = "classic-chest"
 seconds = 25
 shots = 0

@@ -51,6 +51,8 @@ void psyq_entry_hook_set_arg(int index, uint32_t value);
 void psyq_register_diag();
 /// Vagrant Story instant storage chest hooks (src/psyq/vs_chest.cpp).
 void psyq_register_chest();
+/// Vagrant Story L2/R2 list paging hook (src/psyq/vs_listpage.cpp).
+void psyq_register_listpage();
 /// Vagrant Story 50-slot save list hooks (src/psyq/vs_savelist.cpp).
 void psyq_register_savelist();
 /// Vagrant Story pad-read hook for the confirm/cancel swap (src/psyq/vs_confirm.cpp).
