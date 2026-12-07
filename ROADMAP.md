@@ -557,6 +557,9 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - a per-save `forest_map.txt` record next to the cards;
     - checkpoints forest-map-modern, forest-map-reload and forest-map-classic; regress 38/38;
     - user questions are in PROGRESS.
+  - **Spacing (user request, 2026-12-07):** forest rooms are spread apart on the MAP so labels never collide.
+    - Outer rooms can sit under the compass and the room name.
+    - User: leave as is and assess during the playthrough.
   - **Original request:** the original map screen only shows the room you are in (that was the premise; see the correction above).
   - **Modern:** the map screen shows every forest room visited so far, laid out together.
   - Each exit is linked to the entrance it leads to, by either a line between them or matching small-font letter labels (A↔A, B↔B…) at both ends, whichever reads better. Letters are likely cleaner where rooms don't sit next to each other. Use the game's small map/menu font.

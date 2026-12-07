@@ -29,7 +29,11 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - Key/sigil flags persist in later saves.
   - The Status EQP column can read 1000, which crowds its neighbour.
 - **Evidence:** `C:\tmp\debug_actions.png`; 1584 unit tests; regress 44/44.
-- **In progress:** Snowfly Forest map spacing (user request: rooms too close, letters overlap).
+- **Snowfly Forest map spacing merged** (user request: rooms too close, letters overlapping).
+  - Room positions are spread ×1.73 through a MENU5 scaleRoomVertices hook; labels are now clear.
+  - Side effect: outer rooms can sit under the compass and the room name.
+  - **User decision:** leave it as is; the user will assess it in the forest during their playthrough.
+  - Evidence: `C:\tmp\forest_map_spaced.png`; regress 44/44.
 
 ## Merges, 2026-12-07 (7): debug menu
 - **Debug menu** (debug mode only): Cheats, Warp and Info pages; it pauses the game anywhere.
