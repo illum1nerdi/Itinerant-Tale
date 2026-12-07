@@ -446,6 +446,12 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - **Skipped under `--debug` / `PS1_DEBUG=1` (user request, 2026-12-06),** so a debug boot goes straight into the game. The skip doesn't set `first_boot_done`, so a later normal launch still shows the menu.
     - Also skipped when the host runs headless or scripted: smoke.py, regress.py, lockstep and `PS1_INPUT_SCRIPT` runs. Those tools must never have to navigate it.
     - `--first-boot` forces it on even with `--debug`, for testing the menu itself.
+  - **Game files first (user decision, 2026-12-07):** if no game files (disc image) are found at start-up, First Boot's very first page asks for their location, and nothing else can continue until valid files are given.
+    - Every later page and the game itself need the disc.
+    - **Page:** a controller-navigable file/folder browser in the toolkit, plus an optional native file dialog for mouse users.
+    - **Check:** the chosen file is verified (right game, readable; see the disc-image item); a clear message if it's wrong, and the player stays on the page.
+    - **Storage:** the path is saved in settings.toml. If the saved path later goes missing, this page comes back even after First Boot is done.
+    - **No back door:** there is no "skip" or "continue without disc" choice; the only way out is Quit.
   - **Look:** made in engine, out of the game's own assets or art that looks like them.
     - Use the real menu frames and font built at runtime from the user's disc into `game_assets/` (CLAUDE.md "Assets").
     - The fallback is original art matching the game's native UI resolution and style (assets/README.md "Matching the game's look").
