@@ -118,6 +118,20 @@ expect = [
 ]
 
 [[checkpoint]]
+name = "instant-chest-triangle"
+seconds = 60
+shots = 0
+# As instant-chest, but leaving with △: that commits and saves too (user
+# decision, 2026-12-06; the original silently undid the transfer).
+from_save = "opening"
+input = """wait:0x800F51C0=14/1500,+200:down,+60:circle,+150:left,+100:circle,+100:circle,+100:circle,+100:circle,+250:cross,+300:cross,+300:circle,+300:triangle,wait:0x800F51C0=0x3F/3000"""
+env = ["PS1_DEBUG_CHEST=3005,6000", "PS1_DEBUG=1", "PS1_CHEATS=invincible"]
+expect = [
+    '\[chest\] vsync=\d+ saved to card 1 file 1 \[.*misc=1\]',
+    '\[chest\] vsync=\d+ container from card 1 file 1 \[.*misc=1\]',
+]
+
+[[checkpoint]]
 name = "classic-chest"
 seconds = 25
 shots = 0

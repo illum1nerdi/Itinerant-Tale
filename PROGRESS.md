@@ -13,6 +13,12 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 - **Dual-screen layout (asked 2026-12-05).** Which elements should move to the bottom screen by default? My proposal: the area map and HP/MP/RISK always; menus (equipment, inventory, workshop) open on the bottom screen while the game keeps running on top; the Chain/Defense gauges and target info stay on the top screen, because you watch them during combat timing. Not blocking: this needs the Android build, the hardware renderer and the HUD/UI work first.
 
 ## Merges, night of 2026-12-06
+- **Instant storage chest:** merged (`vs_chest.cpp`).
+  - **How the original works:** the container is the `containerData` block inside the current save. It is read from the card on open and kept only by a full SAVE on close.
+  - **Instant mode** skips the prompt, the card screen and the save screens, and saves with the game's own packager. △ now commits as well (user decision).
+  - **Merge fix:** the merge needed `regen.py`, because the new entry hook comes from `configs/entry_hooks.txt`; the first regress without it failed both chest checks.
+  - **Regress:** the 10 other checkpoints passed, then instant-chest, instant-chest-triangle and classic-chest 3/3.
+  - **Mockup:** extended-slot tint options at `runs/mockups/chest_extended_tint.png` (local). The user chose amber.
 - **Battle-effect plugins:** all 119 non-empty PLG effects are compiled (67 images + EFFPURGE).
   - **Dispatch:** a discriminator word picks between identical-looking plugins.
   - **Jump tables:** detection now covers a base register set once inside a loop with no calls.

@@ -22,8 +22,8 @@
 //   state 3    the hook reads the current save straight from the card image
 //              (no "Accessing memory card" screen). Not found: the original
 //              error/prompt path runs.
-//   state 9    Cross commits like END TRANSFER (the prompt only asked whether
-//              to save). Triangle still undoes, as in the original.
+//   state 9    Cross and Triangle both commit like END TRANSFER (user
+//              decision: every chest close saves; no silent undo).
 //   state 11   the hook saves the whole game to the current save file with the
 //              game's own packageGameSaveData, written straight to the card.
 //              No current save, or a failed write: the original SAVE screen.
@@ -396,8 +396,11 @@ void hook_chest_menu(recomp_context *ctx) {
   }
 
   if (state == stBackFromMenu) {
-    // Cross out of the transfer screen only led to "save the changes?".
-    if (rd8(ctx, kMenuReturn) == 1)
+    // Every way out of the transfer screen commits (user decision,
+    // 2026-12-06): Cross (1) only led to "save the changes?", and Triangle
+    // (0) silently undid the transfer (original state 13).
+    const uint8_t ret = rd8(ctx, kMenuReturn);
+    if (ret == 0 || ret == 1)
       wr8(ctx, kMenuReturn, 5);
     return;
   }

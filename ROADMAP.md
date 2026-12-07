@@ -406,7 +406,11 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - It reflects the confirm/cancel choice the moment it changes.
   - **Shared code:** shares its widgets and storage with the Settings menu (item below). Build the shared menu toolkit once.
   - *Done when:* deleting the settings file and starting the game shows the menu before the first logo; choices made there are applied and survive a restart; and it is never shown again until reset.
-- [ ] **Instant storage chest (user request, 2026-12-06; on by default).** Opening a Container at a workshop or save point skips the memory-card load screen, and closing it skips the save screen; it just opens.
+- [x] **Instant storage chest (user request, 2026-12-06; on by default).** **Done 2026-12-06** (`psyq/vs_chest.cpp`, MENU7 0x80109778 entry hook):
+  - Opening reads the chest from the current save in the card image, with no prompt and no card screen.
+  - Closing with ✕ or △ (user decision: both commit) saves the whole game to the current file through the game's own `packageGameSaveData`, with no screens (user decision: OK).
+  - Classic: `[game] storage_chest = "classic"` / `PS1_CHEST`.
+  - Regress: instant-chest, instant-chest-triangle and classic-chest pass. The Classic/Modern limits below are still open. Opening a Container at a workshop or save point skips the memory-card load screen, and closing it skips the save screen; it just opens.
   - **Facts (rood-reverse):**
     - `vs_ContainerData` (0x3C00 bytes) holds weapons 32, shields 32, blades 64, grips 64, armour 64, gems 192 and misc items 256 kinds (stacks of up to 100). Checks are in MENUD `countContainerItems`.
     - The container lives in the memory-card save (`vs_Savedata.containerData`). The original reads it from the card when you open a chest and writes it back when you leave.
