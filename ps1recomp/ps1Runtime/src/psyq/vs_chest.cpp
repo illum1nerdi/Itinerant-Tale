@@ -350,7 +350,6 @@ constexpr uint32_t PADL1 = 1 << 2, PADR1 = 1 << 3;
 constexpr uint32_t fnDefragment = 0x801037D8; // MENUD defragmentContainerItems
 constexpr uint32_t fnRenderText = 0x800C6828; // BATTLE vs_battle_renderTextRaw
 constexpr uint32_t kGlyphWidths = 0x800EB7B4; // BATTLE D_800EB7B4: 4-bit widths from ' '
-constexpr uint32_t kTextBuf = 0x8000FE00;     // 2 x 0x80 bytes of kernel RAM the HLE BIOS leaves unused
 // Chest capacities by item category (weapon, blade, grip, shield, armour, gem,
 // misc: MENUD containerItemCapacities) and their vs_ContainerData section.
 constexpr uint32_t kCaps[7] = {32, 64, 64, 32, 64, 192, 256};
@@ -610,10 +609,16 @@ void endSession() {
 }
 
 // One line of the game's small font (upper case) at x, y.
-void drawText(recomp_context *ctx, int line, const std::string &text, int x, int y) {
+// The words go in 0x80 bytes of the guest stack below the hooked function's
+// $sp (free at its entry, see callGuest), reserved by lowering $sp for the
+// call: vs_battle_renderTextRaw turns them into sprite prims at once and
+// keeps no pointer to them.
+void drawText(recomp_context *ctx, const std::string &text, int x, int y) {
   // The font has no space glyph: one call per word, advanced by the words'
   // glyph widths (kerning ignored) and a gap.
-  const uint32_t buf = kTextBuf + static_cast<uint32_t>(line) * 0x80;
+  const uint32_t sp = ctx->r[29];
+  ctx->r[29] = sp - 0x80;
+  const uint32_t buf = ctx->r[29];
   size_t start = 0;
   while (start < text.size()) {
     size_t end = text.find(' ', start);
@@ -633,6 +638,7 @@ void drawText(recomp_context *ctx, int line, const std::string &text, int x, int
     x += width + 3;
     start = end + 1;
   }
+  ctx->r[29] = sp;
 }
 
 // The hook on vs_menuD_exec (MENUD 0x80108C6C), the transfer screen.
@@ -678,15 +684,11 @@ void hook_chest_transfer(recomp_context *ctx) {
     if (state == 6) // the transfer is done: B is the live second half now
       std::memcpy(g_b.data.data(), g_other.data(), kContainerSize);
     setTint(g_page == 1 && rd8(ctx, kViewInventory) == 0 && (state == 4 || state == 5));
-    if (state >= 2 && state <= 5) {
-      if (state <= 3) // the first screen: which half, and how to switch
-        drawText(ctx, 0, g_page ? "L1/R1: CHEST HALF 2 OF 2" : "L1/R1: CHEST HALF 1 OF 2", 16, 0xA6);
-      else if (g_page) // the lists of the second half: the legend for its rows
-        drawText(ctx, 0, "AMBER SLOTS STAY IN THIS VERSION ONLY", 16, 0xA6);
-    }
+    if (state >= 2 && state <= 3) // the first screen: which half, and how to switch
+      drawText(ctx, g_page ? "L1/R1: CHEST HALF 2 OF 2" : "L1/R1: CHEST HALF 1 OF 2", 16, 0xA6);
   } else if (state >= 2 && state <= 5) {
     if (const int n = totalItems(g_b.data.data()))
-      drawText(ctx, 0, fmt::format("{} ITEM{} KEPT IN THE MODERN HALF", n, n == 1 ? "" : "S"),
+      drawText(ctx, fmt::format("{} ITEM{} KEPT IN THE MODERN HALF", n, n == 1 ? "" : "S"),
                16, 0xA6);
   }
 }
