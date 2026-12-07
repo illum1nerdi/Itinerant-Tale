@@ -23,6 +23,11 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - The CRT mask, glow and brightness boost (1.25, which slightly clips highlights) are fixed for now: should they be settings like curvature?
 - **Dual-screen layout (asked 2026-12-05).** Which elements should move to the bottom screen by default? My proposal: the area map and HP/MP/RISK always; menus (equipment, inventory, workshop) open on the bottom screen while the game keeps running on top; the Chain/Defense gauges and target info stay on the top screen, because you watch them during combat timing. Not blocking: this needs the Android build, the hardware renderer and the HUD/UI work first.
 
+## Merges, 2026-12-07 (7): debug menu
+- **Debug menu** (debug mode only): Cheats, Warp and Info pages; it pauses the game anywhere.
+- **Run evidence:** the "strong" cheat → STR 999 on the Info page; the menu warp 9 → 40:0 in 161 VBlanks (`runs/20261207-051428-regress-debug-menu-warp`).
+- **Evidence:** `C:\tmp\debug_menu.png`; 1578 unit tests; regress 42/42.
+
 ## Merges, 2026-12-07 (6): oversized polygons, fast forward closed
 - **GPU:** oversized polygons (≥1024 wide / ≥512 tall) are dropped like on hardware; 6 tests; 1572 unit tests; regress 38/38.
 - **Fast forward:** the old 8× sound-driver bug no longer reproduces (KON keeps firing at 8×, 16× and max). FMV fast forward works and audio resyncs.

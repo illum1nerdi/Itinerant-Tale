@@ -207,6 +207,14 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - Docs: `docs/notes/warp.md`, which includes the room door/exit record layout.
     - Local `snowfly-forest` fixture; checkpoints warp-snowfly and snowfly-forest-map.
     - Still to do: the host-drawn debug menu, a regress-script warp step.
+  - **Debug menu merged 2026-12-07** (`ui/debug_menu.cpp`):
+    - opened with backquote or Select+L3, debug mode only; it pauses the game anywhere;
+    - pages: Cheats (live), Warp (zone → room, names from the disc), Info;
+    - `PS1_DEBUG_MENU_SCRIPT` for scripted runs; checkpoints for the menu warp and cheat, plus debug-menu-off.
+    - **Next:**
+      - Fill inventory and Max level (inventory/level addresses still to be mapped);
+      - zone-list labels should be area names, not a zone's first room;
+      - save states.
 - [ ] MDEC/STR FMV playback. User play test 2026-12-06: the intro movie seemed to have no sound. **Sound fixed 2026-12-06 by the XA item below**; video quality still unchecked. Upstream VLC decoding is incomplete. Target `MOV/TITLE.STR` and the ENDING movies.
   *Done when:* the intro FMV plays with correct colours and at its correct speed (the user reports it runs at a fraction of full speed, 2026-12-05).
   - **Merged 2026-12-06:**
