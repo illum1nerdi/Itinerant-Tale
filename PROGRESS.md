@@ -5,6 +5,10 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 ---
 
 ## Questions for the user
+- **Public releases (2026-12-07; ROADMAP "Public releases"):** the exe and APK contain the recompiled game code. How should releases avoid distributing it?
+  - (1) build it on the player's machine at First Boot;
+  - (2) an interpreter, with an optional local recompile;
+  - (3) ship it anyway (grey area).
 - **International releases (2026-12-07; design `docs/notes/international.md`):**
   1. Bring up EU English first, or Japanese first?
   2. One exe holding every release the player has supplied (about 80 MB for all five, slower builds), or one release at a time?

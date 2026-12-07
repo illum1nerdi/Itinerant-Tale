@@ -423,6 +423,13 @@ Order matters here. Reach gameplay first, then do controller support **before an
   - **Toggle:** a setting switches between widescreen layout and the original 4:3 layout at runtime. The 4:3 layout must stay pixel-identical to the original.
   - Depends on the Widescreen item (the 3D view must be wide first). Shares the element map with the dual-screen item.
   - *Done when:* in 16:9 the HUD sits at the screen edges and the status and equipment menus use the full width, with no clipped or overlapping elements, and the toggle restores the original layout.
+- [ ] **Public releases: Windows installer and Android APK on GitHub Releases (user goal, 2026-12-07).**
+  - **The problem:** today's exe (and the APK) has the recompiled game code compiled in. `generated/recompiled_out.cpp` is a translation of Square Enix's code, and CLAUDE.md forbids committing it. Attaching a binary that contains it to a public release distributes the same thing.
+  - **Options to decide between (user decision; parked in PROGRESS):**
+    1. Ship only the runtime plus the recompiler, and build the game code on the player's machine from their disc at First Boot. A bundled compiler is fine on Windows; on Android it is heavy but possible.
+    2. Ship the runtime with an interpreter (or dynarec) for the game code, so it works without any game code inside; an optional local recompile speeds it up.
+    3. Publish binaries with the game code inside, as some recompilation projects do; a legal grey area.
+  - Whatever is chosen, no binary goes into the git tree itself; release files are attached to GitHub Releases.
 - [ ] **Android build.** Prerequisite for the dual-screen item below.
   - Cross-compile the runtime and the generated code with the NDK (arm64-v8a); SDL already runs on Android.
   - The disc image comes from a file the user picks with Android's storage picker; `game_assets/` is built on the device as on desktop.
