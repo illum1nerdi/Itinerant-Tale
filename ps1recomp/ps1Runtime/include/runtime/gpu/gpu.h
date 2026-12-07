@@ -200,6 +200,13 @@ public:
   // presenters pillarbox it. Call before the game thread starts drawing.
   void setWidescreen(int wideWidth);
   int wideWidth() const { return wsW_; }
+  // A full-screen menu is up (user decision, 2026-12-07: they are
+  // pillarboxed 4:3): the GTE stops squeezing, so the game draws its own 4:3
+  // picture, and a frame without squeezed 3D (or a copy of one) is shown 4:3.
+  // Frames drawn before the switch keep their wide picture, so the cut never
+  // shows a squeezed frame. Game thread; inert at 4:3.
+  void setPillarbox(bool on);
+  bool pillarbox() const { return pillarbox_; }
   // Increment 6's diagnostic (PS1_TAG_OVERLAY): the snapshot's 1x picture is
   // tinted by what drew each pixel, green for 3D (GTE output), magenta for
   // 2D, and shown instead of any N x or wide picture. Call before drawing.
@@ -613,6 +620,9 @@ private:
   // GTE tags of the primitive being drawn: whether all its vertices came
   // from the GTE, and each vertex (VRAM position) with its unsqueezed X.
   bool tagging_ = false, tagOverlay_ = false, prim3D_ = false;
+  // Whether a vertex of the 3D primitive was projected squeezed (only those
+  // make a frame wide); setPillarbox's state.
+  bool primSqueezed_ = false, pillarbox_ = false;
   uint8_t primClass_ = 1; // the overlay's class: 0 none, 1 2D, 2 3D
   std::vector<uint8_t> cls_; // per VRAM pixel, while the overlay is on
   struct WideVert {
@@ -622,8 +632,31 @@ private:
   int wideMapN_ = 0;
   // Classifies a primitive from its vertex words (`sext11`: lines sign-
   // extend 11 bits, polygons and sprites 16).
-  void classify(const uint32_t *words, int count, bool sext11 = false);
-  void notDrawn() { primClass_ = 0; prim3D_ = false; wideMapN_ = 0; }
+  // `addr`: the polygon's RAM address in a DMA list (0: none), for
+  // packetTags_.
+  void classify(const uint32_t *words, int count, bool sext11 = false, uint32_t addr = 0);
+  // Packets the game draws again without projecting them (the field under
+  // the COMMAND menu is a frozen ordering table): a polygon found 3D is
+  // remembered by its RAM address with its vertex words and unsqueezed X, and
+  // a later polygon at that address with the same words is the same 3D
+  // polygon however old its GTE tags are. Polygons only (exact address and
+  // words, so a HUD polygon can't match by chance).
+  struct PacketTag {
+    uint32_t addr = 0;
+    uint8_t n = 0;
+    bool squeezed = false;
+    uint32_t words[4]{};
+    int32_t orig[4]{};
+  };
+  std::vector<PacketTag> packetTags_;
+  static constexpr int kPacketTagBits = 15;
+  uint32_t gp0Addr_ = 0; // the RAM address of the GP0 word being written (DMA lists)
+  uint32_t cmdAddr_ = 0; // ... of the current command's first word
+  void notDrawn() {
+    primClass_ = 0;
+    prim3D_ = primSqueezed_ = false;
+    wideMapN_ = 0;
+  }
   // The wide buffers, one per displayed 320-wide buffer (keyed by its VRAM
   // origin; allocated once by setWidescreen/setInternalRes, never resized
   // while the VBlank thread may read them).
@@ -631,8 +664,15 @@ private:
   static constexpr int kWideRows = 256;
   struct WideSlot {
     std::atomic<uint32_t> key{0}; // 0x80000000 | y << 16 | x while in use
-    std::atomic<uint32_t> n3d{0}; // 3D primitives since it was last hidden
+    std::atomic<uint32_t> n3d{0}; // squeezed 3D primitives since it was last hidden
+    // Sprites copied from a wide slot's picture (framebuffer effects: the
+    // COMMAND menu's crossfade, the MAP fade) since it was last hidden.
+    std::atomic<uint32_t> ncopy{0};
+    // Drawn while a full-screen menu was up (setPillarbox): shown as the
+    // centre 4:3 of the wide picture, not the wide picture.
+    std::atomic<bool> p43{false};
     uint32_t used = 0;            // LRU (game thread)
+    bool shown = false;           // the display has shown it (game thread)
     std::vector<Color16> pix;     // (wsW_ * N) x (kWideRows * N)
   };
   std::array<WideSlot, kWideSlots> wide_;
@@ -653,6 +693,8 @@ private:
   int primShift(int slot) const;
   int primX0_ = 0, primY0_ = 0, primX1_ = 0, primY1_ = 0; // the primitive's box
   void onDisplayArea(uint32_t oldX, uint32_t oldY);
+  // A cleared slot for the buffer with this key (the least recently shown).
+  int allocSlot(uint32_t key);
   void wideTriangle(const HiResTri &tri);
   void wideBlock(const RasterTarget &t, int X, int Y, Color16 fg, bool blend);
   void wideRect(const Vertex &v, int w, int h, bool textured, bool blend, bool raw,
@@ -661,6 +703,16 @@ private:
                 bool blend);
   void wideFill(int x, int y, int w, int h, Color16 c);
   void wideBlit(int x, int y, int w, int h); // 1x VRAM -> wide (uploads, copies)
+  // The slot whose 320-wide buffer holds the VRAM rectangle, or -1.
+  int slotHolding(int x, int y, int w, int h) const;
+  bool slotWide(int slot) const {
+    return wide_[slot].n3d.load(std::memory_order_relaxed) > 0 ||
+           wide_[slot].ncopy.load(std::memory_order_relaxed) > 0;
+  }
+  // A 15-bit sprite textured from a wide slot (the framebuffer as a
+  // texture): drawn from that slot's wide picture. False: not such a sprite.
+  bool wideFramebufferRect(int dst, const Vertex &v, int w, int h, bool blend, bool raw,
+                           int cR, int cG, int cB, int uBase, int vBase);
   // The snapshot's wide slot for `ds`, or -1 (4:3).
   int wideShown(const DisplayState &ds) const;
   void buildWideFrame(const DisplayState &ds, int slot, HiResFrame &f) const;

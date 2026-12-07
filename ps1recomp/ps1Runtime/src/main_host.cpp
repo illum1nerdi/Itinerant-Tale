@@ -445,9 +445,10 @@ static std::atomic<bool> g_spuOnGameThread{false};
 //   --skipintro / PS1_SKIP_INTRO=1  only the fade-out of each logo (flagged
 //                                   patch "skipintro"), and START pressed
 //                                   once the intro movie is playing
-//   PS1_FF_SPEED=<x>              speed while Tab or controller R3 is held (default 4)
+//   PS1_FF_SPEED=<x>              speed while Tab or controller R3 is held: 2, 3, 4
+//                                 (default) or 8; another value snaps to those
 //
-// `max` means 64x: in practice as fast as the host can run the game. Sound
+// For --speed, `max` means 64x: in practice as fast as the host can run the game. Sound
 // is pulled by the audio device in real time and doesn't speed up.
 // ---------------------------------------------------------------------------
 static double parseSpeed(const char *s, double fallback) {
@@ -548,6 +549,20 @@ static ps1::debug::StateRecord sampleGameState(ps1::Memory &mem, uint32_t vblank
     r.mp = mem.read16(stats + 0x1C);
   }
   return r;
+}
+
+// Whether one of Vagrant Story's full-screen menus is up (widescreen shows
+// them pillarboxed 4:3, user decision 2026-12-07). vs_battle_menuState.
+// currentMenu (0x800F51C0, rood-reverse battleUi.h): 0x3F closed, 0x1F
+// closing, 0 the COMMAND menu (a popup over the field: stays wide), else the
+// submenu number (| 0x40 when opened from COMMAND; vs_mainMenu_exec): 1-3
+// the battle lists (magic, break arts, abilities: popups over the field),
+// 4 Items, 5 Status, 6 Map (also the map button), 7 Data, 8 Options,
+// 9 Score, 10 Quick Manual: full-screen.
+static bool vsFullScreenMenu(ps1::Memory &mem) {
+  const uint8_t m = mem.read8(0x800F51C0);
+  const int sub = m & 0x3F;
+  return m != 0x3F && m != 0x1F && m != 0x7F && sub >= 4 && sub <= 10;
 }
 
 // The plain title of a room for a report's summary, from the disc (the map
@@ -1919,11 +1934,7 @@ static ps1::ui::PortSettings currentPortSettings() {
   s.holdMenuForMap = g_holdMapLive.load(std::memory_order_relaxed);
   s.holdMenuForMapMs = static_cast<int>(g_holdMapMsLive.load(std::memory_order_relaxed));
   // The nearest of the menu's speeds.
-  int best = 4;
-  for (int sp : ps1::ui::SettingsMenu::kFastForwardSpeeds)
-    if (std::abs(sp - g_ffSpeed) < std::abs(best - g_ffSpeed))
-      best = sp;
-  s.fastForwardSpeed = best;
+  s.fastForwardSpeed = ps1::input::snapFastForwardSpeed(g_ffSpeed);
   return s;
 }
 
@@ -2449,6 +2460,13 @@ int main(int argc, char *argv[]) {
   std::string dither_name;
   g_baseSpeed = parseSpeed(std::getenv("PS1_SPEED"), 1.0);
   g_ffSpeed = parseSpeed(std::getenv("PS1_FF_SPEED"), 4.0);
+  if (std::getenv("PS1_FF_SPEED")) { // fast forward is 2x, 3x, 4x or 8x
+    const double want = g_ffSpeed;
+    g_ffSpeed = ps1::input::snapFastForwardSpeed(want);
+    if (g_ffSpeed != want)
+      fmt::print(stderr, "[speed] PS1_FF_SPEED {} is now {} (choices: 2, 3, 4, 8)\n", want,
+                 g_ffSpeed);
+  }
   if (const char *e = std::getenv("PS1_SKIP_INTRO"))
     g_skipIntro = *e && std::strcmp(e, "0") != 0;
   for (int i = 1; i < argc; i++) {
@@ -4422,6 +4440,13 @@ int main(int argc, char *argv[]) {
         ps1::debug::setCurrentVblank(newCount);
         if (auto *states = ps1::debug::stateRing())
           states->push(sampleGameState(memory, newCount));
+        if (gpu.wideWidth() > 320) {
+          const bool menu = vsFullScreenMenu(memory);
+          if (menu != gpu.pillarbox())
+            fmt::print(stderr, "[display] vsync={} full-screen menu {}: {}\n", newCount,
+                       menu ? "open" : "closed", menu ? "4:3" : "wide");
+          gpu.setPillarbox(menu);
+        }
         auto grab = [&](ps1::debug::BugReportFrame &f) {
           ps1::gpu::DisplayState ds;
           f.vblank = newCount;

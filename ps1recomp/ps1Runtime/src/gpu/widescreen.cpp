@@ -78,6 +78,7 @@ struct Entry {
   uint32_t key = 0;
   int32_t orig = 0;
   uint32_t stamp = 0; // generation; 0 never matches
+  bool squeezed = false; // projected with the squeeze on (setSqueeze)
 };
 std::array<Entry, kSize> g_table{};
 std::atomic<uint32_t> g_gen{kMaxAge + 1};
@@ -99,6 +100,7 @@ void setSqueeze(int32_t num, int32_t den) {
 }
 
 void record(uint32_t sxyWord, int32_t origX) {
+  const bool squeezed = g_squeezeNum != g_squeezeDen;
   sxyWord = norm(sxyWord);
   const uint32_t gen = g_gen.load(std::memory_order_relaxed);
   const uint32_t h = slotOf(sxyWord);
@@ -108,6 +110,7 @@ void record(uint32_t sxyWord, int32_t origX) {
     if (e.key == sxyWord && e.stamp != 0) { // the same word again: latest wins
       e.orig = origX;
       e.stamp = gen;
+      e.squeezed = squeezed;
       return;
     }
     if (!victim && !fresh(e.stamp, gen))
@@ -122,9 +125,10 @@ void record(uint32_t sxyWord, int32_t origX) {
   victim->key = sxyWord;
   victim->orig = origX;
   victim->stamp = gen;
+  victim->squeezed = squeezed;
 }
 
-bool lookup(uint32_t word, int32_t &origX) {
+bool lookup(uint32_t word, int32_t &origX, bool *squeezed) {
   word = norm(word);
   const uint32_t gen = g_gen.load(std::memory_order_relaxed);
   const uint32_t h = slotOf(word);
@@ -132,6 +136,8 @@ bool lookup(uint32_t word, int32_t &origX) {
     const Entry &e = g_table[(h + i) & (kSize - 1)];
     if (e.key == word && fresh(e.stamp, gen)) {
       origX = e.orig;
+      if (squeezed)
+        *squeezed = e.squeezed;
       return true;
     }
   }

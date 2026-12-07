@@ -150,7 +150,11 @@ void GPU::reset() {
   for (WideSlot &w : wide_) {
     w.key.store(0, std::memory_order_relaxed);
     w.n3d.store(0, std::memory_order_relaxed);
+    w.ncopy.store(0, std::memory_order_relaxed);
+    w.p43.store(false, std::memory_order_relaxed);
+    w.shown = false;
   }
+  std::fill(packetTags_.begin(), packetTags_.end(), PacketTag{});
   curSlot_ = -2;
   if (tagOverlay_)
     std::fill(cls_.begin(), cls_.end(), uint8_t{0});
@@ -910,6 +914,8 @@ void GPU::writeGP0(uint32_t val) {
   }
 
   // Push word to command queue
+  if (commandQueue_.empty())
+    cmdAddr_ = gp0Addr_;
   commandQueue_.push_back(val);
 
   if (isCommandExecuting_ && polyline_) {
@@ -1319,7 +1325,9 @@ void GPU::processLinkedList(uint32_t startAddr, const uint8_t *ram) {
       uint32_t wordAddr = (currentAddr + i * 4) & 0x1FFFFC;
       uint32_t word = (ram[wordAddr] | (ram[wordAddr + 1] << 8) |
                        (ram[wordAddr + 2] << 16) | (ram[wordAddr + 3] << 24));
+      gp0Addr_ = wordAddr;
       writeGP0(word);
+      gp0Addr_ = 0;
       totalWords++;
     }
     nodeCount++;
@@ -1360,7 +1368,7 @@ void GPU::executeGP0Command() {
       uint32_t words[4];
       for (int i = 0; i < verts; ++i)
         words[i] = commandQueue_[1 + i * stride];
-      classify(words, verts);
+      classify(words, verts, false, cmdAddr_);
     } else if (opcode >= 0x40 && opcode < 0x60) { // a line's first segment
       const uint32_t words[2] = {commandQueue_[1], commandQueue_[(opcode & 0x10) ? 3 : 2]};
       classify(words, 2, true);
@@ -2933,8 +2941,23 @@ void GPU::setWidescreen(int wideWidth) {
   gtetag::setOn(wsW_ > 320 || tagOverlay_);
   tagging_ = gtetag::on();
   // The GTE squeezes screen X by 320 / wideWidth about OFX.
+  pillarbox_ = false;
   gtetag::setSqueeze(wsW_ > 320 ? 320 : 1, wsW_ > 320 ? wsW_ : 1);
+  if (wsW_ > 320)
+    packetTags_.assign(size_t{1} << kPacketTagBits, PacketTag{});
+  else
+    std::vector<PacketTag>().swap(packetTags_);
   configureWide();
+}
+
+void GPU::setPillarbox(bool on) {
+  if (wsW_ <= 320 || on == pillarbox_)
+    return;
+  pillarbox_ = on;
+  // The cut: projections from now on are the game's own (4:3) or squeezed.
+  // Each 3D vertex remembers which (gtetag), so a frame whose projections
+  // straddle the switch still shows right (wideShown).
+  gtetag::setSqueeze(on ? 1 : 320, on ? 1 : wsW_);
 }
 
 void GPU::setTagOverlay(bool on) {
@@ -2951,6 +2974,9 @@ void GPU::configureWide() {
   for (WideSlot &w : wide_) {
     w.key.store(0, std::memory_order_relaxed);
     w.n3d.store(0, std::memory_order_relaxed);
+    w.ncopy.store(0, std::memory_order_relaxed);
+    w.p43.store(false, std::memory_order_relaxed);
+    w.shown = false;
     w.pix.assign(size, Color16{0});
     if (!size)
       w.pix.shrink_to_fit();
@@ -2960,8 +2986,9 @@ void GPU::configureWide() {
   displayHi_.reset();
 }
 
-void GPU::classify(const uint32_t *words, int count, bool sext11) {
+void GPU::classify(const uint32_t *words, int count, bool sext11, uint32_t addr) {
   prim3D_ = count > 0;
+  primSqueezed_ = false;
   wideMapN_ = 0;
   primSprite_ = false;
   primX0_ = primY0_ = 1 << 20;
@@ -2980,13 +3007,41 @@ void GPU::classify(const uint32_t *words, int count, bool sext11) {
     primY0_ = std::min(primY0_, y);
     primY1_ = std::max(primY1_, y);
     int32_t ox = 0;
-    if (prim3D_ && gtetag::lookup(w, ox))
+    bool squeezed = false;
+    if (prim3D_ && gtetag::lookup(w, ox, &squeezed)) {
       wideMap_[wideMapN_++] = {x, y, ox + drawOffsetX_};
-    else
+      primSqueezed_ = primSqueezed_ || squeezed;
+    } else {
       prim3D_ = false;
+    }
   }
-  if (!prim3D_)
+  if (!prim3D_) {
     wideMapN_ = 0;
+    primSqueezed_ = false;
+  }
+  // packetTags_: remember a 3D polygon by its address; a polygon drawn again
+  // from the same packet, unchanged, after its tags aged out is still 3D.
+  if (addr && count > 0 && count <= 4 && !packetTags_.empty()) {
+    PacketTag &e = packetTags_[((addr >> 2) * 0x9E3779B1u) >> (32 - kPacketTagBits)];
+    if (prim3D_) {
+      e.addr = addr;
+      e.n = static_cast<uint8_t>(count);
+      e.squeezed = primSqueezed_;
+      for (int i = 0; i < count; ++i) {
+        e.words[i] = words[i];
+        e.orig[i] = wideMap_[i].ox - drawOffsetX_;
+      }
+    } else if (e.addr == addr && e.n == count &&
+               std::equal(words, words + count, e.words)) {
+      prim3D_ = true;
+      primSqueezed_ = e.squeezed;
+      wideMapN_ = 0;
+      for (int i = 0; i < count; ++i) {
+        int x = static_cast<int16_t>(words[i] & 0xFFFF), y = static_cast<int16_t>(words[i] >> 16);
+        wideMap_[wideMapN_++] = {x + drawOffsetX_, y + drawOffsetY_, e.orig[i] + drawOffsetX_};
+      }
+    }
+  }
   primClass_ = prim3D_ ? 2 : 1;
 }
 
@@ -3004,6 +3059,14 @@ int GPU::currentSlot() {
       curSlot_ = i;
       break;
     }
+  }
+  // A whole 320-wide buffer drawn before the display has shown it (the
+  // first frame into each buffer): its slot starts now, so that frame is
+  // wide too (onDisplayArea then finds it).
+  if (curSlot_ < 0 && drawAreaX2_ - drawAreaX1_ == 319 && drawAreaY2_ >= drawAreaY1_ &&
+      drawAreaY2_ - drawAreaY1_ < kWideRows && drawAreaX1_ % 64 == 0) {
+    curSlot_ = allocSlot(0x80000000u | (static_cast<uint32_t>(drawAreaY1_) << 16) |
+                         static_cast<uint32_t>(drawAreaX1_));
   }
   return curSlot_;
 }
@@ -3034,7 +3097,7 @@ int GPU::hudShift(int slot, int x0, int y0, int x1, int y1, bool corners) const 
   // edge; anything as wide as half the screen, or elsewhere, stays centred.
   const uint32_t k = wide_[slot].key.load(std::memory_order_relaxed);
   const int ax = static_cast<int>(k & 0x3FF), ay = static_cast<int>((k >> 16) & 0x1FF);
-  if (x1 - x0 >= 160)
+  if (x1 - x0 >= 160 || pillarbox_) // a full-screen menu shows its own 4:3
     return 0;
   const int cx = (x0 + x1) / 2 - ax, cy = (y0 + y1) / 2 - ay;
   // HP / MP / RISK (rows 11-30, left); the mode label BATTLE MODE / MENU /
@@ -3084,30 +3147,45 @@ void GPU::onDisplayArea(uint32_t oldX, uint32_t oldY) {
     const uint32_t k = wide_[i].key.load(std::memory_order_relaxed);
     // The buffer just hidden is drawn again from now on: its next frame
     // counts its own 3D.
-    if (k == oldKey && oldKey != newKey)
+    if (k == oldKey && oldKey != newKey) {
       wide_[i].n3d.store(0, std::memory_order_relaxed);
+      wide_[i].ncopy.store(0, std::memory_order_relaxed);
+    }
     if (k == newKey)
       found = i;
   }
-  if (found < 0) { // a new buffer: the least recently shown slot
-    found = 0;
-    for (int i = 1; i < kWideSlots; ++i)
-      if (wide_[i].used < wide_[found].used)
-        found = i;
-    WideSlot &w = wide_[found];
-    w.key.store(0, std::memory_order_relaxed);
-    w.n3d.store(0, std::memory_order_relaxed);
-    std::fill(w.pix.begin(), w.pix.end(), Color16{0});
-    w.key.store(newKey, std::memory_order_relaxed);
-    curSlot_ = -2;
-  }
+  if (found < 0) // a new buffer
+    found = allocSlot(newKey);
   wide_[found].used = ++wideClock_;
+  wide_[found].shown = true;
+}
+
+int GPU::allocSlot(uint32_t key) {
+  int found = 0; // a free slot, else the least recently shown one
+  for (int i = 1; i < kWideSlots; ++i) {
+    const bool freeI = wide_[i].key.load(std::memory_order_relaxed) == 0;
+    const bool freeF = wide_[found].key.load(std::memory_order_relaxed) == 0;
+    if (freeI != freeF ? freeI : wide_[i].used < wide_[found].used)
+      found = i;
+  }
+  WideSlot &w = wide_[found];
+  w.key.store(0, std::memory_order_relaxed);
+  w.n3d.store(0, std::memory_order_relaxed);
+  w.ncopy.store(0, std::memory_order_relaxed);
+  w.p43.store(false, std::memory_order_relaxed);
+  w.shown = false;
+  w.used = 0;
+  std::fill(w.pix.begin(), w.pix.end(), Color16{0});
+  w.key.store(key, std::memory_order_relaxed);
+  curSlot_ = -2;
+  return found;
 }
 
 void GPU::wideTriangle(const HiResTri &tri) {
   const int s = currentSlot();
   if (s < 0)
     return;
+  wide_[s].p43.store(pillarbox_, std::memory_order_relaxed);
   const int ay = static_cast<int>((wide_[s].key.load(std::memory_order_relaxed) >> 16) & 0x1FF);
   HiResTri t = tri;
   for (int i = 0; i < 3; ++i)
@@ -3121,7 +3199,7 @@ void GPU::wideTriangle(const HiResTri &tri) {
     std::swap(t.c[1], t.c[2]);
   }
   rasterShadow(t, wideTarget(s));
-  if (prim3D_)
+  if (prim3D_ && primSqueezed_)
     wide_[s].n3d.fetch_add(1, std::memory_order_relaxed);
 }
 
@@ -3147,6 +3225,9 @@ void GPU::wideRect(const Vertex &v, int w, int h, bool textured, bool blend, boo
                    Color16 flat, int cR, int cG, int cB, int uBase, int vBase, uint16_t clut) {
   const int s = currentSlot();
   if (s < 0)
+    return;
+  wide_[s].p43.store(pillarbox_, std::memory_order_relaxed);
+  if (textured && wideFramebufferRect(s, v, w, h, blend, raw, cR, cG, cB, uBase, vBase))
     return;
   const RasterTarget t = wideTarget(s);
   primSprite_ = true;
@@ -3176,8 +3257,101 @@ void GPU::wideRect(const Vertex &v, int w, int h, bool textured, bool blend, boo
       }
       wideBlock(t, X0 + dx, Y0 + dy, c, b);
     }
-  if (prim3D_)
+  if (prim3D_ && primSqueezed_)
     wide_[s].n3d.fetch_add(1, std::memory_order_relaxed);
+}
+
+int GPU::slotHolding(int x, int y, int w, int h) const {
+  for (int i = 0; i < kWideSlots; ++i) {
+    const uint32_t k = wide_[i].key.load(std::memory_order_relaxed);
+    if (!k)
+      continue;
+    const int ax = static_cast<int>(k & 0x3FF), ay = static_cast<int>((k >> 16) & 0x1FF);
+    if (x >= ax && x + w <= ax + 320 && y >= ay && y + h <= ay + kWideRows)
+      return i;
+  }
+  return -1;
+}
+
+bool GPU::wideFramebufferRect(int dst, const Vertex &v, int w, int h, bool blend, bool raw,
+                              int cR, int cG, int cB, int uBase, int vBase) {
+  // The framebuffer as a texture (docs/notes/framebuffer-effects.md): the
+  // COMMAND menu's crossfade and the MAP fade redraw a display buffer as
+  // 15-bit sprites. Copying the 1x (squeezed) VRAM would put a squeezed
+  // picture into the wide one (the map screen's ghosts), so such a sprite
+  // samples the source buffer's wide picture instead, margins included where
+  // it covers the whole width. No texture window (VS sets one only on
+  // fight-room geometry).
+  if (((currentTexpage_ >> 7) & 3) != 2 || texWindowMaskX_ || texWindowMaskY_ || w <= 0 ||
+      h <= 0)
+    return false;
+  const int tpX = (currentTexpage_ & 0xF) * 64, tpY = ((currentTexpage_ >> 4) & 1) * 256;
+  if (uBase + w > 256 || vBase + h > 256)
+    return false; // wraps inside the page: not a plain copy
+  const int sx = tpX + uBase, sy = tpY + vBase;
+  if (sx + w > static_cast<int>(VRAM_WIDTH) || sy + h > static_cast<int>(VRAM_HEIGHT))
+    return false;
+  const int src = slotHolding(sx, sy, w, h);
+  // Only a buffer the display has shown (an offscreen one, e.g. the cutscene
+  // glow's, keeps its old 1x copy).
+  if (src < 0 || !wide_[src].shown || !slotWide(src))
+    return false;
+  const uint32_t ks = wide_[src].key.load(std::memory_order_relaxed);
+  const uint32_t kd = wide_[dst].key.load(std::memory_order_relaxed);
+  const int sax = static_cast<int>(ks & 0x3FF), say = static_cast<int>((ks >> 16) & 0x1FF);
+  const int dax = static_cast<int>(kd & 0x3FF), day = static_cast<int>((kd >> 16) & 0x1FF);
+  const int n = hrScale_, W = wsW_ * n;
+  RasterTarget t = wideTarget(dst);
+  // Wide columns of the sprite's first texel in each picture; a sprite at
+  // both buffers' left (right) edge also covers the left (right) margin.
+  const int sc = sx - sax + wsM_, dc = v.x - dax + wsM_;
+  int from = 0, to = w;
+  if (sx == sax && v.x <= dax)
+    from = -wsM_;
+  if (sx + w == sax + 320 && v.x + w >= dax + 320)
+    to = w + wsM_;
+  const Color16 *sp = wide_[src].pix.data();
+  for (int dy = 0; dy < h; ++dy) {
+    const int srow = sy + dy - say, drow = v.y + dy - day;
+    if (drow < 0 || drow >= kWideRows)
+      continue;
+    for (int j = 0; j < n; ++j) {
+      const int dY = drow * n + j;
+      if (dY < t.clipY0 || dY > t.clipY1)
+        continue;
+      const Color16 *srcRow = sp + static_cast<size_t>(srow * n + j) * W;
+      Color16 *dstRow = t.pix + static_cast<size_t>(dY) * t.stride;
+      for (int dx = from; dx < to; ++dx) {
+        const int scol = sc + dx, dcol = dc + dx;
+        if (scol < 0 || scol >= wsW_ || dcol < 0 || dcol >= wsW_)
+          continue;
+        for (int k = 0; k < n; ++k) {
+          const int dX = dcol * n + k;
+          if (dX < t.clipX0 || dX > t.clipX1)
+            continue;
+          const Color16 texel = srcRow[scol * n + k];
+          if (texel.raw == 0)
+            continue;
+          Color16 c = texel;
+          if (!raw) {
+            const int mR = std::min((((texel.raw & 0x1F) << 3) * cR) / 128, 255);
+            const int mG = std::min(((((texel.raw >> 5) & 0x1F) << 3) * cG) / 128, 255);
+            const int mB = std::min(((((texel.raw >> 10) & 0x1F) << 3) * cB) / 128, 255);
+            c.raw = static_cast<uint16_t>((mR >> 3) | ((mG >> 3) << 5) | ((mB >> 3) << 10) |
+                                          (texel.raw & 0x8000));
+          }
+          Color16 &d = dstRow[dX];
+          if (maskCheck_ && (d.raw & 0x8000))
+            continue;
+          Color16 o = blend && (texel.raw & 0x8000) ? applyBlend(c, d) : c;
+          o.raw |= maskSet_;
+          d = o;
+        }
+      }
+    }
+  }
+  wide_[dst].ncopy.fetch_add(1, std::memory_order_relaxed);
+  return true;
 }
 
 void GPU::wideLine(int x0, int y0, uint32_t c0, int x1, int y1, uint32_t c1, bool gouraud,
@@ -3185,6 +3359,7 @@ void GPU::wideLine(int x0, int y0, uint32_t c0, int x1, int y1, uint32_t c1, boo
   const int s = currentSlot();
   if (s < 0)
     return;
+  wide_[s].p43.store(pillarbox_, std::memory_order_relaxed);
   const RasterTarget t = wideTarget(s);
   const int X0 = wideX(s, x0, y0), X1 = wideX(s, x1, y1);
   const int Y0 = y0 - t.dOffY, Y1 = y1 - t.dOffY;
@@ -3216,7 +3391,7 @@ void GPU::wideLine(int x0, int y0, uint32_t c0, int x1, int y1, uint32_t c1, boo
       y += sy;
     }
   }
-  if (prim3D_)
+  if (prim3D_ && primSqueezed_)
     wide_[s].n3d.fetch_add(1, std::memory_order_relaxed);
 }
 
@@ -3280,8 +3455,7 @@ int GPU::wideShown(const DisplayState &ds) const {
     return -1;
   const uint32_t key = 0x80000000u | (ds.y0 << 16) | ds.x0;
   for (int i = 0; i < kWideSlots; ++i)
-    if (wide_[i].key.load(std::memory_order_relaxed) == key &&
-        wide_[i].n3d.load(std::memory_order_relaxed) > 0)
+    if (wide_[i].key.load(std::memory_order_relaxed) == key && slotWide(i))
       return i;
   return -1;
 }
@@ -3291,11 +3465,21 @@ void GPU::buildWideFrame(const DisplayState &ds, int slot, HiResFrame &f) const 
   displaySize(ds, dw, dh);
   const uint32_t n = static_cast<uint32_t>(hrScale_);
   f.n = n;
-  f.w = static_cast<uint32_t>(wsW_);
   f.h = dh;
   f.direct = true;
   f.word.clear();
   f.tag.clear();
+  if (wide_[slot].p43.load(std::memory_order_relaxed)) {
+    // Drawn while a full-screen menu was up: its centre 4:3 (the wide
+    // picture keeps what it copied from wide frames unsqueezed).
+    f.w = 320;
+    const size_t W = static_cast<size_t>(wsW_) * n, w = static_cast<size_t>(f.w) * n;
+    f.pix.resize(w * dh * n);
+    for (size_t y = 0; y < static_cast<size_t>(dh) * n; ++y)
+      std::memcpy(f.pix.data() + y * w, wide_[slot].pix.data() + y * W + wsM_ * n, w * 2);
+    return;
+  }
+  f.w = static_cast<uint32_t>(wsW_);
   const size_t count = static_cast<size_t>(f.w) * n * dh * n;
   f.pix.resize(count);
   std::memcpy(f.pix.data(), wide_[slot].pix.data(), count * 2);

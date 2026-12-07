@@ -20,6 +20,11 @@
 
 namespace ps1::input {
 
+/// The fast-forward speeds on offer (user decision, 2026-12-07: capped at 8x).
+inline constexpr int kFastForwardSpeeds[] = {2, 3, 4, 8};
+/// The nearest of kFastForwardSpeeds (ties go to the lower one).
+int snapFastForwardSpeed(double speed);
+
 class Bindings {
 public:
   struct Key {
@@ -74,7 +79,9 @@ public:
   SDL_Keycode mapKey = SDLK_m;
   int mapButton = SDL_CONTROLLER_BUTTON_TOUCHPAD;
 
-  /// [fast_forward] speed: how fast the game runs while it is held (2..64).
+  /// [fast_forward] speed: how fast the game runs while it is held, one of
+  /// kFastForwardSpeeds (2x, 3x, 4x, 8x; default 4x). Another number (an
+  /// older file allowed 2..64) snaps to the nearest choice, never above 8x.
   double fastForwardSpeed = 4.0;
   /// [fast_forward] audio = "play" (default) or "mute" while it is held.
   bool fastForwardMute = false;

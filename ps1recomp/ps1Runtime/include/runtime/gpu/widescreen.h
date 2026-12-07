@@ -56,8 +56,9 @@ void setSqueeze(int32_t num, int32_t den);
 /// the saturation) and its original screen X (before the squeeze).
 void record(uint32_t sxyWord, int32_t origX);
 /// Whether a GP0 vertex word is a recent GTE output; `origX` gets its
-/// unsqueezed X.
-bool lookup(uint32_t word, int32_t &origX);
+/// unsqueezed X, and `squeezed` (if given) whether the squeeze was on when
+/// it was projected (off while a full-screen menu shows 4:3).
+bool lookup(uint32_t word, int32_t &origX, bool *squeezed = nullptr);
 /// Ages the table (once a VBlank): words older than a few frames stop
 /// matching.
 void tick();

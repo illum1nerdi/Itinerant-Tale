@@ -186,7 +186,8 @@ signal = "rgb"
 volume = 0.5
 
 [fast_forward]
-# How fast the game runs while the fast-forward key/button is held (2 to 64).
+# How fast the game runs while the fast-forward key/button is held: 2, 3, 4
+# (the default) or 8. Another number snaps to the nearest of those.
 speed = 4
 # Sound while it is held: "play" (music keeps time with the game) or "mute".
 audio = "play"

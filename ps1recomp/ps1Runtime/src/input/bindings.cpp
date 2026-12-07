@@ -9,6 +9,8 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <utility>
 
@@ -216,6 +218,14 @@ uint16_t Bindings::pad(uint8_t sdlButton, PadFamily family) const {
   return sdlButton < SDL_CONTROLLER_BUTTON_MAX ? pad_[sdlButton] : 0;
 }
 
+int snapFastForwardSpeed(double speed) {
+  int best = kFastForwardSpeeds[0];
+  for (int sp : kFastForwardSpeeds)
+    if (std::abs(sp - speed) < std::abs(best - speed))
+      best = sp;
+  return best;
+}
+
 int Bindings::applyToml(std::string_view text, std::vector<std::string> &errors) {
   toml::value doc;
   try {
@@ -356,11 +366,15 @@ int Bindings::applyToml(std::string_view text, std::vector<std::string> &errors)
         const double d = v.is_floating() ? v.as_floating()
                          : v.is_integer() ? static_cast<double>(v.as_integer())
                                           : 0.0;
-        if (d < 2 || d > 64) {
-          errors.push_back(fmt::format("{}: expected a number from 2 to 64", where));
+        if (!(d > 0)) {
+          errors.push_back(fmt::format("{}: expected 2, 3, 4 or 8", where));
           continue;
         }
-        fastForwardSpeed = d;
+        const int snapped = snapFastForwardSpeed(d);
+        if (snapped != d) // an older file allowed 2..64
+          fmt::print(stderr, "[controls] {} = {} is now {} (choices: 2, 3, 4, 8)\n", where,
+                     d, snapped);
+        fastForwardSpeed = snapped;
       } else if (name == "audio") {
         const std::string s = v.is_string() ? lower(v.as_string()) : std::string();
         if (s != "play" && s != "mute") {
