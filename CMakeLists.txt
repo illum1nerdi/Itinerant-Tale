@@ -20,6 +20,8 @@ else()
                     "framework with the stub game. Run tools/regen.py first.")
 endif()
 
+# Vagrant Story never uses GOOL (Crash Bandicoot's scripting engine).
+set(PS1RECOMP_GOOL OFF CACHE BOOL "" FORCE)
 option(PS1RECOMP_BUILD_TESTS "Build ps1-recomp tests" OFF)
 add_subdirectory(ps1recomp)
 

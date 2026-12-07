@@ -992,11 +992,23 @@ TEST_F(DiscImageTest, CdiWithCraftedDescriptorIsRejected) {
     bad(good.substr(good.size() - 40), "descriptor without data");
     // Every single-byte truncation of the descriptor region, and a damaged
     // byte at each descriptor position, must not crash.
-    const size_t descAt = ver == 0x80000004u ? t.data.size() : t.data.size();
-    for (size_t at = descAt; at + 8 < n; ++at) {
-      std::string f = good;
-      f[at] = char(f[at] ^ 0xA5);
-      DiscImage::open(write("fuzz.cdi", f), &err);
+    // The fuzz target uses a 2-sector pregap instead of 150: the descriptor
+    // parser is the same, but ~450 KB rewritten for each of ~100 positions
+    // (x2 versions) dominated the run time.
+    CdiTrack small{2, 2, 2, std::string(2 * 2352, '\0') + bytesOf(disc)};
+    const std::string fz = makeCdi({small}, ver);
+    const size_t descAt = small.data.size();
+    // One file, patched in place: creating the file per position costs more
+    // than parsing it.
+    const auto fuzz = write("fuzz.cdi", fz);
+    std::fstream io(fuzz, std::ios::in | std::ios::out | std::ios::binary);
+    for (size_t at = descAt; at + 8 < fz.size(); ++at) {
+      io.seekp(std::streamoff(at));
+      io.put(char(fz[at] ^ 0xA5));
+      io.flush();
+      DiscImage::open(fuzz, &err);
+      io.seekp(std::streamoff(at));
+      io.put(fz[at]);
     }
   }
   // Track length and sector size lies.
@@ -1140,9 +1152,14 @@ private:
 
 TEST_F(DiscImageTest, VerifyStopsAtTheLargestPossibleCd) {
   HugeImage img(disc);
-  const auto r = verifyDisc(img, dbFor(disc));
+  // The cap itself is exercised at a reduced size: hashing all 450000
+  // sectors of a CD took ~4.5 s for the same code path.
+  VerifyOptions opt;
+  opt.maxSectors = 2000;
+  const auto r = verifyDisc(img, dbFor(disc), opt);
   EXPECT_EQ(r.verdict, Verdict::BadDump);
-  EXPECT_LE(r.sectors, kMaxDiscSectors);
+  EXPECT_LE(r.sectors, opt.maxSectors);
+  EXPECT_LE(opt.maxSectors, kMaxDiscSectors);
 }
 
 TEST_F(DiscImageTest, CueTimesPastNinetyNineMinutesAreRejected) {

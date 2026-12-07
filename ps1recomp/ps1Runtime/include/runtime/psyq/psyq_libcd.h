@@ -14,6 +14,7 @@
  * eliminated the corresponding BSS slots in favour of the C++ singleton.
  */
 
+#include <chrono>
 #include "runtime/cpu_context.h"
 
 namespace ps1::psyq {
@@ -82,5 +83,9 @@ void hle_libcd_CdReadBreak(recomp_context *ctx);
 void hle_libcd_StSetMask(recomp_context *ctx);
 
 void psyq_register_libcd();
+
+/// Wall-clock limit a CD wait tolerates with no VBlank progress before it
+/// gives up (default 5 s).  Tests with no VBlank pump shorten it.
+void psyq_set_cd_wait_stall_limit(std::chrono::milliseconds limit);
 
 } // namespace ps1::psyq

@@ -15,10 +15,14 @@ all. Each runs
 tools/smoke.py with a tag of regress-<name>; the verdict reads that run's
 run.log and screenshots. A checkpoint ends as soon as all its `expect` regexes match (smoke.py
 --stop-when); `run_full = true` in it keeps the whole window. Exit status 0 only if every selected checkpoint
-passed. Runs are sequential: they share the CPU, and timing matters.
+passed. Runs go in parallel (-j N); fixtures are made first, one at a time, and
+a checkpoint that continues from another's cards or settings waits for it. A
+checkpoint that is timing-sensitive under load sets `serial = true` and runs
+alone after the parallel batch.
 """
 
 import argparse
+import concurrent.futures
 import glob
 import os
 import re
@@ -26,8 +30,10 @@ import shutil
 import subprocess
 import sys
 import time
+import threading
 import tomllib
 
+T_START = time.time()
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CONFIG = os.path.join(REPO, "configs", "regress.toml")
 FIXTURES = os.path.join(REPO, "game_assets", "test_fixtures")
@@ -328,6 +334,9 @@ def main():
     ap.add_argument("--make-fixtures", action="store_true",
                     help="remake every memory-card fixture the selected checkpoints use "
                          "(default: only the missing ones, and any that fails to load)")
+    ap.add_argument("-j", "--jobs", type=int, default=max(1, min(6, (os.cpu_count() or 4) // 4)),
+                    help="checkpoints to run at once (default: min(6, cores/4)); each run has "
+                         "its own run dir, cards and settings. -j 1 is the old sequential run")
     ap.add_argument("--config", default=CONFIG, help="checkpoint file (default: %(default)s)")
     a = ap.parse_args()
     cps = load(a.config)
@@ -393,40 +402,108 @@ def main():
         made.add(name)
         return True
 
-    results = []
-    timings = []
-    for i, cp in enumerate(cps):
-        print(f"[{i + 1}/{len(cps)}] {cp['name']} ({cp['seconds']} s) ...", flush=True)
-        t0 = time.time()
+    # Fixtures first, one at a time (a `from_save` chain builds on its base),
+    # so the parallel runs only ever read them.
+    results = {}
+    timings = {}
+    for cp in cps:
         fx = cp.get("from_save")
         if fx and not ensure(fx):
-            results.append((cp["name"], None, [f"fixture '{fx}' could not be made"]))
-            print("  FAIL")
-            continue
+            results[cp["name"]] = (None, [f"fixture '{fx}' could not be made"])
+    lock = threading.RLock()
+    total = len(cps)
+    finished = [len(results)]
+
+    def run_one(cp):
+        t0 = time.time()
+        fx = cp.get("from_save")
         run_dir, problems = run(cp, False, fixtures)
-        if problems and fx and fx not in REBUILT and not cp.get("from_card"):
-            # The save may be stale (the game's save format or the load path
-            # changed): remake it once and retry before calling it a failure.
-            REBUILT.add(fx)
-            print("  failed from the saved card; remaking the fixture and retrying", flush=True)
-            made.discard(fx)
-            a.make_fixtures = True
-            ok = ensure(fx)
-            a.make_fixtures = False
-            if ok:
-                run_dir, problems = run(cp, False, fixtures)
-        if run_dir and not problems:
-            RUN_DIRS[cp["name"]] = run_dir
-        timings.append((cp["name"], time.time() - t0, EARLY.get(run_dir, False)))
-        results.append((cp["name"], run_dir, problems))
-        print(("  PASS" if not problems else "  FAIL") +
-              (f"  {os.path.relpath(run_dir, REPO)}" if run_dir else ""), flush=True)
-        for p in problems:
-            print("    " + p)
-    for name, secs, early in timings:
-        print(f"  {name:<22} {secs:6.1f} s  " + ("stopped early" if early else "full run"))
-    failed = [r for r in results if r[2]]
-    print(f"\n{len(results) - len(failed)}/{len(results)} checkpoints passed")
+        if problems and fx and not cp.get("from_card"):
+            with lock:
+                if fx not in REBUILT:
+                    # The save may be stale (the game's save format or the load
+                    # path changed): remake it once and retry before calling it
+                    # a failure. Under the lock, so no run copies a card while
+                    # it is being rewritten.
+                    REBUILT.add(fx)
+                    print(f"  {cp['name']}: failed from the saved card; "
+                          "remaking the fixture and retrying", flush=True)
+                    made.discard(fx)
+                    a.make_fixtures = True
+                    ok = ensure(fx)
+                    a.make_fixtures = False
+                    if ok:
+                        run_dir, problems = run(cp, False, fixtures)
+        return run_dir, problems, time.time() - t0
+
+    def finish(cp, run_dir, problems, secs):
+        with lock:
+            if run_dir and not problems:
+                RUN_DIRS[cp["name"]] = run_dir
+            timings[cp["name"]] = (secs, EARLY.get(run_dir, False))
+            results[cp["name"]] = (run_dir, problems)
+            finished[0] += 1
+            print(f"[{finished[0]}/{total}] {cp['name']:<22} "
+                  + ("PASS" if not problems else "FAIL") + f"  {secs:5.0f} s"
+                  + (f"  {os.path.relpath(run_dir, REPO)}" if run_dir else ""), flush=True)
+            for p in problems:
+                print("    " + p, flush=True)
+
+    # A checkpoint waits for the one it continues from (cards or settings). One
+    # that must run alone (`serial = true`), and any that continue from such a
+    # one, goes in a second phase after the parallel batch.
+    byname = {c["name"]: c for c in cps}
+
+    def dep(c):
+        d = c.get("from_card") or c.get("from_settings")
+        return d if d in byname else None
+
+    def serial(c):
+        while c:
+            if c.get("serial"):
+                return True
+            c = byname.get(dep(c))
+        return False
+
+    todo = [c for c in cps if c["name"] not in results]
+    for phase, group in (("parallel", [c for c in todo if not serial(c)]),
+                         ("serial", [c for c in todo if serial(c)])):
+        jobs = a.jobs if phase == "parallel" else 1
+        if not group:
+            continue
+        if phase == "serial":
+            print(f"-- {len(group)} serial checkpoint(s), run alone --", flush=True)
+        pending = list(group)
+        done = set(c["name"] for c in cps) - set(c["name"] for c in group)
+        running = {}
+        with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
+            while pending or running:
+                # Longest first among the ready ones keeps the tail short.
+                ready = sorted((c for c in pending if dep(c) is None or dep(c) in done),
+                               key=lambda c: -c["seconds"])
+                for c in ready:
+                    if len(running) >= jobs:
+                        break
+                    pending.remove(c)
+                    running[pool.submit(run_one, c)] = c
+                if not running:
+                    break
+                fin, _ = concurrent.futures.wait(
+                    running, return_when=concurrent.futures.FIRST_COMPLETED)
+                for f in fin:
+                    c = running.pop(f)
+                    finish(c, *f.result())
+                    done.add(c["name"])
+    for name, (run_dir, problems) in results.items():
+        if name not in timings:  # fixture could not be made
+            print(f"{name:<22} FAIL  " + "; ".join(problems))
+    for c in cps:
+        if c["name"] in timings:
+            secs, early = timings[c["name"]]
+            print(f"  {c['name']:<22} {secs:6.1f} s  " + ("stopped early" if early else "full run"))
+    failed = [n for n, r in results.items() if r[1]]
+    print(f"\n{len(results) - len(failed)}/{len(results)} checkpoints passed"
+          f" (-j {a.jobs}, {time.time() - T_START:.0f} s)")
     return 1 if failed else 0
 
 

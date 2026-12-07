@@ -7,6 +7,7 @@
 #include "runtime/psyq/psyq_state.h"
 
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <thread>
@@ -237,6 +238,8 @@ void hle_libcd_CdRead(recomp_context *ctx) {
 //
 namespace {
 
+std::atomic<int64_t> g_cdStallLimitMs{5000};
+
 // A CD wait gives up after 300 VBlanks (5 s of game time).  Counting VBlanks
 // keeps a lockstep client's think time out of the game; 5 s of wall time with
 // no VBlank at all still ends a wait nothing is pumping (unit tests).
@@ -249,7 +252,8 @@ public:
       lastProgress_ = std::chrono::steady_clock::now();
     }
     return now - startVsync_ >= 300 ||
-           std::chrono::steady_clock::now() - lastProgress_ >= std::chrono::seconds(5);
+           std::chrono::steady_clock::now() - lastProgress_ >=
+               std::chrono::milliseconds(g_cdStallLimitMs.load(std::memory_order_relaxed));
   }
 
 private:
@@ -276,6 +280,10 @@ uint8_t waitOnCdAtomic(Atomic &slot) {
 }
 
 } // namespace
+
+void psyq_set_cd_wait_stall_limit(std::chrono::milliseconds limit) {
+  g_cdStallLimitMs.store(limit.count(), std::memory_order_relaxed);
+}
 
 // CdSync(mode, *result)
 //
