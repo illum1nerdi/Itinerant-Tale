@@ -230,6 +230,7 @@ Order matters here. Reach gameplay first, then do controller support **before an
   - **Merged 2026-12-06:**
     - **Decoder accuracy:** 15bpp rounding, 9-bit wrap, truncated blocks; DuckStation comparison 77% exact bytes, max error 4.
     - **Correction:** VS has only TITLE.STR, no ENDING movies.
+    - **Pacing fixed 2026-12-07:** the CD drive runs on guest time, 2.5 sectors per VBlank at 2x. DecDCTin gaps: 77-80% at 4 VBlanks (DuckStation 72%); no 2-gaps except after host hitches. XA never ran dry. Load times unchanged.
     - **Still open, pacing:** DuckStation shows 71% 4-VBlank gaps and no 2-gaps; ours shows 48–62% and some 2-gaps. Tie CD sector delivery to guest cycles, not host ticks, then re-measure with the same DecDCTin breakpoint method.
 - [x] XA ADPCM streaming audio (CD-XA, Form 2 sectors) through the SPU CD input. Used for music and voice.
   *Done when:* title music is audible and the log shows XA sectors decoded.

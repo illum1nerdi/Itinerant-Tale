@@ -35,6 +35,13 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - The CRT mask, glow and brightness boost (1.25, which slightly clips highlights) are fixed for now: should they be settings like curvature?
 - **Dual-screen layout (asked 2026-12-05).** Which elements should move to the bottom screen by default? My proposal: the area map and HP/MP/RISK always; menus (equipment, inventory, workshop) open on the bottom screen while the game keeps running on top; the Chain/Defense gauges and target info stay on the top screen, because you watch them during combat timing. Not blocking: this needs the Android build, the hardware renderer and the HUD/UI work first.
 
+## Merge, 2026-12-07 (21): FMV pacing on guest time; CSO/CDI/PBP verified
+- **FMV:** `cdSlice` runs on guest VBlanks instead of wall-clock µs. A timeout for unread sectors counts real time (reviewer must-fix).
+  - TITLE.STR gap histogram: 4-VBlank gaps 55% → 77-80%; DuckStation 72%.
+  - Runs `runs/20261207-133034-fmv-base` → `runs/20261207-140251-fmv-final`. `ds_ref.py --trace-mem` added.
+- **Disc formats (verification only):** CSO v1/v2, CDI v3.5 and PBP each boot the Wine Cellar and verify good (`C:\tmp\formats.png`).
+- 1649 unit tests; regress 47/47.
+
 ## Merge, 2026-12-07 (20): every-room sweep + Limestone Quarry fix
 - **Sweep:** `runs/room_sweep-20261207-124356` (5 processes, 92 s).
   - 360 rooms: 355 arrived, 1 stuck (49:9), 1 skipped (32:24, no door leads in), 3 moved on by the game's own scenes.
