@@ -35,6 +35,16 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - The CRT mask, glow and brightness boost (1.25, which slightly clips highlights) are fixed for now: should they be settings like curvature?
 - **Dual-screen layout (asked 2026-12-05).** Which elements should move to the bottom screen by default? My proposal: the area map and HP/MP/RISK always; menus (equipment, inventory, workshop) open on the bottom screen while the game keeps running on top; the Chain/Defense gauges and target info stay on the top screen, because you watch them during combat timing. Not blocking: this needs the Android build, the hardware renderer and the HUD/UI work first.
 
+## Merges, 2026-12-07 (22-23): dispatch-target scan; faster tests and parallel regress
+- **Dispatch targets** (`tools/dispatch_targets.py`, `docs/notes/dispatch-targets.md`): no other hand-built $ra target found. 22 real cross-function branch/`j` targets (shared epilogues/tails in BATTLE, MENU0, MENUF) now become entries generically in the recompiler.
+  - gen_overlays.py splits only in reachable code; `-addr` drops a wrong start (BATTLE 0x800C2C10).
+  - Room sweep `runs/room_sweep-20261207-151801`: zero dispatch misses.
+- **Tests:**
+  - Unit tests 19.6 s → 4.6 s (CD stall limit injectable, smaller verify/CDI images).
+  - GOOL tests off via `PS1RECOMP_GOOL=OFF`; 1535 tests now.
+  - `regress.py -j N` (default 6): 47/47 in 142 s, against about 11 min serial.
+- Build/tests configure: `cmake -S ps1recomp -B build/tests -DPS1RECOMP_BUILD_TESTS=ON -DPS1RECOMP_GOOL=OFF`.
+
 ## Merge, 2026-12-07 (21): FMV pacing on guest time; CSO/CDI/PBP verified
 - **FMV:** `cdSlice` runs on guest VBlanks instead of wall-clock µs. A timeout for unread sectors counts real time (reviewer must-fix).
   - TITLE.STR gap histogram: 4-VBlank gaps 55% → 77-80%; DuckStation 72%.
