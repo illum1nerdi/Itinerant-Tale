@@ -41,6 +41,10 @@ std::unordered_map<std::string, PsyqHleFn> &hookRegistry() {
   static std::unordered_map<std::string, PsyqHleFn> instance;
   return instance;
 }
+std::unordered_set<std::string> &argHooks() {
+  static std::unordered_set<std::string> instance;
+  return instance;
+}
 } // namespace
 
 void psyq_register_entry_hook(const char *name, PsyqHleFn fn) {
@@ -52,6 +56,10 @@ namespace {
 thread_local uint32_t g_args[4];
 thread_local uint32_t g_argMask = 0;
 } // namespace
+void psyq_register_arg_hook(const char *name, PsyqHleFn fn) {
+  hookRegistry()[name] = fn;
+  argHooks().insert(name);
+}
 
 void psyq_entry_hook(const char *name, recomp_context *ctx) {
   auto &reg = hookRegistry();
@@ -73,8 +81,10 @@ void psyq_entry_hook(const char *name, recomp_context *ctx) {
   std::copy(g_args, g_args + 4, outerArgs);
   g_argMask = 0;
   it->second(ctx);
+  const bool args = argHooks().count(it->first) != 0;
   for (int i = 1; i < 32; ++i)
-    ctx->r[i] = saved[i];
+    if (!args || i < 4 || i > 7)
+      ctx->r[i] = saved[i];
   for (int i = 0; i < 4; ++i)
     if (g_argMask & (1u << i))
       ctx->r[4 + i] = g_args[i];

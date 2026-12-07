@@ -76,6 +76,12 @@ enum class DitherMode : int {
  * rasterisation into VRAM, drawing-area and texture-window registers, and
  * the per-frame display-region snapshot consumed by the OpenGL renderer.
  */
+/// Row tint (game hooks, e.g. the Modern storage chest): while on, gouraud
+/// quads `width` pixels wide whose four colours are all `from` colours are
+/// drawn with the matching `to` colours. Colours are GP0 24-bit (0xBBGGRR).
+void setRowTint(bool on, int width = 0, const uint32_t *from = nullptr,
+                const uint32_t *to = nullptr, int n = 0);
+
 class GPU {
 public:
   GPU();

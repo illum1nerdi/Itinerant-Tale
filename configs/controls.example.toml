@@ -188,6 +188,19 @@ audio = "play"
 #   "classic"  the original: "Check container?", the memory-card access and
 #              the SAVE screen. PS1_CHEST=classic|instant overrides this.
 storage_chest = "instant"
+# Storage chest limits (with storage_chest = "instant"):
+#   "classic"  the default for now (the First Boot menu will ask): the PS1
+#              limits (weapons 32, shields 32, blades 64, grips 64, armour 64,
+#              gems 192, misc 256). The save stays exportable.
+#   "modern" * doubled: L1/R1 on the chest's first screen switches to a second
+#              half of the same size, kept in a file beside the memory card
+#              (card1.mcd.chest-<key>), never in the PS1 save. Its rows are
+#              amber. * A savegame using a Modern chest can't be exported to
+#              other versions of the game: move items out of the amber half
+#              first. Back on "classic", the amber half is kept untouched
+#              (hidden) and carried along with every save.
+#   PS1_CHEST_LIMITS=classic|modern overrides this.
+storage_chest_limits = "classic"
 # Saving and loading:
 #   "list"     the default: no "Memory Card Slot 1/2" picker. SAVE and LOAD
 #              open one list of 50 slots, 5 per card file (memcards/card1.mcd

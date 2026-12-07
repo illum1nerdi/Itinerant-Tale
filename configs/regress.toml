@@ -189,6 +189,29 @@ expect = [
 ]
 
 [[checkpoint]]
+name = "modern-chest"
+seconds = 150
+shots = 0
+# storage_chest_limits = "modern": the first chest stores Cure Root (as
+# instant-chest). The second fills the second half's misc section with 256
+# entries (PS1_DEBUG_CHEST_FILL), shows it (R1, TAKE, Misc: amber rows) and
+# closes with triangle: the PS1 half goes to the card, the second half to the
+# sidecar beside it. The third chest reads both back: 257 misc entries, more
+# than the Classic 256.
+from_save = "opening"
+input = """wait:0x800F51C0=14/1500,+200:down,+60:circle,+150:left,+100:circle,+100:circle,+100:circle,+100:circle,+250:cross,+300:cross,+300:circle,+300:cross,wait:0x800F51C0=0x3F/3000,wait:0x800F51C0=14/3000,+200:r1,+60:up,+100:circle,+150:left,+300:triangle,wait:0x800F51C0=0x3F/3000,wait:0x800F51C0=14/3000"""
+env = ["PS1_DEBUG_CHEST=3005,6000,7400", "PS1_DEBUG=1", "PS1_CHEATS=invincible",
+       "PS1_CHEST_LIMITS=modern", "PS1_DEBUG_CHEST_FILL=256"]
+expect = [
+    'storage chest limits: modern',
+    'debug: half 2 filled with 256 misc entries',
+    'showing half 2',
+    '\[chest\] vsync=\d+ half 2 saved beside card 1 file 1 \[.*misc=256\]',
+    '\[chest\] vsync=\d+ half 2 from card 1 file 1 sidecar \[.*misc=256\]',
+    '\[chest\] vsync=(7[4-9]\d\d|[89]\d\d\d) container from card 1 file 1 \[.*misc=1\]',
+]
+
+[[checkpoint]]
 name = "classic-chest"
 seconds = 25
 shots = 0

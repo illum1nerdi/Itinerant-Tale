@@ -32,3 +32,9 @@ TITLE:0x8006A860  vs_savelist_int_ti
 # ... and the Quick Manual's page icons: MENUE drawSprite (vs_confirm.cpp).
 MENUE:0x80103E6C  vs_manual_sprite
 TITLE:0x8006E988  vs_savelist_exists_ti  # saveFileExists (CONTINUE)
+# Modern chest limits (vs_chest.cpp, [game] storage_chest_limits = "modern"):
+# the transfer screen swaps in a second chest half; totals count both; every
+# save carries the second half to a sidecar file beside the card.
+MENUD:0x80108C6C  vs_chest_transfer  # vs_menuD_exec
+MENUD:0x80106464  vs_chest_total     # draws "count/capacity"
+MENU7:0x801037E8  vs_chest_package   # packageGameSaveData

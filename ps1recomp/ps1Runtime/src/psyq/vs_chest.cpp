@@ -35,6 +35,7 @@
 
 #include "runtime/bios/card_fs.h"
 #include "runtime/cpu_context.h"
+#include "runtime/gpu/gpu.h"
 #include "runtime/input/input.h"
 #include "runtime/memory.h"
 #include "runtime/psyq/psyq_registry.h"
@@ -44,7 +45,12 @@
 
 #include <fmt/format.h>
 
+#include <algorithm>
 #include <array>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -311,6 +317,461 @@ std::string describe(const uint8_t *container) {
   return out;
 }
 
+// --- Modern limits: a second chest half in a sidecar file. ------------------
+// [game] storage_chest_limits = "modern" (flag "chestmodern") doubles every
+// chest limit by giving the chest a second half of the same PS1 shape. The
+// game's container code and vs_menu_inventoryStorage have fixed 0x3C00-byte
+// layouts (and byte-sized item indices), so instead of widening them the
+// transfer screen (MENUD vs_menuD_exec) swaps the half it shows: L1/R1 on its
+// first screen exchanges storage->unkC430 (data + display indices) with the
+// host-held other half. Closing always puts the PS1 half back first, so the
+// card save only ever holds the Classic half and stays exportable.
+//
+// The second half (B) belongs to a save lineage: every save carries the PS1
+// container forward from the current save (packageGameSaveData), and B
+// follows the same way. g_b holds B for the save matching vs_main_settings;
+// after any save (the settings' identity changes) it is written beside the
+// card file the new save is on, as
+//   <card file>.chest-<key, 8 hex digits>
+//   0x00 "VSCHEST1"  0x08 u32 version 1
+//   0x0C u32 slotState, key, generation; 0x18 u16 cumulativeSaveCount, u16 0
+//   0x1C u32 0x3C00, 0x20 B (a vs_ContainerData), then u32 CRC-32 of all before.
+// It is used only when all four identity fields match the save's, so it can't
+// attach to another save. Written as .tmp, then renamed; sidecars of saves no
+// longer on that card are removed after a new one is written. Classic limits
+// never show B but still carry it along with every save (and say so on the
+// chest screen), so switching back to Modern finds it again.
+constexpr uint32_t kStorageChest = 0xC430;              // vs_InventoryStorage.unkC430
+constexpr uint32_t kChestHalf = kContainerSize + 0x580; // vs_Container: data + indices
+constexpr uint32_t kViewInventory = 0x80109A7A;         // MENUD D_80109A7A: list shows inventory
+constexpr uint32_t kPickerState = 0x80109A70;           // MENUD func_801089BC state (3: idle)
+constexpr uint32_t kButtonsPressed = 0x8005E1D0;        // vs_main_buttonsPressed.all
+constexpr uint32_t PADL1 = 1 << 2, PADR1 = 1 << 3;
+constexpr uint32_t fnDefragment = 0x801037D8; // MENUD defragmentContainerItems
+constexpr uint32_t fnRenderText = 0x800C6828; // BATTLE vs_battle_renderTextRaw
+constexpr uint32_t fnRenderButton = 0x800FFC68;           // MAINMENU vs_mainmenu_renderButton
+constexpr uint32_t fnRenderButtonBackground = 0x80100344; // MAINMENU ..._renderButtonBackground
+constexpr uint32_t kButtonL1 = 4;                         // vs_mainMenu_buttonIDs
+constexpr uint32_t kGlyphWidths = 0x800EB7B4; // BATTLE D_800EB7B4: 4-bit widths from ' '
+// Chest capacities by item category (weapon, blade, grip, shield, armour, gem,
+// misc: MENUD containerItemCapacities) and their vs_ContainerData section.
+constexpr uint32_t kCaps[7] = {32, 64, 64, 32, 64, 192, 256};
+constexpr int kCategorySection[7] = {0, 2, 3, 1, 4, 5, 6};
+
+// The extended half's rows (user choice, 2026-12-06: amber): the list row's
+// gouraud bar with its hue set to this, lightness and saturation kept.
+constexpr double kExtendedHue = 0.09;
+constexpr uint32_t kRowColours[2] = {0x330500, 0x6B4100}; // GP0 0xBBGGRR, the bar's two ends
+constexpr int kRowWidth = 151;
+
+struct HalfB {
+  bool known = false;
+  Identity id{};
+  std::vector<uint8_t> data = std::vector<uint8_t>(kContainerSize, 0);
+};
+HalfB g_b;              // B of the save matching vs_main_settings
+bool g_pending = false; // a save was packaged: write g_b beside the new save
+int g_pendingTries = 0;
+Identity g_pendingFrom{};              // the save it was packaged from
+uint32_t g_nextSync = 0;
+bool g_session = false; // a chest's transfer screen is in use
+int g_page = 0;         // 0: the PS1 half is in guest RAM, 1: the extended half
+std::vector<uint8_t> g_other(kChestHalf, 0); // the half not in guest RAM
+bool g_tint = false;
+int g_debugFill = 0; // PS1_DEBUG_CHEST_FILL=<n>: test aid
+bool g_debugFilled = false;
+
+bool sameSave(const Identity &a, const Identity &b) {
+  return a.slotState == b.slotState && a.key == b.key && a.generation == b.generation &&
+         a.cumulativeSaveCount == b.cumulativeSaveCount;
+}
+
+bool modern() { return recomp_flag("chestmodern"); }
+
+uint32_t crc32(const uint8_t *p, size_t n) {
+  uint32_t c = 0xFFFFFFFFu;
+  for (size_t i = 0; i < n; ++i) {
+    c ^= p[i];
+    for (int k = 0; k < 8; ++k)
+      c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1)));
+  }
+  return ~c;
+}
+
+// Used entries of each vs_ContainerData section.
+std::array<int, 7> countBySection(const uint8_t *container) {
+  std::array<int, 7> used{};
+  uint32_t off = 0;
+  for (int s = 0; s < 7; ++s)
+    for (uint32_t i = 0; i < kSections[s].count; ++i, off += kSections[s].size)
+      for (uint32_t j = 0; j < kSections[s].size; ++j)
+        if (container[off + j]) {
+          ++used[s];
+          break;
+        }
+  return used;
+}
+
+int totalItems(const uint8_t *container) {
+  int n = 0;
+  for (int v : countBySection(container))
+    n += v;
+  return n;
+}
+
+std::string sidecarPath(const input::MemoryCard &c, uint32_t key) {
+  return fmt::format("{}.chest-{:08X}", c.backingPath(), key);
+}
+
+std::optional<std::vector<uint8_t>> readSidecarFile(const std::string &path, const Identity &id) {
+  std::ifstream in(path, std::ios::binary);
+  if (!in)
+    return std::nullopt;
+  std::vector<uint8_t> f((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  if (f.size() != 0x20 + kContainerSize + 4 || std::memcmp(f.data(), "VSCHEST1", 8) != 0)
+    return std::nullopt;
+  uint32_t v[5], crc;
+  std::memcpy(v, &f[8], 16);
+  std::memcpy(&v[4], &f[0x1C], 4);
+  uint16_t saves, pad;
+  std::memcpy(&saves, &f[0x18], 2);
+  std::memcpy(&pad, &f[0x1A], 2);
+  std::memcpy(&crc, &f[0x20 + kContainerSize], 4);
+  if (v[0] != 1 || pad != 0 || v[4] != kContainerSize ||
+      !sameSave(Identity{v[1], v[2], v[3], saves}, id) ||
+      crc != crc32(f.data(), 0x20 + kContainerSize))
+    return std::nullopt;
+  return std::vector<uint8_t>(f.begin() + 0x20, f.begin() + 0x20 + kContainerSize);
+}
+
+// B of save `ref` (identity `id`); empty if it has none.
+std::vector<uint8_t> readSidecar(recomp_context *ctx, const SaveRef &ref, const Identity &id) {
+  const input::MemoryCard *c = card(ctx, ref.slot);
+  if (c && !c->backingPath().empty()) {
+    const std::string path = sidecarPath(*c, id.key);
+    for (const std::string &p : {path, path + ".tmp"})
+      if (auto d = readSidecarFile(p, id))
+        return *d;
+  }
+  return std::vector<uint8_t>(kContainerSize, 0);
+}
+
+// Writes B for save `ref` (identity `id`; an empty B needs no file), then
+// removes the sidecars of saves no longer on that card.
+bool writeSidecarOn(const input::MemoryCard *c, const Identity &id,
+                    const std::vector<uint8_t> &b) {
+  namespace fs = std::filesystem;
+  if (!c || c->backingPath().empty())
+    return false;
+  const std::string path = sidecarPath(*c, id.key);
+  if (totalItems(b.data()) != 0) {
+    std::vector<uint8_t> f(0x20 + kContainerSize + 4, 0);
+    std::memcpy(f.data(), "VSCHEST1", 8);
+    const uint32_t v[4] = {1, id.slotState, id.key, id.generation};
+    std::memcpy(&f[8], v, sizeof v);
+    std::memcpy(&f[0x18], &id.cumulativeSaveCount, 2);
+    const uint32_t size = kContainerSize;
+    std::memcpy(&f[0x1C], &size, 4);
+    std::memcpy(&f[0x20], b.data(), kContainerSize);
+    const uint32_t crc = crc32(f.data(), 0x20 + kContainerSize);
+    std::memcpy(&f[0x20 + kContainerSize], &crc, 4);
+    const std::string tmp = path + ".tmp";
+    {
+      std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+      out.write(reinterpret_cast<const char *>(f.data()), static_cast<std::streamsize>(f.size()));
+      out.flush();
+      if (!out)
+        return false;
+    }
+    std::error_code ec;
+    fs::rename(tmp, path, ec); // the key is new for every save: no file to replace
+    if (ec)
+      return false;
+  }
+  std::vector<uint32_t> keys; // the saves now on this card
+  for (int file = 1; file <= 5; ++file)
+    if (auto info = readInfo(*c, file)) {
+      uint32_t k;
+      std::memcpy(&k, info->data(), 4);
+      keys.push_back(k);
+    }
+  const fs::path cardPath(c->backingPath());
+  const std::string prefix = cardPath.filename().string() + ".chest-";
+  std::error_code ec;
+  const fs::path dir = cardPath.has_parent_path() ? cardPath.parent_path() : fs::path(".");
+  for (const auto &e : fs::directory_iterator(dir, ec)) {
+    const std::string name = e.path().filename().string();
+    if (name.rfind(prefix, 0) != 0 || name.size() < prefix.size() + 8)
+      continue;
+    const auto k = static_cast<uint32_t>(std::strtoul(name.substr(prefix.size(), 8).c_str(), nullptr, 16));
+    if (k != id.key && std::find(keys.begin(), keys.end(), k) == keys.end()) {
+      std::error_code rm;
+      fs::remove(e.path(), rm);
+    }
+  }
+  return true;
+}
+
+bool writeSidecar(recomp_context *ctx, const SaveRef &ref, const Identity &id,
+                  const std::vector<uint8_t> &b) {
+  return writeSidecarOn(card(ctx, ref.slot), id, b);
+}
+
+// The SAVE screen's card write ends by renaming the temporary "...VAGA" back
+// to "...VAG<n>" (cardfs::rename). With a save pending, B goes beside it right
+// then, so a crash before the next field frame can't strand it.
+uint8_t *g_ram = nullptr; // guest RAM, for the rename observer
+void onCardRename(const input::MemoryCard &c, const std::string &name) {
+  const std::string prefix = saveName(0).substr(0, 15);
+  if (!g_pending || !g_ram || name.size() != 16 || name.rfind(prefix, 0) != 0)
+    return;
+  const int file = name[15] - '0';
+  if (file < 1 || file > 5)
+    return;
+  const uint8_t *settings = g_ram + (kSettings & 0x1FFFFF);
+  Identity cur;
+  std::memcpy(&cur.slotState, settings + 4, 4);
+  std::memcpy(&cur.key, settings + 0x14, 4);
+  std::memcpy(&cur.generation, settings + 0x1C, 4);
+  std::memcpy(&cur.cumulativeSaveCount, settings + 0x18, 2);
+  const auto info = readInfo(c, file);
+  if (!info || !matches(*info, cur) || !writeSidecarOn(&c, cur, g_b.data))
+    return; // the next field frame tries again
+  g_b.id = cur;
+  g_pending = false;
+  fmt::print("[chest] half 2 saved beside {} file {} on its card write [{}]\n",
+             c.backingPath(), file, describe(g_b.data.data()));
+}
+
+// findCurrentSave, leaving the 50-slot list's mounted card file as it was.
+std::optional<SaveRef> findCurrentSaveKeepMount(recomp_context *ctx) {
+  const int mounted = savelist::on() ? savelist::mounted() : -1;
+  const auto ref = findCurrentSave(ctx);
+  if (mounted >= 0 && ctx->mem->input() && savelist::mounted() != mounted)
+    savelist::mount(ctx->mem->input(), mounted);
+  return ref;
+}
+
+// Brings g_b in line with vs_main_settings: after a save, B goes beside the
+// new save; after a load (or a new game) B is the loaded save's.
+// `reload`: read B from the card's sidecar even if it is known.
+void syncHalfB(recomp_context *ctx, bool reload) {
+  const Identity cur = settingsIdentity(ctx);
+  if (g_pending && sameSave(cur, g_pendingFrom))
+    g_pending = false; // no save happened: g_b stays the live second half
+  if (g_b.known && sameSave(cur, g_b.id) && !reload)
+    return;
+  const uint32_t now = psyq_state().vsyncCounter.load(std::memory_order_relaxed);
+  if (cur.slotState < 3) { // a new game, never saved
+    if (!g_pending)
+      g_b = HalfB{true, cur, std::vector<uint8_t>(kContainerSize, 0)};
+    return;
+  }
+  const auto ref = findCurrentSaveKeepMount(ctx);
+  // The save packaged from g_pendingFrom: same slot state, one more save.
+  const bool isNewSave =
+      g_pending && cur.slotState == g_pendingFrom.slotState && cur.key != g_pendingFrom.key &&
+      cur.cumulativeSaveCount ==
+          std::min<uint16_t>(static_cast<uint16_t>(g_pendingFrom.cumulativeSaveCount + 1), 9999);
+  if (isNewSave) {
+    if (!ref) {
+      if (++g_pendingTries < 10)
+        return;
+      fmt::print(stderr, "[chest] vsync={} the new save isn't on the cards: half 2 stays in memory\n",
+                 now);
+    } else if (!writeSidecar(ctx, *ref, cur, g_b.data)) {
+      fmt::print(stderr, "[chest] vsync={} writing half 2 beside card {} file {} FAILED\n", now,
+                 ref->slot + 1, ref->file);
+      return; // tried again at the next sync
+    } else {
+      fmt::print("[chest] vsync={} half 2 carried to card {} file {} [{}]\n", now, ref->slot + 1,
+                 ref->file, describe(g_b.data.data()));
+    }
+    g_b.id = cur;
+    g_pending = false;
+    return;
+  }
+  g_pending = false;
+  g_b = HalfB{true, cur, ref ? readSidecar(ctx, *ref, cur) : std::vector<uint8_t>(kContainerSize, 0)};
+  if (ref && totalItems(g_b.data.data()))
+    fmt::print("[chest] vsync={} half 2 from card {} file {} sidecar [{}]\n", now, ref->slot + 1,
+               ref->file, describe(g_b.data.data()));
+}
+
+// Exchanges the half in storage->unkC430 with g_other, then rebuilds the
+// display indices the way the game does after a transfer.
+void swapHalves(recomp_context *ctx) {
+  const uint32_t chest = rd32(ctx, kInvStorage) + kStorageChest;
+  uint8_t *guestHalf = ram(ctx) + (chest & 0x1FFFFF);
+  std::swap_ranges(guestHalf, guestHalf + kChestHalf, g_other.begin());
+  for (uint32_t cat = 0; cat < 7; ++cat)
+    callGuest(ctx, fnDefragment, cat, chest);
+  g_page ^= 1;
+}
+
+// `c` (0xBBGGRR) with its hue set to `hue`; lightness and saturation kept.
+uint32_t withHue(uint32_t c, double hue) {
+  const double r = (c & 0xFF) / 255.0, g = ((c >> 8) & 0xFF) / 255.0, b = ((c >> 16) & 0xFF) / 255.0;
+  const double mx = std::max({r, g, b}), mn = std::min({r, g, b}), l = (mx + mn) / 2;
+  const double s = mx == mn ? 0 : l <= 0.5 ? (mx - mn) / (mx + mn) : (mx - mn) / (2 - mx - mn);
+  const double q = l < 0.5 ? l * (1 + s) : l + s - l * s, p = 2 * l - q;
+  auto channel = [&](double t) {
+    t -= std::floor(t);
+    const double v = t < 1.0 / 6 ? p + (q - p) * 6 * t
+                     : t < 0.5   ? q
+                     : t < 2.0 / 3 ? p + (q - p) * (2.0 / 3 - t) * 6
+                                   : p;
+    return static_cast<uint32_t>(std::lround(std::clamp(v, 0.0, 1.0) * 255));
+  };
+  return channel(hue + 1.0 / 3) | channel(hue) << 8 | channel(hue - 1.0 / 3) << 16;
+}
+
+void setTint(bool on) {
+  if (on == g_tint)
+    return;
+  g_tint = on;
+  const uint32_t to[2] = {withHue(kRowColours[0], kExtendedHue),
+                          withHue(kRowColours[1], kExtendedHue)};
+  gpu::setRowTint(on, kRowWidth, kRowColours, to, 2);
+}
+
+void endSession() {
+  g_session = false;
+  g_page = 0;
+  setTint(false);
+}
+
+// One line of the game's small font (upper case) at x, y.
+// The words go in 0x80 bytes of the guest stack below the hooked function's
+// $sp (free at its entry, see callGuest), reserved by lowering $sp for the
+// call: vs_battle_renderTextRaw turns them into sprite prims at once and
+// keeps no pointer to them.
+void drawText(recomp_context *ctx, const std::string &text, int x, int y) {
+  // The font has no space glyph: one call per word, advanced by the words'
+  // glyph widths (kerning ignored) and a gap.
+  const uint32_t sp = ctx->r[29];
+  ctx->r[29] = sp - 0x80;
+  const uint32_t buf = ctx->r[29];
+  size_t start = 0;
+  while (start < text.size()) {
+    size_t end = text.find(' ', start);
+    if (end == std::string::npos)
+      end = text.size();
+    const size_t n = std::min<size_t>(end - start, 0x7F);
+    int width = 0;
+    for (size_t i = 0; i < n; ++i) {
+      const char ch = text[start + i];
+      wr8(ctx, buf + static_cast<uint32_t>(i), static_cast<uint8_t>(ch));
+      const uint32_t c = static_cast<uint8_t>(ch) - ' '; // the font's own width table
+      width += (rd8(ctx, kGlyphWidths + (c >> 1)) >> ((c << 2) & 4)) & 0xF;
+    }
+    wr8(ctx, buf + static_cast<uint32_t>(n), 0);
+    if (n)
+      callGuest(ctx, fnRenderText, buf, static_cast<uint32_t>(y) << 16 | static_cast<uint32_t>(x), 0);
+    x += width + 3;
+    start = end + 1;
+  }
+  ctx->r[29] = sp;
+}
+
+// "L1 SWITCH" on the transfer screen's first page (the REMOVE/STORE picker,
+// where L1/R1 work), styled and placed like the "STATUS" prompt that the list
+// screens show there (vs_menuD_exec: a pill, the button icon, the label).
+void drawSwitchPrompt(recomp_context *ctx) {
+  constexpr int x = 0x10; // the cluster's x once slid in
+  callGuest(ctx, fnRenderButtonBackground, x, 0x26, 0x48, 0xA);
+  callGuest(ctx, fnRenderButton, kButtonL1, static_cast<uint32_t>(x - 8), 0x24, 0);
+  drawText(ctx, "SWITCH", x + 0xC, 0x26);
+}
+
+// The hook on vs_menuD_exec (MENUD 0x80108C6C), the transfer screen.
+void hook_chest_transfer(recomp_context *ctx) {
+  if (!recomp_flag("instantchest") || !(rd32(ctx, kContainerFlags) & 0x400))
+    return;
+  const uint8_t state = rd8(ctx, ctx->r[4]);
+  const uint32_t now = psyq_state().vsyncCounter.load(std::memory_order_relaxed);
+  if (state == 0 && !g_session) {
+    g_session = true;
+    g_page = 0;
+    std::fill(g_other.begin(), g_other.end(), 0);
+    std::memcpy(g_other.data(), g_b.data.data(), kContainerSize);
+    if (modern() && g_debugFill > 0 && !g_debugFilled) {
+      // Test aid: fill half 2's misc section with copies of the first misc
+      // entry of the PS1 half (storage->unkFB0, the chest as loaded).
+      const uint32_t entry = rd32(ctx, rd32(ctx, kInvStorage) + 0xFB0 + 0x3800);
+      if (entry & 0xFFFF) {
+        g_debugFilled = true;
+        const int n = std::min(g_debugFill, 256);
+        for (int i = 0; i < n; ++i) {
+          const uint32_t e = (entry & 0xFFFF) | 1u << 16; // count 1
+          std::memcpy(&g_other[0x3800 + i * 4], &e, 4);
+        }
+        fmt::print("[chest] vsync={} debug: half 2 filled with {} misc entries\n", now, n);
+      }
+    }
+    if (modern())
+      fmt::print("[chest] vsync={} modern: half 2 [{}]\n", now, describe(g_other.data()));
+  }
+  if (!g_session)
+    return;
+  if (modern()) {
+    if (state == 3 && rd8(ctx, kPickerState) == 3 &&
+        (rd32(ctx, kButtonsPressed) & (PADL1 | PADR1))) {
+      wr32(ctx, kButtonsPressed, rd32(ctx, kButtonsPressed) & ~(PADL1 | PADR1));
+      swapHalves(ctx);
+      callGuest(ctx, fnPlaySfx10);
+      fmt::print("[chest] vsync={} showing half {}\n", now, g_page + 1);
+    }
+    if (state == 6 && g_page == 1)
+      swapHalves(ctx); // the PS1 half goes back, for the card
+    if (state == 6) // the transfer is done: B is the live second half now
+      std::memcpy(g_b.data.data(), g_other.data(), kContainerSize);
+    setTint(g_page == 1 && rd8(ctx, kViewInventory) == 0 && (state == 4 || state == 5));
+    if (state >= 2 && state <= 5) {
+      // Which half, above the CONTAINER panels; "L1 SWITCH" on the picker.
+      drawText(ctx, g_page ? "CHEST: EXPANDED" : "CHEST: NORMAL", 0x98, 0x05);
+      if (state == 3 && rd8(ctx, kPickerState) == 3)
+        drawSwitchPrompt(ctx);
+    }
+  } else if (state >= 2 && state <= 5) {
+    if (const int n = totalItems(g_b.data.data()))
+      drawText(ctx, fmt::format("{} ITEM{} KEPT IN THE MODERN HALF", n, n == 1 ? "" : "S"),
+               16, 0xA6);
+  }
+}
+
+// The hook on func_80106464(capacity, xy, count) (MENUD 0x80106464), which
+// draws "count/capacity": with Modern limits the chest's totals count both
+// halves against the doubled limit. Changes the arguments.
+void hook_chest_total(recomp_context *ctx) {
+  if (!g_session || !modern())
+    return;
+  const uint32_t cap = ctx->r[4], xy = ctx->r[5];
+  const int x = static_cast<int16_t>(xy & 0xFFFF), y = static_cast<int16_t>(xy >> 16);
+  int cat = -1;
+  if (x == 0xF8 && y >= 0x64 && (y - 0x64) % 12 == 0) // func_80106504: the chest column
+    cat = (y - 0x64) / 12;
+  else if (y >= 0x58 && (y - 0x58) % 12 == 0 && rd8(ctx, kViewInventory) != 0) // into the chest
+    cat = (y - 0x58) / 12;
+  if (cat < 0 || cat > 6 || cap != kCaps[cat])
+    return;
+  ctx->r[4] = cap * 2;
+  ctx->r[6] += static_cast<uint32_t>(countBySection(g_other.data())[kCategorySection[cat]]);
+}
+
+// The hook on packageGameSaveData (MENU7 0x801037E8): every save, from any
+// menu. The settings still name the current save; the new one gets B.
+void hook_chest_package(recomp_context *ctx) {
+  g_ram = ram(ctx);
+  const Identity cur = settingsIdentity(ctx);
+  if (!g_b.known || !sameSave(g_b.id, cur) || cur.slotState < 3)
+    return; // B of another save, or a new game: nothing to carry
+  if (!g_pending)
+    g_pendingFrom = cur;
+  g_pending = true;
+  g_pendingTries = 0;
+}
+
 // --- The hook on vs_menu7_saveContainerMenu (MENU7 0x80109778). -----------
 void hook_chest_menu(recomp_context *ctx) {
   if (!recomp_flag("instantchest") || !(rd32(ctx, kContainerFlags) & 0x400))
@@ -323,6 +784,8 @@ void hook_chest_menu(recomp_context *ctx) {
     // State 0 without the "Check container?" prompt, then its "Yes" branch.
     g_saveTried = false;
     g_findTried = false;
+    endSession();
+    syncHalfB(ctx, true); // B of the current save, from its sidecar
     callGuest(ctx, fnPlaySfx10);
     wr8(ctx, kEmptyBackup, (rd32(ctx, kSettings) >> 4) & 1);
     const uint32_t storage = callGuest(ctx, fnAllocHeapR, kInvStorageSize);
@@ -384,6 +847,15 @@ void hook_chest_menu(recomp_context *ctx) {
       return;
     }
     wr8(ctx, statePtr, stDone);
+    if (g_pending) { // B beside the new save, right after it
+      const Identity cur = settingsIdentity(ctx);
+      if (writeSidecar(ctx, *ref, cur, g_b.data)) {
+        g_b.id = cur;
+        g_pending = false;
+        fmt::print("[chest] vsync={} half 2 saved beside card {} file {} [{}]\n", now,
+                   ref->slot + 1, ref->file, describe(g_b.data.data()));
+      }
+    }
     const uint32_t img = rd32(ctx, kMcImageBuf);
     fmt::print("[chest] vsync={} saved to card {} file {} [{}]\n", now, ref->slot + 1,
                ref->file,
@@ -394,9 +866,20 @@ void hook_chest_menu(recomp_context *ctx) {
 // PS1_DEBUG_CHEST=<vsync>: once the field menu is closed after that VBlank,
 // open a chest where Ashley stands (what a save point's chest does). Test aid.
 void hook_chest_debug(recomp_context *ctx) {
+  const uint32_t now = psyq_state().vsyncCounter.load(std::memory_order_relaxed);
+  // Also the field's per-frame point for the Modern chest's second half:
+  // close the transfer session, and carry B after a save / pick it up after
+  // a load (card reads only when the save identity changed).
+  if (rd8(ctx, kMenuState) == 0x3F) {
+    if (g_session)
+      endSession();
+    if (now >= g_nextSync) {
+      g_nextSync = now + 30;
+      syncHalfB(ctx, false);
+    }
+  }
   if (g_debugOpenAt.empty())
     return;
-  const uint32_t now = psyq_state().vsyncCounter.load(std::memory_order_relaxed);
   if (now < g_debugOpenAt.front() || rd8(ctx, kMenuState) != 0x3F)
     return;
   g_debugOpenAt.erase(g_debugOpenAt.begin());
@@ -440,4 +923,10 @@ void psyq_register_chest() {
   }
   psyq_register_entry_hook("vs_chest_menu", &hook_chest_menu);
   psyq_register_entry_hook("vs_chest_debug", &hook_chest_debug);
+  psyq_register_entry_hook("vs_chest_transfer", &hook_chest_transfer);
+  psyq_register_arg_hook("vs_chest_total", &hook_chest_total);
+  psyq_register_entry_hook("vs_chest_package", &hook_chest_package);
+  ps1::bios::cardfs::setRenameObserver(&onCardRename);
+  if (const char *e = std::getenv("PS1_DEBUG_CHEST_FILL"))
+    g_debugFill = std::atoi(e);
 }
