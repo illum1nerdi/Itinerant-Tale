@@ -1,0 +1,165 @@
+# Hardware renderer, internal resolution and widescreen: design
+
+This note is the design pass for three ROADMAP items: "Hardware renderer" (3a internal resolution, 3b texture filtering and the dither toggle), "Widescreen (16:9 / 21:9)" with its "4:3 cutscenes" toggle, and "Title screen and other 2D screens in widescreen". It sets the architecture and the order of work in small increments, each with a "done when".
+
+**Hard rule:** the picture is never stretched (see the never-stretch decision). Widescreen widens the camera frustum. Anything that can't be widened yet is pillarboxed.
+
+## What we have today
+
+- **Software GPU** (`ps1recomp/ps1Runtime/src/gpu/gpu.cpp`): it interprets GP0/GP1 and rasterizes into a 1024×512 15-bit `vram_`. At VBlank, `snapshotDisplayBuffer()` copies VRAM plus the display state under `displayMutex_`.
+- **Presenters:** OpenGL (`renderer_opengl.cpp`) and Vulkan (`presenter_vulkan.cpp`). Both upload the snapshot, or a composed RGB888 picture for 24-bit, true colour, OSD or host menus. Both place it with `layoutPicture()` (`display_layout.h`: Integer or Fit, always 4:3, never stretched) and run the shared screen-filter GLSL.
+- **`gpu::hostScreen()`:** a host-drawn RGB picture that replaces the game's picture (menus). It is scaled and filtered like the game.
+- **True colour (`setTrueColor`)** is a precedent for the design below.
+  - A parallel per-pixel buffer keeps the 8-bit colour, tagged with the VRAM word it was drawn as.
+  - The display uses that colour only while the tag still equals the VRAM word.
+  - VRAM stays the 15-bit truth.
+
+### What constrains a HW renderer (docs/notes/framebuffer-effects.md)
+
+- **Framebuffer-as-texture:** three effects texture from 15-bit pages of the framebuffer.
+  - The MAP fade redraws the previous frame.
+  - The cutscene glow draws an offscreen 320×224 buffer at (704,256) as 32×32 sprites.
+  - The COMMAND-menu crossfade samples the display buffers.
+  - All three depend on the E6 mask bit.
+- **VRAM→VRAM copies:** a 2×1 no-op every frame, texture-animation strips, and UI pieces from (640,256).
+- **CPU→VRAM uploads** happen all the time (textures, CLUTs, MDEC frames). VRAM→CPU reads are rare but exist.
+- **Fills** happen at loads.
+- **Dither** is on for most 3D. **Texture window** is 64×64 tiles in fight rooms. **Lines** go up to ~16k a frame on some field rooms.
+
+Any design that moves pixels off the CPU must therefore either keep a correct 1x VRAM for all of these, or reproduce each of them at high resolution, which is what DuckStation and Beetle HW do. DuckStation's licence (CC BY-NC-ND) allows ideas only; Beetle is GPL-2.0, ideas only unless a file says "or later".
+
+How the emulators do it, as ideas:
+- **Beetle HW** (GL/Vulkan) keeps a scaled VRAM texture plus a 1x copy. Uploads go to both. Copies are done at scale. Readbacks downsample the scaled VRAM. Primitives draw as GPU triangles at scale.
+- **DuckStation** keeps one scaled VRAM render target. It tracks dirty rectangles: when a draw samples a texture page the CPU has written, it refreshes it. VRAM→CPU readbacks are downsampled on demand. Its widescreen hack is host-side: it scales GTE projection X, and culling is game-specific.
+- **vagrantstory_recomp** (all rights reserved, ideas only) does native-wide rendering with a 4:3 HUD.
+
+## Recommended architecture: hybrid, 1x VRAM authoritative
+
+Keep the software GPU as the **source of truth at 1x**: every GP0 command still runs on `vram_` exactly as today. Next to it, keep a **display-only high-resolution shadow** that only polygons draw into.
+
+- **Shadow buffer:** VRAM-shaped, N× in each axis (N = 2..4; at 4x that is 32 MB of 16-bit words).
+- **Per-1x-pixel tag:** the VRAM word that pixel's N×N block belongs to. A block is shown only while its tag equals the live VRAM word.
+- **Polygons** (flat, Gouraud, textured, Gouraud-textured) run a shadow pass first, then their normal 1x pass.
+  - The shadow pass rasterizes the same triangle with vertices ×N, samples textures from 1x VRAM, and blends against the shadow.
+  - A stale block (tag ≠ word) is first filled with its 1x pixel, so a polygon edge drawn into it keeps what was under it.
+  - The 1x pass then re-tags the pixels it writes.
+  - The lattice samples (N·x, N·y) see exactly the 1x pixel's edge function, UV and colour. So the shadow never disagrees with VRAM where VRAM has a sample.
+- **Everything else** (sprites, lines, fills, uploads, copies) writes 1x only. Its plot drops the block back to the 1x pixel. That is always correct, and simply not sharper.
+- **Display:** at VBlank, the display area is composed from the shadow (valid blocks) or VRAM (others) into an N× RGB888 picture.
+
+This gets the visible win (sharp 3D edges and finer texture sampling on polygons) with **zero risk to game-visible state**. Readbacks, copies, the framebuffer-textured effects and the mask bit all keep working exactly as today, because they all read 1x VRAM.
+
+**What it doesn't do:**
+- Framebuffer-textured effects (MAP fade, glow, menu crossfade) are sampled from 1x VRAM, so they show 1x pixels, as sprites always do.
+- It costs CPU: (1+N²)× the polygon fill work.
+
+The second limit is why the GPU-side replay comes later (increment 4). Its design is the same, with the shadow buffer becoming a GPU render target:
+- **Primitive stream:** the software GPU emits a stream of already-clipped primitives (vertices, UV, colour, tpage/CLUT, blend, mask, dither, draw area).
+- **Replay:** the presenter replays the stream as triangles into an N× render target in Vulkan (GL as the fallback).
+- **Coherence:** the tag test moves into a "1x-dirty" mask texture that the CPU uploads per frame, made from the plot paths that drop blocks.
+- The CPU keeps rasterizing 1x for the truth. That is cheap at 320×224, and this port is already CPU-bound only in places.
+
+### Why not a full HW renderer with VRAM sync
+
+DuckStation-style "the GPU owns VRAM" needs readback downsampling and dirty-rectangle tracking for texture pages written by the CPU or by render-to-texture. It also needs bit-exact mask, dither and blend in shaders. And every framebuffer-feedback effect becomes a sync point. All of that risk sits on game logic that currently works (45/45 regress). The hybrid gets the same picture for 3D with none of the risk. A later option, only if profiling demands it: move the 1x truth to the GPU as well. Nothing in the hybrid blocks that.
+
+### Internal resolution (3a), step by step
+
+1. **Shadow raster on the CPU** (done, increment 1): `PS1_INTERNAL_RES=2..4`, filmstrip only.
+2. **Presenters take an N× picture:** the layout uses the logical size, the texture region uses N×.
+   - `layoutPicture()` keeps using the 1x display size (so Integer scaling picks the same window rectangle). The shader samples an N× texture over it.
+   - Sharp-bilinear and the filters must use the logical pixel size for scanlines and CRT. Otherwise a 4x picture gets 4× the scanlines.
+3. **Settings:** "Internal resolution: 1x / 2x / 3x / 4x / Auto (match window)". Runtime switch: reallocate on the game thread at a GP0 boundary, as `syncTrueColor` does.
+4. **GPU replay** of the primitive stream (above). Measure first: if CPU 2x/3x holds 60 fps game-side headroom on the 8-core baseline, this can wait.
+5. **Combine with true colour:** the shadow stores RGB888 instead of 15-bit.
+
+### Texture filtering and dither (3b)
+
+- **Dither:** the F2 toggle already exists (`DitherMode`). The shadow dithers by the 1x pixel (the original pattern, scaled). A "scaled dither" option (the pattern per shadow sample) is a user look question.
+- **Texture filtering** (bilinear, or xBR-style on 2D) only makes sense in the shadow. Sampling must respect the CLUT (filter after the lookup, four taps), the texture window, and transparent texels (colour 0 stays a hole: the "JINC/3-point N64-style" pitfalls). Do it after increment 2, behind a toggle, 3D polygons only. UI sprites are not polygons, so they stay sharp automatically.
+
+## Widescreen
+
+### How the projection widens: guest-side, not host-squash
+
+Vagrant Story projects through the GTE.
+- **Projection:** SetGeomScreen at 0x80041534 sets H (distance 0x8005E248, default 0x200). SetGeomOffset(160,112) runs every frame (docs/references.md).
+- **What to change:** widen the frustum by scaling the GTE screen-X output by 3/4 · aspect relative to 4:3, around OFX. Practically: patch RTPS/RTPT's SX (in our GTE, scale `(SX - OFX)` by `ws = (4/3)/aspect`, as DisruptorRecomp's "Option A") **and** render into a wider draw area.
+- The guest keeps its 320-wide coordinates. The GTE squeezes X, so more of the world falls inside 0..320. The shadow raster or replay then draws at `320·aspect/(4/3)` wide, un-squeezing on the host.
+- Both together give a true wider view with unchanged pixel shape. Neither alone is acceptable: the squeeze alone is a stretch.
+
+The **cleaner** alternative is native-wide (VSR, MAC): the draw area, display width and OFX really become 427 (16:9) or 560 (21:9). That collides with VRAM layout: VS double-buffers at x=0 and x=320, and its textures start at 640. So it needs relocating the buffers. **Recommendation:** GTE-squeeze plus wide host target. It is local (GTE plus our rasterizer), and VRAM stays byte-identical to the original.
+
+### The 2D layers
+
+- **Classifying a primitive:** a primitive is 3D if its vertices came from a GTE projection since the last draw-area or draw-offset change (DisruptorRecomp's frame-kind idea). Tag GTE outputs in the GTE (SXY FIFO values) and match them at GP0 polygon submit.
+- **Everything else** (sprites, lines, untagged polygons: HUD, text, menu frames) is 2D. It is drawn un-squeezed in the centred 4:3 region of the wide target. So the 4:3 layout stays pixel-identical, centred, with the extra 3D around it.
+- **HUD re-anchoring** to the edges is the separate "Widescreen UI layout" item (patch tables per element).
+- **Fixed 2D screens** (the title at 512×448, MDEC movies, ENDING): the GPU knows no GTE projection ran, so the picture is pillarboxed. That matches the user's decision for the title.
+
+### Culling
+
+The wider view shows geometry the game culls at the original screen edges. Known tests (docs/references.md, from VSR):
+- Map-renderer quad at 0x80098014, triangle at 0x8009820C.
+- Upper-edge `<320` tests: 0x800980BC/C4/CC/D4 and 0x80098304/0C/14.
+- Lower-edge `<0` tests: 0x80098094/9C/A4/AC and 0x800982E4/EC/F4.
+- Actor culling at 0x800B28A8.
+- The view-facing octant mask `func_8008AC78` and per-tile hiding `cullGeometryForView` (docs/notes/battle-room-render.md).
+
+Widen each edge test by the margin, `(320/ws − 320)/2` on each side, with guarded patches. **Never force-keep**: fixed-size primitive lists overflow.
+
+The self-modifying clip immediates (0x80097590/0x800978F8/0x800980FC/0x80098114) are already emitted as RAM reads, so their patch must go where they are written.
+
+The octant mask may hide whole objects at the new edges. That needs one mips-analyst question per function when the increment gets there.
+
+### "4:3 cutscenes" detection (mips-analyst answer, 2026-12-07)
+
+**Cheap host poll, once a frame, while BATTLE is resident** (code-word check in references.md). The three globals:
+
+| Global | Type | Address | Values used |
+|---|---|---|---|
+| `eventState` | u8 | 0x800F4C34 | 0 idle, 1 requested, 2 starting, 3 loading, 4 running |
+| play mode | u32 | 0x800F196C | 3 = event |
+| `cameraMode` | u32 | 0x800F18F0 | 2 = the script drives the camera |
+
+**In cutscene** = `eventState >= 2 && playMode == 3`. Optionally also require `cameraMode == 2`, for the stretch where the script owns the camera.
+
+**Caveats:**
+- Rooms with an entry script count as events. So do short trigger events ("door is locked", text boxes).
+- Debounce:
+  - Enter 4:3 only after the state has held for about 15–30 frames, or immediately if `scriptSkipMode` (u8 0x800F4C2C, set by opcode 0D) marks a skippable cinematic. That last part still has to be verified against the big cutscenes.
+  - Leave promptly.
+- `eventState` stays 4 while the camera tweens back, so the end is slightly late.
+
+**Switching without a pop:** animate the projection widening (`ws`) and the pillarbox width together over ~10–15 frames. The 3D squeeze factor is continuous, so the view eases from 4:3 to wide. FMV is always 4:3: a 24-bit display means MDEC, which never gets the wide treatment.
+
+## Increments, in order
+
+| # | Increment | Done when |
+|---|---|---|
+| 1 | **CPU shadow raster** behind `PS1_INTERNAL_RES=2..4` (default off); filmstrip writes `hires_<vblank>.ppm` | Unit tests: VRAM byte-identical with it on and off; lattice samples equal 1x; edges finer; sprites, fills and uploads drop blocks. Regress 45/45 with it off. A field shot at 2x shows sharp polygon edges with 1x UI. **Done 2026-12-07.** |
+| 2 | **Presenters show the N× picture** (GL and Vulkan), with logical-size layout and filters | Same window rect and same filter look at 1x and 2x, apart from sharpness. `PS1_SHOT_WINDOW` shots compare. Fps measured at 2x/3x/4x in the first fight. |
+| 3 | **Runtime setting** (F-key, then the Settings menu) plus the dither option for the shadow | Switches live without a crash or a black frame. Memory is released at 1x. |
+| 4 | **GPU replay** of the primitive stream into an N× Vulkan target (GL fallback), with the dirty mask from the CPU | Frame matches increment 2's picture within a tolerance on the regress shots. CPU time per frame drops. |
+| 5 | **Texture filtering** option (3D only, CLUT-aware, holes kept) | Before/after shots of a fight room. No halo around transparent texels. UI unchanged. |
+| 6 | **GTE tagging of 3D primitives** (diagnostic overlay colouring 3D vs 2D) | In the first fight, the opening and the menus, every HUD element is 2D and all room/actor geometry is 3D. |
+| 7 | **Widescreen projection:** GTE X squeeze plus wide shadow target, 2D centred, the rest pillarboxed | 16:9 shot shows more room left and right, HUD identical to 4:3 and centred, nothing stretched (circle test on a sprite). Title pillarboxed. |
+| 8 | **Culling patches** (map renderer edges, actors; one mips-analyst question per function) | Panning in the Wine Cellar and the first fight shows no popping inside the wide edges, and the primitive census stays under list limits. |
+| 9 | **4:3 cutscenes** toggle with the poll above, debounce and an eased transition | Opening cutscene after the first fight is 4:3 pillarboxed. Gameplay before and after is wide. No visible pop. FMV always 4:3. |
+
+## Risks and what to measure
+
+- **CPU cost of increment 1:** (1+N²)× polygon fill. Measure fps and frame time in the first fight and on the heaviest field room at 2x/3x/4x before making it a user setting. That number decides whether increment 4 comes before increment 3.
+- **Half-pixel bias:** shadow samples are at (x + k/N), not centred. The shadow shifts by (N−1)/2N of a pixel down-right against VRAM. That is invisible at the shown scale, but must be remembered when comparing against DuckStation.
+- **Framebuffer-feedback effects stay 1x** until increment 4 can sample the scaled target. Check the MAP fade and the glow for low-res pixels standing out.
+- **Coincidental tag match:** a block is shown while tag == word. Every 1x write path drops the tag (plot, fill, upload), so a stale block can only reappear if the same word comes back through a path that bypasses them. Today the only such path is true colour, which resets all tags when it switches.
+- **Widescreen 2D/3D misclassification:** a 2D element built from GTE output (lens flares, damage numbers in 3D space, the targeting circle) would squeeze with the 3D. Increment 6's overlay exists to find these.
+- **Culling overflow:** never force-keep. Watch the census (`clipped_tri`, list overflow) per run.
+
+## Questions for the user (look and feel)
+
+1. Dither in the high-res picture: the original pattern at the original pixel size (blocky, faithful), finer at the internal resolution, or off by default at 2x and above?
+2. Framebuffer effects (MAP fade, cutscene glow, menu crossfade) stay at 1x pixel size until the GPU replay lands. Is that acceptable in the meantime?
+3. Widescreen HUD before the "Widescreen UI layout" item lands: is the 4:3 HUD centred (what this design does) fine?
+4. 4:3 cutscenes: should short trigger events (text boxes, "door is locked") also switch to 4:3, or only longer and skippable cinematics?
+5. Transition into a cutscene: eased over ~1/4 s, or an instant cut on the scene change?
