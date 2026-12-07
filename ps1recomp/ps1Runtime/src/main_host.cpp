@@ -5,6 +5,7 @@
 #include "runtime/ps1_runtime_macros.h"
 #define SDL_MAIN_HANDLED // we own main(); no SDL2main shim needed
 #include <SDL2/SDL.h>
+#include <SDL2/SDL_syswm.h>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -60,7 +61,10 @@
 #include <runtime/debug/cheats.h>
 #include <runtime/gpu/osd.h>
 #include <runtime/gpu/host_screen.h>
+#include <runtime/cdrom/game_files.h>
 #include <runtime/ui/first_boot.h>
+#include <runtime/ui/game_files_page.h>
+#include <runtime/ui/native_file_dialog.h>
 #include <runtime/ui/debug_menu.h>
 #include <runtime/ui/settings_menu.h>
 #include <runtime/gpu/screen_filter.h>
@@ -1664,23 +1668,89 @@ static std::vector<ps1::ui::Still> firstBootStills(const std::string &discPath) 
   return stills;
 }
 
+// The known-good dumps ([disc] known_dumps in the game config), for the
+// game-files page's check; nullopt without a table.
+static std::optional<ps1::cdrom::DumpDb> loadDumpDb(const std::string &configPath) {
+  if (configPath.empty())
+    return std::nullopt;
+  std::string dbPath;
+  try {
+    auto cfg = toml::parse(configPath);
+    if (cfg.contains("disc"))
+      dbPath = toml::find_or<std::string>(toml::find(cfg, "disc"), "known_dumps", "");
+  } catch (const std::exception &) {
+  }
+  if (dbPath.empty())
+    return std::nullopt;
+  std::string err;
+  auto db = ps1::cdrom::DumpDb::load(dbPath, &err);
+  if (!db)
+    fmt::print(stderr, "[disc] can't read the known-dump table: {}\n", err);
+  return db;
+}
+static std::optional<ps1::cdrom::DumpDb> g_gameFilesDb;
+
+// Why the game-files page is up, and where its browser starts.
+struct GameFilesNeed {
+  std::string message;
+  std::filesystem::path startDir;
+};
+
+// The window's HWND for the native file dialog (null elsewhere).
+static void *nativeWindowHandle() {
+#ifdef _WIN32
+  SDL_SysWMinfo info;
+  SDL_VERSION(&info.version);
+  if (g_hostWindow && SDL_GetWindowWMInfo(g_hostWindow, &info))
+    return info.info.win.window;
+#endif
+  return nullptr;
+}
+
 // Shows the First Boot menu until it is finished (true) or the window is
-// closed (false). Runs on the main thread, before the guest starts or with it
-// paused, drawing through gpu::hostScreen() and the presenter.
-// PS1_FIRST_BOOT_SCRIPT (with --first-boot) drives it for captures, shots in
-// PS1_FIRST_BOOT_SHOTS (runHostMenu).
+// closed or Quit chosen (false). Runs on the main thread, before the guest
+// starts or with it paused, drawing through gpu::hostScreen() and the
+// presenter. PS1_FIRST_BOOT_SCRIPT (with --first-boot) drives it for
+// captures, shots in PS1_FIRST_BOOT_SHOTS (runHostMenu).
+//
+// `files`: the game files are missing or wrong, so the game-files page comes
+// first (runtime/ui/game_files_page.h); the image chosen there is saved as
+// settings.toml [disc] path and becomes g_firstBootDisc. `firstBoot`: then
+// the setup pages (false: only the game-files page, then into the game).
 static bool runFirstBoot(ps1::gpu::Presenter &renderer,
-                         std::vector<SDL_GameController *> &gamepads) {
+                         std::vector<SDL_GameController *> &gamepads,
+                         const GameFilesNeed *files = nullptr, bool firstBoot = true) {
   fmt::print("[firstboot] showing the First Boot menu ({})\n", g_settings.path().string());
   const ps1::ui::FirstBootChoices initial = currentChoices();
   ps1::ui::FirstBootMenu fb(initial);
-  const std::vector<ps1::ui::Still> stills = firstBootStills(g_firstBootDisc);
-  fb.setStills(&stills);
+  std::vector<ps1::ui::Still> stills;
+  if (!files) {
+    stills = firstBootStills(g_firstBootDisc);
+    fb.setStills(&stills);
+  }
   ps1::ui::FirstBootChoices saved = initial;
   ChoicesOrigin origin;
   origin.initial = initial;
   origin.filter = ps1::gpu::filterSettings().current();
   origin.volume = g_volume.load();
+
+  std::optional<ps1::ui::GameFilesPage> page;
+  if (files) {
+    ps1::ui::GameFilesPage::Hooks hooks;
+    hooks.check = [](const std::filesystem::path &p) {
+      fmt::print("[disc] checking {}\n", p.string());
+      return ps1::cdrom::checkGameFiles(p, g_gameFilesDb ? &*g_gameFilesDb : nullptr);
+    };
+#ifdef _WIN32
+    hooks.drives = ps1::ui::systemDrives;
+#endif
+    hooks.dialog = ps1::ui::nativeFileDialogAvailable();
+    if (g_gameFilesDb && !g_gameFilesDb->game.empty())
+      hooks.game = g_gameFilesDb->game;
+    page.emplace(std::move(hooks), files->startDir, files->message);
+  }
+  auto onFilesPage = [&] { return page && !page->accepted(); };
+  bool scriptedMenu = false;
 
   HostMenu menu;
   menu.tag = "firstboot";
@@ -1688,6 +1758,27 @@ static bool runFirstBoot(ps1::gpu::Presenter &renderer,
   menu.shotsEnv = "PS1_FIRST_BOOT_SHOTS";
   menu.shotPrefix = "first_boot";
   menu.handle = [&](ps1::ui::Action a) {
+    if (onFilesPage()) {
+      page->handle(a);
+      if (page->takeDialogRequest()) {
+        if (scriptedMenu)
+          fmt::print("[firstboot] file dialog skipped in a scripted run\n");
+        else if (auto p = ps1::ui::openNativeFileDialog(nativeWindowHandle(), page->dir()))
+          page->choose(*p);
+      }
+      if (!page->accepted())
+        return; // a failed check's reason stays on the page
+      g_firstBootDisc = page->acceptedPath();
+      fmt::print("[disc] game files: {}{}{}\n", g_firstBootDisc,
+                 page->message().empty() ? "" : " -- ", page->message());
+      g_settings.set("disc", "path", g_firstBootDisc);
+      saveSettingsFile();
+      if (firstBoot) { // the setup pages, their previews from this disc
+        stills = firstBootStills(g_firstBootDisc);
+        fb.setStills(&stills);
+      }
+      return;
+    }
     fb.handle(a);
     if (fb.takeSaveRequest()) {
       storeChoices(fb.chosen(), saved);
@@ -1697,15 +1788,35 @@ static bool runFirstBoot(ps1::gpu::Presenter &renderer,
     if (fb.takeToneRequest())
       startPreviewTone();
   };
-  menu.finished = [&] { return fb.finished(); };
+  menu.finished = [&] {
+    if (page && page->quit())
+      return true;
+    if (onFilesPage())
+      return false;
+    return !firstBoot || fb.finished();
+  };
   menu.confirmModern = [&] { return fb.chosen().confirmModern; };
-  menu.apply = [&](bool scripted) { applyChoices(fb.live(), origin, !scripted); };
+  menu.apply = [&](bool scripted) {
+    scriptedMenu = scripted;
+    applyChoices(fb.live(), origin, !scripted);
+  };
   menu.view = [&](const ps1::ui::FirstBootIcons &icons, const ps1::ui::IconAtlas &atlas,
-                  const std::string &family) { return fb.view(icons, &atlas, family); };
-  if (!runHostMenu(renderer, gamepads, menu)) {
+                  const std::string &family) {
+    if (onFilesPage())
+      return page->view(icons);
+    return fb.view(icons, &atlas, family);
+  };
+  const bool ran = runHostMenu(renderer, gamepads, menu);
+  if (page && page->quit()) {
+    fmt::print("[firstboot] quit on the game-files page\n");
+    return false;
+  }
+  if (!ran) {
     fmt::print("[firstboot] closed before the end; it shows again next time\n");
     return false;
   }
+  if (!firstBoot)
+    return true; // only the game files were needed
   storeChoices(fb.chosen(), saved);
   g_settings.setFirstBootDone(true);
   saveSettingsFile();
@@ -2231,7 +2342,8 @@ int main(int argc, char *argv[]) {
 
   // Parse arguments: support --config flag anywhere
   std::string input_path;
-  std::string explicit_disc_path;
+  std::string explicit_disc_path; // the command line's disc argument
+  std::string config_disc_path;   // the config's [disc] image (the default)
   std::string config_path;
   std::string renderer_name; // --renderer vulkan|opengl (default: Vulkan)
   // --filter none|bilinear|scanlines|crt|lcd (default: controls.toml
@@ -2333,10 +2445,10 @@ int main(int argc, char *argv[]) {
         if (disc.contains("exe_path"))
           input_path = toml::find<std::string>(disc, "exe_path");
         if (disc.contains("cue_path"))
-          explicit_disc_path = toml::find<std::string>(disc, "cue_path");
+          config_disc_path = toml::find<std::string>(disc, "cue_path");
         // Any image format (BIN/CUE, CHD, ECM, CCD, MDS, PBP, CSO, CDI, ISO).
         if (disc.contains("image"))
-          explicit_disc_path = toml::find<std::string>(disc, "image");
+          config_disc_path = toml::find<std::string>(disc, "image");
       }
     } catch (const std::exception &e) {
       fmt::print(stderr, "Failed to parse config: {}\n", e.what());
@@ -2949,23 +3061,37 @@ int main(int argc, char *argv[]) {
     }
   }
 
-  // The disc as it will be mounted below (PS1_DISC, the config's or the
-  // command line's image, or the one beside a .boot.exe): the First Boot
-  // menu's stills come from it.
-  g_firstBootDisc = explicit_disc_path;
+  // The player's game files (runtime/cdrom/game_files.h): PS1_DISC, the
+  // command line's disc, settings.toml [disc] path (saved by the game-files
+  // page), then the default: the config's [disc] image, or the image beside
+  // a .boot.exe (PS1_DISC_DEFAULT replaces it, for testing "not found").
+  // The First Boot menu's stills come from it too.
+  ps1::cdrom::GameFilesCandidates discCandidates;
   if (const char *e = std::getenv("PS1_DISC"); e && *e)
-    g_firstBootDisc = e;
-  else if (g_firstBootDisc.empty() && input_path.ends_with(".boot.exe"))
-    g_firstBootDisc = input_path.substr(0, input_path.size() - 9);
-  else if (g_firstBootDisc.empty() &&
+    discCandidates.env = e;
+  discCandidates.commandLine = explicit_disc_path;
+  discCandidates.settings = g_settings.getString("disc", "path", "");
+  discCandidates.fallback = config_disc_path;
+  if (discCandidates.fallback.empty() && input_path.ends_with(".boot.exe"))
+    discCandidates.fallback = input_path.substr(0, input_path.size() - 9);
+  else if (discCandidates.fallback.empty() &&
            (input_path.ends_with(".bin") || input_path.ends_with(".cue") ||
             input_path.ends_with(".chd") || input_path.ends_with(".ecm")))
-    g_firstBootDisc = input_path;
+    discCandidates.fallback = input_path;
+  if (const char *e = std::getenv("PS1_DISC_DEFAULT"); e && *e)
+    discCandidates.fallback = e;
+  const ps1::cdrom::GameFilesResolution disc = ps1::cdrom::resolveGameFiles(discCandidates);
+  g_firstBootDisc = disc.path;
+  g_gameFilesDb = loadDumpDb(config_path);
 
   // The First Boot menu, before the guest starts (so before any logo): on a
   // first run, or with --first-boot / PS1_FIRST_BOOT=1. Debug runs and
   // scripted ones (PS1_INPUT_SCRIPT, lockstep, PS1_AUTO_CROSS; the test tools
   // also set PS1_FIRST_BOOT=0) skip it without marking it done.
+  //
+  // Its game-files page comes first whenever the game files are missing or
+  // aren't the right game, even after First Boot is done or under --debug;
+  // scripted runs stop with an error instead (they must never wait on it).
   {
     ps1::FirstBootGate gate;
     gate.forced = g_forceFirstBoot;
@@ -2983,8 +3109,48 @@ int main(int argc, char *argv[]) {
     };
     gate.scripted = envSet("PS1_INPUT_SCRIPT") || envSet("PS1_STEP") || envSet("PS1_AUTO_CROSS");
     gate.done = g_settings.firstBootDone();
-    if (ps1::shouldShowFirstBoot(gate)) {
-      if (!runFirstBoot(renderer, gamepads)) {
+    const bool interactive = !gate.scripted && !gate.disabled;
+
+    std::optional<std::string> filesProblem; // why the game-files page is needed
+    // A game whose config names its known dumps ([disc] known_dumps) needs
+    // its disc; for others a missing default image only warns, as before.
+    const bool discRequired = disc.source != ps1::cdrom::GameFilesSource::None &&
+                              (g_gameFilesDb || disc.source != ps1::cdrom::GameFilesSource::Default);
+    if (discRequired) {
+      if (!disc.found) {
+        filesProblem =
+            fmt::format("Not found: {}", std::filesystem::path(disc.path).generic_string());
+      } else if (interactive) {
+        const auto check = ps1::cdrom::checkGameFiles(
+            disc.path, g_gameFilesDb ? &*g_gameFilesDb : nullptr);
+        if (!check.ok)
+          filesProblem = check.message;
+      }
+    }
+    if (filesProblem && !interactive) {
+      fmt::print(stderr,
+                 "[disc] ERROR: no game files: {} (from {}). Set PS1_DISC or the config's "
+                 "[disc] image; a scripted run can't ask for them\n",
+                 *filesProblem, ps1::cdrom::gameFilesSourceName(disc.source));
+      if (audioDevice > 0)
+        SDL_CloseAudioDevice(audioDevice);
+      for (SDL_GameController *pad : gamepads)
+        SDL_GameControllerClose(pad);
+      renderer.destroy();
+      SDL_Quit();
+      return 1;
+    }
+    if (filesProblem)
+      fmt::print(stderr, "[disc] game files needed ({}): {}\n",
+                 ps1::cdrom::gameFilesSourceName(disc.source), *filesProblem);
+    const bool showFirstBoot = ps1::shouldShowFirstBoot(gate);
+    if (showFirstBoot || filesProblem) {
+      GameFilesNeed need;
+      if (filesProblem) {
+        need.message = *filesProblem;
+        need.startDir = std::filesystem::path(disc.path).parent_path();
+      }
+      if (!runFirstBoot(renderer, gamepads, filesProblem ? &need : nullptr, showFirstBoot)) {
         if (audioDevice > 0)
           SDL_CloseAudioDevice(audioDevice);
         for (SDL_GameController *pad : gamepads)
@@ -2993,7 +3159,8 @@ int main(int argc, char *argv[]) {
         SDL_Quit();
         return 0;
       }
-    } else if (!gate.done) {
+    }
+    if (!showFirstBoot && !gate.done) {
       fmt::print("[firstboot] skipped ({}); not marked done\n",
                  gate.debug ? "debug" : gate.scripted ? "scripted run" : "PS1_FIRST_BOOT=0");
     }
@@ -3009,9 +3176,15 @@ int main(int argc, char *argv[]) {
     return 1;
   }
 
-  // The player's disc image: PS1_DISC overrides the config's [disc] image.
-  if (const char *e = std::getenv("PS1_DISC"); e && *e)
-    explicit_disc_path = e;
+  // The player's disc image: resolved above (and maybe chosen on the
+  // game-files page).
+  // (The image beside a .boot.exe keeps its own branch below: mounted, not
+  // verified.)
+  const bool besideBootExe = disc.source == ps1::cdrom::GameFilesSource::Default &&
+                             config_disc_path.empty() && input_path.ends_with(".boot.exe") &&
+                             g_firstBootDisc == disc.path;
+  if (!besideBootExe)
+    explicit_disc_path = g_firstBootDisc;
   // Checks the mounted disc against the known-good dumps ([disc]
   // known_dumps): its identity now, the full hash on a background thread
   // (cached per image file in game_assets/disc_verify.txt).

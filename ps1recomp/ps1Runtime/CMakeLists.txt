@@ -15,6 +15,7 @@ add_library(ps1Disc_lib STATIC
     src/cdrom/disc_image_pbp.cpp
     src/cdrom/disc_image_cso.cpp
     src/cdrom/disc_verify.cpp
+    src/cdrom/game_files.cpp
 )
 target_include_directories(ps1Disc_lib
     PUBLIC include
@@ -81,6 +82,7 @@ add_library(ps1Runtime_lib STATIC
     src/ui/menu.cpp
     src/ui/first_boot.cpp
     src/ui/first_boot_stills.cpp
+    src/ui/game_files_page.cpp
     src/ui/settings_menu.cpp
     src/ui/debug_menu.cpp
     src/settings.cpp
@@ -263,6 +265,7 @@ endif()
 
 add_executable(ps1Runtime
     src/main_host.cpp
+    src/ui/native_file_dialog.cpp
     ${RECOMP_SRC}
 )
 
@@ -279,6 +282,9 @@ target_link_libraries(ps1Runtime
         OpenGL::GL
         ps1Analyzer_lib
 )
+if(WIN32)
+    target_link_libraries(ps1Runtime PRIVATE comdlg32) # the native file dialog
+endif()
 
 # Windows reserves a 1 MB main-thread stack by default; Linux gives 8 MB.
 # main() keeps the emulated RAM/VRAM objects on its stack and recompiled
