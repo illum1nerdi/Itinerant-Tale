@@ -36,6 +36,14 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - The CRT mask, glow and brightness boost (1.25, which slightly clips highlights) are fixed for now: should they be settings like curvature?
 - **Dual-screen layout (asked 2026-12-05).** Which elements should move to the bottom screen by default? My proposal: the area map and HP/MP/RISK always; menus (equipment, inventory, workshop) open on the bottom screen while the game keeps running on top; the Chain/Defense gauges and target info stay on the top screen, because you watch them during combat timing. Not blocking: this needs the Android build, the hardware renderer and the HUD/UI work first.
 
+## Merge, 2026-12-07 (26): widescreen fixes; fast forward 2/3/4/8x
+- **Full-screen menus pillarboxed:** detected by the menu id at 0x800F51C0; the GTE squeeze is off while one is open. No map ghosting.
+- **COMMAND-redraw polygons stay 3D:** remembered by their packet address, so the field stays wide under the popup.
+- **First-frame quirk fixed.**
+- **Fast forward:** 2/3/4/8x, default 4x; Settings → Gameplay row; old values snap.
+- **Battle sphere (on hold for the user's look):** w/h ~1.54 at 4:3 vs ~1.31-1.45 at 16:9. No code change.
+- **Evidence:** `C:\tmp\widescreen2.png`. 1549 unit tests; regress 48/48; the 16:9 checkpoint now checks picture widths.
+
 ## Merge, 2026-12-07 (25): Android build, milestone 1
 - **Toolchain:** SDK/NDK 28.2 in %LOCALAPPDATA%\Android\Sdk (~7.5 GB) plus the `it_x86_64` AVD (~6.5 GB).
 - **Platform changes:** SDL 2.32.10 fetched into ignored `android/third_party/`; 64 MB game-thread stacks; the Vulkan surface is rebuilt after the picker/app switch.
