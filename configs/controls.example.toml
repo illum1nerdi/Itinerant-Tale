@@ -133,6 +133,15 @@ scanline_strength = 0.5
 # shadow mask and glow stay either way. F5 / Shift+F5 step it in tenths;
 # PS1_CRT_CURVATURE overrides it.
 crt_curvature = 0
+# Brightness and gamma, applied last (after the filter and signal, to movies
+# too). Neutral (0 and 1) leaves the picture exactly as it is.
+#   brightness  -1 .. 1, default 0: a gain of 2^brightness (1 = twice as bright)
+#   gamma       0.5 .. 2, default 1: above 1 lifts the midtones, below darkens
+# In game, F8 / Shift+F8 step brightness and F10 / Shift+F10 gamma in tenths
+# (Ctrl+F8 / Ctrl+F10 reset), with the value on screen. PS1_BRIGHTNESS and
+# PS1_GAMMA override these.
+brightness = 0
+gamma = 1
 # The cable between console and TV (NTSC), emulated before the filter, so it
 # stacks with any of them. Best to worst:
 #   "rgb"        the default: the picture unchanged

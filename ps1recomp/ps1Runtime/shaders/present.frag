@@ -22,6 +22,7 @@ layout(push_constant) uniform Push {
   int signal;
   float frame;
   int stage; // 0: screen filter, 1: video-signal pass
+  vec2 adjust; // brightness gain, inverse gamma exponent
 } pc;
 
 #define uSrcSize pc.srcSize
@@ -31,6 +32,7 @@ layout(push_constant) uniform Push {
 #define uCurvature pc.curvature
 #define uSignal pc.signal
 #define uFrame pc.frame
+#define uAdjust pc.adjust
 
 vec3 srcFetch(ivec2 p) {
   return texelFetch(srcTex, clamp(p, ivec2(0), ivec2(pc.srcSize) - 1), 0).rgb;
@@ -46,5 +48,5 @@ void main() {
   if (pc.stage == 1)
     outColor = vec4(signalPixel(ivec2(gl_FragCoord.xy)), 1.0); // viewport at (0,0)
   else
-    outColor = vec4(screenFilter(vUv, gl_FragCoord.xy - pc.outOrigin), 1.0);
+    outColor = vec4(adjustColor(screenFilter(vUv, gl_FragCoord.xy - pc.outOrigin)), 1.0);
 }

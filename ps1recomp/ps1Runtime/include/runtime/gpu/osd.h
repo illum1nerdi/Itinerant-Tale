@@ -19,6 +19,8 @@ enum class OsdBanner : int {
   ReportSaved,  // "BUG REPORT SAVED"
   ReportFailed, // "BUG REPORT FAILED"
   ReportBusy,   // "BUG REPORT BUSY": the previous one is still being written
+  Brightness,   // "BRIGHTNESS +0.3" (Osd::showValue: the number shown, in tenths)
+  Gamma,        // "GAMMA 1.2"
 };
 
 struct Osd {
@@ -27,11 +29,18 @@ struct Osd {
 
   /// Shows `banner` for `ms` milliseconds of wall time (replacing any other).
   void showBanner(OsdBanner banner, uint32_t ms);
+  /// Shows a Brightness or Gamma banner with `tenths` (tenths of the setting).
+  void showValue(OsdBanner banner, int tenths, uint32_t ms) {
+    valueTenths_.store(tenths, std::memory_order_relaxed);
+    showBanner(banner, ms);
+  }
+  int valueTenths() const { return valueTenths_.load(std::memory_order_relaxed); }
   /// The banner on show now, or None once its time is up.
   OsdBanner banner() const;
 
 private:
   std::atomic<int> banner_{0};
+  std::atomic<int> valueTenths_{0};
   std::atomic<int64_t> bannerUntilMs_{0};
 };
 
@@ -46,7 +55,8 @@ Osd &osd();
 /// like the glyph.
 void drawOsd(std::vector<uint8_t> &rgb, uint32_t w, uint32_t h, bool fastForward,
              OsdBanner banner = OsdBanner::None);
-/// The banner's text ("" for None).
+/// The banner's text ("" for None). Value banners read osd().valueTenths();
+/// the pointer stays valid until the next call on the same thread.
 const char *osdBannerText(OsdBanner banner);
 
 } // namespace ps1::gpu

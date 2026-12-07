@@ -12,6 +12,8 @@
 //   uSignal    int    video connection: 0 rgb, 1 component, 2 svideo,
 //                     3 composite, 4 rf (signalPixel only)
 //   uFrame     float  presented-frame counter (signalPixel only)
+//   uAdjust    vec2   brightness gain and inverse gamma exponent (1,1 = off);
+//                     applied by adjustColor() to the final colour
 //   vec3 srcFetch(ivec2 p)   one PS1 pixel, clamped to the picture
 //   vec3 srcLinear(vec2 p)   bilinear sample; p in PS1 pixels (centres at
 //                            i + 0.5), clamped to the picture
@@ -25,6 +27,14 @@
 // barrel warp), not any existing shader's code.
 
 const float kPi = 3.14159265358979;
+
+// Brightness and gamma, the very last step: gain, clamp, then the gamma
+// curve. The neutral setting returns the colour untouched (exact identity).
+vec3 adjustColor(vec3 c) {
+  if (uAdjust.x == 1.0 && uAdjust.y == 1.0)
+    return c;
+  return pow(clamp(c * uAdjust.x, 0.0, 1.0), vec3(uAdjust.y));
+}
 
 // ---- shared helpers --------------------------------------------------------
 

@@ -68,6 +68,23 @@ float clampUnit(float v);
 /// F5 curvature hotkey).
 float stepTenths(float v, int steps);
 
+/// Brightness and gamma, applied last in the presenter (both backends).
+/// Brightness is -1..1 (0 = neutral): a gain of 2^brightness. Gamma is
+/// 0.5..2 (1 = neutral; above 1 is brighter midtones): out = in^(1/gamma).
+/// Neutral settings are an exact identity (the shaders skip the step).
+constexpr float kBrightnessMin = -1.0f, kBrightnessMax = 1.0f;
+constexpr float kGammaMin = 0.5f, kGammaMax = 2.0f;
+float clampBrightness(float v); // NaN gives 0
+float clampGamma(float v);      // NaN gives 1
+/// The shader's linear gain for a brightness (exactly 1 at 0).
+float brightnessGain(float brightness);
+/// The shader's exponent for a gamma (exactly 1 at 1).
+float gammaExponent(float gamma);
+/// One colour channel, 0..1, through both (what adjustColor does).
+float adjustChannel(float c, float brightness, float gamma);
+/// `v` moved by `steps` tenths, rounded to a tenth and clamped to [lo, hi].
+float stepTenthsIn(float v, int steps, float lo, float hi);
+
 /// Everything a presenter needs to draw one frame through a filter.
 struct FilterParams {
   ScreenFilter filter = ScreenFilter::None;
@@ -79,6 +96,8 @@ struct FilterParams {
   uint32_t frame = 0;
   /// Where the picture goes in the output (display_layout.h).
   Scaling scaling = Scaling::Integer;
+  float brightness = 0.0f; // -1..1, 0 neutral
+  float gamma = 1.0f;      // 0.5..2, 1 neutral
 };
 
 struct FilterSettings {
@@ -98,6 +117,9 @@ struct FilterSettings {
   /// hands them to the GPU at start-up and keeps them in step on F2 / F9.
   std::atomic<int> dither{static_cast<int>(DitherMode::Auto)};
   std::atomic<bool> trueColor{false};
+  /// Brightness (-1..1) and gamma (0.5..2); neutral 0 and 1 (F8 / F10).
+  std::atomic<float> brightness{0.0f};
+  std::atomic<float> gamma{1.0f};
 
   ScreenFilter current() const {
     return static_cast<ScreenFilter>(filter.load(std::memory_order_relaxed));
@@ -124,7 +146,8 @@ struct FilterSettings {
   FilterParams params() const {
     return {current(),       scanlineStrength.load(std::memory_order_relaxed),
             crtCurvature.load(std::memory_order_relaxed), currentSignal(), 0,
-            currentScaling()};
+            currentScaling(), brightness.load(std::memory_order_relaxed),
+            gamma.load(std::memory_order_relaxed)};
   }
 };
 
@@ -132,7 +155,7 @@ struct FilterSettings {
 FilterSettings &filterSettings();
 
 /// Applies controls.toml's [display] table (`filter`, `scanline_strength`,
-/// `crt_curvature`, `signal`, `mode`, `scaling`, `true_color`, `dither`) to `s`. Bad entries are described in `errors` and
+/// `crt_curvature`, `brightness`, `gamma`, `signal`, `mode`, `scaling`, `true_color`, `dither`) to `s`. Bad entries are described in `errors` and
 /// skipped. Returns the number of entries applied.
 int applyDisplayToml(std::string_view text, FilterSettings &s, std::vector<std::string> &errors);
 

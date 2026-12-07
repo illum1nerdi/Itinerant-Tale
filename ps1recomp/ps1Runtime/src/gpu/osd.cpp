@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 namespace ps1::gpu {
@@ -37,6 +39,17 @@ const char *osdBannerText(OsdBanner banner) {
   case OsdBanner::ReportSaved: return "BUG REPORT SAVED";
   case OsdBanner::ReportFailed: return "BUG REPORT FAILED";
   case OsdBanner::ReportBusy: return "BUG REPORT BUSY";
+  case OsdBanner::Brightness:
+  case OsdBanner::Gamma: {
+    static thread_local char buf[32];
+    const int t = osd().valueTenths();
+    if (banner == OsdBanner::Brightness)
+      std::snprintf(buf, sizeof buf, "BRIGHTNESS %c%d.%d", t < 0 ? '-' : '+', std::abs(t) / 10,
+                    std::abs(t) % 10);
+    else
+      std::snprintf(buf, sizeof buf, "GAMMA %d.%d", std::abs(t) / 10, std::abs(t) % 10);
+    return buf;
+  }
   default: return "";
   }
 }
@@ -74,6 +87,21 @@ constexpr Letter kFont[] = {
     {'E', {"#####", "#    ", "#    ", "#### ", "#    ", "#    ", "#####"}},
     {'F', {"#####", "#    ", "#    ", "#### ", "#    ", "#    ", "#    "}},
     {'G', {" ####", "#    ", "#    ", "#  ##", "#   #", "#   #", " ####"}},
+    {'H', {"#   #", "#   #", "#   #", "#####", "#   #", "#   #", "#   #"}},
+    {'M', {"#   #", "## ##", "# # #", "# # #", "#   #", "#   #", "#   #"}},
+    {'+', {"     ", "  #  ", "  #  ", "#####", "  #  ", "  #  ", "     "}},
+    {'-', {"     ", "     ", "     ", "#####", "     ", "     ", "     "}},
+    {'.', {"     ", "     ", "     ", "     ", "     ", " ##  ", " ##  "}},
+    {'0', {" ### ", "#   #", "#  ##", "# # #", "##  #", "#   #", " ### "}},
+    {'1', {"  #  ", " ##  ", "  #  ", "  #  ", "  #  ", "  #  ", " ### "}},
+    {'2', {" ### ", "#   #", "    #", "   # ", "  #  ", " #   ", "#####"}},
+    {'3', {"#### ", "    #", "    #", " ### ", "    #", "    #", "#### "}},
+    {'4', {"   # ", "  ## ", " # # ", "#  # ", "#####", "   # ", "   # "}},
+    {'5', {"#####", "#    ", "#### ", "    #", "    #", "#   #", " ### "}},
+    {'6', {" ### ", "#    ", "#    ", "#### ", "#   #", "#   #", " ### "}},
+    {'7', {"#####", "    #", "   # ", "  #  ", "  #  ", "  #  ", "  #  "}},
+    {'8', {" ### ", "#   #", "#   #", " ### ", "#   #", "#   #", " ### "}},
+    {'9', {" ### ", "#   #", "#   #", " ####", "    #", "    #", " ### "}},
     {'I', {" ### ", "  #  ", "  #  ", "  #  ", "  #  ", "  #  ", " ### "}},
     {'L', {"#    ", "#    ", "#    ", "#    ", "#    ", "#    ", "#####"}},
     {'N', {"#   #", "##  #", "# # #", "#  ##", "#   #", "#   #", "#   #"}},

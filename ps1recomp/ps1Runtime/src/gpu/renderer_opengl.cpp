@@ -72,6 +72,7 @@ uniform float uCurvature;
 uniform int uSignal;
 uniform float uFrame;
 uniform int uStage; // 0: screen filter, 1: video-signal pass
+uniform vec2 uAdjust; // brightness gain, inverse gamma exponent
 
 vec3 srcFetch(ivec2 p) {
     return texelFetch(srcTex, ivec2(uOrigin) + clamp(p, ivec2(0), ivec2(uSrcSize) - 1), 0).rgb;
@@ -88,7 +89,7 @@ void main() {
     if (uStage == 1) // drawn with the viewport at (0,0), one fragment per PS1 pixel
         FragColor = vec4(signalPixel(ivec2(gl_FragCoord.xy)), 1.0);
     else
-        FragColor = vec4(screenFilter(TexCoord, gl_FragCoord.xy - uOutOrigin), 1.0);
+        FragColor = vec4(adjustColor(screenFilter(TexCoord, gl_FragCoord.xy - uOutOrigin)), 1.0);
 }
 )";
 
@@ -354,6 +355,8 @@ void RendererOpenGL::drawPicture(const Source &srcIn, int fbW, int fbH,
     glUniform1f(glGetUniformLocation(shaderProgram_, "uFrame"),
                 static_cast<float>(filter.frame & 0xFFFF));
     glUniform1i(glGetUniformLocation(shaderProgram_, "uStage"), stage);
+    glUniform2f(glGetUniformLocation(shaderProgram_, "uAdjust"),
+                brightnessGain(filter.brightness), gammaExponent(filter.gamma));
   };
 
   // Video signal: a pass at PS1 resolution into sigTex_, which the filter

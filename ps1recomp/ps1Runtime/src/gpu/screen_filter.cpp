@@ -188,6 +188,17 @@ int applyDisplayToml(std::string_view text, FilterSettings &s, std::vector<std::
       if (v.is_boolean())
         m = on ? DitherMode::On : DitherMode::Off;
       s.setDither(m);
+    } else if (name == "brightness" || name == "gamma") {
+      const double d = v.is_floating() ? v.as_floating()
+                       : v.is_integer() ? static_cast<double>(v.as_integer())
+                                        : std::nan("");
+      const bool b = name == "brightness";
+      if (!(d >= (b ? kBrightnessMin : kGammaMin) && d <= (b ? kBrightnessMax : kGammaMax))) {
+        errors.push_back(b ? fmt::format("{}: expected a number from -1 to 1", where)
+                           : fmt::format("{}: expected a number from 0.5 to 2", where));
+        continue;
+      }
+      (b ? s.brightness : s.gamma).store(static_cast<float>(d), std::memory_order_relaxed);
     } else if (name == "scanline_strength" || name == "crt_curvature") {
       const double d = v.is_floating() ? v.as_floating()
                        : v.is_integer() ? static_cast<double>(v.as_integer())
@@ -208,6 +219,31 @@ int applyDisplayToml(std::string_view text, FilterSettings &s, std::vector<std::
 }
 
 float clampUnit(float v) { return v > 0.0f ? (v < 1.0f ? v : 1.0f) : 0.0f; }
+
+float clampBrightness(float v) {
+  return std::isnan(v) ? 0.0f : std::clamp(v, kBrightnessMin, kBrightnessMax);
+}
+float clampGamma(float v) { return std::isnan(v) ? 1.0f : std::clamp(v, kGammaMin, kGammaMax); }
+float brightnessGain(float brightness) {
+  const float b = clampBrightness(brightness);
+  return b == 0.0f ? 1.0f : std::exp2(b);
+}
+float gammaExponent(float gamma) {
+  const float g = clampGamma(gamma);
+  return g == 1.0f ? 1.0f : 1.0f / g;
+}
+float adjustChannel(float c, float brightness, float gamma) {
+  const float gain = brightnessGain(brightness), e = gammaExponent(gamma);
+  if (gain == 1.0f && e == 1.0f)
+    return c;
+  return std::pow(clampUnit(c * gain), e);
+}
+float stepTenthsIn(float v, int steps, float lo, float hi) {
+  const int tenths = static_cast<int>(std::lround(std::clamp(v, lo, hi) * 10.0f)) + steps;
+  return static_cast<float>(std::clamp(tenths, static_cast<int>(std::lround(lo * 10.0f)),
+                                       static_cast<int>(std::lround(hi * 10.0f)))) /
+         10.0f;
+}
 
 float stepTenths(float v, int steps) {
   const int tenths = static_cast<int>(std::lround(clampUnit(v) * 10.0f)) + steps;

@@ -100,3 +100,14 @@ TEST(Osd, ATooSmallImageIsLeftAlone) {
   drawOsd(shortBuf, 320, 240, true);
   EXPECT_EQ(changed(shortBuf), 0);
 }
+
+TEST(Osd, ValueBannersShowTheNumber) {
+  using ps1::gpu::OsdBanner;
+  ps1::gpu::osd().showValue(OsdBanner::Brightness, -3, 1000);
+  EXPECT_STREQ(ps1::gpu::osdBannerText(OsdBanner::Brightness), "BRIGHTNESS -0.3");
+  ps1::gpu::osd().showValue(OsdBanner::Gamma, 12, 1000);
+  EXPECT_STREQ(ps1::gpu::osdBannerText(OsdBanner::Gamma), "GAMMA 1.2");
+  auto img = grey(320, 240);
+  drawOsd(img, 320, 240, false, OsdBanner::Gamma);
+  EXPECT_NE(img, grey(320, 240));
+}

@@ -200,8 +200,9 @@ struct FilterPush {
   int32_t signal;
   float frame;
   int32_t stage; // 0: screen filter, 1: video-signal pass
+  float gain, invGamma; // brightness gain, gamma exponent
 };
-static_assert(sizeof(FilterPush) == 56);
+static_assert(sizeof(FilterPush) == 64);
 
 namespace {
 
@@ -1100,7 +1101,14 @@ static FilterPush makePush(const FilterParams &filter, uint32_t w, uint32_t h, c
   push.signal = static_cast<int32_t>(filter.signal);
   push.frame = static_cast<float>(filter.frame & 0xFFFF);
   push.stage = stage;
+  push.gain = brightnessGain(filter.brightness);
+  push.invGamma = gammaExponent(filter.gamma);
   return push;
+}
+
+// Brightness or gamma is off neutral: "none" takes the shader path too.
+static bool adjusts(const FilterParams &f) {
+  return brightnessGain(f.brightness) != 1.0f || gammaExponent(f.gamma) != 1.0f;
 }
 
 static bool wantsSignal(const VulkanState &v, const FilterParams &filter) {
@@ -1202,7 +1210,7 @@ bool PresenterVulkan::captureOne(const FilterParams &filter, uint32_t outW, uint
   if (filter.signal != VideoSignal::Rgb && !signalReady(v))
     return false;
   // "none" with a video signal takes the shader path too (its sharp mode).
-  const bool shaded = filter.filter != ScreenFilter::None || wantsSignal(v, filter);
+  const bool shaded = filter.filter != ScreenFilter::None || wantsSignal(v, filter) || adjusts(filter);
   if (shaded && !v.pipeline)
     return false;
   if (v.submitted) {
@@ -1321,7 +1329,8 @@ void PresenterVulkan::renderFrame() {
   if (vp.w <= 0 || vp.h <= 0)
     return;
   const bool shaded =
-      (filter.filter != ScreenFilter::None || wantsSignal(v, filter)) && filtersReady();
+      (filter.filter != ScreenFilter::None || wantsSignal(v, filter) || adjusts(filter)) &&
+      filtersReady();
   if (!shaded && !preparePrescale(vp, w, h))
     return;
   fillStaging(rgb_, w, h);

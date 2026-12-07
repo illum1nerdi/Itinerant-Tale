@@ -650,7 +650,8 @@ static void warnReservedKeys() {
       {SDLK_ESCAPE, "quit"},          {SDLK_F2, "dithering"},
       {SDLK_F3, "screen filter"},     {SDLK_F4, "scanline strength"},
       {SDLK_F5, "CRT curvature"},     {SDLK_F6, "video signal"},
-      {SDLK_F7, "scaling"},           {SDLK_F9, "true colour"},
+      {SDLK_F7, "scaling"},           {SDLK_F8, "brightness"},
+      {SDLK_F9, "true colour"},       {SDLK_F10, "gamma"},
       {SDLK_F11, "full screen"},
   };
   auto use = [](SDL_Keycode k) -> const char * {
@@ -1034,6 +1035,21 @@ int main(int argc, char *argv[]) {
     };
     unitEnv("PS1_SCANLINES", fs.scanlineStrength);
     unitEnv("PS1_CRT_CURVATURE", fs.crtCurvature);
+    // PS1_BRIGHTNESS (-1..1) and PS1_GAMMA (0.5..2) override controls.toml.
+    auto rangeEnv = [](const char *name, std::atomic<float> &out, float lo, float hi) {
+      const char *e = std::getenv(name);
+      if (!e)
+        return;
+      char *end = nullptr;
+      const float v = std::strtof(e, &end);
+      if (end != e && *end == '\0' && v >= lo && v <= hi)
+        out.store(v, std::memory_order_relaxed);
+      else
+        fmt::print(stderr, "[display] {}: expected a number from {} to {}, got '{}'\n", name, lo,
+                   hi, e);
+    };
+    rangeEnv("PS1_BRIGHTNESS", fs.brightness, ps1::gpu::kBrightnessMin, ps1::gpu::kBrightnessMax);
+    rangeEnv("PS1_GAMMA", fs.gamma, ps1::gpu::kGammaMin, ps1::gpu::kGammaMax);
     // Video signal: --signal, then PS1_SIGNAL; an unknown name keeps the
     // setting.
     if (signal_name.empty())
@@ -3070,6 +3086,24 @@ int main(int argc, char *argv[]) {
           fs.setScaling(ps1::gpu::cycleScaling(fs.currentScaling(),
                                                (event.key.keysym.mod & KMOD_SHIFT) ? -1 : 1));
           fmt::print("[display] scaling: {}\n", ps1::gpu::scalingName(fs.currentScaling()));
+        } else if (event.key.keysym.sym == SDLK_F8 || event.key.keysym.sym == SDLK_F10) {
+          // Brightness (F8) / gamma (F10) in tenths; Shift lowers; held, it
+          // keeps stepping. Shows on the OSD; Ctrl resets to neutral.
+          auto &fs = ps1::gpu::filterSettings();
+          const bool bright = event.key.keysym.sym == SDLK_F8;
+          auto &v = bright ? fs.brightness : fs.gamma;
+          const float lo = bright ? ps1::gpu::kBrightnessMin : ps1::gpu::kGammaMin;
+          const float hi = bright ? ps1::gpu::kBrightnessMax : ps1::gpu::kGammaMax;
+          const float n = (event.key.keysym.mod & KMOD_CTRL)
+                              ? (bright ? 0.0f : 1.0f)
+                              : ps1::gpu::stepTenthsIn(v.load(std::memory_order_relaxed),
+                                                       (event.key.keysym.mod & KMOD_SHIFT) ? -1 : 1,
+                                                       lo, hi);
+          v.store(n, std::memory_order_relaxed);
+          ps1::gpu::osd().showValue(bright ? ps1::gpu::OsdBanner::Brightness
+                                           : ps1::gpu::OsdBanner::Gamma,
+                                    static_cast<int>(std::lround(n * 10.0f)), 1500);
+          fmt::print("[display] {} {:.1f}\n", bright ? "brightness" : "gamma", n);
         } else if (event.key.keysym.sym == SDLK_F2 && !event.key.repeat) {
           // Dithering on/off (from "auto", the opposite of what shows now).
           const auto m = gpu.ditherShown() ? ps1::gpu::DitherMode::Off : ps1::gpu::DitherMode::On;

@@ -150,7 +150,7 @@ TEST(ScreenFilter, TheExampleFileLoadsCleanly) {
   std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
   FilterSettings s;
   std::vector<std::string> errors;
-  EXPECT_EQ(applyDisplayToml(text, s, errors), 8);
+  EXPECT_EQ(applyDisplayToml(text, s, errors), 10);
   EXPECT_TRUE(errors.empty()) << errors.front();
   EXPECT_EQ(s.current(), ScreenFilter::None);
   EXPECT_FLOAT_EQ(s.crtCurvature.load(), 0.0f);
@@ -274,4 +274,61 @@ TEST(VideoSignal, ShotLists) {
   EXPECT_EQ(plain.params(base).signal, VideoSignal::Composite);
   EXPECT_EQ(FilterShot{ScreenFilter::Lcd}.params(base).signal, VideoSignal::SVideo);
   EXPECT_EQ(FilterShot{ScreenFilter::Lcd}.name(), "lcd");
+}
+
+TEST(ScreenFilter, BrightnessGammaNeutralIsExactIdentity) {
+  EXPECT_EQ(brightnessGain(0.0f), 1.0f);
+  EXPECT_EQ(gammaExponent(1.0f), 1.0f);
+  for (int i = 0; i <= 255; ++i) {
+    const float c = static_cast<float>(i) / 255.0f;
+    EXPECT_EQ(adjustChannel(c, 0.0f, 1.0f), c);
+  }
+  FilterSettings s;
+  EXPECT_EQ(s.params().brightness, 0.0f);
+  EXPECT_EQ(s.params().gamma, 1.0f);
+}
+
+TEST(ScreenFilter, BrightnessGammaMonotonicAndClamped) {
+  const float bs[] = {-1.0f, -0.5f, 0.0f, 0.5f, 1.0f};
+  const float gs[] = {0.5f, 1.0f, 2.0f};
+  for (float b : bs)
+    for (float g : gs) {
+      float prev = -1.0f;
+      for (int i = 0; i <= 255; ++i) {
+        const float o = adjustChannel(static_cast<float>(i) / 255.0f, b, g);
+        EXPECT_GE(o, prev);
+        EXPECT_GE(o, 0.0f);
+        EXPECT_LE(o, 1.0f);
+        prev = o;
+      }
+    }
+  // brighter / higher gamma lifts the midtones
+  EXPECT_GT(adjustChannel(0.5f, 0.5f, 1.0f), 0.5f);
+  EXPECT_LT(adjustChannel(0.5f, -0.5f, 1.0f), 0.5f);
+  EXPECT_GT(adjustChannel(0.5f, 0.0f, 1.5f), 0.5f);
+  EXPECT_LT(adjustChannel(0.5f, 0.0f, 0.7f), 0.5f);
+  // black stays black; out-of-range settings clamp
+  EXPECT_EQ(adjustChannel(0.0f, 1.0f, 2.0f), 0.0f);
+  EXPECT_EQ(adjustChannel(1.0f, 0.0f, 2.0f), 1.0f);
+  EXPECT_EQ(clampBrightness(5.0f), 1.0f);
+  EXPECT_EQ(clampBrightness(std::nanf("")), 0.0f);
+  EXPECT_EQ(clampGamma(0.0f), 0.5f);
+  EXPECT_EQ(clampGamma(9.0f), 2.0f);
+  EXPECT_EQ(clampGamma(std::nanf("")), 1.0f);
+  EXPECT_FLOAT_EQ(adjustChannel(0.3f, 9.0f, 1.0f), adjustChannel(0.3f, 1.0f, 1.0f));
+}
+
+TEST(ScreenFilter, BrightnessGammaTomlAndSteps) {
+  FilterSettings s;
+  std::vector<std::string> errors;
+  EXPECT_EQ(applyDisplayToml("[display]\nbrightness = -0.3\ngamma = 1.4\n", s, errors), 2);
+  EXPECT_TRUE(errors.empty());
+  EXPECT_FLOAT_EQ(s.params().brightness, -0.3f);
+  EXPECT_FLOAT_EQ(s.params().gamma, 1.4f);
+  EXPECT_EQ(applyDisplayToml("[display]\nbrightness = 2\ngamma = 0.1\n", s, errors), 0);
+  EXPECT_EQ(errors.size(), 2u);
+  EXPECT_FLOAT_EQ(stepTenthsIn(0.95f, 1, -1.0f, 1.0f), 1.0f);
+  EXPECT_FLOAT_EQ(stepTenthsIn(1.0f, 1, -1.0f, 1.0f), 1.0f);
+  EXPECT_FLOAT_EQ(stepTenthsIn(0.5f, -1, 0.5f, 2.0f), 0.5f);
+  EXPECT_FLOAT_EQ(stepTenthsIn(1.0f, 1, 0.5f, 2.0f), 1.1f);
 }
