@@ -5,6 +5,9 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 ---
 
 ## Questions for the user
+- **Settings menu (2026-12-07; `C:\tmp\settings_menu.png`, local):**
+  1. Is △/F1 on the title with a "△ Settings" hint OK, or should there be a real fifth title-wheel row (needs a wheel rewrite plus new title-font art)?
+  2. Should settings forced by env vars or the command line show as locked rows?
 - **First Boot menu (2026-12-07; screenshots `C:\tmp\first_boot.png`, local):**
   1. Should menu choices in settings.toml override hand edits in controls.toml (as now)? The command line and env still beat both.
   2. Filter page "no default": should the cursor start on nothing (the first press only highlights), or on the top row with nothing marked chosen?
@@ -15,6 +18,12 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - Should F3–F6 be rebindable in controls.toml?
   - The CRT mask, glow and brightness boost (1.25, which slightly clips highlights) are fixed for now: should they be settings like curvature?
 - **Dual-screen layout (asked 2026-12-05).** Which elements should move to the bottom screen by default? My proposal: the area map and HP/MP/RISK always; menus (equipment, inventory, workshop) open on the bottom screen while the game keeps running on top; the Chain/Defense gauges and target info stay on the top screen, because you watch them during combat timing. Not blocking: this needs the Android build, the hardware renderer and the HUD/UI work first.
+
+## Merges, 2026-12-07 (3): Settings menu on the title screen
+- **Settings menu:** △/F1 on the title opens it (four pages, all live, saved to settings.toml); the title pauses while it is open.
+- **First Boot:** the page counter is fixed (curvature counts as part of the filter page, always 9).
+- **Evidence:** `C:\tmp\settings_menu.png`; 1559 unit tests; regress 33/33.
+- **Next:** Snowfly Forest needs a save (asked the user); otherwise the widescreen/hardware-renderer groundwork or HDR.
 
 ## Merges, 2026-12-07 (2): First Boot menu, map shortcut proven
 - **First Boot menu:** settings file + shared menu toolkit + the First Boot menu (10 pages, original fallback look).

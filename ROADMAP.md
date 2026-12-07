@@ -378,6 +378,13 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - **Detect "loading"** from the game's file-load state (mips-analyst: the libds/loader queue), not a timer. Never turbo during gameplay or input-driven screens.
     - *Done when:* New Game and two area transitions load in under 1 s; a recording shows the music continuous at the right tempo across loads; and regress passes.
 - [ ] **Settings menu on the title screen (user request, 2026-12-05).** A port-settings menu reached from the game's own title menu (NEW GAME / CONTINUE / SOUND), with every port feature in it.
+  - **First version merged 2026-12-07:**
+    - Opened with △/F1 on the title, with a "△ Settings" hint. It is not a wheel row: the wheel has four baked art slots.
+    - Video/Audio/Gameplay/System pages; all live; persisted to settings.toml; Run First Boot again.
+    - Regress settings-title(+reload).
+  - **Left:**
+    - renderer, window size, key bindings/icon style in the menu;
+    - user questions in PROGRESS (wheel row vs hint; locked env overrides).
   - **Nested categories:** Audio, Video (presenter, scaling, filters, widescreen, frame generation, brightness/gamma, HDR), Gameplay (fast forward, faster loads, controls, swap confirm/cancel) and Modern/Classic features (clean or original geometry, widescreen UI layout, 60 fps, button prompts). Every later feature gets its entry here as it lands.
   - **Fully controller-navigable:** D-pad or stick moves, Cross/Circle (or the device's confirm/back) enter and leave, L1/R1 switch category. Keyboard and mouse work too. It uses the button icons from the controller item.
   - **How:**
@@ -393,7 +400,6 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - Skipped for debug and scripted runs.
     - Headless shots via `PS1_FIRST_BOOT_SCRIPT`.
   - **Left:**
-    - the page counter jumps 9→10 when CRT adds the curvature page;
     - widescreen, window size and controller-check pages;
     - real disc art;
     - user questions in PROGRESS.
