@@ -649,6 +649,19 @@ from_offset = 30
 to = 'map button'
 to_offset = -1
 min_width = 428
+# The left margin (x < 54, below the HUD) holds lit room geometry, not black:
+# the cage and the floor, ~3300-4000 lit pixels of 7560 (2026-12-07); 0 if
+# the margins went unrendered or the game culled at the 4:3 edge.
+[[checkpoint.pixels]]
+name = "left margin filled"
+image = "hires"
+from = 'wait:0x800F51C0=0x3F/600:cross@60 met'
+from_offset = 30
+to = 'map button'
+to_offset = -1
+box = [0, 40, 54, 180]
+rgb_min = [24, 16, 8]
+min = 1500
 [[checkpoint.pixels]]
 name = "map screen 4:3"
 image = "hires"
