@@ -6,8 +6,6 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 
 ## Questions for the user
 - **Display scaling (2026-12-06):**
-  - (3) On desktops scaled to 125/150%, the windowed size is now in real pixels, so the window looks smaller there. OK?
-  - (4) Keep `stretch` as a third scaling choice?
 - **Screen filters (2026-12-06):**
   - Is the LCD look right? It has about 15% grid gaps and is slightly dimmer than the original.
   - Should F3–F6 be rebindable in controls.toml?
