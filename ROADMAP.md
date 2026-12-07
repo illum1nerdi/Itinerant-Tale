@@ -399,6 +399,7 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - **Storage:** the card save has a fixed 0x3C00-byte container block (and only 0x220 bytes of padding), so the extra half can't live in the PS1 save. Keep it in a port-only sidecar file next to the memory card, tied to the card and save, so the PS1 save itself stays valid.
     - **Code:** the game's capacity checks and menus (MENUD `containerItemCapacities`, `countContainerItems`, the list views) need patching for the larger counts.
     - **Export caveat:** a save with a Modern chest can't be exported to other versions of the game (a real PS1, other emulators) without losing the extra items. Warn about this wherever the option is shown.
+    - **Extended slots look different (user request, 2026-12-06).** In the chest lists, the slots beyond the Classic limit (the half stored in the sidecar) are drawn in a distinct tint, e.g. a different row/frame colour via a recoloured CLUT. A player who wants to export a save can then move items out of the tinted slots into normal ones: everything in untinted slots is in the PS1 save and exports cleanly. A short legend (e.g. "Tinted slots stay in this version only") on the chest screen. Mock this up from a real chest screenshot first and get the user's OK on the colour.
     - **Switching back to Classic** with more items than fit: decide a safe behaviour (refuse, or keep the overflow in the sidecar untouched). Ask the user if unclear.
     - Asked in the First Boot menu (see there) and in Settings → Gameplay.
 - [ ] **Swap confirm/cancel (user request, 2026-12-06).** A setting in Settings → Controls that flips the confirm and cancel buttons. It is also asked in the First Boot menu.
@@ -452,14 +453,12 @@ Order matters here. Reach gameplay first, then do controller support **before an
       - testing on a real 1080p panel and a handheld.
 
 ## Known issues / parking lot
-- **Freeze after loading a save (found 2026-12-06; parked by the user for play-testing).**
-  - **Repro:** load the first-fight save fixture (regress `from_save = "opening"`), then play the past-the-dragon route.
-  - **What happens:** a cinematic locks while Ashley climbs the stairs out of the darkness. The last CD command is a read at LBA 135431, and nothing is read after it. Host frames keep advancing, with no dispatch misses (`runs/20261206-171227-regress-past-the-dragon` in the save-fixture agent's worktree).
-  - **Playing from NEW GAME:** the same route plays fine, so suspect CD/XA streaming or sound state after a load.
-  - **Regress:** past-the-dragon stays a from-boot checkpoint until this is fixed.
-  - **Update 2026-12-06 (evening):** it also happens **from NEW GAME**, in about 1 of 3 past-the-dragon runs, so it is probably not a save/load bug.
-    - The CD reads stop (the head is near LBA 120254; CD-TRACE hits its cap of 4000) and target 2846 is never reached (`runs/20261206-181501-regress-past-the-dragon` in the early-stop agent's worktree).
-    - Passing runs reach target=2846 by trace #2215.
+- ~~**Freeze after loading a save / stairs scene**~~ **Resolved 2026-12-06: not a runtime bug.**
+  - **Cause:** the scenes after the dragon (the "Lea Monde" title card, N_LEA.GIM at LBA 135431) only advance on a button press. The checkpoint's scripted presses ended at a fixed VBlank, so long fights left the run sitting there.
+  - **Gap test:** with input withheld for 4000 VBlanks after N_LEA, the next read (MUSIC115) came on the first press, and play continued to the Wine Cellar.
+  - **Other failures:** the 4000-line CD trace cap hid the target=2846 line after long fights.
+  - **Fix:** past-the-dragon presses for its whole window, and `PS1_CD_TRACE=<n>` sets the cap.
+  - **Result:** 6/6 from boot and 20/20 from the save reached the Wine Cellar.
 - **Conditional branches into other functions** (review, 2026-12-05): `tools/gen_overlays.py` makes cross-function `j`/`b` targets into entry points. Its back-crossing check rejects any entry point that would split a loop. BATTLE still has 45 *conditional* branches into the middle of another function (e.g. 0x800B63D0 → 0x800B6424, 0x80082C08 → 0x80082C38). Each is a dispatch miss if taken, and some may point to bad symbol starts. Handle them the same way, with the same check, when the census shows one.
 - **`[[local_jumps]]` is overlay-only.** BOOT has the same rotation unpacker: `RotMatrixYXZ_gte` (0x80040F8C) and `func_80041200` share blocks at 0x80041104. The analyzer also split it at its resume points (`func_80040FC8`, `func_80040FE8`). Support the boot path when a census shows a miss there. Also, the overlay content hash doesn't cover blocks below a local_jumps entry.
 - CD controller gaps found in review (2026-12-05), not hit by Vagrant Story's boot so far:
