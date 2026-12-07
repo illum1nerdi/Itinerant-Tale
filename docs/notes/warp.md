@@ -133,7 +133,9 @@ above are what links rooms.
   The forest from the Wine Cellar save works: no crash or softlock seen
   (40:0, 1, 5, 10 and Undercity West 48:0).
 - Seen in the forest (40:0, 40:10): the camera view is filled with tree
-  canopy and Ashley is hidden, also after walking through a door normally, so
-  it isn't the warp. Possibly the per-tile geometry hiding (MPD section 0x11,
-  `cullGeometryForView`) isn't taking effect; worth checking before the forest
-  map work relies on screenshots.
+  canopy and Ashley is hidden. This is the original's behaviour for that
+  camera angle, not a port bug (see battle-room-render.md, "Snowfly Forest
+  canopy"): the field camera's yaw is the player's L1/R1 angle carried over
+  from the previous room and the save (0xE00 in the wine-cellar save), and
+  the forest's per-tile canopy hiding only covers another view sector. One
+  or two R1 presses show Ashley.
