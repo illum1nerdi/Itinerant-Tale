@@ -321,6 +321,9 @@ Order matters here. Reach gameplay first, then do controller support **before an
   - **Keep determinism:** lockstep, regress and save states must give identical results with threading on and off. Every worker change needs a `reviewer` pass (threading).
   - *Done when:* the profile is logged; there is a measured speed-up from the threaded GPU on the desktop and on a handheld-class CPU; and regress gives identical results threaded and unthreaded.
 - [ ] **Hardware renderer.** Replace the VRAM-upload presenter with a GPU renderer that consumes GP0 primitives directly. This is required for widescreen and internal resolution scaling. Vulkan first, OpenGL as the fallback (see the Vulkan presenter item in Phase 1).
+  - **Design 2026-12-07:** `docs/notes/hardware-renderer.md`, a hybrid: 1x VRAM stays authoritative, polygons also draw into an N× display buffer; nine increments.
+    - **Increment 1 merged:** `PS1_INTERNAL_RES=2..4`, off by default, filmstrip shots only; 7 tests; regress 45/45.
+    - **Next:** increment 2, the GL/Vulkan presenters show the N× picture.
   - Phase 3a: internal resolution scaling (2x/4x/native), with VRAM kept in sync for readbacks.
   - Phase 3b: optional texture filtering, and a dithering toggle (the F2 hook exists).
 - [ ] **Geometry precision: original wobble and PGXP-style de-wobbling (user goal).** A setting with two modes; the clean mode is the default.

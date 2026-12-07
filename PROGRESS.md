@@ -28,6 +28,12 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - The CRT mask, glow and brightness boost (1.25, which slightly clips highlights) are fixed for now: should they be settings like curvature?
 - **Dual-screen layout (asked 2026-12-05).** Which elements should move to the bottom screen by default? My proposal: the area map and HP/MP/RISK always; menus (equipment, inventory, workshop) open on the bottom screen while the game keeps running on top; the Chain/Defense gauges and target info stay on the top screen, because you watch them during combat timing. Not blocking: this needs the Android build, the hardware renderer and the HUD/UI work first.
 
+## Merges, 2026-12-07 (10): hardware renderer design + first increment
+- **Design:** hybrid renderer (1x VRAM authoritative plus an N× polygon display buffer). Widescreen squeezes the GTE screen X into a wider target; culling is widened by the margin.
+- **Increment 1:** `PS1_INTERNAL_RES` (off by default). At 2x Ashley and the room are visibly sharper; the HUD and text stay 1x (`C:\tmp\hwr_first.png`).
+- **Evidence:** 1596 unit tests; regress 45/45.
+- **User decisions:** 4:3 cutscenes use a hard cut and apply only to cutscenes off the default camera.
+
 ## Merges, 2026-12-07 (9): framebuffer effects audit
 - **Play-test reports:** both were already fixed on screen. A new pixel-count checkpoint guards them; it fails with the E6 fix reverted.
 - **GPU audit:** all 4 blend modes, E6 set-only, dither, rare aligned fills, small VRAM copies and one texture window; three framebuffer-sourced effects. No mismatch with psx-spx.
