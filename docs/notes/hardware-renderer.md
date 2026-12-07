@@ -166,6 +166,16 @@ The octant mask may hide whole objects at the new edges. That needs one mips-ana
     | 4x | 11.8 ms per VBlank | 0.31 ms | 2.25 ms |
 
   - The game held 60 VBlanks/s at every scale, but the shadow pass is the cost that matters: at 3x–4x it takes most of a 16.7 ms VBlank on the game thread (at `--speed max` the field ran 1290 VBlanks/s at 1x, 220 at 2x, 147 at 3x, 117 at 4x). The presenter side is cheap. So before 3x/4x are recommended: speed up the shadow raster (incremental edge and attribute stepping instead of per-sample 64-bit multiplies and divides, tight spans instead of the bounding box), or bring increment 4 forward.
+  - **Span rasterizer (2026-12-07):** the shadow pass now walks each row's exact span (three floor-divides per row from the stepped edge functions, no bounding-box samples) and steps every attribute as quotient and remainder (no divide per sample; the numerator is never negative inside, so it equals the old truncating divide exactly). The texture page, CLUT row, window and dither decision are set up once per triangle, the loop is specialised on textured/Gouraud, the last texel is reused while UV stays put (about 4 samples per texel at 4x), and a block's tag is checked once per row. Output is unchanged sample for sample: a unit test compares random triangles (flat, Gouraud, 4-bit and 15-bit textured, raw, dithered) at 2x–4x against the old per-sample form, and replaying a 100 s Wine Cellar recording (`tools/gpu_replay.cpp --internal-res 4 --hires-hash`) gives the same hash for all 5864 4x pictures and the same VRAM. Replay time for that recording at 4x: 89.3 → 37.9 s (1x alone 5.3 s); about 6 G shadow samples, now ~5 ns each, of which texture fetch is about a quarter.
+  - Shadow pass per VBlank on the game thread after the change (same scene and method as the table; before = this session's re-measure):
+
+    | Scale | Before | After |
+    |---|---|---|
+    | 1x | 0 | 0 |
+    | 2x | 5.69 ms | 2.64 ms |
+    | 3x | 10.03 ms | 5.41 ms |
+    | 4x | 13.9–14.1 ms | 8.3–8.4 ms |
+  - **Not done (user, 2026-12-07: render time is not a priority):** moving the shadow pass to a worker. A prototype fed a second "display replica" GPU on a worker thread with the same input stream (GP0/GP1 words, GPUREAD reads, VBlanks, host VRAM writes, row-tint and dither changes; snapshots as numbered stream markers): it matched the inline shadow hash for hash on the same recording, leaving the game thread only the queuing (not measured in game; not merged, to keep threading risk out). It stays a ready option if 4x needs to be cheaper on slower machines; tile binning and increment 4 are further off.
 - **Half-pixel bias:** shadow samples are at (x + k/N), not centred. The shadow shifts by (N−1)/2N of a pixel down-right against VRAM. That is invisible at the shown scale, but must be remembered when comparing against DuckStation.
 - **Framebuffer-feedback effects stay 1x** until increment 4 can sample the scaled target. Check the MAP fade and the glow for low-res pixels standing out.
 - **Self-sampling polygons:** the shadow pass samples textures before the 1x pass writes. A textured polygon whose texture page overlaps its own target therefore reads older texels in the shadow than at 1x. That is display only (VRAM is unaffected), and VS isn't known to do it.

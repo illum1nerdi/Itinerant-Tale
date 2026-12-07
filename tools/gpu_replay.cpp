@@ -20,7 +20,13 @@
 // fine). Options (the current GPU only, built with -DGPU_REPLAY_OPTIONS):
 //   --true-color, --dither auto|on|off   the colour options (gpu.h)
 //   --shot <vblank> <out.ppm>            write what the display shows then
+//   --internal-res <n>                   the shadow raster at n x (2..4)
+//   --hires-hash                         per VBlank, also a hash of the
+//                                        live N x display picture
+//   --hires-shot <vblank> <out.ppm>      write that N x picture then
 // Shots of one recording with different options show the very same frame.
+// The replay's wall time goes to stderr at the end (a benchmark of the
+// rasterizer on the game's real command stream).
 //
 // Format: the magic "PS1GPUREC1", then records of a tag byte and its data:
 // 'P' GP0 word, 'Q' GP1 word (u32 each), 'R' a GPUREAD read, 'W'
@@ -32,6 +38,7 @@
 #include "runtime/gpu/vram_dump.h"
 #endif
 
+#include <chrono>
 #include <cinttypes>
 #include <cstdio>
 #include <cstdlib>
@@ -73,10 +80,24 @@ int main(int argc, char **argv) {
     return 2;
   }
   static GPU gpu;
-  std::map<uint64_t, std::string> shots;
+  std::map<uint64_t, std::string> shots, hiShots;
+  bool hiHash = false;
   for (int i = 2; i < argc; ++i) {
     const std::string a = argv[i];
 #ifdef GPU_REPLAY_OPTIONS
+    if (a == "--internal-res" && i + 1 < argc) {
+      gpu.setInternalRes(std::atoi(argv[++i]));
+      continue;
+    }
+    if (a == "--hires-hash") {
+      hiHash = true;
+      continue;
+    }
+    if (a == "--hires-shot" && i + 2 < argc) {
+      hiShots[std::strtoull(argv[i + 1], nullptr, 10)] = argv[i + 2];
+      i += 2;
+      continue;
+    }
     if (a == "--true-color") {
       gpu.setTrueColor(true);
       continue;
@@ -97,7 +118,8 @@ int main(int argc, char **argv) {
     return 2;
   }
   uint64_t frames = 0, gp0 = 0;
-  std::vector<uint8_t> buf;
+  std::vector<uint8_t> buf, rgb;
+  const auto t0 = std::chrono::steady_clock::now();
   auto read = [&](void *p, size_t n) { return std::fread(p, 1, n, f) == n; };
   for (int tag; (tag = std::fgetc(f)) != EOF;) {
     uint32_t w = 0;
@@ -133,12 +155,31 @@ int main(int argc, char **argv) {
         if (!ps1::gpu::writeDisplaySnapshotPpm(gpu, s->second.c_str()))
           std::fprintf(stderr, "cannot write %s\n", s->second.c_str());
       }
+      const auto hs = hiShots.find(frames);
+      uint32_t hw = 0, hh = 0;
+      if ((hiHash || hs != hiShots.end()) && gpu.composeHiResDisplay(rgb, hw, hh)) {
+        if (hiHash) {
+          uint64_t h = 0x9E3779B97F4A7C15ull;
+          for (uint8_t b : rgb)
+            h = (h ^ b) * 0x100000001B3ull;
+          std::printf("hires %" PRIu64 " %ux%u %016" PRIx64 "\n", frames, hw, hh, h);
+        }
+        if (hs != hiShots.end()) {
+          if (std::FILE *o = std::fopen(hs->second.c_str(), "wb")) {
+            std::fprintf(o, "P6\n%u %u\n255\n", hw, hh);
+            std::fwrite(rgb.data(), 1, rgb.size(), o);
+            std::fclose(o);
+          }
+        }
+      }
 #endif
     } else {
       std::fprintf(stderr, "bad tag 0x%02X\n", tag);
       return 1;
     }
   }
+  std::fprintf(stderr, "replay: %.3f s\n",
+               std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
   std::printf("end: %" PRIu64 " vblanks, %" PRIu64 " GP0 words, %016" PRIx64 "\n", frames, gp0,
               vramHash(gpu));
   return 0;

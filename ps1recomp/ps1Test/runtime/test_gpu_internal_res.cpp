@@ -6,8 +6,10 @@
 #include "runtime/gpu/vram_dump.h"
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <cstring>
+#include <random>
 #include <vector>
 
 using namespace ps1::gpu;
@@ -380,4 +382,217 @@ TEST_F(GpuInternalResTest, TrueColourTakesPrecedence) {
   std::vector<uint8_t> rgb;
   uint32_t w = 0, h = 0;
   EXPECT_FALSE(gpu.composeHiResDisplay(rgb, w, h));
+}
+
+// --- The span rasterizer (hardware-renderer.md, "Cost") ---
+
+namespace {
+// The shadow pass as increment 1 wrote it, one sample at a time (64-bit
+// edge functions and a divide per attribute): the reference the stepped
+// span rasterizer must equal sample for sample.
+struct RefTri {
+  int x[3], y[3], u[3], v[3], r[3], g[3], b[3];
+  bool textured, gouraud, raw;
+  uint16_t tpage, clut;
+};
+
+uint16_t refTexel(const Color16 *vram, int u, int v, uint16_t tpage, uint16_t clut) {
+  const uint32_t tpX = (tpage & 0xF) * 64, tpY = ((tpage >> 4) & 1) * 256, depth = (tpage >> 7) & 3;
+  const uint32_t clutX = (clut & 0x3F) * 16, clutY = (clut >> 6) & 0x1FF;
+  if (depth == 0) {
+    const uint16_t block = vram[((tpY + v) % 512) * 1024 + (tpX + u / 4) % 1024].raw;
+    return vram[(clutY % 512) * 1024 + (clutX + ((block >> ((u % 4) * 4)) & 0xF)) % 1024].raw;
+  }
+  if (depth == 1) {
+    const uint16_t block = vram[((tpY + v) % 512) * 1024 + (tpX + u / 2) % 1024].raw;
+    return vram[(clutY % 512) * 1024 + (clutX + ((block >> ((u % 2) * 8)) & 0xFF)) % 1024].raw;
+  }
+  return vram[((tpY + v) % 512) * 1024 + (tpX + u) % 1024].raw;
+}
+
+// The expected N x picture (RGB) of one triangle over black, with the draw
+// area (0,0)-(319,239) and the 1x dither on.
+std::vector<uint8_t> refPicture(RefTri t, int n, const Color16 *vram) {
+  static constexpr int kDither[4][4] = {
+      {-4, 0, -3, 1}, {2, -2, 3, -1}, {-3, 1, -4, 0}, {3, -1, 2, -2}};
+  const int w = 320 * n, h = 240 * n;
+  std::vector<uint8_t> rgb(static_cast<size_t>(w) * h * 3, 0);
+  auto e1 = [&](int i, int j, int k) {
+    return (t.x[k] - t.x[i]) * (t.y[j] - t.y[i]) - (t.y[k] - t.y[i]) * (t.x[j] - t.x[i]);
+  };
+  const int a1 = e1(0, 1, 2);
+  if (a1 == 0)
+    return rgb;
+  if (a1 < 0) { // counter-clockwise, as the GPU winds it
+    std::swap(t.x[1], t.x[2]);
+    std::swap(t.y[1], t.y[2]);
+    std::swap(t.u[1], t.u[2]);
+    std::swap(t.v[1], t.v[2]);
+    std::swap(t.r[1], t.r[2]);
+    std::swap(t.g[1], t.g[2]);
+    std::swap(t.b[1], t.b[2]);
+  }
+  struct P {
+    int x, y;
+  } a{t.x[0] * n, t.y[0] * n}, b{t.x[1] * n, t.y[1] * n}, c{t.x[2] * n, t.y[2] * n};
+  const int64_t area =
+      int64_t(c.x - a.x) * (b.y - a.y) - int64_t(c.y - a.y) * (b.x - a.x);
+  auto edge = [](P p0, P p1, int px, int py) {
+    return int64_t(px - p0.x) * (p1.y - p0.y) - int64_t(py - p0.y) * (p1.x - p0.x);
+  };
+  auto inside = [](int64_t wv, P p0, P p1) {
+    const int dx = p1.x - p0.x, dy = p1.y - p0.y;
+    return wv > 0 || (wv == 0 && (dy > 0 || (dy == 0 && dx < 0)));
+  };
+  auto x5 = [](uint32_t v5) { return static_cast<uint8_t>((v5 << 3) | (v5 >> 2)); };
+  auto pack = [&](int r, int g, int bl, int x, int y) {
+    const int o = kDither[y & 3][x & 3];
+    r = std::clamp(r + o, 0, 255);
+    g = std::clamp(g + o, 0, 255);
+    bl = std::clamp(bl + o, 0, 255);
+    return static_cast<uint16_t>((r >> 3) | ((g >> 3) << 5) | ((bl >> 3) << 10));
+  };
+  for (int sy = 0; sy < h; ++sy)
+    for (int sx = 0; sx < w; ++sx) {
+      const int64_t w0 = edge(b, c, sx, sy), w1 = edge(c, a, sx, sy), w2 = edge(a, b, sx, sy);
+      if (!(inside(w0, b, c) && inside(w1, c, a) && inside(w2, a, b)))
+        continue;
+      auto lerp = [&](const int *q) {
+        return static_cast<int>((w0 * q[0] + w1 * q[1] + w2 * q[2]) / area);
+      };
+      const int x = sx / n, y = sy / n;
+      uint16_t out = static_cast<uint16_t>((t.r[0] >> 3) | ((t.g[0] >> 3) << 5) | ((t.b[0] >> 3) << 10));
+      if (t.textured) {
+        const uint16_t tex = refTexel(vram, lerp(t.u), lerp(t.v), t.tpage, t.clut);
+        if (tex == 0)
+          continue;
+        out = tex;
+        if (!t.raw) {
+          const int r = t.gouraud ? lerp(t.r) : t.r[0], g = t.gouraud ? lerp(t.g) : t.g[0],
+                    bl = t.gouraud ? lerp(t.b) : t.b[0];
+          out = pack((((tex & 0x1F) << 3) * r) / 128, ((((tex >> 5) & 0x1F) << 3) * g) / 128,
+                     ((((tex >> 10) & 0x1F) << 3) * bl) / 128, x, y);
+        }
+      } else if (t.gouraud) {
+        out = pack(std::clamp(lerp(t.r), 0, 255), std::clamp(lerp(t.g), 0, 255),
+                   std::clamp(lerp(t.b), 0, 255), x, y);
+      }
+      uint8_t *p = rgb.data() + (static_cast<size_t>(sy) * w + sx) * 3;
+      p[0] = x5(out & 0x1F);
+      p[1] = x5((out >> 5) & 0x1F);
+      p[2] = x5((out >> 10) & 0x1F);
+    }
+  return rgb;
+}
+
+uint32_t rgb24(int r, int g, int b) { return uint32_t(r) | uint32_t(g) << 8 | uint32_t(b) << 16; }
+
+void drawRefTri(GPU &gpu, const RefTri &t) {
+  auto uv = [&](int i, uint32_t hi) { return (hi << 16) | uint32_t(t.v[i]) << 8 | uint32_t(t.u[i]); };
+  const uint32_t c0 = rgb24(t.r[0], t.g[0], t.b[0]);
+  if (!t.textured && !t.gouraud) {
+    flatTri(gpu, c0, t.x[0], t.y[0], t.x[1], t.y[1], t.x[2], t.y[2]);
+  } else if (!t.textured) {
+    gouraudTri(gpu, c0, rgb24(t.r[1], t.g[1], t.b[1]), rgb24(t.r[2], t.g[2], t.b[2]), t.x[0],
+               t.y[0], t.x[1], t.y[1], t.x[2], t.y[2]);
+  } else if (!t.gouraud) {
+    gpu.writeGP0((t.raw ? 0x25000000u : 0x24000000u) | c0);
+    gpu.writeGP0(xy(t.x[0], t.y[0]));
+    gpu.writeGP0(uv(0, t.clut));
+    gpu.writeGP0(xy(t.x[1], t.y[1]));
+    gpu.writeGP0(uv(1, t.tpage));
+    gpu.writeGP0(xy(t.x[2], t.y[2]));
+    gpu.writeGP0(uv(2, 0));
+  } else {
+    gpu.writeGP0((t.raw ? 0x35000000u : 0x34000000u) | c0);
+    gpu.writeGP0(xy(t.x[0], t.y[0]));
+    gpu.writeGP0(uv(0, t.clut));
+    gpu.writeGP0(rgb24(t.r[1], t.g[1], t.b[1]));
+    gpu.writeGP0(xy(t.x[1], t.y[1]));
+    gpu.writeGP0(uv(1, t.tpage));
+    gpu.writeGP0(rgb24(t.r[2], t.g[2], t.b[2]));
+    gpu.writeGP0(xy(t.x[2], t.y[2]));
+    gpu.writeGP0(uv(2, 0));
+  }
+}
+
+// Random texels: a 15-bit page at (512,0), a 4-bit one at (640,0) with its
+// CLUT at (0,480). Some texels are 0 (transparent).
+void uploadRandomTextures(GPU &gpu, std::mt19937 &rng) {
+  auto upload = [&](int x, int y, int w, int h, bool clut) {
+    gpu.writeGP0(0xA0000000);
+    gpu.writeGP0(xy(x, y));
+    gpu.writeGP0(xy(w, h));
+    for (int i = 0; i < w * h / 2; ++i) {
+      uint32_t word = rng();
+      if (!clut && rng() % 8 == 0)
+        word &= 0xFFFF0000u;
+      if (clut && i == 0)
+        word &= 0xFFFF0000u; // CLUT entry 0: transparent
+      gpu.writeGP0(word);
+    }
+  };
+  upload(512, 0, 64, 64, false);
+  upload(640, 0, 16, 64, false);
+  upload(0, 480, 16, 1, true);
+}
+
+RefTri randomTri(std::mt19937 &rng) {
+  RefTri t{};
+  auto in = [&](int lo, int hi) { return lo + static_cast<int>(rng() % uint32_t(hi - lo + 1)); };
+  const int cx = in(-20, 340), cy = in(-20, 260), span = in(2, 200);
+  for (int i = 0; i < 3; ++i) {
+    t.x[i] = cx + in(-span, span);
+    t.y[i] = cy + in(-span, span);
+    t.u[i] = in(0, 63);
+    t.v[i] = in(0, 63);
+    t.r[i] = in(0, 255);
+    t.g[i] = in(0, 255);
+    t.b[i] = in(0, 255);
+  }
+  const int kind = in(0, 5);
+  t.textured = kind >= 2;
+  t.gouraud = kind == 1 || kind >= 4;
+  t.raw = t.textured && in(0, 3) == 0;
+  const bool fourBit = in(0, 1) == 1;
+  t.tpage = fourBit ? uint16_t(640 / 64) : uint16_t((512 / 64) | (2u << 7));
+  t.clut = uint16_t((480u << 6) | 0u);
+  return t;
+}
+} // namespace
+
+// The stepped span rasterizer gives every sample exactly the value the
+// per-sample form gave (edges, top-left rule, UV, colour, dither, CLUT).
+TEST(GpuInternalResSpan, MatchesThePerSampleReference) {
+  std::mt19937 rng(1234);
+  size_t drawn = 0; // samples the triangles covered (the test isn't vacuous)
+  for (int n : {2, 3, 4}) {
+    GPU gpu;
+    gpu.writeGP0(0xE1000200);
+    drawArea(gpu, 0, 0, 320, 240);
+    gpu.setInternalRes(n);
+    uploadRandomTextures(gpu, rng);
+    for (int i = 0; i < (n == 4 ? 60 : 120); ++i) {
+      gpu.writeGP0(0x02000000); // black over the draw area: every block back to 1x
+      gpu.writeGP0(xy(0, 0));
+      gpu.writeGP0(xy(320, 240));
+      const RefTri t = randomTri(rng);
+      drawRefTri(gpu, t);
+      std::vector<uint8_t> got;
+      uint32_t w = 0, h = 0;
+      ASSERT_TRUE(gpu.composeHiResDisplay(got, w, h));
+      ASSERT_EQ(w, 320u * n);
+      const std::vector<uint8_t> want = refPicture(t, n, gpu.getVRAM());
+      ASSERT_EQ(got.size(), want.size());
+      size_t bad = 0;
+      for (size_t k = 0; k < got.size(); k += 3) {
+        bad += got[k] != want[k] || got[k + 1] != want[k + 1] || got[k + 2] != want[k + 2];
+        drawn += want[k] || want[k + 1] || want[k + 2];
+      }
+      ASSERT_EQ(bad, 0u) << n << "x, triangle " << i << " (" << t.x[0] << "," << t.y[0] << " "
+                         << t.x[1] << "," << t.y[1] << " " << t.x[2] << "," << t.y[2]
+                         << ") textured " << t.textured << " gouraud " << t.gouraud;
+    }
+  }
+  EXPECT_GT(drawn, 1000000u);
 }
