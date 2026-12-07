@@ -357,6 +357,46 @@ env = ["PS1_CD_TRACE=100000", "PS1_DEBUG=1", "PS1_CHEATS=invincible,strong"]
 expect = ['\[CD-TRACE\].*target=2846\b']
 allow = ['wait:0x80000000=0x99/39000:circle@20 TIMED OUT']
 
+# Sound keeps playing at high speed: in the first fight the sound driver keeps
+# keying notes on (at least 100 key-ons in one second of PS1_SPU_STATS; about
+# 120-340 at 8x, 300-1000 at max, 60-170 at 4x). Fast forward at 8x and up
+# once started no new notes or effects (ROADMAP "Fast forward").
+[[checkpoint]]
+name = "sound-at-8x"
+seconds = 40
+shots = 0
+from_save = "opening"
+input = "wait:0x80000000=0x99/20000:circle@20"
+env = ["PS1_SPU_STATS=1"]
+expect = ['\[spu-stats\] peak=\d+ active=\d+ keyOnsSeen=[1-9]\d\d']
+allow = ['wait:0x80000000=0x99/20000:circle@20 TIMED OUT']
+
+[[checkpoint]]
+name = "sound-at-max"
+speed = "max"
+seconds = 40
+shots = 0
+from_save = "opening"
+input = "wait:0x80000000=0x99/20000:circle@20"
+env = ["PS1_SPU_STATS=1"]
+expect = ['\[spu-stats\] peak=\d+ active=\d+ keyOnsSeen=[1-9]\d\d']
+allow = ['wait:0x80000000=0x99/20000:circle@20 TIMED OUT']
+
+# Fast forward during the intro movie (the one deliberate run through the
+# opening): at 1x the movie decodes 15 frames per 60 VBlanks in ~1000 ms;
+# with fast forward (4x) held from VBlank 1400 to 2000 the same 60 VBlanks
+# take ~250 ms, and after the release it is back to ~1000 ms (the stream's
+# XA audio is flushed on each speed change, so it plays in step again).
+[[checkpoint]]
+name = "fmv-fast-forward"
+speed = "1"
+seconds = 60
+shots = 0
+input = "1400:ff/600"
+env = ["PS1_SKIP_INTRO=0", "PS1_MOVIE_STATS=1", "PS1_FF_SPEED=4"]
+expect = ['\[movie-stats\] vsync=1[5-9]\d0 .*decodes=1[4-9] .*wall=[1-3]\d\dms',
+          '\[movie-stats\] vsync=2[1-4]\d0 .*decodes=1[4-6] .*wall=(9[5-9]\d|10[0-4]\d)ms']
+
 # Memory card round-trips. Each save checkpoint starts from the fixture (a
 # save in slot 1, file 1), opens COMMAND > DATA > SAVE (PS1_FLAGS=saveanywhere
 # lets it save in the fight) and saves; the log must show the card file
