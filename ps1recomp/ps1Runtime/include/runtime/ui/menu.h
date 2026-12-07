@@ -135,11 +135,15 @@ void drawPromptBar(Canvas &c, const IconAtlas &icons, const std::string &family,
 
 /// What a press means to a menu, after the player's bindings and the
 /// confirm/cancel layout.
-enum class Action { None, Up, Down, Left, Right, Confirm, Back, PrevPage, NextPage };
+enum class Action {
+  None, Up, Down, Left, Right, Confirm, Back, PrevPage, NextPage,
+  PrevStill, NextStill, // L2 / R2: the preview's picture (First Boot)
+};
 
 /// The action for a PS1 pad button (runtime/input/input.h BTN_*). `modern`:
 /// Cross confirms and Circle goes back (the port's default); otherwise the
-/// game's original layout, Circle confirms and Cross goes back. L1/R1 page.
+/// game's original layout, Circle confirms and Cross goes back. L1/R1 page;
+/// L2/R2 flip a preview's picture.
 Action actionForButton(uint16_t ps1Button, bool modern);
 /// The PS1 button that confirms / goes back in that layout.
 uint16_t confirmButton(bool modern);

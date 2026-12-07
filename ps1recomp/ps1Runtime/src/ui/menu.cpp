@@ -447,6 +447,10 @@ Action actionForButton(uint16_t b, bool modern) {
     return Action::PrevPage;
   if (b == input::BTN_R1)
     return Action::NextPage;
+  if (b == input::BTN_L2)
+    return Action::PrevStill;
+  if (b == input::BTN_R2)
+    return Action::NextStill;
   return Action::None;
 }
 
