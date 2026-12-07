@@ -158,8 +158,7 @@ bool MemoryCard::flush() {
     return true;
   if (saveToFile(backingPath_)) {
     dirty_ = false;
-    fmt::print("[MemCard] wrote {}
-", backingPath_);
+    fmt::print("[MemCard] wrote {}\n", backingPath_);
   }
   return !dirty_;
 }
