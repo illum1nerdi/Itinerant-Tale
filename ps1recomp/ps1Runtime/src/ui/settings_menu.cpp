@@ -23,9 +23,8 @@ constexpr const char *kFilterNames[] = {"Sharp pixels", "Smooth", "Scanlines", "
 constexpr VideoSignal kSignals[] = {VideoSignal::Rgb, VideoSignal::Component, VideoSignal::SVideo,
                                     VideoSignal::Composite, VideoSignal::Rf};
 constexpr const char *kSignalNames[] = {"RGB", "Component", "S-Video", "Composite", "RF"};
-constexpr gpu::DitherStyle kDithers[] = {gpu::DitherStyle::Original, gpu::DitherStyle::HighRes,
-                                         gpu::DitherStyle::TrueGradient};
-constexpr const char *kDitherNames[] = {"Original", "High-res dither", "True gradient"};
+constexpr gpu::DitherStyle kDithers[] = {gpu::DitherStyle::Original, gpu::DitherStyle::HighRes};
+constexpr const char *kDitherNames[] = {"Original", "High-res dither"};
 constexpr int kInternalRes[] = {1, 2, 3, 4};
 
 template <typename T, size_t N> int indexOf(const T (&arr)[N], T v) {
@@ -149,7 +148,7 @@ Row SettingsMenu::row(Item it) const {
     break;
   case Item::Dither: {
     const int i = indexOf(kDithers, v.dithering);
-    list("Dithering", i, 3, kDitherNames[i]);
+    list("Dithering", i, 2, kDitherNames[i]);
     break;
   }
   case Item::InternalRes: {
@@ -296,8 +295,7 @@ std::string SettingsMenu::help(Item it) const {
   case Item::Gamma: return "Above 1 lifts the midtones, below darkens them.";
   case Item::Dither:
     return "Original: the PS1's 4x4 dither at its own pixel size. High-res dither: the same "
-           "pattern at the internal resolution. True gradient: no dither, smooth 8-bit shading "
-           "(shown at 1x for now).";
+           "pattern at the internal resolution.";
   case Item::InternalRes:
     return "Draws 3D at up to 4x the PS1's resolution: sharper edges, same picture size. Takes "
            "effect on the next start.";

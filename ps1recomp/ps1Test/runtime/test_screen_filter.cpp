@@ -150,7 +150,7 @@ TEST(ScreenFilter, TheExampleFileLoadsCleanly) {
   std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
   FilterSettings s;
   std::vector<std::string> errors;
-  EXPECT_EQ(applyDisplayToml(text, s, errors), 10);
+  EXPECT_EQ(applyDisplayToml(text, s, errors), 8);
   EXPECT_TRUE(errors.empty()) << errors.front();
   EXPECT_EQ(s.current(), ScreenFilter::None);
   EXPECT_FLOAT_EQ(s.crtCurvature.load(), 0.0f);
@@ -161,22 +161,26 @@ TEST(ScreenFilter, TheExampleFileLoadsCleanly) {
   EXPECT_EQ(s.currentDither(), DitherMode::Auto);
 }
 
+// The retired true_color / dither keys (older settings files) load without
+// an error and change nothing: some dither is always on.
 TEST(ColourOptions, DisplayTomlApplies) {
   FilterSettings s;
   std::vector<std::string> errors;
   EXPECT_EQ(applyDisplayToml("[display]\ntrue_color = true\ndither = \"Off\"\n", s, errors), 2);
   EXPECT_TRUE(errors.empty());
-  EXPECT_TRUE(s.trueColor.load());
-  EXPECT_EQ(s.currentDither(), DitherMode::Off);
+  EXPECT_FALSE(s.trueColor.load());
+  EXPECT_EQ(s.currentDither(), DitherMode::Auto);
   EXPECT_EQ(applyDisplayToml("[display]\ntrue_color = \"off\"\ndither = true\n", s, errors), 2);
   EXPECT_FALSE(s.trueColor.load());
-  EXPECT_EQ(s.currentDither(), DitherMode::On);
+  EXPECT_EQ(s.currentDither(), DitherMode::Auto);
 }
 
 TEST(ColourOptions, BadValuesKeepTheSetting) {
   FilterSettings s;
   std::vector<std::string> errors;
-  EXPECT_EQ(applyDisplayToml("[display]\ntrue_color = 2\ndither = \"sometimes\"\n", s, errors), 0);
+  EXPECT_EQ(applyDisplayToml("[display]\ndithering = \"sometimes\"\ninternal_resolution = 9\n",
+                             s, errors),
+            0);
   EXPECT_EQ(errors.size(), 2u);
   EXPECT_FALSE(s.trueColor.load());
   EXPECT_EQ(s.currentDither(), DitherMode::Auto);

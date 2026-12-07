@@ -323,7 +323,7 @@ TEST(FirstBoot, WithoutStillsTheProceduralSceneStays) {
 
 TEST(FirstBootStills, CacheRoundTripsAndChecksTheKey) {
   auto stills = flatStills();
-  stills[1].rgb[1].assign(stills[1].rgb[0].size(), 7);
+  stills[1].rgb[0].assign(stills[1].rgb[0].size(), 7);
   const auto file = std::filesystem::temp_directory_path() / "itinerant_stills_test.bin";
   ASSERT_TRUE(saveStills(file, 42, stills));
   std::vector<Still> back;
@@ -331,9 +331,7 @@ TEST(FirstBootStills, CacheRoundTripsAndChecksTheKey) {
   ASSERT_TRUE(loadStills(file, 42, back));
   ASSERT_EQ(back.size(), 3u);
   EXPECT_EQ(back[2].name, "Title screen");
-  EXPECT_EQ(back[1].look(StillLook::NoDither)[0], 7);
-  EXPECT_EQ(back[0].look(StillLook::TrueColor)[0], 40); // falls back to Original
-  EXPECT_NEAR(ditheredShare(back[1]), 1.0, 1e-9);
+  EXPECT_EQ(back[1].look(StillLook::Original)[0], 7);
   std::filesystem::remove(file);
 }
 
@@ -409,11 +407,9 @@ TEST(SettingsMenu, DitheringAndInternalResolution) {
     m.handle(Action::Down);
   m.handle(Action::Right);
   EXPECT_EQ(m.values().dithering, ps1::gpu::DitherStyle::HighRes);
-  m.handle(Action::Right);
-  EXPECT_EQ(m.values().dithering, ps1::gpu::DitherStyle::TrueGradient);
-  EXPECT_EQ(m.view({}).rows[dither].value, "True gradient");
+  EXPECT_EQ(m.view({}).rows[dither].value, "High-res dither");
   m.handle(Action::Right); // the end: stays
-  EXPECT_EQ(m.values().dithering, ps1::gpu::DitherStyle::TrueGradient);
+  EXPECT_EQ(m.values().dithering, ps1::gpu::DitherStyle::HighRes);
   m.handle(Action::Down);
   m.handle(Action::Right);
   EXPECT_EQ(m.values().internalRes, 3);

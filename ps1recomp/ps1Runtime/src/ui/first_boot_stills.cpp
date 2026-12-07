@@ -354,7 +354,7 @@ Bytes readFrame(const gpu::GPU &g, bool trueColor) {
   return out;
 }
 
-// Draws `scene` three times (dither on, off, true colour) into a fresh GPU.
+// Draws `scene` into a fresh GPU, once per look.
 Still renderLooks(const std::string &name, const std::function<void(Gp0 &)> &scene) {
   Still s;
   s.name = name;
@@ -363,13 +363,10 @@ Still renderLooks(const std::string &name, const std::function<void(Gp0 &)> &sce
   for (int look = 0; look < static_cast<int>(StillLook::Count); ++look) {
     gpu::GPU g;
     g.writeGP1(0x05000000u | kFbY << 10 | kFbX); // the display shows the still
-    const bool trueColor = look == static_cast<int>(StillLook::TrueColor);
-    g.setDither(look == static_cast<int>(StillLook::NoDither) ? gpu::DitherMode::Off
-                                                               : gpu::DitherMode::Auto);
-    g.setTrueColor(trueColor);
+    g.setDither(gpu::DitherMode::Auto);
     Gp0 gp{g};
     scene(gp);
-    s.rgb[look] = readFrame(g, trueColor);
+    s.rgb[look] = readFrame(g, false);
   }
   return s;
 }
@@ -805,25 +802,13 @@ std::vector<Still> renderFirstBootStills(const DiscFileReader &read, std::string
   for (Still &s : out)
     if (s.rgb[0].size() != static_cast<size_t>(s.w) * s.h * 3)
       s.rgb[0].assign(static_cast<size_t>(s.w) * s.h * 3, 0);
-  for (const Still &s : out)
-    note(fmt::format("{}: dither changes {:.1f}% of the pixels", s.name, 100.0 * ditheredShare(s)));
   return out;
-}
-
-double ditheredShare(const Still &s) {
-  const auto &a = s.look(StillLook::Original), &b = s.look(StillLook::NoDither);
-  if (a.size() != b.size() || a.empty())
-    return 0;
-  size_t diff = 0;
-  for (size_t i = 0; i < a.size(); i += 3)
-    diff += (a[i] != b[i] || a[i + 1] != b[i + 1] || a[i + 2] != b[i + 2]) ? 1 : 0;
-  return static_cast<double>(diff) / static_cast<double>(a.size() / 3);
 }
 
 // --- Cache ---------------------------------------------------------------------
 
 namespace {
-constexpr char kCacheMagic[8] = {'I', 'T', 'S', 'T', 'I', 'L', 'L', '1'};
+constexpr char kCacheMagic[8] = {'I', 'T', 'S', 'T', 'I', 'L', 'L', '2'};
 }
 
 bool saveStills(const std::filesystem::path &file, uint64_t key, const std::vector<Still> &stills) {
