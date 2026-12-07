@@ -709,6 +709,22 @@ expect = ['\[warp\] vsync=\d+ from 9:0 .* to zone 40 room 0 \(The Hunt Begins\)'
           '\[warp\] vsync=\d+ arrived: zone 40 room 0 \(The Hunt Begins\)',
           'wait:0x800F1880=40/6000 met', 'wait:0x800F196C=1/3000 met']
 
+# Limestone Quarry 53:3 (the room sweep, docs/notes/room-sweep.md): soon
+# after arriving from 53:2, BATTLE 0x800DC19C's hand-made call (ra =
+# 0x800DC274) returned through dispatch to an unregistered address ("Unknown
+# target", a global forbid), then the screen garbled and froze. Fixed by the
+# BATTLE:0x800DC274 entry in configs/overlay_functions.txt. run_full keeps
+# the room on screen ~15000 VBlanks (the miss came within ~1200).
+[[checkpoint]]
+name = "warp-quarry-53-3"
+seconds = 35
+shots = 0
+run_full = true
+from_save = "wine-cellar"
+input = "wait:0x800F1880=53/6000,wait:0x800F18B4=3/6000"
+env = ["PS1_DEBUG=1", "PS1_CHEATS=invincible", "PS1_WARP=53:2,53:3"]
+expect = ['\[warp\] vsync=\d+ arrived: zone 53 room 3 ', 'wait:0x800F18B4=3/6000 met']
+
 # The snowfly-forest fixture loads back into the forest (zone 40), and the map
 # button opens the map screen there (menu 6). The room is in BATTLE MODE (an
 # enemy is near): the load script's last Circle is an attack ("No target in

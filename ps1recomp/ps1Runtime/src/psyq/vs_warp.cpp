@@ -15,10 +15,16 @@
 // previous one has arrived. PS1_WARP=list prints every room the map screen
 // knows (SMALL/SCENnnn.ARM: zone, map, name) and the exits of the rooms
 // warped to. Mechanism and ids: docs/notes/warp.md.
+//
+// For tools/room_sweep.py: PS1_WARP_DWELL=<n> VBlanks at least in each room
+// before the next warp (default 0; the 30 idle frames still apply), and
+// PS1_WARP_SHOT=<dir>[:<n>] writes the displayed frame to
+// <dir>/warp_<zone>_<room>.ppm n VBlanks (default 120) after each arrival.
 
 #include "runtime/cdrom/cdrom_controller.h"
 #include "runtime/cdrom/virtual_fs.h"
 #include "runtime/debug/vs_rooms.h"
+#include "runtime/gpu/vram_dump.h"
 #include "runtime/memory.h"
 #include "runtime/psyq/psyq_registry.h"
 #include "runtime/psyq/psyq_state.h"
@@ -54,6 +60,13 @@ constexpr uint32_t fnStopActor = 0x800A0ABC;  // func_800A0ABC(actor)
 constexpr uint32_t fnSetDoorEntered = 0x8008B8F8; // func_8008B8F8(vs_Warp*): door used
 constexpr uint32_t kWarpRecord = 0x8000FF40;  // kernel area the HLE BIOS leaves unused
 constexpr int kSettleFrames = 30;             // idle field frames before a warp
+uint32_t g_dwell = 0;                         // PS1_WARP_DWELL: VBlanks per room
+uint32_t g_arrivedAt = 0;
+std::string g_shotDir;                        // PS1_WARP_SHOT: arrival shots
+uint32_t g_shotAfter = 120;                   // ... this many VBlanks after arrival
+uint32_t g_shotAt = 0;                        // when the pending shot is due
+bool g_shotPending = false;
+int g_shotZone = -1, g_shotMap = -1;
 
 std::vector<vs::WarpSpec> g_queue;
 // The debug menu's requests (main thread), moved to g_queue by the game thread.
@@ -277,7 +290,7 @@ void vs_warp_frame(recomp_context *ctx) {
     g_requests.clear();
     g_hasRequest.store(false, std::memory_order_relaxed);
   }
-  if ((!g_list && g_queue.empty() && !g_inFlight) || !recomp_flag("debug"))
+  if ((!g_list && g_queue.empty() && !g_inFlight && !g_shotPending) || !recomp_flag("debug"))
     return;
   ps1::cdrom::VirtualFs *fs = disc(ctx);
   if (!fs)
@@ -287,6 +300,13 @@ void vs_warp_frame(recomp_context *ctx) {
     printList(fs);
   }
   const uint32_t now = psyq_state().vsyncCounter.load(std::memory_order_relaxed);
+  if (g_shotPending && static_cast<int32_t>(now - g_shotAt) >= 0) {
+    g_shotPending = false;
+    const std::string path = fmt::format("{}/warp_{}_{}.ppm", g_shotDir, g_shotZone, g_shotMap);
+    if (ps1::gpu::GPU *gpu = ctx->mem->getGPU())
+      if (ps1::gpu::writeDisplaySnapshotPpm(*gpu, path.c_str()))
+        fmt::print("[warp] vsync={} shot {}:{}\n", now, g_shotZone, g_shotMap);
+  }
   if (!fieldIdle(ctx)) {
     g_idle = 0;
     return;
@@ -298,10 +318,18 @@ void vs_warp_frame(recomp_context *ctx) {
     fmt::print("[warp] vsync={} arrived: zone {} room {} ({}), {} VBlanks\n", now, zone, map,
                nameOf(zone, map), now - g_startedAt);
     printExits(fs, zone, map);
+    if (!g_shotDir.empty()) {
+      g_shotAt = now + g_shotAfter;
+      g_shotPending = true;
+      g_shotZone = zone;
+      g_shotMap = map;
+    }
+    g_arrivedAt = now;
     g_idle = 0;
     return;
   }
-  if (g_queue.empty() || ++g_idle < kSettleFrames)
+  // A pending arrival shot holds the next warp (it names the room it is of).
+  if (g_queue.empty() || ++g_idle < kSettleFrames || now - g_arrivedAt < g_dwell || g_shotPending)
     return;
   const vs::WarpSpec w = g_queue.front();
   g_queue.erase(g_queue.begin());
@@ -336,6 +364,18 @@ std::vector<VsWarpRoom> vs_warp_rooms(ps1::cdrom::VirtualFs *fs) {
 }
 
 void psyq_register_warp() {
+  if (const char *n = std::getenv("PS1_WARP_DWELL"))
+    g_dwell = static_cast<uint32_t>(std::strtoul(n, nullptr, 10));
+  if (const char *d = std::getenv("PS1_WARP_SHOT")) {
+    g_shotDir = d;
+    // <dir>[:<n>]; a drive letter's colon (C:/...) is not the separator.
+    const size_t c = g_shotDir.rfind(':');
+    if (c != std::string::npos && c > 1 && c + 1 < g_shotDir.size() &&
+        g_shotDir.find_first_not_of("0123456789", c + 1) == std::string::npos) {
+      g_shotAfter = static_cast<uint32_t>(std::strtoul(g_shotDir.c_str() + c + 1, nullptr, 10));
+      g_shotDir.resize(c);
+    }
+  }
   const char *e = std::getenv("PS1_WARP");
   if (!e || !*e)
     return;
