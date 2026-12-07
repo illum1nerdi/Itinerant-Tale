@@ -19,6 +19,14 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - The CRT mask, glow and brightness boost (1.25, which slightly clips highlights) are fixed for now: should they be settings like curvature?
 - **Dual-screen layout (asked 2026-12-05).** Which elements should move to the bottom screen by default? My proposal: the area map and HP/MP/RISK always; menus (equipment, inventory, workshop) open on the bottom screen while the game keeps running on top; the Chain/Defense gauges and target info stay on the top screen, because you watch them during combat timing. Not blocking: this needs the Android build, the hardware renderer and the HUD/UI work first.
 
+## Merges, 2026-12-07 (4): debug warp, Snowfly Forest reachable
+- **Warp:** Wine Cellar → Snowfly Forest 40:0 / 40:10 and Undercity West 48:0.
+  - In 40:0 the MAP reads "Snowfly Forest / The Hunt Begins".
+  - Forest exits come from the room door records (12 bytes: destination zone/room plus arrival tile; 2 tiles per exit).
+  - Evidence: `C:\tmp\warp.png` (local).
+- **Bug found:** in the forest the camera is filled with canopy and Ashley is hidden, even through normal doors. Investigation agent running.
+- **Evidence:** 1563 unit tests; regress 35/35.
+
 ## Merges, 2026-12-07 (3): Settings menu on the title screen
 - **Settings menu:** △/F1 on the title opens it (four pages, all live, saved to settings.toml); the title pauses while it is open.
 - **First Boot:** the page counter is fixed (curvature counts as part of the filter page, always 9).

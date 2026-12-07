@@ -197,6 +197,12 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - VS has `invincible`, `full-mp` and `risk-zero`, via `vs_battle_actors[0]`→`stats` (0x800F1928, +0x3C; stats seen at 0x8011FA40).
     - Verified: the dragon fight with `invincible` keeps HP 250/250 past the point where Ashley died without it, and GAMEOVER is never read (`runs/20261206-092353-invincible`). 4 unit tests.
     - Next: the host-drawn debug menu (toggle the cheats), then warp (map/room IDs).
+  - **Warp merged 2026-12-07:**
+    - `PS1_WARP=<zone>:<room>[:x:z]` (debug mode) goes through the game's own door routines with real door records from the disc.
+    - `PS1_WARP=list` lists 360 rooms.
+    - Docs: `docs/notes/warp.md`, which includes the room door/exit record layout.
+    - Local `snowfly-forest` fixture; checkpoints warp-snowfly and snowfly-forest-map.
+    - Still to do: the host-drawn debug menu, a regress-script warp step.
 - [ ] MDEC/STR FMV playback. User play test 2026-12-06: the intro movie seemed to have no sound. **Sound fixed 2026-12-06 by the XA item below**; video quality still unchecked. Upstream VLC decoding is incomplete. Target `MOV/TITLE.STR` and the ENDING movies.
   *Done when:* the intro FMV plays with correct colours and at its correct speed (the user reports it runs at a fraction of full speed, 2026-12-05).
   - **Merged 2026-12-06:**
