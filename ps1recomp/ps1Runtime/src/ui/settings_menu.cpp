@@ -1,6 +1,7 @@
 // ps1Runtime -- the Settings menu; see runtime/ui/settings_menu.h.
 
 #include "runtime/ui/settings_menu.h"
+#include "runtime/gpu/widescreen.h"
 
 #include "runtime/ui/strings.h"
 
@@ -31,6 +32,7 @@ constexpr const char *kSignalIds[] = {"video.signal.rgb", "video.signal.componen
 constexpr gpu::DitherStyle kDithers[] = {gpu::DitherStyle::Original, gpu::DitherStyle::HighRes};
 constexpr const char *kDitherIds[] = {"video.dither.original", "video.dither.highres"};
 constexpr int kInternalRes[] = {1, 2, 3, 4};
+constexpr int kAspects[] = {0, 1, 2, 3}; // gpu::AspectRatio
 
 template <typename T, size_t N> int indexOf(const T (&arr)[N], T v) {
   for (size_t i = 0; i < N; ++i)
@@ -73,7 +75,7 @@ std::vector<Item> SettingsMenu::items() const {
   case Category::Video:
     return {Item::DisplayMode, Item::Scaling,    Item::Filter, Item::Scanlines,
             Item::Signal,      Item::Curvature,  Item::Brightness, Item::Gamma,
-            Item::Dither,      Item::InternalRes};
+            Item::Dither,      Item::InternalRes, Item::Aspect};
   case Category::Audio: return {Item::Volume, Item::FastForwardAudio};
   case Category::Gameplay:
     return {Item::Confirm,    Item::Chest,   Item::ChestLimits, Item::SaveList,
@@ -170,6 +172,15 @@ Row SettingsMenu::row(Item it) const {
                                                               : std::string()}}));
     break;
   }
+  case Item::Aspect: {
+    const int i = indexOf(kAspects, v.aspectRatio);
+    list("settings.label.aspect", i, 4,
+         tr("settings.value.aspect",
+            {{"value", std::string(gpu::aspectName(static_cast<gpu::AspectRatio>(v.aspectRatio)))},
+             {"note", v.aspectRatio != ctx_.activeAspect ? tr("settings.value.on_restart")
+                                                         : std::string()}}));
+    break;
+  }
   case Item::Volume:
     number("common.volume", tr("settings.value.percent", {{"value", v.volumePercent}}),
            v.volumePercent > 0,
@@ -240,6 +251,7 @@ void SettingsMenu::change(Item it, int d) {
   case Item::Gamma: v.gamma = gpu::stepTenthsIn(v.gamma, d, gpu::kGammaMin, gpu::kGammaMax); break;
   case Item::Dither: v.dithering = step(kDithers, v.dithering, d); break;
   case Item::InternalRes: v.internalRes = step(kInternalRes, v.internalRes, d); break;
+  case Item::Aspect: v.aspectRatio = step(kAspects, v.aspectRatio, d); break;
   case Item::Volume: {
     const int before = v.volumePercent;
     v.volumePercent = std::clamp(v.volumePercent + 10 * d, 0, 100);
@@ -313,6 +325,7 @@ std::string SettingsMenu::help(Item it) const {
   case Item::Gamma: return tr("settings.help.gamma");
   case Item::Dither: return tr("settings.help.dither");
   case Item::InternalRes: return tr("settings.help.internal_res");
+  case Item::Aspect: return tr("settings.help.aspect");
   case Item::Volume: return tr("settings.help.volume");
   case Item::FastForwardAudio: return tr("settings.help.ff_audio");
   case Item::Confirm: return tr("settings.help.confirm");

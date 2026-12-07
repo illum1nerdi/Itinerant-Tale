@@ -41,6 +41,7 @@ struct PortSettings {
   float gamma = 1.0f;
   gpu::DitherStyle dithering = gpu::DitherStyle::Original;
   int internalRes = 1; // 1..4; takes effect on the next start
+  int aspectRatio = 0; // a gpu::AspectRatio; takes effect on the next start
   // Audio
   int volumePercent = 50; // 0..100, steps of 10
   bool fastForwardMute = false;
@@ -65,6 +66,8 @@ struct SettingsContext {
   /// The internal resolution this run started with (a changed setting
   /// shows "on restart").
   int activeInternalRes = 1;
+  /// The aspect ratio (a gpu::AspectRatio) this run started with.
+  int activeAspect = 0;
 };
 
 class SettingsMenu {
@@ -74,7 +77,7 @@ public:
   enum class Item {
     // Video
     DisplayMode, Scaling, Filter, Scanlines, Signal, Curvature, Brightness, Gamma, Dither,
-    InternalRes,
+    InternalRes, Aspect,
     // Audio
     Volume, FastForwardAudio,
     // Gameplay

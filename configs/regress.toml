@@ -621,6 +621,23 @@ expect = ['\[display\] internal resolution 2x', '\[map\] map requested',
           'wait:0x800F51C0=0x3F/600 met', 'wait:0x800F51C0=0/300 met']
 forbid = ['\[map\] map not available', '\[forest\] map:']
 
+[[checkpoint]]
+# The same in 16:9 (docs/notes/hardware-renderer.md, increment 7): the GTE
+# squeeze, the wide buffers and the HUD anchoring through the field, the menu
+# and the map screen; the game itself must play exactly as at 4:3.
+name = "map-field-button-16x9"
+seconds = 30
+shots = 0
+from_save = "wine-cellar"
+input = """wait:0x800F51C0=0/1500:triangle@45,+60:cross,wait:0x800F51C0=0x3F/600:cross@60,\
++60:map/8,wait:0x800F51C0=6/300,+300:cross,wait:0x800F51C0=0x3F/600,\
++120:triangle,wait:0x800F51C0=0/300"""
+env = ["PS1_ASPECT=16:9"]
+expect = ['\[display\] widescreen 16:9 \(428 wide\)', '\[map\] map requested',
+          '\[map\] menu button: map screen', 'wait:0x800F51C0=6/300 met',
+          'wait:0x800F51C0=0x3F/600 met', 'wait:0x800F51C0=0/300 met']
+forbid = ['\[map\] map not available', '\[forest\] map:']
+
 # The two framebuffer bugs of the 2026-12-06 play test, checked on screen
 # (`pixels`, tools/regress.py check_pixels; docs/notes/framebuffer-effects.md).
 # Minimap: before adcd35f its DR_AREA was empty and only its red border

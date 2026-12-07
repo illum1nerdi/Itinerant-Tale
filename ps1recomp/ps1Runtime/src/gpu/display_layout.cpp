@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdint>
 #include <string>
 
 namespace ps1::gpu {
@@ -120,20 +121,34 @@ int integerScale(int outW, int outH, int srcW, int srcH, bool interlaced) {
   return std::min(outW / e.w, outH / e.h);
 }
 
-Viewport layoutPicture(int outW, int outH, int srcW, int srcH, bool interlaced, Scaling s) {
+Viewport layoutPicture(int outW, int outH, int srcW, int srcH, bool interlaced, Scaling s,
+                       int boxW) {
   if (outW <= 0 || outH <= 0 || srcW <= 0 || srcH <= 0)
     return {0, 0, 0, 0};
+  const PictureSize p = logicalPictureSize(srcW, srcH, interlaced);
   switch (s) {
-  case Scaling::Fit:
-    return fitViewport(outW, outH);
+  case Scaling::Fit: {
+    if (boxW <= 320)
+      return fitViewport(outW, outH);
+    // The largest box of the wide shape (4:3 widened by boxW / 320); the
+    // picture spans its own share of it: a 4:3 picture 320 of boxW columns.
+    const int64_t bw = std::max({boxW, p.w, 320});
+    int64_t vh = outH;
+    if (vh * 4 * bw > static_cast<int64_t>(outW) * 3 * 320)
+      vh = static_cast<int64_t>(outW) * 3 * 320 / (4 * bw);
+    const int64_t pw = std::max(p.w, 320);
+    const int64_t vw = vh * 4 * pw / (3 * 320);
+    return centred(outW, outH, std::clamp(static_cast<int>(vw), 1, outW),
+                   std::clamp(static_cast<int>(vh), 1, outH));
+  }
   case Scaling::Integer:
   default: {
-    const PictureSize p = logicalPictureSize(srcW, srcH, interlaced);
-    if (const int k = integerScale(outW, outH, srcW, srcH, interlaced); k >= 1)
+    PictureSize e = scaleEnvelope(p);
+    e.w = std::max(e.w, boxW);
+    if (const int k = std::min(outW / e.w, outH / e.h); k >= 1)
       return centred(outW, outH, p.w * k, p.h * k);
     // Smaller than the envelope at 1x: shrink the envelope to fit (keeping
     // its shape), and the picture by the same fraction.
-    const PictureSize e = scaleEnvelope(p);
     const double f = std::min(static_cast<double>(outW) / e.w, static_cast<double>(outH) / e.h);
     return centred(outW, outH, std::clamp(static_cast<int>(p.w * f), 1, outW),
                    std::clamp(static_cast<int>(p.h * f), 1, outH));

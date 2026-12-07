@@ -1,5 +1,6 @@
 #include "runtime/gpu/gpu.h"
 #include "runtime/gpu/vram_dump.h"
+#include "runtime/gpu/widescreen.h"
 #include <runtime/platform_compat.h>
 #include <cstdlib>
 #include "runtime/metrics.h"
@@ -146,6 +147,13 @@ void GPU::reset() {
 
   std::fill(vram_.begin(), vram_.end(), Color16{0});
   std::fill(displayVram_.begin(), displayVram_.end(), Color16{0});
+  for (WideSlot &w : wide_) {
+    w.key.store(0, std::memory_order_relaxed);
+    w.n3d.store(0, std::memory_order_relaxed);
+  }
+  curSlot_ = -2;
+  if (tagOverlay_)
+    std::fill(cls_.begin(), cls_.end(), uint8_t{0});
   if (trueColor_)
     applyTrueColor(true); // every pixel back to its (zero) VRAM word's colour
   resetHiResTags();
@@ -168,6 +176,7 @@ void GPU::setInternalRes(int scale) {
     hrTag_.resize(vram_.size());
     resetHiResTags();
   }
+  configureWide();
   std::lock_guard<std::mutex> lock(displayMutex_);
   displayHi_.reset();
 }
@@ -228,6 +237,20 @@ struct SpanLerp {
 } // namespace
 
 void GPU::hiResTriangle(const HiResTri &tri) {
+  const int n = hrScale_;
+  rasterShadow(tri, {hrVram_.data(), static_cast<size_t>(VRAM_WIDTH) * n,
+                     static_cast<size_t>(VRAM_HEIGHT) * n, drawAreaX1_ * n, drawAreaY1_ * n,
+                     drawAreaX2_ * n + n - 1, drawAreaY2_ * n + n - 1, true, 0, 0});
+}
+
+void GPU::shadowTriangle(const HiResTri &tri) {
+  if (hiResActive())
+    hiResTriangle(tri);
+  if (wideActive())
+    wideTriangle(tri);
+}
+
+void GPU::rasterShadow(const HiResTri &tri, const RasterTarget &t) {
   // PS1_PRESENT_TIMING: the shadow pass's own cost.
   struct Timer {
     const GPU &g;
@@ -249,16 +272,18 @@ void GPU::hiResTriangle(const HiResTri &tri) {
       static_cast<int64_t>(c.x - a.x) * (b.y - a.y) - static_cast<int64_t>(c.y - a.y) * (b.x - a.x);
   if (area <= 0)
     return;
-  // The draw area in shadow samples: 1x pixel x covers samples x*n .. x*n+n-1.
-  // (X2 is at most 1023, so a sample column always lies inside the buffer;
-  // Y2 may reach 1023, so rows wrap as VRAM rows do.)
-  const int minX = std::max(drawAreaX1_ * n, std::min({a.x, b.x, c.x}));
-  const int minY = std::max(drawAreaY1_ * n, std::min({a.y, b.y, c.y}));
-  const int maxX = std::min(drawAreaX2_ * n + n - 1, std::max({a.x, b.x, c.x}));
-  const int maxY = std::min(drawAreaY2_ * n + n - 1, std::max({a.y, b.y, c.y}));
+  // The clip in shadow samples: 1x pixel x covers samples x*n .. x*n+n-1.
+  // (VRAM shadow: X2 is at most 1023, so a sample column always lies inside
+  // the buffer; Y2 may reach 1023, so rows wrap as VRAM rows do.)
+  const int minX = std::max(t.clipX0, std::min({a.x, b.x, c.x}));
+  const int minY = std::max(t.clipY0, std::min({a.y, b.y, c.y}));
+  const int maxX = std::min(t.clipX1, std::max({a.x, b.x, c.x}));
+  const int maxY = std::min(t.clipY1, std::max({a.y, b.y, c.y}));
   if (minX > maxX || minY > maxY)
     return;
-  const size_t hw = static_cast<size_t>(VRAM_WIDTH) * n, hh = static_cast<size_t>(VRAM_HEIGHT) * n;
+  const size_t hw = t.stride, hh = t.rows;
+  const bool tags = t.tags;
+  const int dOffX = t.dOffX, dOffY = t.dOffY, dOffXs = t.dOffX * n, dOffYs = t.dOffY * n;
 
   // The three edge functions w(p) = (px - p0.x)*(p1.y - p0.y) - (py - p0.y)*(p1.x - p0.x)
   // (w0: b->c, w1: c->a, w2: a->b), stepped: +ey per sample, -ex per row. A
@@ -370,7 +395,7 @@ void GPU::hiResTriangle(const HiResTri &tri) {
       // The 1x pixel row (the tag and the dither go by it) and the shadow row.
       const int y = sy / n;
       const uint32_t pixRow = static_cast<uint32_t>(y % VRAM_HEIGHT) * VRAM_WIDTH;
-      Color16 *dstRow = hrVram_.data() + (static_cast<size_t>(sy) % hh) * hw;
+      Color16 *dstRow = t.pix + (static_cast<size_t>(sy) % hh) * hw;
       int px = xl / n, sub = xl - px * n; // the 1x column and the sample in it
       uint32_t lastIdx = ~0u;
       int lastU = -1, lastV = -1;
@@ -391,7 +416,8 @@ void GPU::hiResTriangle(const HiResTri &tri) {
         }
       };
       for (int sx = xl; sx <= xr; ++sx, advance()) {
-        const int dx = hrDitherOn ? sx : px, dy = hrDitherOn ? sy : y;
+        const int dx = hrDitherOn ? sx + dOffXs : px + dOffX,
+                  dy = hrDitherOn ? sy + dOffYs : y + dOffY;
         uint16_t out = flat;
         if constexpr (kTex) {
           // Neighbouring samples mostly share a texel (VRAM can't change
@@ -427,7 +453,7 @@ void GPU::hiResTriangle(const HiResTri &tri) {
         }
         // A block is made current once; its other samples on this row skip it.
         const uint32_t idx = pixRow + static_cast<uint32_t>(px);
-        if (idx != lastIdx) {
+        if (tags && idx != lastIdx) {
           if (hrTag_[idx] != vram[idx].raw)
             materializeHiRes(idx);
           lastIdx = idx;
@@ -460,7 +486,7 @@ bool GPU::hiResDisplayable(const DisplayState &ds) const {
   uint32_t dw = 0, dh = 0;
   displaySize(ds, dw, dh);
   const uint32_t n = static_cast<uint32_t>(hrScale_);
-  return dw > 0 && dh > 0 && dw * n <= kHiResMaxW && dh * n <= kHiResMaxH;
+  return dw > 0 && dh > 0 && dw * n <= 2048 /* the N x limit before widescreen */ && dh * n <= kHiResMaxH;
 }
 
 void GPU::buildHiResFrame(const DisplayState &ds, HiResFrame &f) const {
@@ -470,6 +496,7 @@ void GPU::buildHiResFrame(const DisplayState &ds, HiResFrame &f) const {
   f.n = n;
   f.w = dw;
   f.h = dh;
+  f.direct = false;
   f.word.resize(static_cast<size_t>(dw) * dh);
   f.tag.resize(f.word.size());
   f.pix.resize(f.word.size() * n * n);
@@ -500,6 +527,16 @@ void composeHiResFrame(const HiResFrame &f, std::vector<uint8_t> &rgb) {
   const uint32_t n = f.n, w = f.w * n, h = f.h * n;
   rgb.resize(static_cast<size_t>(w) * h * 3);
   auto x5 = [](uint32_t c) { return static_cast<uint8_t>((c << 3) | (c >> 2)); };
+  if (f.direct) { // widescreen: the samples are the picture
+    uint8_t *out = rgb.data();
+    for (size_t i = 0, e = static_cast<size_t>(w) * h; i < e; ++i, out += 3) {
+      const uint16_t p = f.pix[i];
+      out[0] = x5(p & 0x1F);
+      out[1] = x5((p >> 5) & 0x1F);
+      out[2] = x5((p >> 10) & 0x1F);
+    }
+    return;
+  }
   for (uint32_t sy = 0; sy < h; ++sy) {
     const size_t line = static_cast<size_t>(sy / n) * f.w;
     const uint16_t *pix = f.pix.data() + static_cast<size_t>(sy) * w;
@@ -651,12 +688,29 @@ void GPU::snapshotDisplayBuffer() {
   // meanwhile, so the frame can be half drawn, as the VRAM copy can; the
   // scale is fixed at startup. Not for true colour (it wins), a 24-bit,
   // blanked, switched-off, interlaced or too-wide display: those show 1x.
+  // Widescreen: a buffer that got 3D since it was last shown is the wide
+  // picture instead (wideShown); the overlay (setTagOverlay) shows 1x.
+  // kind: -1 none, -2 the N x picture, else the wide slot.
+  auto kindOf = [&](const DisplayState &ds) {
+    if (const int s = wideShown(ds); s >= 0)
+      return s;
+    return hiResDisplayable(ds) && !tagOverlay_ && !explicitDisplayOff_ &&
+                   !trueColorShown_.load(std::memory_order_acquire)
+               ? -2
+               : -1;
+  };
+  auto build = [&](const DisplayState &ds, int kind, HiResFrame &f) {
+    if (kind >= 0)
+      buildWideFrame(ds, kind, f);
+    else
+      buildHiResFrame(ds, f);
+  };
   std::shared_ptr<HiResFrame> hi;
   const DisplayState builtFor = liveDisplayState();
+  const int builtKind = kindOf(builtFor);
   {
     const DisplayState &ds = builtFor;
-    if (hiResDisplayable(ds) && !explicitDisplayOff_ &&
-        !trueColorShown_.load(std::memory_order_acquire)) {
+    if (builtKind != -1) {
       if (hrSpare_ && hrSpare_.use_count() == 1) {
         // Pairs with the last consumer's release of its reference, so its
         // reads of the frame happen before these writes.
@@ -665,7 +719,7 @@ void GPU::snapshotDisplayBuffer() {
       } else {
         hi = std::make_shared<HiResFrame>();
       }
-      buildHiResFrame(ds, *hi);
+      build(ds, builtKind, *hi);
     }
   }
   // Released after the lock (declared before it): no frame is freed under it.
@@ -682,6 +736,8 @@ void GPU::snapshotDisplayBuffer() {
   else
     std::copy(vram_.begin(), vram_.end(), displayVram_.begin());
   displaySnap_ = liveDisplayState();
+  if (tagOverlay_ && !explicitDisplayOff_)
+    tintOverlay(displaySnap_);
   // True colour: the display area with the 8-bit colours. Not for a 24-bit
   // display (MDEC movies: VRAM holds bytes, not pixels) or a blanked one.
   const bool rgb24 = displaySnap_.modeSet && (displaySnap_.stat & (1u << 21));
@@ -694,18 +750,18 @@ void GPU::snapshotDisplayBuffer() {
   // (or changed mode) while it was copied, it is copied again here, under
   // the lock: rare, and better than a 1x frame popping in.
   const DisplayState &a = displaySnap_, &b = builtFor;
-  const bool want = hiResDisplayable(a) && !explicitDisplayOff_ &&
-                    !trueColorShown_.load(std::memory_order_acquire);
+  const int kind = kindOf(a);
+  const bool want = kind != -1;
   // (GPUSTAT's display-mode bits only: the others move with drawing.)
   const bool moved = ((a.stat ^ b.stat) & 0x00FF0000u) != 0 || a.x0 != b.x0 || a.y0 != b.y0 ||
                      a.x1 != b.x1 || a.x2 != b.x2 || a.y1 != b.y1 || a.y2 != b.y2 ||
-                     a.modeSet != b.modeSet || a.blanked != b.blanked;
+                     a.modeSet != b.modeSet || a.blanked != b.blanked || kind != builtKind;
   if (!want) {
     unused = std::move(hi);
   } else if (!hi || moved) {
     if (!hi)
       hi = std::make_shared<HiResFrame>();
-    buildHiResFrame(a, *hi);
+    build(a, kind, *hi);
   }
   old = std::move(displayHi_);
   displayHi_ = hi;
@@ -732,6 +788,8 @@ void GPU::onVBlank() {
   constexpr uint32_t kInterlace = 1u << 22, kOdd = 1u << 31, kField = 1u << 13;
   if (recording())
     record('V', nullptr, 0); // a frame marker for the replay's checkpoints
+  if (tagging_)
+    gtetag::tick();
   if (gpuStat_ & kInterlace) {
     gpuStat_ ^= kOdd;
     gpuStat_ = (gpuStat_ & ~kField) | ((gpuStat_ & kOdd) ? kField : 0);
@@ -844,6 +902,9 @@ void GPU::writeGP0(uint32_t val) {
     vramTransfer_.transferWordsRemaining--;
     if (vramTransfer_.transferWordsRemaining == 0) {
       vramTransfer_.isWritingToVRAM = false;
+      if (wideActive())
+        wideBlit(static_cast<int>(vramTransfer_.destX), static_cast<int>(vramTransfer_.destY),
+                 static_cast<int>(vramTransfer_.width), static_cast<int>(vramTransfer_.height));
     }
     return;
   }
@@ -887,6 +948,10 @@ void GPU::writeGP0(uint32_t val) {
       polyPrevV_ = val;
     } else {
       const uint32_t c = shaded ? polyCurC_ : polyPrevC_;
+      if (tagging_) {
+        const uint32_t words[2] = {polyPrevV_, val};
+        classify(words, 2, true);
+      }
       drawLineSegment((int16_t)(polyPrevV_ & 0xFFFF), (int16_t)(polyPrevV_ >> 16),
                       polyPrevC_, (int16_t)(val & 0xFFFF), (int16_t)(val >> 16), c,
                       shaded, blend);
@@ -1162,16 +1227,20 @@ void GPU::writeGP1(uint32_t val) {
     // Update GPUSTAT bits 29-30
     gpuStat_ = (gpuStat_ & ~(3 << 29)) | ((val & 3) << 29);
     break;
-  case 0x05: // Start of Display Area (in VRAM)
+  case 0x05: { // Start of Display Area (in VRAM)
+    const uint32_t oldX = displayVRAMXStart_, oldY = displayVRAMYStart_;
     displayVRAMXStart_ = val & 0x3FF;
     displayVRAMYStart_ = (val >> 10) & 0x1FF;
     displayAreaSet_ = true;
+    if (wsW_ > 320)
+      onDisplayArea(oldX, oldY);
     { static int cnt=0; if(cnt++<20) fmt::print(stderr,"[GPU] GP1(0x05) (sample, first 20): display area -> ({},{})\n",
       displayVRAMXStart_, displayVRAMYStart_); }
     ps1::metrics::count("gp1.display_area");
     ps1::metrics::setState("display.x", static_cast<int64_t>(displayVRAMXStart_));
     ps1::metrics::setState("display.y", static_cast<int64_t>(displayVRAMYStart_));
     break;
+  }
   case 0x06: // Horizontal Display Range
     displayX1_ = val & 0xFFF;
     displayX2_ = (val >> 12) & 0xFFF;
@@ -1281,6 +1350,26 @@ void GPU::executeGP0Command() {
       packetLog_ += i ? fmt::format(" {:08X}", commandQueue_[i]) : fmt::format("{:08X}", commandQueue_[i]);
     packetLog_ += '\n';
     ++packetLines_;
+  }
+  // GTE tags (widescreen.h): 3D or 2D, from the primitive's vertex words.
+  if (tagging_) {
+    notDrawn();
+    if (opcode >= 0x20 && opcode < 0x40) { // polygons
+      const int stride = 1 + ((opcode & 0x04) ? 1 : 0) + ((opcode & 0x10) ? 1 : 0);
+      const int verts = (opcode & 0x08) ? 4 : 3;
+      uint32_t words[4];
+      for (int i = 0; i < verts; ++i)
+        words[i] = commandQueue_[1 + i * stride];
+      classify(words, verts);
+    } else if (opcode >= 0x40 && opcode < 0x60) { // a line's first segment
+      const uint32_t words[2] = {commandQueue_[1], commandQueue_[(opcode & 0x10) ? 3 : 2]};
+      classify(words, 2, true);
+    } else if (opcode >= 0x60 && opcode < 0x80) {
+      // Sprites are always 2D: one vertex matches a recent GTE output by
+      // chance too often (HUD digits moved). A sprite placed at a projected
+      // point (a particle) keeps its 4:3 position.
+      primClass_ = 1;
+    }
   }
 
   switch (opcode) {
@@ -1545,10 +1634,12 @@ void GPU::executeGP0Command() {
   case 0xE3: // Set Drawing Area top left
     drawAreaX1_ = cmd & 0x3FF;
     drawAreaY1_ = (cmd >> 10) & 0x3FF;
+    curSlot_ = -2;
     break;
   case 0xE4: // Set Drawing Area bottom right
     drawAreaX2_ = cmd & 0x3FF;
     drawAreaY2_ = (cmd >> 10) & 0x3FF;
+    curSlot_ = -2;
     break;
   case 0xE5: // Set Drawing Offset
     drawOffsetX_ = cmd & 0x7FF;
@@ -1891,8 +1982,8 @@ void GPU::rasterizeTriangle(Vertex v0, Vertex v1, Vertex v2, Color16 color,
   if (area < 0) {
     std::swap(v1, v2); // Make CCW
   }
-  if (hiResActive()) {
-    hiResTriangle({{v0, v1, v2}, {}, {color24, color24, color24}, color, false, false, false,
+  if (shadowActive()) {
+    shadowTriangle({{v0, v1, v2}, {}, {color24, color24, color24}, color, false, false, false,
                    blend, 0, 0});
     hrRetag_ = true;
   }
@@ -1957,8 +2048,8 @@ void GPU::rasterizeTexturedTriangle(Vertex v0, Vertex v1, Vertex v2,
     std::swap(t1, t2);
     area = -area;
   }
-  if (hiResActive()) {
-    hiResTriangle({{v0, v1, v2}, {t0, t1, t2}, {color, color, color}, {}, true, false, isRaw,
+  if (shadowActive()) {
+    shadowTriangle({{v0, v1, v2}, {t0, t1, t2}, {color, color, color}, {}, true, false, isRaw,
                    blend, tpage, clut});
     hrRetag_ = true;
   }
@@ -2081,6 +2172,8 @@ void GPU::drawLineSegment(int x0, int y0, uint32_t c0, int x1, int y1,
   y1 = ((y1 << 21) >> 21) + drawOffsetY_;
   if (std::abs(x1 - x0) >= 1024 || std::abs(y1 - y0) >= 512)
     return;
+  if (wideActive())
+    wideLine(x0, y0, c0, x1, y1, c1, gouraud, blend);
 
   auto to16 = [](int r, int g, int b) {
     Color16 c;
@@ -2212,6 +2305,9 @@ void GPU::executeRect() {
       }
     }
   }
+
+  if (wideActive())
+    wideRect(v, w, h, isTextured, isBlend, isRaw, c16, cR, cG, cB, uBase, vBase, clut);
 
   for (int dy = 0; dy < h; ++dy) {
     for (int dx = 0; dx < w; ++dx) {
@@ -2360,6 +2456,9 @@ void GPU::executeFillRect() {
       }
     }
   }
+  if (wideActive())
+    wideFill(static_cast<int>(x), static_cast<int>(y), static_cast<int>(w), static_cast<int>(h),
+             c16);
 }
 
 void GPU::executeCPUToVRAM() {
@@ -2437,6 +2536,9 @@ void GPU::executeCopyVRAM() {
       plot(d_idx, vram_[s_idx]); // VRAM-to-VRAM obeys the mask bits
     }
   }
+  if (wideActive())
+    wideBlit(static_cast<int>(dx), static_cast<int>(dy), static_cast<int>(w),
+             static_cast<int>(h));
 }
 
 void GPU::executeVRAMToCPU() {
@@ -2644,8 +2746,8 @@ void GPU::rasterizeGouraudTriangle(Vertex v0, Vertex v1, Vertex v2, Color24 c0,
     std::swap(c1, c2);
     area = -area;
   }
-  if (hiResActive()) {
-    hiResTriangle({{v0, v1, v2}, {}, {c0, c1, c2}, {}, false, true, false, blend, 0, 0});
+  if (shadowActive()) {
+    shadowTriangle({{v0, v1, v2}, {}, {c0, c1, c2}, {}, false, true, false, blend, 0, 0});
     hrRetag_ = true;
   }
   RetagGuard retag{hrRetag_};
@@ -2711,8 +2813,8 @@ void GPU::rasterizeGouraudTexturedTriangle(Vertex v0, Vertex v1, Vertex v2,
     std::swap(c1, c2);
     area = -area;
   }
-  if (hiResActive()) {
-    hiResTriangle({{v0, v1, v2}, {t0, t1, t2}, {c0, c1, c2}, {}, true, true, isRaw, blend,
+  if (shadowActive()) {
+    shadowTriangle({{v0, v1, v2}, {t0, t1, t2}, {c0, c1, c2}, {}, true, true, isRaw, blend,
                    tpage, clut});
     hrRetag_ = true;
   }
@@ -2820,6 +2922,406 @@ void GPU::rasterizeGouraudTexturedTriangle(Vertex v0, Vertex v1, Vertex v2,
       }
     }
   }
+}
+
+// ---------------------------------------------------------------------------
+// Widescreen (setWidescreen; docs/notes/hardware-renderer.md, increment 7)
+
+void GPU::setWidescreen(int wideWidth) {
+  wsW_ = std::clamp(wideWidth & ~1, 320, 640);
+  wsM_ = (wsW_ - 320) / 2;
+  gtetag::setOn(wsW_ > 320 || tagOverlay_);
+  tagging_ = gtetag::on();
+  // The GTE squeezes screen X by 320 / wideWidth about OFX.
+  gtetag::setSqueeze(wsW_ > 320 ? 320 : 1, wsW_ > 320 ? wsW_ : 1);
+  configureWide();
+}
+
+void GPU::setTagOverlay(bool on) {
+  tagOverlay_ = on;
+  if (on)
+    cls_.assign(vram_.size(), uint8_t{0});
+  gtetag::setOn(wsW_ > 320 || tagOverlay_);
+  tagging_ = gtetag::on();
+}
+
+void GPU::configureWide() {
+  const size_t size =
+      wsW_ > 320 ? static_cast<size_t>(wsW_) * hrScale_ * kWideRows * hrScale_ : 0;
+  for (WideSlot &w : wide_) {
+    w.key.store(0, std::memory_order_relaxed);
+    w.n3d.store(0, std::memory_order_relaxed);
+    w.pix.assign(size, Color16{0});
+    if (!size)
+      w.pix.shrink_to_fit();
+  }
+  curSlot_ = -2;
+  std::lock_guard<std::mutex> lock(displayMutex_);
+  displayHi_.reset();
+}
+
+void GPU::classify(const uint32_t *words, int count, bool sext11) {
+  prim3D_ = count > 0;
+  wideMapN_ = 0;
+  primSprite_ = false;
+  primX0_ = primY0_ = 1 << 20;
+  primX1_ = primY1_ = -(1 << 20);
+  for (int i = 0; i < count; ++i) {
+    const uint32_t w = words[i];
+    int x = static_cast<int16_t>(w & 0xFFFF), y = static_cast<int16_t>(w >> 16);
+    if (sext11) {
+      x = (x << 21) >> 21;
+      y = (y << 21) >> 21;
+    }
+    x += drawOffsetX_;
+    y += drawOffsetY_;
+    primX0_ = std::min(primX0_, x);
+    primX1_ = std::max(primX1_, x);
+    primY0_ = std::min(primY0_, y);
+    primY1_ = std::max(primY1_, y);
+    int32_t ox = 0;
+    if (prim3D_ && gtetag::lookup(w, ox))
+      wideMap_[wideMapN_++] = {x, y, ox + drawOffsetX_};
+    else
+      prim3D_ = false;
+  }
+  if (!prim3D_)
+    wideMapN_ = 0;
+  primClass_ = prim3D_ ? 2 : 1;
+}
+
+int GPU::currentSlot() {
+  if (curSlot_ != -2)
+    return curSlot_;
+  curSlot_ = -1;
+  for (int i = 0; i < kWideSlots; ++i) {
+    const uint32_t k = wide_[i].key.load(std::memory_order_relaxed);
+    if (!k)
+      continue;
+    const int ax = static_cast<int>(k & 0x3FF), ay = static_cast<int>((k >> 16) & 0x1FF);
+    if (drawAreaX1_ >= ax && drawAreaX1_ < ax + 320 && drawAreaY1_ >= ay &&
+        drawAreaY1_ < ay + kWideRows) {
+      curSlot_ = i;
+      break;
+    }
+  }
+  return curSlot_;
+}
+
+GPU::RasterTarget GPU::wideTarget(int slot) const {
+  const WideSlot &w = wide_[slot];
+  const uint32_t k = w.key.load(std::memory_order_relaxed);
+  const int ax = static_cast<int>(k & 0x3FF), ay = static_cast<int>((k >> 16) & 0x1FF);
+  const int n = hrScale_, W = wsW_ * n, H = kWideRows * n;
+  RasterTarget t{const_cast<Color16 *>(w.pix.data()), static_cast<size_t>(W),
+                 static_cast<size_t>(H), 0, 0, W - 1, H - 1, false, ax - wsM_, ay};
+  // A draw area across the whole buffer clips at the wide edges; a smaller
+  // one (a window, a minimap) where it is in the 4:3 picture.
+  if (!(drawAreaX1_ <= ax && drawAreaX2_ >= ax + 319)) {
+    const int sh = hudShift(slot, drawAreaX1_, drawAreaY1_, drawAreaX2_, drawAreaY2_);
+    t.clipX0 = std::max(0, (drawAreaX1_ - ax + wsM_ + sh) * n);
+    t.clipX1 = std::min(W - 1, (drawAreaX2_ - ax + wsM_ + sh) * n + n - 1);
+  }
+  t.clipY0 = std::max(0, (drawAreaY1_ - ay) * n);
+  t.clipY1 = std::min(H - 1, (drawAreaY2_ - ay) * n + n - 1);
+  return t;
+}
+
+int GPU::hudShift(int slot, int x0, int y0, int x1, int y1, bool corners) const {
+  // Vagrant Story's HUD corners in the 320x224 picture (docs/notes/
+  // hardware-renderer.md, "HUD anchoring"): a 2D piece whose centre lies in
+  // one moves out by the margin, so it keeps its padding from the picture's
+  // edge; anything as wide as half the screen, or elsewhere, stays centred.
+  const uint32_t k = wide_[slot].key.load(std::memory_order_relaxed);
+  const int ax = static_cast<int>(k & 0x3FF), ay = static_cast<int>((k >> 16) & 0x1FF);
+  if (x1 - x0 >= 160)
+    return 0;
+  const int cx = (x0 + x1) / 2 - ax, cy = (y0 + y1) / 2 - ay;
+  // HP / MP / RISK (rows 11-30, left); the mode label BATTLE MODE / MENU /
+  // COMMAND (rows 9-16, right). The COMMAND menu's entries start at row 21
+  // on the right and stay centred with the rest of the menu.
+  if (cx < 160 && cy < 34)
+    return -wsM_;
+  if (cx >= 160 && cy < 20)
+    return wsM_;
+  if (!corners)
+    return 0;
+  if (cy >= 140 && cx >= 200) // the minimap, the bottom-right corner
+    return wsM_;
+  if (cy >= 190 && cx < 80) // Ashley's silhouette (not CAUTION, in its box)
+    return -wsM_;
+  return 0;
+}
+
+bool GPU::partialArea(int slot) const {
+  const int ax = static_cast<int>(wide_[slot].key.load(std::memory_order_relaxed) & 0x3FF);
+  return !(drawAreaX1_ <= ax && drawAreaX2_ >= ax + 319);
+}
+
+int GPU::primShift(int slot) const {
+  // A window (a draw area smaller than the screen, e.g. the minimap) moves
+  // as one piece, its 3D too.
+  if (partialArea(slot))
+    return hudShift(slot, drawAreaX1_, drawAreaY1_, drawAreaX2_, drawAreaY2_);
+  return prim3D_ ? 0 : hudShift(slot, primX0_, primY0_, primX1_, primY1_, !primSprite_);
+}
+
+int GPU::wideX(int slot, int x, int y) const {
+  const int ax = static_cast<int>(wide_[slot].key.load(std::memory_order_relaxed) & 0x3FF);
+  const int shift = primShift(slot);
+  if (prim3D_)
+    for (int i = 0; i < wideMapN_; ++i)
+      if (wideMap_[i].x == x && wideMap_[i].y == y)
+        return wideMap_[i].ox - ax + wsM_ + shift;
+  return x - ax + wsM_ + shift;
+}
+
+void GPU::onDisplayArea(uint32_t oldX, uint32_t oldY) {
+  const uint32_t newKey = 0x80000000u | (displayVRAMYStart_ << 16) | displayVRAMXStart_;
+  const uint32_t oldKey = 0x80000000u | (oldY << 16) | oldX;
+  int found = -1;
+  for (int i = 0; i < kWideSlots; ++i) {
+    const uint32_t k = wide_[i].key.load(std::memory_order_relaxed);
+    // The buffer just hidden is drawn again from now on: its next frame
+    // counts its own 3D.
+    if (k == oldKey && oldKey != newKey)
+      wide_[i].n3d.store(0, std::memory_order_relaxed);
+    if (k == newKey)
+      found = i;
+  }
+  if (found < 0) { // a new buffer: the least recently shown slot
+    found = 0;
+    for (int i = 1; i < kWideSlots; ++i)
+      if (wide_[i].used < wide_[found].used)
+        found = i;
+    WideSlot &w = wide_[found];
+    w.key.store(0, std::memory_order_relaxed);
+    w.n3d.store(0, std::memory_order_relaxed);
+    std::fill(w.pix.begin(), w.pix.end(), Color16{0});
+    w.key.store(newKey, std::memory_order_relaxed);
+    curSlot_ = -2;
+  }
+  wide_[found].used = ++wideClock_;
+}
+
+void GPU::wideTriangle(const HiResTri &tri) {
+  const int s = currentSlot();
+  if (s < 0)
+    return;
+  const int ay = static_cast<int>((wide_[s].key.load(std::memory_order_relaxed) >> 16) & 0x1FF);
+  HiResTri t = tri;
+  for (int i = 0; i < 3; ++i)
+    t.v[i] = {wideX(s, tri.v[i].x, tri.v[i].y), tri.v[i].y - ay};
+  // (The unsqueezed X keeps the winding; rounding could only flatten it.)
+  const int64_t area = static_cast<int64_t>(t.v[2].x - t.v[0].x) * (t.v[1].y - t.v[0].y) -
+                       static_cast<int64_t>(t.v[2].y - t.v[0].y) * (t.v[1].x - t.v[0].x);
+  if (area < 0) {
+    std::swap(t.v[1], t.v[2]);
+    std::swap(t.t[1], t.t[2]);
+    std::swap(t.c[1], t.c[2]);
+  }
+  rasterShadow(t, wideTarget(s));
+  if (prim3D_)
+    wide_[s].n3d.fetch_add(1, std::memory_order_relaxed);
+}
+
+void GPU::wideBlock(const RasterTarget &t, int X, int Y, Color16 fg, bool blend) {
+  const int n = hrScale_;
+  if (X * n < t.clipX0 || X * n > t.clipX1 || Y * n < t.clipY0 || Y * n > t.clipY1)
+    return;
+  for (int j = 0; j < n; ++j) {
+    Color16 *row =
+        t.pix + static_cast<size_t>(Y * n + j) * t.stride + static_cast<size_t>(X) * n;
+    for (int k = 0; k < n; ++k) {
+      Color16 &d = row[k];
+      if (maskCheck_ && (d.raw & 0x8000))
+        continue;
+      Color16 o = blend ? applyBlend(fg, d) : fg;
+      o.raw |= maskSet_;
+      d = o;
+    }
+  }
+}
+
+void GPU::wideRect(const Vertex &v, int w, int h, bool textured, bool blend, bool raw,
+                   Color16 flat, int cR, int cG, int cB, int uBase, int vBase, uint16_t clut) {
+  const int s = currentSlot();
+  if (s < 0)
+    return;
+  const RasterTarget t = wideTarget(s);
+  primSprite_ = true;
+  primX0_ = v.x;
+  primY0_ = v.y;
+  primX1_ = v.x + w - 1;
+  primY1_ = v.y + h - 1;
+  const int X0 = wideX(s, v.x, v.y), Y0 = v.y - t.dOffY;
+  for (int dy = 0; dy < h; ++dy)
+    for (int dx = 0; dx < w; ++dx) {
+      Color16 c = flat;
+      bool b = blend;
+      if (textured) { // as executeRect's 1x pass
+        const Color16 texel =
+            sampleTexel((uBase + dx) & 0xFF, (vBase + dy) & 0xFF, currentTexpage_, clut);
+        if (texel.raw == 0)
+          continue;
+        c = texel;
+        if (!raw) {
+          const int mR = std::min((((texel.raw & 0x1F) << 3) * cR) / 128, 255);
+          const int mG = std::min(((((texel.raw >> 5) & 0x1F) << 3) * cG) / 128, 255);
+          const int mB = std::min(((((texel.raw >> 10) & 0x1F) << 3) * cB) / 128, 255);
+          c.raw = static_cast<uint16_t>((mR >> 3) | ((mG >> 3) << 5) | ((mB >> 3) << 10) |
+                                        (texel.raw & 0x8000));
+        }
+        b = blend && (texel.raw & 0x8000);
+      }
+      wideBlock(t, X0 + dx, Y0 + dy, c, b);
+    }
+  if (prim3D_)
+    wide_[s].n3d.fetch_add(1, std::memory_order_relaxed);
+}
+
+void GPU::wideLine(int x0, int y0, uint32_t c0, int x1, int y1, uint32_t c1, bool gouraud,
+                   bool blend) {
+  const int s = currentSlot();
+  if (s < 0)
+    return;
+  const RasterTarget t = wideTarget(s);
+  const int X0 = wideX(s, x0, y0), X1 = wideX(s, x1, y1);
+  const int Y0 = y0 - t.dOffY, Y1 = y1 - t.dOffY;
+  const int r0 = c0 & 0xFF, g0 = (c0 >> 8) & 0xFF, b0 = (c0 >> 16) & 0xFF;
+  const int r1 = c1 & 0xFF, g1 = (c1 >> 8) & 0xFF, b1 = (c1 >> 16) & 0xFF;
+  const int dx = std::abs(X1 - X0), sx = X0 < X1 ? 1 : -1;
+  const int dy = -std::abs(Y1 - Y0), sy = Y0 < Y1 ? 1 : -1;
+  const int steps = std::max(dx, -dy);
+  int err = dx + dy;
+  int x = X0, y = Y0;
+  for (int i = 0;; ++i) { // drawLineSegment's walk
+    Color16 px;
+    if (gouraud)
+      px = steps > 0 ? shade(r0 + (r1 - r0) * i / steps, g0 + (g1 - g0) * i / steps,
+                             b0 + (b1 - b0) * i / steps, x + t.dOffX, y + t.dOffY, true)
+                     : shade(r0, g0, b0, x + t.dOffX, y + t.dOffY, true);
+    else
+      px.raw = static_cast<uint16_t>((r0 >> 3) | ((g0 >> 3) << 5) | ((b0 >> 3) << 10));
+    wideBlock(t, x, y, px, blend);
+    if (x == X1 && y == Y1)
+      break;
+    const int e2 = 2 * err;
+    if (e2 >= dy) {
+      err += dy;
+      x += sx;
+    }
+    if (e2 <= dx) {
+      err += dx;
+      y += sy;
+    }
+  }
+  if (prim3D_)
+    wide_[s].n3d.fetch_add(1, std::memory_order_relaxed);
+}
+
+void GPU::wideFill(int x, int y, int w, int h, Color16 c) {
+  const int n = hrScale_;
+  for (WideSlot &ws : wide_) {
+    const uint32_t k = ws.key.load(std::memory_order_relaxed);
+    if (!k)
+      continue;
+    const int ax = static_cast<int>(k & 0x3FF), ay = static_cast<int>((k >> 16) & 0x1FF);
+    const int y0 = std::max(y, ay), y1 = std::min(y + h, ay + kWideRows);
+    const int x0 = std::max(x, ax), x1 = std::min(x + w, ax + 320);
+    if (y0 >= y1 || x0 >= x1)
+      continue;
+    // A fill across the whole buffer (the frame's clear) covers the margins.
+    const int sh = hudShift(static_cast<int>(&ws - wide_.data()), x0, y0, x1 - 1, y1 - 1);
+    int X0 = x0 - ax + wsM_ + sh, X1 = x1 - ax + wsM_ + sh;
+    if (x <= ax && x + w >= ax + 320) {
+      X0 = 0;
+      X1 = wsW_;
+    }
+    for (int sy = (y0 - ay) * n; sy < (y1 - ay) * n; ++sy)
+      std::fill_n(ws.pix.begin() + static_cast<size_t>(sy) * wsW_ * n + X0 * n,
+                  (X1 - X0) * n, c);
+  }
+}
+
+void GPU::wideBlit(int x, int y, int w, int h) {
+  const int n = hrScale_;
+  for (WideSlot &ws : wide_) {
+    const uint32_t k = ws.key.load(std::memory_order_relaxed);
+    if (!k)
+      continue;
+    const int ax = static_cast<int>(k & 0x3FF), ay = static_cast<int>((k >> 16) & 0x1FF);
+    const int y0 = std::max(y, ay);
+    const int y1 = std::min({y + h, ay + kWideRows, static_cast<int>(VRAM_HEIGHT)});
+    const int x0 = std::max(x, ax);
+    const int x1 = std::min({x + w, ax + 320, static_cast<int>(VRAM_WIDTH)});
+    if (y0 >= y1 || x0 >= x1)
+      continue;
+    const int sh = hudShift(static_cast<int>(&ws - wide_.data()), x0, y0, x1 - 1, y1 - 1);
+    for (int py = y0; py < y1; ++py)
+      for (int px = x0; px < x1; ++px) {
+        const Color16 c = vram_[static_cast<size_t>(py) * VRAM_WIDTH + px];
+        for (int j = 0; j < n; ++j)
+          std::fill_n(ws.pix.begin() + static_cast<size_t>((py - ay) * n + j) * wsW_ * n +
+                          (px - ax + wsM_ + sh) * n,
+                      n, c);
+      }
+  }
+}
+
+int GPU::wideShown(const DisplayState &ds) const {
+  if (wsW_ <= 320 || tagOverlay_ || ds.blanked || explicitDisplayOff_ ||
+      (ds.modeSet && (ds.stat & (1u << 21))) || displayLines480(ds) ||
+      trueColorShown_.load(std::memory_order_acquire))
+    return -1;
+  uint32_t dw = 0, dh = 0;
+  displaySize(ds, dw, dh);
+  if (dw != 320 || dh == 0 || dh > static_cast<uint32_t>(kWideRows))
+    return -1;
+  const uint32_t key = 0x80000000u | (ds.y0 << 16) | ds.x0;
+  for (int i = 0; i < kWideSlots; ++i)
+    if (wide_[i].key.load(std::memory_order_relaxed) == key &&
+        wide_[i].n3d.load(std::memory_order_relaxed) > 0)
+      return i;
+  return -1;
+}
+
+void GPU::buildWideFrame(const DisplayState &ds, int slot, HiResFrame &f) const {
+  uint32_t dw = 0, dh = 0;
+  displaySize(ds, dw, dh);
+  const uint32_t n = static_cast<uint32_t>(hrScale_);
+  f.n = n;
+  f.w = static_cast<uint32_t>(wsW_);
+  f.h = dh;
+  f.direct = true;
+  f.word.clear();
+  f.tag.clear();
+  const size_t count = static_cast<size_t>(f.w) * n * dh * n;
+  f.pix.resize(count);
+  std::memcpy(f.pix.data(), wide_[slot].pix.data(), count * 2);
+}
+
+void GPU::tintOverlay(const DisplayState &ds) {
+  if (ds.modeSet && (ds.stat & (1u << 21)))
+    return;
+  uint32_t dw = 0, dh = 0;
+  displaySize(ds, dw, dh);
+  for (uint32_t y = 0; y < dh; ++y)
+    for (uint32_t x = 0; x < dw; ++x) {
+      const size_t i = ((ds.y0 + y) % VRAM_HEIGHT) * VRAM_WIDTH + (ds.x0 + x) % VRAM_WIDTH;
+      const uint16_t p = displayVram_[i].raw;
+      int r = p & 0x1F, g = (p >> 5) & 0x1F, b = (p >> 10) & 0x1F;
+      if (cls_[i] == 2) { // 3D: green
+        r /= 2;
+        g = (g + 31) / 2;
+        b /= 2;
+      } else if (cls_[i] == 1) { // 2D: magenta
+        r = (r + 31) / 2;
+        g /= 2;
+        b = (b + 31) / 2;
+      }
+      displayVram_[i].raw = static_cast<uint16_t>(r | (g << 5) | (b << 10) | (p & 0x8000));
+    }
 }
 
 void GPU::publishMetrics() const {

@@ -18,6 +18,8 @@
 #include <cstdint>
 #include <cstdio>
 #include <deque>
+#include <initializer_list>
+#include <array>
 #include <memory>
 #include <mutex>
 #include <vector>
@@ -66,6 +68,9 @@ struct HiResFrame {
   uint32_t n = 1, w = 0, h = 0;
   std::vector<uint16_t> word, tag; // w x h: the VRAM word and its block's tag
   std::vector<uint16_t> pix;       // (w*n) x (h*n): the shadow samples
+  // Widescreen (GPU::setWidescreen): `pix` is the whole wide picture, `w` its
+  // logical width (e.g. 428 for 16:9); `word` and `tag` are unused.
+  bool direct = false;
 };
 // The N x picture as RGB888, (w*n) x (h*n): a block whose tag still equals
 // its VRAM word shows its shadow samples, any other the 1x pixel.
@@ -172,7 +177,8 @@ public:
   // The N x picture's largest size: displays whose N x picture would not fit
   // (512/640-wide modes at high N) show the 1x picture, as do 480-line
   // interlaced ones, 24-bit ones and true colour.
-  static constexpr uint32_t kHiResMaxW = 2048, kHiResMaxH = 1024;
+  // (2304: a 21:9 picture, 568 wide, at 4x; no PS1 mode reaches it.)
+  static constexpr uint32_t kHiResMaxW = 2304, kHiResMaxH = 1024;
   // High-res dither (Settings "Dithering"): the shadow pass dithers by its
   // own samples (the 4x4 pattern at the output pixel size) instead of by
   // the 1x pixel. Takes effect from the next polygon.
@@ -182,6 +188,24 @@ public:
   // the last call, in nanoseconds. Enable before the game thread starts.
   void setHiResTiming(bool on) { hrTiming_ = on; }
   uint64_t takeHiResNanos() { return hrNanos_.exchange(0, std::memory_order_relaxed); }
+  // Widescreen (docs/notes/hardware-renderer.md, increment 7; widescreen.h):
+  // `wideWidth` is the wide picture's logical width for a 320-wide display
+  // (aspectWideWidth: 428 for 16:9; 320 = off, the default). Every primitive
+  // drawn into a displayed 320-wide buffer is also drawn, at the internal
+  // resolution, into a display-only wide buffer: primitives whose vertices
+  // all came from the GTE (gtetag) at their unsqueezed X, the rest at their
+  // own position plus the margin, so the 4:3 layout stays centred. VRAM is
+  // unchanged. A snapshot of a buffer that got 3D since it was last shown is
+  // the wide picture (HiResFrame::direct); anything else stays 4:3 and the
+  // presenters pillarbox it. Call before the game thread starts drawing.
+  void setWidescreen(int wideWidth);
+  int wideWidth() const { return wsW_; }
+  // Increment 6's diagnostic (PS1_TAG_OVERLAY): the snapshot's 1x picture is
+  // tinted by what drew each pixel, green for 3D (GTE output), magenta for
+  // 2D, and shown instead of any N x or wide picture. Call before drawing.
+  void setTagOverlay(bool on);
+  // Whether the last polygon, line or sprite was 3D (tests).
+  bool lastPrimitiveWas3D() const { return prim3D_; }
   // The same from the live buffers (game thread; tests).
   bool composeHiResDisplay(std::vector<uint8_t> &rgb, uint32_t &w, uint32_t &h) const;
 
@@ -514,6 +538,8 @@ private:
     vram_[idx] = c;
     if (hrScale_ > 1) // a polygon's own 1x pass keeps its shadow block
       hrTag_[idx] = hrRetag_ ? c.raw : static_cast<uint16_t>(~c.raw);
+    if (tagOverlay_)
+      cls_[idx] = primClass_;
   }
   // Internal resolution (setInternalRes). hrVram_ is (1024*N) x (512*N);
   // hrTag_ is per VRAM pixel: its N x N block is current while the tag
@@ -537,6 +563,8 @@ private:
   void forgetHiRes(uint32_t idx) {
     if (hrScale_ > 1)
       hrTag_[idx] = static_cast<uint16_t>(~vram_[idx].raw);
+    if (tagOverlay_)
+      cls_[idx] = 0;
   }
   void resetHiResTags();
   // Fills a stale block with its VRAM word, so a polygon edge drawn into it
@@ -562,6 +590,82 @@ private:
   bool hiResActive() const { return hrScale_ > 1 && !trueColor_; }
   void composeHiRes(const DisplayState &ds, std::vector<uint8_t> &rgb, uint32_t &w,
                     uint32_t &h) const;
+  // Where a shadow pass draws: rows of samples, a clip rectangle in samples
+  // (inclusive), whether blocks are tagged against VRAM (the VRAM-shaped
+  // shadow), and the VRAM position of the target's 1x pixel (0,0) for the
+  // dither pattern.
+  struct RasterTarget {
+    Color16 *pix;
+    size_t stride, rows;
+    int clipX0, clipY0, clipX1, clipY1;
+    bool tags;
+    int dOffX, dOffY;
+  };
+  void rasterShadow(const HiResTri &tri, const RasterTarget &t);
+  // A polygon's display-only passes: the N x shadow and the wide buffer.
+  bool shadowActive() const { return hiResActive() || wideActive(); }
+  void shadowTriangle(const HiResTri &tri);
+
+  // Widescreen (setWidescreen). wsW_ is the wide logical width, wsM_ the
+  // margin on each side ((wsW_ - 320) / 2).
+  int wsW_ = 320, wsM_ = 0;
+  bool wideActive() const { return wsW_ > 320 && !trueColor_; }
+  // GTE tags of the primitive being drawn: whether all its vertices came
+  // from the GTE, and each vertex (VRAM position) with its unsqueezed X.
+  bool tagging_ = false, tagOverlay_ = false, prim3D_ = false;
+  uint8_t primClass_ = 1; // the overlay's class: 0 none, 1 2D, 2 3D
+  std::vector<uint8_t> cls_; // per VRAM pixel, while the overlay is on
+  struct WideVert {
+    int32_t x, y, ox;
+  };
+  WideVert wideMap_[4]{};
+  int wideMapN_ = 0;
+  // Classifies a primitive from its vertex words (`sext11`: lines sign-
+  // extend 11 bits, polygons and sprites 16).
+  void classify(const uint32_t *words, int count, bool sext11 = false);
+  void notDrawn() { primClass_ = 0; prim3D_ = false; wideMapN_ = 0; }
+  // The wide buffers, one per displayed 320-wide buffer (keyed by its VRAM
+  // origin; allocated once by setWidescreen/setInternalRes, never resized
+  // while the VBlank thread may read them).
+  static constexpr int kWideSlots = 4;
+  static constexpr int kWideRows = 256;
+  struct WideSlot {
+    std::atomic<uint32_t> key{0}; // 0x80000000 | y << 16 | x while in use
+    std::atomic<uint32_t> n3d{0}; // 3D primitives since it was last hidden
+    uint32_t used = 0;            // LRU (game thread)
+    std::vector<Color16> pix;     // (wsW_ * N) x (kWideRows * N)
+  };
+  std::array<WideSlot, kWideSlots> wide_;
+  uint32_t wideClock_ = 0;
+  int curSlot_ = -2; // the draw area's slot: -1 none, -2 not looked up yet
+  void configureWide();
+  int currentSlot();
+  RasterTarget wideTarget(int slot) const;
+  // The wide X of a 1x vertex (VRAM coordinates) in `slot`'s 1x columns.
+  int wideX(int slot, int x, int y) const;
+  // HUD anchoring (user decision, 2026-12-07): the shift of a 2D piece with
+  // this bounding box (VRAM coordinates) in `slot`: -wsM_ for the left HUD
+  // corners, +wsM_ for the right ones, 0 for anything centred.
+  // `corners`: also the bottom corners (not for sprites: message text).
+  int hudShift(int slot, int x0, int y0, int x1, int y1, bool corners = true) const;
+  bool primSprite_ = false;
+  bool partialArea(int slot) const;
+  int primShift(int slot) const;
+  int primX0_ = 0, primY0_ = 0, primX1_ = 0, primY1_ = 0; // the primitive's box
+  void onDisplayArea(uint32_t oldX, uint32_t oldY);
+  void wideTriangle(const HiResTri &tri);
+  void wideBlock(const RasterTarget &t, int X, int Y, Color16 fg, bool blend);
+  void wideRect(const Vertex &v, int w, int h, bool textured, bool blend, bool raw,
+                Color16 flat, int cR, int cG, int cB, int uBase, int vBase, uint16_t clut);
+  void wideLine(int x0, int y0, uint32_t c0, int x1, int y1, uint32_t c1, bool gouraud,
+                bool blend);
+  void wideFill(int x, int y, int w, int h, Color16 c);
+  void wideBlit(int x, int y, int w, int h); // 1x VRAM -> wide (uploads, copies)
+  // The snapshot's wide slot for `ds`, or -1 (4:3).
+  int wideShown(const DisplayState &ds) const;
+  void buildWideFrame(const DisplayState &ds, int slot, HiResFrame &f) const;
+  void tintOverlay(const DisplayState &ds);
+
   bool maskCheck_ = false;
   uint16_t maskSet_ = 0; // 0x8000 when E6 bit 0 is set
 

@@ -2,6 +2,7 @@
 #include <fmt/format.h>
 #include "runtime/gpu/vram_dump.h"
 #include "runtime/gpu/host_screen.h"
+#include "runtime/gpu/widescreen.h"
 #include "runtime/gpu/osd.h"
 #include "runtime/psyq/psyq_state.h"
 #include "screen_filters_glsl.h" // generated: kScreenFiltersGlsl
@@ -427,7 +428,8 @@ void RendererOpenGL::drawPicture(const Source &srcIn, int fbW, int fbH,
   glViewport(0, 0, fbW, fbH);
   glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
   glClear(GL_COLOR_BUFFER_BIT);
-  const Viewport vp = layoutPicture(fbW, fbH, src.w, src.h, src.lines480, filter.scaling);
+  const Viewport vp = layoutPicture(fbW, fbH, src.w, src.h, src.lines480, filter.scaling,
+                                    wideWidth());
   if (vp.w <= 0 || vp.h <= 0 || src.w <= 0 || src.h <= 0)
     return;
   glViewport(vp.x, vp.y, vp.w, vp.h);
