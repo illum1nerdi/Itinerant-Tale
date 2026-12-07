@@ -5,6 +5,11 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 ---
 
 ## Questions for the user
+- **Hardware renderer / widescreen (2026-12-07; design in `docs/notes/hardware-renderer.md`; first increment `C:\tmp\hwr_first.png`):**
+  - *Answered:* 4:3 cutscenes switch with a hard cut. Every cutscene off the default camera angle goes 4:3; scripted moments at the default camera stay widescreen.
+  1. Dither at high res: the original pattern at its pixel size, a finer pattern, or off?
+  2. The map fade, cutscene glow and menu crossfade stay at 1x pixels until GPU replay lands. OK meanwhile?
+  3. A centred 4:3 HUD in widescreen until the "Widescreen UI layout" item. OK?
 - **Snowfly Forest map (2026-12-07; `C:\tmp\forest_map.png`, local):**
   1. Letters only (as built), or lines too? Lines would cross the screen because maze links don't follow the room layout.
   2. When linked rooms sit edge to edge, both letters land on one spot (one "B" between them). OK?

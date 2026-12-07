@@ -339,6 +339,9 @@ Order matters here. Reach gameplay first, then do controller support **before an
   - Anything that can't be widened yet (the title and fixed 2D screens) is pillarboxed.
   - **"4:3 cutscenes" toggle (user request, 2026-12-06; on by default).** While a scripted cutscene plays, the game renders and shows the original 4:3 view with pillarboxes, even in widescreen. Cutscenes were framed for 4:3, so a wider frustum will probably show unbuilt geometry, missing actors or garbage.
     - Detect "in cutscene" from the game's event-script/camera state (mips-analyst: find the flag), and switch smoothly, without a pop, when gameplay resumes.
+    - **User decisions (2026-12-07):**
+      - **Which scenes:** every cutscene that does not use the default gameplay camera angle goes 4:3. Scripted in-game moments that keep the default camera stay widescreen (for now). Detect it from the camera state (the cutscene camera has taken over from the player camera), not only from `eventState`.
+      - **Switching:** a hard cut into and out of 4:3, with no easing.
     - FMV movies are always 4:3 (pillarboxed) whatever the toggle says.
     - With the toggle off, test widened cutscenes. If they break, say so in the Settings text; don't hide the option. Patch the game's GTE projection (H register / screen offset) and field-of-view culling, and widen the 2D layers. Needs mips-analyst work on the camera setup in BATTLE.PRG.
 - [ ] **Screen filters (user goal).** Selectable output filters, applied to the final image after scaling:
