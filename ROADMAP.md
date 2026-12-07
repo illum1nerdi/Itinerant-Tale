@@ -310,7 +310,11 @@ Order matters here. Reach gameplay first, then do controller support **before an
 - [ ] **Widescreen (16:9 / 21:9).** **Hard rule (user, 2026-12-06):** this is true widescreen, never a stretch.
   - The camera frustum and the projection widen, so the game renders more of the scene beyond the original 4:3 edges.
   - Pixels keep their original shape and stay sharp.
-  - Anything that can't be widened yet (the title and fixed 2D screens) is pillarboxed. Patch the game's GTE projection (H register / screen offset) and field-of-view culling, and widen the 2D layers. Needs mips-analyst work on the camera setup in BATTLE.PRG.
+  - Anything that can't be widened yet (the title and fixed 2D screens) is pillarboxed.
+  - **"4:3 cutscenes" toggle (user request, 2026-12-06; on by default).** While a scripted cutscene plays, the game renders and shows the original 4:3 view with pillarboxes, even in widescreen. Cutscenes were framed for 4:3, so a wider frustum will probably show unbuilt geometry, missing actors or garbage.
+    - Detect "in cutscene" from the game's event-script/camera state (mips-analyst: find the flag), and switch smoothly, without a pop, when gameplay resumes.
+    - FMV movies are always 4:3 (pillarboxed) whatever the toggle says.
+    - With the toggle off, test widened cutscenes. If they break, say so in the Settings text; don't hide the option. Patch the game's GTE projection (H register / screen offset) and field-of-view culling, and widen the 2D layers. Needs mips-analyst work on the camera setup in BATTLE.PRG.
 - [ ] **Screen filters (user goal).** Selectable output filters, applied to the final image after scaling:
   - **Bilinear** (smooth scaling).
   - **Scanlines** (simple dark-line overlay, adjustable strength).
