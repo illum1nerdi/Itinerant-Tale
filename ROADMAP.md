@@ -320,6 +320,13 @@ Order matters here. Reach gameplay first, then do controller support **before an
   - **Scanlines** (simple dark-line overlay, adjustable strength).
   - **Lottes-style CRT** (shadow mask, scanline beam shape, bloom, curvature; our own shader written from the published description of the technique).
   - **LCD** (subpixel grid, as on a handheld screen).
+  - **In-game live preview (user request, 2026-12-06).** When Filter or Signal is chosen from the Settings menu after the game has booted (not First Boot, which has its own preview):
+    - switch to the current in-world view, with the game kept paused and the HUD hidden;
+    - show a small panel at the bottom of the screen with two rows, **Filter** and **Signal**;
+    - Up/Down picks the row and Left/Right flips through that row's options, applied live, so the player can mix and match;
+    - when Filter is CRT, a third row, **Curvature**, appears above the other two and adjusts live;
+    - Confirm keeps the choices, Cancel restores the old ones, and both return to the Settings menu with the HUD back;
+    - the panel uses the game's menu font and frames, as the other port menus do.
   - Settings UI with a live preview. Filters are post-process passes, so they work with the current presenter and later with the hardware renderer.
   - *Done when:* each filter can be switched at runtime, and a screenshot of the same frame in each mode shows the expected look.
   - **2026-12-06 (parallel agent, merged):** all four filters, plus "none", work in Vulkan and OpenGL from one shared GLSL file.
