@@ -5,6 +5,13 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 ---
 
 ## Questions for the user
+- **International releases (2026-12-07; design `docs/notes/international.md`):**
+  1. Bring up EU English first, or Japanese first?
+  2. One exe holding every release the player has supplied (about 80 MB for all five, slower builds), or one release at a time?
+  3. On the Japanese disc: its own button convention (Circle confirms), or always the global Confirm/Cancel setting?
+  4. Japanese host text: a bundled open-licence pixel font (Ark Pixel, SIL OFL), or glyphs from the game's own font on the disc?
+  5. Until native speakers review the translations: show them tagged as machine-translated, or hide them?
+  6. Translate the debug menu too, or keep it English?
 - **Hardware renderer / widescreen (2026-12-07; design in `docs/notes/hardware-renderer.md`; first increment `C:\tmp\hwr_first.png`):**
   - *Answered:* 4:3 cutscenes switch with a hard cut. Every cutscene off the default camera angle goes 4:3; scripted moments at the default camera stay widescreen.
   - *Answered (dither):* three choices in Video settings: Original, High-res dither, True gradient (see ROADMAP "Smooth gradients").
