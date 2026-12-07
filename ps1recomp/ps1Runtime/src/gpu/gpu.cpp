@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <fmt/format.h>
 #include <initializer_list>
+#include <type_traits>
 #include <unordered_map>
 #include <string>
 #include <utility>
@@ -191,8 +192,43 @@ void GPU::materializeHiRes(uint32_t idx) {
   hrTag_[idx] = word;
 }
 
+namespace {
+// floor(a / b) for b > 0.
+inline int64_t floorDiv(int64_t a, int64_t b) {
+  const int64_t q = a / b;
+  return (a % b != 0 && a < 0) ? q - 1 : q;
+}
+
+// One interpolated attribute along a span: (w0*q0 + w1*q1 + w2*q2) / area,
+// stepped one sample at a time without a divide. The numerator is >= 0
+// inside the triangle (every w >= 0, every q >= 0), so the truncating
+// division of the per-sample form is the floor kept here as quotient and
+// remainder: the same value at every sample.
+struct SpanLerp {
+  int64_t q = 0, r = 0, dq = 0, dr = 0;
+  // The step per sample, once per triangle.
+  void setStep(int64_t dNum, int64_t area) {
+    dq = floorDiv(dNum, area);
+    dr = dNum - dq * area; // 0 <= dr < area
+  }
+  // The value at a span's first sample.
+  void start(int64_t num, int64_t area) {
+    q = num / area;
+    r = num - q * area;
+  }
+  void step(int64_t area) {
+    q += dq;
+    r += dr;
+    if (r >= area) {
+      r -= area;
+      ++q;
+    }
+  }
+};
+} // namespace
+
 void GPU::hiResTriangle(const HiResTri &tri) {
-  // PS1_PRESENT_TIMING: the shadow pass's own cost (game thread).
+  // PS1_PRESENT_TIMING: the shadow pass's own cost.
   struct Timer {
     const GPU &g;
     std::chrono::steady_clock::time_point t0;
@@ -214,75 +250,207 @@ void GPU::hiResTriangle(const HiResTri &tri) {
   if (area <= 0)
     return;
   // The draw area in shadow samples: 1x pixel x covers samples x*n .. x*n+n-1.
+  // (X2 is at most 1023, so a sample column always lies inside the buffer;
+  // Y2 may reach 1023, so rows wrap as VRAM rows do.)
   const int minX = std::max(drawAreaX1_ * n, std::min({a.x, b.x, c.x}));
   const int minY = std::max(drawAreaY1_ * n, std::min({a.y, b.y, c.y}));
   const int maxX = std::min(drawAreaX2_ * n + n - 1, std::max({a.x, b.x, c.x}));
   const int maxY = std::min(drawAreaY2_ * n + n - 1, std::max({a.y, b.y, c.y}));
+  if (minX > maxX || minY > maxY)
+    return;
   const size_t hw = static_cast<size_t>(VRAM_WIDTH) * n, hh = static_cast<size_t>(VRAM_HEIGHT) * n;
-  auto edge = [](const Vertex &p0, const Vertex &p1, int px, int py) {
-    return static_cast<int64_t>(px - p0.x) * (p1.y - p0.y) -
-           static_cast<int64_t>(py - p0.y) * (p1.x - p0.x);
-  };
-  auto inside = [](int64_t w, const Vertex &p0, const Vertex &p1) {
+
+  // The three edge functions w(p) = (px - p0.x)*(p1.y - p0.y) - (py - p0.y)*(p1.x - p0.x)
+  // (w0: b->c, w1: c->a, w2: a->b), stepped: +ey per sample, -ex per row. A
+  // sample is inside an edge when w >= bias, the integer form of the
+  // rasterizers' rule (w > 0, or w == 0 on a top or left edge).
+  struct Edge {
+    int64_t row; // w at (minX, the current row)
+    int64_t ey, ex;
+    int64_t bias;
+  } e[3];
+  const Vertex *ends[3][2] = {{&b, &c}, {&c, &a}, {&a, &b}};
+  for (int i = 0; i < 3; ++i) {
+    const Vertex &p0 = *ends[i][0], &p1 = *ends[i][1];
     const int dx = p1.x - p0.x, dy = p1.y - p0.y;
-    return w > 0 || (w == 0 && (dy > 0 || (dy == 0 && dx < 0)));
-  };
-  auto lerp = [&](int64_t w0, int64_t w1, int64_t w2, int q0, int q1, int q2) {
-    return static_cast<int>((w0 * q0 + w1 * q1 + w2 * q2) / area);
-  };
-  const bool hrDitherOn = hrDither_.load(std::memory_order_relaxed);
-  for (int sy = minY; sy <= maxY; ++sy) {
-    for (int sx = minX; sx <= maxX; ++sx) {
-      const int64_t w0 = edge(b, c, sx, sy), w1 = edge(c, a, sx, sy), w2 = edge(a, b, sx, sy);
-      if (!(inside(w0, b, c) && inside(w1, c, a) && inside(w2, a, b)))
-        continue;
-      // The 1x pixel this sample belongs to (the tag goes by it, and the
-      // dither too unless it is the high-res one, by sample).
-      const int x = sx / n, y = sy / n;
-      const int dx = hrDitherOn ? sx : x, dy = hrDitherOn ? sy : y;
-      Color16 out = tri.flat;
-      if (tri.textured) {
-        const int u = lerp(w0, w1, w2, tri.t[0].u, tri.t[1].u, tri.t[2].u);
-        const int v = lerp(w0, w1, w2, tri.t[0].v, tri.t[1].v, tri.t[2].v);
-        const Color16 tex = sampleTexel(u, v, tri.tpage, tri.clut);
-        if (tex.raw == 0)
-          continue; // transparent texel
-        out = tex;
-        if (!tri.raw) {
-          int r = 128, g = 128, bl = 128;
-          if (tri.gouraud) {
-            r = lerp(w0, w1, w2, tri.c[0].r, tri.c[1].r, tri.c[2].r);
-            g = lerp(w0, w1, w2, tri.c[0].g, tri.c[1].g, tri.c[2].g);
-            bl = lerp(w0, w1, w2, tri.c[0].b, tri.c[1].b, tri.c[2].b);
-          } else {
-            r = tri.c[0].r;
-            g = tri.c[0].g;
-            bl = tri.c[0].b;
-          }
-          out = shade((((tex.raw & 0x1F) << 3) * r) / 128,
-                      ((((tex.raw >> 5) & 0x1F) << 3) * g) / 128,
-                      ((((tex.raw >> 10) & 0x1F) << 3) * bl) / 128, dx, dy, true,
-                      tex.raw & 0x8000);
-        }
-      } else if (tri.gouraud) {
-        out = shade(std::clamp(lerp(w0, w1, w2, tri.c[0].r, tri.c[1].r, tri.c[2].r), 0, 255),
-                    std::clamp(lerp(w0, w1, w2, tri.c[0].g, tri.c[1].g, tri.c[2].g), 0, 255),
-                    std::clamp(lerp(w0, w1, w2, tri.c[0].b, tri.c[1].b, tri.c[2].b), 0, 255), dx,
-                    dy, true);
-      }
-      const uint32_t idx = (y % VRAM_HEIGHT) * VRAM_WIDTH + (x % VRAM_WIDTH);
-      materializeHiRes(idx);
-      Color16 &dst = hrVram_[(static_cast<size_t>(sy) % hh) * hw + static_cast<size_t>(sx) % hw];
-      if (maskCheck_ && (dst.raw & 0x8000))
-        continue;
-      // Untextured polygons always blend; textured ones only where the texel's
-      // bit 15 is set (as the 1x rasterizers).
-      if (tri.blend && (!tri.textured || (out.raw & 0x8000)))
-        out = applyBlend(out, dst);
-      out.raw |= maskSet_;
-      dst = out;
-    }
+    e[i].ey = dy;
+    e[i].ex = dx;
+    e[i].bias = (dy > 0 || (dy == 0 && dx < 0)) ? 0 : 1;
+    e[i].row = static_cast<int64_t>(minX - p0.x) * dy - static_cast<int64_t>(minY - p0.y) * dx;
   }
+
+  // What is fixed for the triangle, out of the sample loop.
+  const bool hrDitherOn = hrDither_.load(std::memory_order_relaxed);
+  const bool dither = ditherEnable_ && ditherActive();
+  const uint32_t tpX = (tri.tpage & 0xF) * 64, tpY = ((tri.tpage >> 4) & 1) * 256;
+  const uint32_t depth = (tri.tpage >> 7) & 3;
+  const uint32_t clutX = (tri.clut & 0x3F) * 16;
+  const size_t clutRow = static_cast<size_t>(((tri.clut >> 6) & 0x1FF) % VRAM_HEIGHT) * VRAM_WIDTH;
+  // The E2 texture window (sampleTexel's; a no-op when mask and offset are 0).
+  const int wmx = texWindowMaskX_, wox = texWindowOffsetX_ & texWindowMaskX_;
+  const int wmy = texWindowMaskY_, woy = texWindowOffsetY_ & texWindowMaskY_;
+  const Color16 *vram = vram_.data();
+  auto fetch = [&](int u, int v) -> uint16_t { // sampleTexel
+    u = (u & ~wmx) | wox;
+    v = (v & ~wmy) | woy;
+    const uint32_t ty = (tpY + static_cast<uint32_t>(v)) % VRAM_HEIGHT;
+    if (depth == 0) { // 4-bit CLUT
+      const uint32_t tx = (tpX + (static_cast<uint32_t>(u) >> 2)) % VRAM_WIDTH;
+      const uint32_t index = (vram[ty * VRAM_WIDTH + tx].raw >> ((u & 3) * 4)) & 0xF;
+      return vram[clutRow + (clutX + index) % VRAM_WIDTH].raw;
+    }
+    if (depth == 1) { // 8-bit CLUT
+      const uint32_t tx = (tpX + (static_cast<uint32_t>(u) >> 1)) % VRAM_WIDTH;
+      const uint32_t index = (vram[ty * VRAM_WIDTH + tx].raw >> ((u & 1) * 8)) & 0xFF;
+      return vram[clutRow + (clutX + index) % VRAM_WIDTH].raw;
+    }
+    return vram[ty * VRAM_WIDTH + (tpX + static_cast<uint32_t>(u)) % VRAM_WIDTH].raw;
+  };
+  // shade(): dither, clamp, cut to 15 bits.
+  auto pack = [&](int r, int g, int bl, int dx, int dy, uint16_t stp) -> uint16_t {
+    if (dither) {
+      const int o = kDither[dy & 3][dx & 3];
+      r += o;
+      g += o;
+      bl += o;
+    }
+    r = std::clamp(r, 0, 255);
+    g = std::clamp(g, 0, 255);
+    bl = std::clamp(bl, 0, 255);
+    return static_cast<uint16_t>((r >> 3) | ((g >> 3) << 5) | ((bl >> 3) << 10) | stp);
+  };
+
+  // The span loop, specialised on texturing and shading.
+  auto raster = [&](auto texturedTag, auto gouraudTag) {
+    constexpr bool kTex = decltype(texturedTag)::value;
+    constexpr bool kGou = decltype(gouraudTag)::value;
+    // Locals: stores through the shadow row could otherwise alias them.
+    const bool raw = tri.raw, blend = tri.blend, maskCheck = maskCheck_;
+    const uint16_t flat = tri.flat.raw, maskSet = maskSet_;
+    auto dNum = [&](int q0, int q1, int q2) {
+      return e[0].ey * q0 + e[1].ey * q1 + e[2].ey * q2;
+    };
+    SpanLerp lu, lv, lr, lg, lb;
+    if constexpr (kTex) {
+      lu.setStep(dNum(tri.t[0].u, tri.t[1].u, tri.t[2].u), area);
+      lv.setStep(dNum(tri.t[0].v, tri.t[1].v, tri.t[2].v), area);
+    }
+    if constexpr (kGou) {
+      lr.setStep(dNum(tri.c[0].r, tri.c[1].r, tri.c[2].r), area);
+      lg.setStep(dNum(tri.c[0].g, tri.c[1].g, tri.c[2].g), area);
+      lb.setStep(dNum(tri.c[0].b, tri.c[1].b, tri.c[2].b), area);
+    }
+    for (int sy = minY; sy <= maxY;
+         ++sy, e[0].row -= e[0].ex, e[1].row -= e[1].ex, e[2].row -= e[2].ex) {
+      // The row's span: each edge bounds it on one side (or not at all).
+      int64_t lo = minX, hi = maxX;
+      for (const Edge &E : e) {
+        if (E.ey > 0)
+          lo = std::max(lo, minX - floorDiv(E.row - E.bias, E.ey));
+        else if (E.ey < 0)
+          hi = std::min(hi, minX + floorDiv(E.row - E.bias, -E.ey));
+        else if (E.row < E.bias)
+          hi = lo - 1;
+      }
+      if (lo > hi)
+        continue;
+      const int xl = static_cast<int>(lo), xr = static_cast<int>(hi);
+      const int64_t off = xl - minX;
+      const int64_t w0 = e[0].row + off * e[0].ey, w1 = e[1].row + off * e[1].ey,
+                    w2 = e[2].row + off * e[2].ey;
+      if constexpr (kTex) {
+        lu.start(w0 * tri.t[0].u + w1 * tri.t[1].u + w2 * tri.t[2].u, area);
+        lv.start(w0 * tri.t[0].v + w1 * tri.t[1].v + w2 * tri.t[2].v, area);
+      }
+      if constexpr (kGou) {
+        lr.start(w0 * tri.c[0].r + w1 * tri.c[1].r + w2 * tri.c[2].r, area);
+        lg.start(w0 * tri.c[0].g + w1 * tri.c[1].g + w2 * tri.c[2].g, area);
+        lb.start(w0 * tri.c[0].b + w1 * tri.c[1].b + w2 * tri.c[2].b, area);
+      }
+      // The 1x pixel row (the tag and the dither go by it) and the shadow row.
+      const int y = sy / n;
+      const uint32_t pixRow = static_cast<uint32_t>(y % VRAM_HEIGHT) * VRAM_WIDTH;
+      Color16 *dstRow = hrVram_.data() + (static_cast<size_t>(sy) % hh) * hw;
+      int px = xl / n, sub = xl - px * n; // the 1x column and the sample in it
+      uint32_t lastIdx = ~0u;
+      int lastU = -1, lastV = -1;
+      uint16_t lastTex = 0;
+      auto advance = [&] {
+        if constexpr (kTex) {
+          lu.step(area);
+          lv.step(area);
+        }
+        if constexpr (kGou) {
+          lr.step(area);
+          lg.step(area);
+          lb.step(area);
+        }
+        if (++sub == n) {
+          sub = 0;
+          ++px;
+        }
+      };
+      for (int sx = xl; sx <= xr; ++sx, advance()) {
+        const int dx = hrDitherOn ? sx : px, dy = hrDitherOn ? sy : y;
+        uint16_t out = flat;
+        if constexpr (kTex) {
+          // Neighbouring samples mostly share a texel (VRAM can't change
+          // during the pass), so the last one is kept.
+          const int u = static_cast<int>(lu.q), v = static_cast<int>(lv.q);
+          if (u != lastU || v != lastV) {
+            lastTex = fetch(u, v);
+            lastU = u;
+            lastV = v;
+          }
+          const uint16_t tex = lastTex;
+          if (tex == 0)
+            continue; // transparent texel
+          out = tex;
+          if (!raw) {
+            int r, g, bl;
+            if constexpr (kGou) {
+              r = static_cast<int>(lr.q);
+              g = static_cast<int>(lg.q);
+              bl = static_cast<int>(lb.q);
+            } else {
+              r = tri.c[0].r;
+              g = tri.c[0].g;
+              bl = tri.c[0].b;
+            }
+            out = pack((((tex & 0x1F) << 3) * r) / 128, ((((tex >> 5) & 0x1F) << 3) * g) / 128,
+                       ((((tex >> 10) & 0x1F) << 3) * bl) / 128, dx, dy, tex & 0x8000);
+          }
+        } else if constexpr (kGou) {
+          out = pack(std::clamp(static_cast<int>(lr.q), 0, 255),
+                     std::clamp(static_cast<int>(lg.q), 0, 255),
+                     std::clamp(static_cast<int>(lb.q), 0, 255), dx, dy, 0);
+        }
+        // A block is made current once; its other samples on this row skip it.
+        const uint32_t idx = pixRow + static_cast<uint32_t>(px);
+        if (idx != lastIdx) {
+          if (hrTag_[idx] != vram[idx].raw)
+            materializeHiRes(idx);
+          lastIdx = idx;
+        }
+        Color16 &dst = dstRow[sx];
+        if (maskCheck && (dst.raw & 0x8000))
+          continue;
+        // Untextured polygons always blend; textured ones only where the
+        // texel's bit 15 is set (as the 1x rasterizers).
+        Color16 o{out};
+        if (blend && (!kTex || (out & 0x8000)))
+          o = applyBlend(o, dst);
+        o.raw |= maskSet;
+        dst = o;
+      }
+    }
+  };
+  using T = std::true_type;
+  using F = std::false_type;
+  if (tri.textured)
+    tri.gouraud ? raster(T{}, T{}) : raster(T{}, F{});
+  else
+    tri.gouraud ? raster(F{}, T{}) : raster(F{}, F{});
 }
 
 bool GPU::hiResDisplayable(const DisplayState &ds) const {
