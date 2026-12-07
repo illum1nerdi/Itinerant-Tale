@@ -2,6 +2,8 @@
 // Full system integration: CPU, GPU, SPU, CD-ROM, DMA, Input, MDEC, Timers
 // Game code runs in separate thread; main thread handles SDL events + rendering
 
+#include "runtime/cpu_exec.h"
+#include "runtime/interp/interpreter.h"
 #include "runtime/ps1_runtime_macros.h"
 #define SDL_MAIN_HANDLED // we own main(); no SDL2main shim needed
 #include <SDL2/SDL.h>
@@ -3637,6 +3639,40 @@ int main(int argc, char *argv[]) {
   recomp_init_dispatch_table();
   fmt::print("[Dispatch] Table initialized.\n");
 
+  // CPU executor: `[runtime] cpu = "recomp" | "interp"`, PS1_CPU overrides.
+  // The interpreter reads the recompiler's metadata (HLE functions, entry
+  // hooks, idle loops, patches): `[runtime] cpu_metadata`, else
+  // generated/vagrant_story_recomp.toml. docs/notes/interpreter.md.
+  {
+    ps1::cpu::Backend be = ps1::cpu::Backend::Recomp;
+    std::string metadata = "generated/vagrant_story_recomp.toml";
+    if (!config_path.empty()) {
+      try {
+        auto cfg = toml::parse(config_path);
+        if (cfg.contains("runtime")) {
+          const auto &rt = toml::find(cfg, "runtime");
+          if (rt.contains("cpu") &&
+              !ps1::cpu::parseBackend(toml::find<std::string>(rt, "cpu").c_str(), be))
+            fmt::print(stderr, "[cpu] [runtime] cpu: expected \"recomp\" or \"interp\"\n");
+          if (rt.contains("cpu_metadata"))
+            metadata = toml::find<std::string>(rt, "cpu_metadata");
+        }
+      } catch (const std::exception &e) {
+        fmt::print(stderr, "[cpu] config: {}\n", e.what());
+      }
+    }
+    if (const char *e = std::getenv("PS1_CPU"); e && *e && !ps1::cpu::parseBackend(e, be))
+      fmt::print(stderr, "[cpu] PS1_CPU={}: expected recomp or interp\n", e);
+    ps1::cpu::setBackend(be);
+    if (be == ps1::cpu::Backend::Interp) {
+      std::string err;
+      if (!ps1::interp::Interpreter::instance().loadMetadata(metadata, err))
+        fmt::print(stderr, "[cpu] interpreter metadata {}: {} -- running without hooks\n",
+                   metadata, err);
+    }
+    fmt::print("[cpu] executor: {}\n", ps1::cpu::backendName(be));
+  }
+
   // BSS mirror addresses (per-game polling slots)
   // Phase 2.2 retired the per-game VBlank counter BSS slot in favor of
   // `psyq_state().vsyncCounter` (atomic).  PsyQ HLE reads the singleton.
@@ -4909,7 +4945,7 @@ int main(int argc, char *argv[]) {
 #endif
     try {
       ctx.pc = entryPoint;
-      recomp_dispatch(memory.ramPtr(), &ctx, entryPoint);
+      ps1_guest_call(memory.ramPtr(), &ctx, entryPoint);
     } catch (const ps1::CpuException &e) {
       fmt::print("[Game] CPU Exception {} at PC=0x{:08X}\n",
                  static_cast<uint32_t>(e.cause), ctx.pc);
@@ -5732,6 +5768,31 @@ int main(int argc, char *argv[]) {
       if (bios.nativeIrq())
         fmt::print("[Frame {}] native IRQs taken: {}\n", frameCount,
                    bios.nativeIrqCount());
+    }
+    // PS1_SPEED_REPORT=1: guest VBlanks per wall second, every 2 s, as a
+    // multiple of real time (NTSC 59.94 Hz). Compares the CPU executors
+    // (PS1_CPU) under --speed max.
+    {
+      static const bool speedReport = std::getenv("PS1_SPEED_REPORT") != nullptr;
+      static auto t0 = std::chrono::steady_clock::now();
+      static uint32_t v0 = ps1::psyq::psyq_state().vsyncCounter.load(std::memory_order_relaxed);
+      if (speedReport) {
+        const auto now = std::chrono::steady_clock::now();
+        const double secs = std::chrono::duration<double>(now - t0).count();
+        if (secs >= 2.0) {
+          // Game frames: display-area flips (counted when PS1_METRICS is set).
+          static uint64_t f0 = 0;
+          const uint64_t f = ps1::metrics::get("gp1.display_area");
+          const uint32_t v = ps1::psyq::psyq_state().vsyncCounter.load(std::memory_order_relaxed);
+          fmt::print("[speed] {:.2f}x real time ({} VBlanks in {:.2f} s, vsync={}), {:.1f} game "
+                     "frames/s, cpu={}\n",
+                     (v - v0) / secs / 59.94, v - v0, secs, v, (f - f0) / secs,
+                     ps1::cpu::backendName(ps1::cpu::backend()));
+          t0 = now;
+          v0 = v;
+          f0 = f;
+        }
+      }
     }
     // Main RAM only, read raw: an I/O address would have read side
     // effects on another thread. Every 300 frames, or (PS1_WATCH_CHANGES=1)

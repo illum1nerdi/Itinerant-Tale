@@ -1,3 +1,4 @@
+#include "runtime/cpu_exec.h"
 #include "bios_internal.h"
 #include "runtime/bios/bios.h"
 extern "C" void ps1_code_epoch_bump(); // dma.cpp
@@ -289,6 +290,7 @@ void Bios::triggerCdromEvent(uint8_t cdIntType) {
           ctx_.mem->write32(state.cdDestPtr + i * 4, word);
         }
         ps1_code_epoch_bump(); // sector data may be overlay code
+        ps1_ram_written(Memory::toPhysical(state.cdDestPtr) & 0x1FFFFFu, words * 4);
         state.cdDestPtr += words * 4;
         state.cdRemaining -= 1;
         if (state.cdRemaining == 0)
@@ -674,7 +676,7 @@ void Bios::drainPendingCallbacksSlow() {
         ctx_.r4 = intType; // a0 = interrupt type
         ctx_.r5 = 0;       // a1 (unused by dataCb in practice)
         ps1::psyq::enterInterruptStack(ctx_.r29);
-        recomp_dispatch(ctx_.mem->ramPtr(), &ctx_, dataCb);
+        ps1_guest_call(ctx_.mem->ramPtr(), &ctx_, dataCb);
       }
     } else if (intType == 2) {
       // INT2 (Complete) -> call notifyCb
@@ -683,7 +685,7 @@ void Bios::drainPendingCallbacksSlow() {
         ctx_.r4 = intType;
         ctx_.r5 = 0;
         ps1::psyq::enterInterruptStack(ctx_.r29);
-        recomp_dispatch(ctx_.mem->ramPtr(), &ctx_, notifyCb);
+        ps1_guest_call(ctx_.mem->ramPtr(), &ctx_, notifyCb);
       }
     }
     // INT3 (Acknowledge) -- handled by CdControlF's own polling loop, skip.
@@ -946,7 +948,7 @@ void Bios::deliverNativeIrq() {
     }
   } leave{*this, saved};
   try {
-    recomp_dispatch(mem.ramPtr(), &ctx_, nativeIrqTarget(pc));
+    ps1_guest_call(mem.ramPtr(), &ctx_, nativeIrqTarget(pc));
   } catch (const ReturnFromExceptionUnwind &) {
   }
 }

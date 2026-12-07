@@ -8,6 +8,7 @@
  * normally because each recompiled function is a real C++ function.
  */
 
+#include "runtime/cpu_exec.h"
 #include "runtime/gool/emu_compat.h"
 
 #include "runtime/cpu_context.h"
@@ -125,7 +126,7 @@ uint32_t EMU_Invoke(uint32_t address, int argc, ...) noexcept {
   va_end(ap);
 
   // Static recomp: the target is a C++ function that returns at JR RA.
-  recomp_dispatch(t_rdram, ctx, address);
+  ps1_guest_call(t_rdram, ctx, address);
 
   ctx->r[29] += bytes;   // restore SP
   ctx->r[31] = ra_saved; // restore RA

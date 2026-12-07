@@ -1,3 +1,4 @@
+#include "runtime/cpu_exec.h"
 #include "runtime/dma/dma.h"
 #include <array>
 #include "runtime/cdrom/cdrom_controller.h"
@@ -23,6 +24,30 @@ extern "C" uint32_t ps1_code_epoch() {
 extern "C" void ps1_code_epoch_bump() {
   s_codeEpoch.fetch_add(1, std::memory_order_relaxed);
 }
+
+// The words a device->RAM transfer wrote, for ps1_ram_written.
+static void noteRamWritten(uint32_t base, uint32_t words, int32_t step) {
+  const uint32_t start = base & 0x1FFFFC;
+  const uint64_t bytes = uint64_t(words) * 4;
+  if (bytes >= 0x200000) {
+    ps1_ram_written(0, 0x200000);
+  } else if (step > 0) {
+    const uint32_t first = static_cast<uint32_t>(std::min<uint64_t>(bytes, 0x200000 - start));
+    ps1_ram_written(start, first);
+    if (first < bytes)
+      ps1_ram_written(0, static_cast<uint32_t>(bytes - first));
+  } else {
+    const uint64_t span = bytes - 4; // below `start`
+    if (span <= start) {
+      ps1_ram_written(static_cast<uint32_t>(start - span), static_cast<uint32_t>(bytes));
+    } else {
+      ps1_ram_written(0, start + 4);
+      ps1_ram_written(static_cast<uint32_t>(0x200000 - (span - start)),
+                      static_cast<uint32_t>(span - start));
+    }
+  }
+}
+
 
 namespace ps1 {
 
@@ -319,6 +344,8 @@ void DMA::executeBlockTransfer(uint32_t ch) {
 
     addr += step;
   }
+  if (!fromRam) // cached interpreter code there is stale (overlays load this way)
+    noteRamWritten(channels_[ch].baseAddr, totalWords, step);
 }
 
 void DMA::executeLinkedListTransfer(uint32_t ch) {
@@ -367,6 +394,7 @@ void DMA::executeOtcTransfer() {
 
     addr -= 4;
   }
+  noteRamWritten(channels_[OTC].baseAddr, count, -4);
 }
 
 void DMA::checkAndRunTransfers() {

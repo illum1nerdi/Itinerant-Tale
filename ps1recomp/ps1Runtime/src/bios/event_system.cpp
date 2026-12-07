@@ -1,3 +1,4 @@
+#include "runtime/cpu_exec.h"
 #include <algorithm>
 #include "runtime/bios/event_system.h"
 #include "runtime/cpu_context.h"
@@ -358,7 +359,7 @@ void EventSystem::drainPendingCallbacks() {
       fmt::print(stderr, "[EVT] drainPendingCallbacks: dispatching 0x{:08X} a0=0x{:X}\n",
                  cb.handlerPc, cb.hasArg ? cb.a0 : 0);
     const auto t0 = std::chrono::steady_clock::now();
-    recomp_dispatch(ctx_.mem->ramPtr(), &ctx_, cb.handlerPc);
+    ps1_guest_call(ctx_.mem->ramPtr(), &ctx_, cb.handlerPc);
     recordDispatch(cb.handlerPc,
                    static_cast<uint64_t>(
                        std::chrono::duration_cast<std::chrono::nanoseconds>(
