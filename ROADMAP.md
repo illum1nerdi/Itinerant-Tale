@@ -427,7 +427,16 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - Keep the original flow as an option ("Classic").
   - **Design question for the user** if the semantics differ: e.g. whether a chest change should persist without a full game save.
   - *Done when:* a chest opens and closes with no card screens, items moved in and out survive saving, reloading and a restart, and "Classic" restores the original screens.
-  - **Chest limits: Classic or Modern (user request, 2026-12-06).** A toggle that doubles every chest limit:
+  - **Chest limits: Classic or Modern (user request, 2026-12-06).** **First version merged 2026-12-06:**
+    - The chest is two halves (L1 on the REMOVE/STORE screen; half 2 is amber), with a `<card>.chest-<key>` sidecar that is identity-checked, atomic and written when the card save completes.
+    - "CHEST: NORMAL/EXPANDED" label, SWITCH prompt, totals out of the doubled limits.
+    - `storage_chest_limits` (default classic until First Boot).
+    - Regress 23/23.
+    - **Follow-up in progress:**
+      - hide "MENU" on the storage screens and put "CHEST:" in its place;
+      - L2/R2 page up/down in chest and bag lists;
+      - L1 switches halves inside a list;
+      - a checkpoint for a SAVE-screen save with half 2. A toggle that doubles every chest limit:
     - **Modern limits:** weapons 64, shields 64, blades 128, grips 128, armour 128, gems 384 and misc items 512 kinds. Stack size stays at 100 unless the user says otherwise.
     - **Storage:** the card save has a fixed 0x3C00-byte container block (and only 0x220 bytes of padding), so the extra half can't live in the PS1 save. Keep it in a port-only sidecar file next to the memory card, tied to the card and save, so the PS1 save itself stays valid.
     - **Code:** the game's capacity checks and menus (MENUD `containerItemCapacities`, `countContainerItems`, the list views) need patching for the larger counts.
