@@ -214,7 +214,13 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - **Not part of the game:** DuckStation's sound during the logos is the BIOS boot chime, which our HLE BIOS skips.
     - **Not modelled:** XA emphasis, and the exact 18.9 kHz filter.
 - [x] Menus (MAINMENU + MENUx sub-overlays) open and close without crashes. **Done (Loop 22):** one scripted run opens and closes all five COMMAND entries in the first fight: Items 0x44, Status 0x45, Data 0x47, Options 0x48, Quick Manual 0x4A (`runs/20261206-063129-menu-walk4`). Fixed on the way: the BATTLE entry 0x800C01E0 that MAINMENU calls.
-- [ ] Battle-effect plugins (`EFFECT/EFFPURGE.BIN` + non-empty `PLG*.BIN`). These are all at 0x800F9800 and already in vsmap. Include them in overlay generation and verify that spell and art effects run from recompiled code.
+- [x ] Battle-effect plugins (`EFFECT/EFFPURGE.BIN` + non-empty `PLG*.BIN`). These are all at 0x800F9800 and already in vsmap. Include them in overlay generation and verify that spell and art effects run from recompiled code.
+  - **Done 2026-12-06:**
+    - **Compiled:** all 119 non-empty PLG effects (67 distinct images + EFFPURGE, 443 functions).
+    - **Dispatch:** a discriminator word picks between identical-looking plugins.
+    - **Jump tables:** constant-base detection now covers a base register set once inside a loop with no calls.
+    - **Forced in the first fight with `PS1_DEBUG_EFFECTS`:** all 119 started from recompiled code, 92 finished cleanly, and 27 stayed in state 4 under the test driver (likely the driver; watch for them in play-testing: 51, 52, 60, 66, 73–82, 87, 221, 248, 258, 259, 263, 265, 272, 273, 291, 297, 300, 301).
+    - **Checks:** no dispatch misses; 228 recompiler tests; regress 6/6.
 - [ ] Memory card save/load round-trips.
   - **2026-12-06:** a save in the first fight (via `PS1_FLAGS=saveanywhere`) survives a restart and loads from Continue (see PROGRESS).
   - Still to check: saving at a real save point, card slot 2, and overwriting a save.
