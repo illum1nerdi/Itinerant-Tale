@@ -60,6 +60,7 @@ private:
   bool videoInit_ = false;       // this presenter's SDL video subsystem ref
   bool sdlVulkanLoaded_ = false; // SDL_Vulkan_LoadLibrary succeeded
   bool needRecreate_ = false;    // swapchain out of date / suboptimal
+  bool surfaceLost_ = false;     // the window's VkSurface must be made again
   int lastDrawW_ = 0, lastDrawH_ = 0;
   std::vector<uint8_t> rgb_; // composed RGB888 display
   std::vector<Color16> snapVram_; // VRAM of the snapshot being presented

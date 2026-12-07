@@ -1,5 +1,10 @@
-find_package(SDL2 REQUIRED)
-find_package(OpenGL REQUIRED)
+# Android (android/app/CMakeLists.txt) builds SDL2 from source first.
+if(NOT TARGET SDL2::SDL2)
+    find_package(SDL2 REQUIRED)
+endif()
+if(NOT ANDROID)
+    find_package(OpenGL REQUIRED)
+endif()
 
 # The port's own text (docs/notes/international.md section 6): assets/lang/en.toml
 # is embedded as a byte array, so the menus never depend on an assets folder.
@@ -147,6 +152,13 @@ target_link_libraries(ps1Runtime_lib
     PUBLIC ps1Disc_lib fmt::fmt SDL2::SDL2
     PRIVATE toml11::toml11 miniz
 )
+# Android presents through Vulkan only for now: the OpenGL presenter is
+# desktop GL 3.3 core (no GLES path yet).
+if(ANDROID)
+    get_target_property(_ps1_srcs ps1Runtime_lib SOURCES)
+    list(REMOVE_ITEM _ps1_srcs src/gpu/renderer_opengl.cpp)
+    set_target_properties(ps1Runtime_lib PROPERTIES SOURCES "${_ps1_srcs}")
+endif()
 
 if(NOT TARGET miniz)
     message(FATAL_ERROR "ps1Runtime needs libchdr's bundled miniz (bug-report PNGs); "
@@ -285,11 +297,22 @@ else()
     message(STATUS "recompiled_out.cpp not found -- using stub (CI/test build)")
 endif()
 
-add_executable(ps1Runtime
-    src/main_host.cpp
-    src/ui/native_file_dialog.cpp
-    ${RECOMP_SRC}
-)
+if(ANDROID)
+    # SDLActivity loads the game as a shared library and calls SDL_main
+    # (src/platform/android_main.cpp), which runs main() on a big stack.
+    add_library(ps1Runtime SHARED
+        src/main_host.cpp
+        src/ui/native_file_dialog.cpp
+        src/platform/android_main.cpp
+        ${RECOMP_SRC}
+    )
+else()
+    add_executable(ps1Runtime
+        src/main_host.cpp
+        src/ui/native_file_dialog.cpp
+        ${RECOMP_SRC}
+    )
+endif()
 
 target_include_directories(ps1Runtime
     PUBLIC include
@@ -301,9 +324,13 @@ target_link_libraries(ps1Runtime
         ps1Runtime_lib
         fmt::fmt
         SDL2::SDL2
-        OpenGL::GL
         ps1Analyzer_lib
 )
+if(ANDROID)
+    target_link_libraries(ps1Runtime PRIVATE android log)
+else()
+    target_link_libraries(ps1Runtime PRIVATE OpenGL::GL)
+endif()
 if(WIN32)
     target_link_libraries(ps1Runtime PRIVATE comdlg32) # the native file dialog
 endif()

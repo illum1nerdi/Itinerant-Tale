@@ -9,6 +9,7 @@
 // only the user data at the start of the frame.
 
 #include "runtime/cdrom/cd_sector.h"
+#include "runtime/cdrom/image_stream.h"
 #include "runtime/cdrom/disc_image.h"
 
 #include <cstdio>
@@ -66,11 +67,7 @@ public:
 
   bool open(const fs::path &path, std::string *error) {
     const std::string name = path.filename().string();
-#ifdef _WIN32
-    fp_ = _wfopen(path.wstring().c_str(), L"rb");
-#else
-    fp_ = std::fopen(path.string().c_str(), "rb");
-#endif
+    fp_ = openImageFile(path);
     if (!fp_) {
       if (error)
         *error = fmt::format("can't open {}", path.string());

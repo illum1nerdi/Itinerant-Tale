@@ -111,7 +111,11 @@ void GameFilesPage::enter(const fs::path &dir, const fs::path &select) {
   dir_ = dir;
   entries_.clear();
   if (hooks_.dialog)
+#if defined(__ANDROID__) // the system file picker
+    entries_.push_back({Entry::Kind::Dialog, tr("game_files.choose_image"), {}});
+#else
     entries_.push_back({Entry::Kind::Dialog, tr("game_files.open_dialog"), {}});
+#endif
   if (!dir_.empty() && (dir_.parent_path() != dir_ || hooks_.drives))
     entries_.push_back({Entry::Kind::Up, tr("game_files.up_one"), {}});
   if (dir_.empty() && hooks_.drives)

@@ -66,6 +66,9 @@
 #include <runtime/ui/strings.h>
 #include <runtime/ui/game_files_page.h>
 #include <runtime/ui/native_file_dialog.h>
+#if defined(__ANDROID__)
+#include <runtime/platform/android.h>
+#endif
 #include <runtime/ui/debug_menu.h>
 #include <runtime/ui/settings_menu.h>
 #include <runtime/gpu/screen_filter.h>
@@ -112,7 +115,7 @@ static ps1::spu::SPU *g_spu = nullptr;
 //                               inside a busy page otherwise drowns in its
 //                               neighbours' traffic (def. the whole span).
 // ---------------------------------------------------------------------------
-#if PS1_HAVE_POSIX_SIGNALS
+#if PS1_HAVE_POSIX_SIGNALS && defined(__x86_64__) // the write guard single-steps with EFLAGS.TF
 namespace {
 uint8_t *g_guardBase = nullptr;
 std::size_t g_guardLen = 0;
@@ -301,7 +304,7 @@ void reportClocks(uint64_t renderFrames) {
 
 } // namespace
 
-#if PS1_HAVE_POSIX_SIGNALS
+#if PS1_HAVE_POSIX_SIGNALS && defined(__x86_64__) // the write guard single-steps with EFLAGS.TF
 namespace {
 // Called at shutdown so a run that caught several writers still reports the
 // full census, not only the ones whose stack fit in the shot budget.
@@ -1042,6 +1045,9 @@ static bool g_windowLeftThird = false;
 static bool applyWindowMode(SDL_Window *w, ps1::gpu::WindowMode mode) {
   if (!w)
     return false;
+#if defined(__ANDROID__)
+  mode = ps1::gpu::WindowMode::Fullscreen; // no windows: the app owns the screen
+#endif
   const bool full = mode == ps1::gpu::WindowMode::Fullscreen;
   if (SDL_SetWindowFullscreen(w, full ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0) != 0) {
     fmt::print(stderr, "[display] {} failed: {}\n", ps1::gpu::windowModeName(mode),
@@ -1678,7 +1684,7 @@ static std::vector<ps1::ui::Still> firstBootStills(const std::string &discPath) 
   const auto mtime = std::filesystem::last_write_time(discPath, ec).time_since_epoch().count();
   uint64_t key = 0xCBF29CE484222325ull ^ ps1::ui::kStillsVersion;
   for (char ch : std::filesystem::path(discPath).filename().string() + std::to_string(size) +
-                     ":" + std::to_string(mtime))
+                     ":" + std::to_string(static_cast<long long>(mtime)))
     key = (key ^ static_cast<uint8_t>(ch)) * 0x100000001B3ull;
   const auto cache = std::filesystem::path("game_assets") / "first_boot" / "stills.bin";
   if (room.empty() && ps1::ui::loadStills(cache, key, stills)) {
@@ -3060,7 +3066,9 @@ int main(int argc, char *argv[]) {
         usable.w > 0 && usable.h > 0;
     const auto ws = windowSizeFor(w, scale, leftThird, &g_windowDpiScale);
     const int ww = ws.w, wh = ws.h;
+#if !defined(__ANDROID__) // Android: the window is the screen (SDL would report this size)
     SDL_SetWindowSize(w, ww, wh);
+#endif
     if (leftThird && haveUsable) {
       // Below the title bar, which SDL's position excludes.
       int top = 0;
@@ -4798,8 +4806,12 @@ int main(int argc, char *argv[]) {
   // The Settings menu pauses the title from the game thread (vs_title.cpp).
   vs_title_set_pause_handler(&pauseGameForSettings);
 
-  // Launch game thread
+  // Launch game thread (Android: with a desktop-sized stack; bionic's is 1 MB)
+#if defined(__ANDROID__)
+  ps1::platform::BigStackThread gameThread([&]() {
+#else
   std::thread gameThread([&]() {
+#endif
     // Identify ourselves so Bios::queueCdromEvent can inline-drain when
     // the IRQ callback fires synchronously from MIPS-driven port writes
     // on this thread.

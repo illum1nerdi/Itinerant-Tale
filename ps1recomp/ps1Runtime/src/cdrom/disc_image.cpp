@@ -5,6 +5,7 @@
 // cdemu project); no emulator code was copied.
 
 #include "runtime/cdrom/disc_image.h"
+#include "runtime/cdrom/image_stream.h"
 #include "runtime/cdrom/cd_sector.h"
 
 #include <algorithm>
@@ -51,7 +52,7 @@ public:
   std::string name() const override { return name_; }
 
 private:
-  std::ifstream file_;
+  ImageStream file_;
   uint64_t size_ = 0;
   std::string name_;
 };
@@ -339,7 +340,7 @@ std::unique_ptr<DiscImage> openRaw(const fs::path &path, std::string *error) {
   auto img = std::make_unique<SegmentedImage>();
   bool ecm = false, cso = false;
   {
-    std::ifstream in(path, std::ios::binary);
+    ImageStream in(path, std::ios::binary);
     char m[4] = {};
     ecm = in.read(m, 4) && std::memcmp(m, "ECM\0", 4) == 0;
     cso = !ecm && std::memcmp(m, "CISO", 4) == 0;
@@ -1136,7 +1137,7 @@ std::unique_ptr<DiscImage> openCdi(const fs::path &path, std::string *error) {
 }
 
 bool hasMagic(const fs::path &p, const char *magic, size_t n) {
-  std::ifstream in(p, std::ios::binary);
+  ImageStream in(p, std::ios::binary);
   std::vector<char> buf(n);
   return in.read(buf.data(), std::streamsize(n)) && std::memcmp(buf.data(), magic, n) == 0;
 }

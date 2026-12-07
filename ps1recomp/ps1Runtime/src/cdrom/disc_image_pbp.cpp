@@ -13,6 +13,7 @@
 //   size is exactly 0x9300.
 
 #include "runtime/cdrom/cd_sector.h"
+#include "runtime/cdrom/image_stream.h"
 #include "runtime/cdrom/disc_image.h"
 
 #include <cstring>
@@ -181,7 +182,7 @@ private:
   }
 
   std::string name_;
-  std::ifstream file_;
+  ImageStream file_;
   uint64_t fileSize_ = 0;
   uint64_t base_ = 0;
   std::vector<Entry> index_;

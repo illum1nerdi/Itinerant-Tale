@@ -405,7 +405,7 @@ unsigned long threadId() {
 #if defined(_WIN32)
   return GetCurrentThreadId();
 #else
-  return static_cast<unsigned long>(reinterpret_cast<uintptr_t>(pthread_self()));
+  return static_cast<unsigned long>((uintptr_t)pthread_self());
 #endif
 }
 

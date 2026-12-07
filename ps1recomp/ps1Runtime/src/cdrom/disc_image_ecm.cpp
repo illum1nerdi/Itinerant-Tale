@@ -17,6 +17,7 @@
 // they touch.  Written from the format description; no ECM code copied.
 
 #include "runtime/cdrom/cd_sector.h"
+#include "runtime/cdrom/image_stream.h"
 #include "runtime/cdrom/disc_image.h"
 
 #include <algorithm>
@@ -198,7 +199,7 @@ private:
     return cachedOut_;
   }
 
-  std::ifstream file_;
+  ImageStream file_;
   std::string name_;
   std::vector<Chunk> chunks_;
   uint64_t size_ = 0;
