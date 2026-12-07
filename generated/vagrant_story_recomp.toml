@@ -8225,6 +8225,11 @@ name = "vs_savelist_int_ti"
 address = "0x8006A860"
 module = "TITLE"
 
+[[entry_hooks]]
+name = "vs_manual_sprite"
+address = "0x80103E6C"
+module = "MENUE"
+
 
 # From configs/patches.txt (tools/regen.py)
 [[patches]]

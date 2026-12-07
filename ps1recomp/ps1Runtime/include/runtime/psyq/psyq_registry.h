@@ -51,6 +51,9 @@ void psyq_register_savelist();
 void psyq_register_confirm_swap();
 /// Whether a Vagrant Story menu or prompt owns the pad now (vs_confirm.cpp).
 bool vs_menu_owns_pad(const uint8_t *ram);
+/// The confirm/cancel layout in use (modern: Cross confirms in menus), for
+/// the Quick Manual's icons (vs_confirm.cpp).
+void vs_confirm_set_modern(bool modern);
 
 // Runtime flags for flagged code patches (configs/patches.txt, set
 // "flag:<name>"): the recompiler emits both the original and the patched

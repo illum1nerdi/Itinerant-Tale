@@ -29,3 +29,5 @@ MENU7:0x8010787C  vs_savelist_lfiles_m7  # showLoadFilesMenu
 TITLE:0x8006C15C  vs_savelist_lfiles_ti
 MENU7:0x801047A8  vs_savelist_int_m7     # drawInteger
 TITLE:0x8006A860  vs_savelist_int_ti
+# ... and the Quick Manual's page icons: MENUE drawSprite (vs_confirm.cpp).
+MENUE:0x80103E6C  vs_manual_sprite
