@@ -29,12 +29,22 @@ EventSystem::EventSystem(recomp_context &ctx) : ctx_(ctx) {
 uint32_t EventSystem::openEvent(uint32_t classId, uint32_t specId,
                                 uint32_t mode, uint32_t handler) {
   std::lock_guard<std::mutex> lk(eventsMtx_);
-  if (events_.size() >= MAX_EVENTS) {
+  // A closed event's slot (classId 0xFFFFFFFF, see closeEvent) is free again,
+  // as in the BIOS's event table. Without reuse every OpenEvent used up a
+  // slot for good: Vagrant Story opens 8 card events per memory-card screen,
+  // so the 4th card session of a run (e.g. load, chest, chest, SAVE) found
+  // the table full and the SAVE screen said "MEMORY CARD is not inserted
+  // correctly".
+  uint32_t eventId = static_cast<uint32_t>(events_.size());
+  for (uint32_t i = 0; i < events_.size(); ++i)
+    if (events_[i].classId == 0xFFFFFFFF) {
+      eventId = i;
+      break;
+    }
+  if (eventId >= MAX_EVENTS) {
     EVT_LOG("[BIOS] OpenEvent failed: Max events reached\n");
     return INVALID_EVENT_ID;
   }
-
-  uint32_t eventId = events_.size();
 
   Event ev;
   ev.classId = classId;
@@ -49,7 +59,11 @@ uint32_t EventSystem::openEvent(uint32_t classId, uint32_t specId,
   ev.pendingTrigger = false;
   ev.heldTicks = 0;
 
-  events_.push_back(ev);
+  if (eventId < events_.size())
+    events_[eventId] = ev;
+  else
+    events_.push_back(ev);
+  triggeredBits_.fetch_and(~(1u << eventId), std::memory_order_release);
 
   EVT_LOG("[BIOS] OpenEvent(class: 0x{:X}, spec: 0x{:X}, mode: 0x{:X}, "
              "handler: 0x{:08X}) -> ID {}\n",
@@ -316,8 +330,8 @@ void EventSystem::drainPendingCallbacks() {
       if (static_cast<size_t>(cb.rcntEvent) >= events_.size())
         continue;
       Event &ev = events_[cb.rcntEvent];
-      if (ev.classId == 0xFFFFFFFFu)
-        continue; // closed since it was latched: the tick is gone
+      if (ev.classId == 0xFFFFFFFFu || ev.handler != cb.handlerPc)
+        continue; // closed (maybe reopened) since it was latched: the tick is gone
       if (!ev.enabled) {
         // Disabled since it was latched (the driver's critical section, e.g.
         // a sound command): hold the tick for EnableEvent rather than lose

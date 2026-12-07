@@ -8255,6 +8255,16 @@ name = "vs_open_menu"
 address = "0x800CACD0"
 module = "BATTLE"
 
+[[entry_hooks]]
+name = "vs_chest_rows"
+address = "0x801005E0"
+module = "MAINMENU"
+
+[[entry_hooks]]
+name = "vs_list_page"
+address = "0x80100A5C"
+module = "MAINMENU"
+
 
 # From configs/patches.txt (tools/regen.py)
 [[patches]]

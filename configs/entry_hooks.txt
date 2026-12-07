@@ -40,3 +40,6 @@ MENUD:0x80106464  vs_chest_total     # draws "count/capacity"
 MENU7:0x801037E8  vs_chest_package   # packageGameSaveData
 # Map shortcut: hold Triangle / touchpad / M opens the map (vs_confirm.cpp).
 BATTLE:0x800CACD0 vs_open_menu   # openMenu
+MAINMENU:0x801005E0  vs_chest_rows      # vs_mainmenu_setMenuRows: clamp after an L1 switch
+# L2/R2 page up/down in the menus' item lists (vs_listpage.cpp, [game] list_paging).
+MAINMENU:0x80100A5C  vs_list_page       # vs_mainMenu_renderItemsList

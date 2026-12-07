@@ -630,6 +630,9 @@ static std::string g_saveList = "list";
 // PS1_HOLD_MAP=0|1 and PS1_HOLD_MAP_MS override.
 static bool g_holdMenuForMap = true;
 static uint32_t g_holdMenuForMapMs = 500;
+// [game] list_paging: L2/R2 page through the menus' item lists
+// (src/psyq/vs_listpage.cpp); default true. PS1_LIST_PAGING=0/1 overrides.
+static bool g_listPaging = true;
 
 static void parseGameOptions(const std::string &text) {
   try {
@@ -646,6 +649,8 @@ static void parseGameOptions(const std::string &text) {
     if (doc.contains("game") && doc.at("game").contains("hold_menu_for_map_ms"))
       g_holdMenuForMapMs = static_cast<uint32_t>(
           std::clamp<int64_t>(toml::find<int64_t>(doc.at("game"), "hold_menu_for_map_ms"), 100, 3000));
+    if (doc.contains("game") && doc.at("game").contains("list_paging"))
+      g_listPaging = toml::find<bool>(doc.at("game"), "list_paging");
   } catch (const std::exception &e) {
     fmt::print(stderr, "[game] controls.toml: {}\n", e.what());
   }
@@ -682,6 +687,10 @@ static void applyStorageChest() {
   }
   recomp_set_flag("savelist", g_saveList == "list");
   fmt::print("[game] save list: {}\n", g_saveList);
+  if (const char *e = std::getenv("PS1_LIST_PAGING"); e && *e)
+    g_listPaging = std::string(e) != "0" && std::string(e) != "false" && std::string(e) != "off";
+  recomp_set_flag("listpaging", g_listPaging);
+  fmt::print("[game] list paging (L2/R2): {}\n", g_listPaging ? "on" : "off");
 }
 
 static void loadControls() {

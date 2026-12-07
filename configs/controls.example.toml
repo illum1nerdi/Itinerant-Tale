@@ -200,9 +200,10 @@ storage_chest = "instant"
 #   "classic"  the default for now (the First Boot menu will ask): the PS1
 #              limits (weapons 32, shields 32, blades 64, grips 64, armour 64,
 #              gems 192, misc 256). The save stays exportable.
-#   "modern" * doubled: L1/R1 on the chest's first screen switches to a second
-#              half of the same size, kept in a file beside the memory card
-#              (card1.mcd.chest-<key>), never in the PS1 save. Its rows are
+#   "modern" * doubled: L1/R1 on the chest's first screen, or L1 in a chest
+#              list (REMOVE), switches to a second half of the same size
+#              ("CHEST: EXPANDED" at the top right), kept in a file beside
+#              the memory card (card1.mcd.chest-<key>), never in the PS1 save. Its rows are
 #              amber. * A savegame using a Modern chest can't be exported to
 #              other versions of the game: move items out of the amber half
 #              first. Back on "classic", the amber half is kept untouched
@@ -225,6 +226,11 @@ save_list = "list"
 # PS1_HOLD_MAP=0|1 and PS1_HOLD_MAP_MS override.
 hold_menu_for_map = true
 hold_menu_for_map_ms = 500
+# L2/R2 page up/down in the menus' item lists (Items, the storage chest's
+# lists and every other list of the same kind): the cursor moves one screen
+# of rows, stopping at the first/last row. true (default) or false.
+# PS1_LIST_PAGING=0|1 overrides this.
+list_paging = true
 
 [menus]
 # Which button confirms in the game's menus, prompts and card screens:

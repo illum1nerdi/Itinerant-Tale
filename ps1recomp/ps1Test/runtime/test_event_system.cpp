@@ -81,6 +81,26 @@ TEST_F(EventSystemTest, OpenEventFailsWithFFFFFFFFhOnceTheTableIsFull) {
   EXPECT_EQ(es->openEvent(0xF0000001, 0x999, 0x2000, 0), 0xFFFFFFFFu);
 }
 
+TEST_F(EventSystemTest, ClosedDescriptorsAreFreeForTheNextOpenEvent) {
+  // CloseEvent: "marks the event as free" -- a game that opens and closes
+  // its card events for every memory-card screen never runs out of them.
+  for (int round = 0; round < 100; ++round) {
+    uint32_t ids[8];
+    for (uint32_t &id : ids) {
+      id = es->openEvent(0xF4000001, 4, 0x2000, 0);
+      ASSERT_NE(id, 0xFFFFFFFFu) << "round " << round;
+    }
+    for (uint32_t id : ids)
+      es->closeEvent(id);
+  }
+  // A reused descriptor starts disabled and untriggered.
+  const uint32_t id = es->openEvent(0x09, 0x20, 0x2000, 0);
+  EXPECT_EQ(es->testEvent(id), 0);
+  es->enableEvent(id);
+  es->triggerEvent(0x09, 0x20);
+  EXPECT_EQ(es->testEvent(id), 1);
+}
+
 TEST_F(EventSystemTest, TestAndWaitOfAnUnknownDescriptorReturnZero) {
   // An unused handle is never ready: TestEvent/WaitEvent report 0.
   es->openEvent(0x09, 0x20, 0x2000, 0);

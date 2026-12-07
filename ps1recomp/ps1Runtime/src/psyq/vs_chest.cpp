@@ -346,7 +346,24 @@ constexpr uint32_t kChestHalf = kContainerSize + 0x580; // vs_Container: data + 
 constexpr uint32_t kViewInventory = 0x80109A7A;         // MENUD D_80109A7A: list shows inventory
 constexpr uint32_t kPickerState = 0x80109A70;           // MENUD func_801089BC state (3: idle)
 constexpr uint32_t kButtonsPressed = 0x8005E1D0;        // vs_main_buttonsPressed.all
+constexpr uint32_t kButtonsState = 0x8005E238;          // vs_main_buttonsState
+constexpr uint32_t kButtonRepeat = 0x8005DFDC;          // vs_main_buttonRepeat
 constexpr uint32_t PADL1 = 1 << 2, PADR1 = 1 << 3;
+// MENUD func_80107490 (a REMOVE/STORE item list) and its statics.
+constexpr uint32_t kListState = 0x80109A68;  // D_80109A68 (2: the list is up, 3: rebuild it)
+constexpr uint32_t kListEmpty = 0x80109A69;  // D_80109A69: the category has no rows
+constexpr uint32_t kToTransfer = 0xC3B0;     // vs_InventoryStorage.itemsToTransfer[64]
+// MAINMENU's item list (vs_mainMenu_renderItemsList) and its statics.
+constexpr uint32_t kItemsListRow = 0x801023D0; // vs_mainMenu_itemsListRow (17: taking input)
+constexpr uint32_t kItemsText = 0x801023D4;    // itemsText: non-zero while a list is up
+constexpr uint32_t kCursorMemories = 0x800F4EE8; // D_800F4EE8.cursorMemories[id * 2 + {0,1}]
+constexpr uint32_t fnStoreCursor = 0x80100814;   // vs_mainMenu_storeCursor
+constexpr uint32_t fnClearMenuExcept = 0x800FA8E0;
+constexpr uint32_t fnPlayInvalidSfx = 0x800C02E0;
+// MAINMENU renderMenuCommand: the "MENU" title at the top right.
+constexpr uint32_t kMenuCommandNext = 0x801022E3; // menuActionNext (2: "MENU")
+// The chest label goes where "MENU" was: right-aligned to x 312, y 8-18.
+constexpr int kLabelRight = 312, kLabelY = 8;
 constexpr uint32_t fnDefragment = 0x801037D8; // MENUD defragmentContainerItems
 constexpr uint32_t fnRenderText = 0x800C6828; // BATTLE vs_battle_renderTextRaw
 constexpr uint32_t fnRenderButton = 0x800FFC68;           // MAINMENU vs_mainmenu_renderButton
@@ -378,6 +395,8 @@ bool g_session = false; // a chest's transfer screen is in use
 int g_page = 0;         // 0: the PS1 half is in guest RAM, 1: the extended half
 std::vector<uint8_t> g_other(kChestHalf, 0); // the half not in guest RAM
 bool g_tint = false;
+int g_savedCommand = -1; // the menu command (top-right title) the session hid
+bool g_clampRows = false; // the list is rebuilt from the other half: clamp its cursor
 int g_debugFill = 0; // PS1_DEBUG_CHEST_FILL=<n>: test aid
 bool g_debugFilled = false;
 
@@ -635,10 +654,50 @@ void setTint(bool on) {
   gpu::setRowTint(on, kRowWidth, kRowColours, to, 2);
 }
 
+// The top-right "MENU" title (MAINMENU renderMenuCommand) slides out while
+// the Modern chest's label takes its place, and back in when that ends.
+void hideMenuTitle(recomp_context *ctx) {
+  if (g_savedCommand < 0)
+    g_savedCommand = rd8(ctx, kMenuCommandNext);
+  wr8(ctx, kMenuCommandNext, 0);
+}
+
+void restoreMenuTitle(recomp_context *ctx) {
+  if (g_savedCommand >= 0 && rd8(ctx, kMenuCommandNext) == 0)
+    wr8(ctx, kMenuCommandNext, static_cast<uint8_t>(g_savedCommand));
+  g_savedCommand = -1;
+}
+
 void endSession() {
   g_session = false;
   g_page = 0;
+  g_clampRows = false;
   setTint(false);
+  g_savedCommand = -1; // put back when the transfer screen closed (state 6)
+}
+
+// Width of one word in the game's small font (its own width table, from ' ').
+int wordWidth(recomp_context *ctx, const std::string &word) {
+  int width = 0;
+  for (const char ch : word) {
+    const uint32_t c = static_cast<uint8_t>(ch) - ' ';
+    width += (rd8(ctx, kGlyphWidths + (c >> 1)) >> ((c << 2) & 4)) & 0xF;
+  }
+  return width;
+}
+
+// Width of a line as drawText lays it out.
+int textWidth(recomp_context *ctx, const std::string &text) {
+  int width = 0;
+  size_t start = 0;
+  while (start < text.size()) {
+    size_t end = text.find(' ', start);
+    if (end == std::string::npos)
+      end = text.size();
+    width += wordWidth(ctx, text.substr(start, end - start)) + (end < text.size() ? 3 : 0);
+    start = end + 1;
+  }
+  return width;
 }
 
 // One line of the game's small font (upper case) at x, y.
@@ -658,30 +717,74 @@ void drawText(recomp_context *ctx, const std::string &text, int x, int y) {
     if (end == std::string::npos)
       end = text.size();
     const size_t n = std::min<size_t>(end - start, 0x7F);
-    int width = 0;
-    for (size_t i = 0; i < n; ++i) {
-      const char ch = text[start + i];
-      wr8(ctx, buf + static_cast<uint32_t>(i), static_cast<uint8_t>(ch));
-      const uint32_t c = static_cast<uint8_t>(ch) - ' '; // the font's own width table
-      width += (rd8(ctx, kGlyphWidths + (c >> 1)) >> ((c << 2) & 4)) & 0xF;
-    }
+    for (size_t i = 0; i < n; ++i)
+      wr8(ctx, buf + static_cast<uint32_t>(i), static_cast<uint8_t>(text[start + i]));
     wr8(ctx, buf + static_cast<uint32_t>(n), 0);
     if (n)
       callGuest(ctx, fnRenderText, buf, static_cast<uint32_t>(y) << 16 | static_cast<uint32_t>(x), 0);
-    x += width + 3;
+    x += wordWidth(ctx, text.substr(start, n)) + 3;
     start = end + 1;
   }
   ctx->r[29] = sp;
 }
 
-// "L1 SWITCH" on the transfer screen's first page (the REMOVE/STORE picker,
-// where L1/R1 work), styled and placed like the "STATUS" prompt that the list
-// screens show there (vs_menuD_exec: a pill, the button icon, the label).
-void drawSwitchPrompt(recomp_context *ctx) {
-  constexpr int x = 0x10; // the cluster's x once slid in
-  callGuest(ctx, fnRenderButtonBackground, x, 0x26, 0x48, 0xA);
-  callGuest(ctx, fnRenderButton, kButtonL1, static_cast<uint32_t>(x - 8), 0x24, 0);
-  drawText(ctx, "SWITCH", x + 0xC, 0x26);
+// "L1 SWITCH", styled like the transfer screen's own prompts (vs_menuD_exec:
+// a pill, the button icon, the label). On the REMOVE/STORE picker it sits
+// where the list screens show STATUS; in a chest list, beside END (as CANCEL
+// sits beside STATUS).
+void drawSwitchPrompt(recomp_context *ctx, int x, int y) {
+  callGuest(ctx, fnRenderButtonBackground, static_cast<uint32_t>(x), static_cast<uint32_t>(y),
+            0x48, 0xA);
+  callGuest(ctx, fnRenderButton, kButtonL1, static_cast<uint32_t>(x - 8),
+            static_cast<uint32_t>(y - 2), 0);
+  drawText(ctx, "SWITCH", x + 0xC, y);
+}
+
+// A chest list (REMOVE) of the transfer screen, taking input.
+bool chestListUp(recomp_context *ctx, uint8_t state) {
+  return state == 5 && rd8(ctx, kViewInventory) == 0 && rd8(ctx, kListState) == 2 &&
+         (rd8(ctx, kListEmpty) != 0 ||
+          (rd32(ctx, kItemsText) != 0 && rd8(ctx, kItemsListRow) == 17));
+}
+
+// Items picked out of the shown half wait in a staging container until END;
+// "cancel" puts one back into the half on screen, so the halves can't change
+// under them.
+bool transferPending(recomp_context *ctx) {
+  return rd16(ctx, rd32(ctx, kInvStorage) + kToTransfer) != 0;
+}
+
+// L1 in a chest list (Modern): the other half, same category. There L1 (like
+// Left) used to step to the previous category; that stays on Left. L1/R1 in
+// the item-detail view (list state 7) keep stepping items.
+void listSwitch(recomp_context *ctx, uint8_t state, uint32_t now) {
+  if (state != 5 || rd8(ctx, kViewInventory) != 0)
+    return;
+  const uint8_t list = rd8(ctx, kListState);
+  if (list != 2 && list != 3)
+    return;
+  if (list == 2)
+    g_clampRows = false; // any rebuild is done
+  const bool pressed = rd32(ctx, kButtonsPressed) & PADL1;
+  for (uint32_t a : {kButtonsPressed, kButtonsState, kButtonRepeat})
+    wr32(ctx, a, rd32(ctx, a) & ~PADL1);
+  if (!pressed || !chestListUp(ctx, state))
+    return;
+  if (transferPending(ctx)) {
+    callGuest(ctx, fnPlayInvalidSfx);
+    return;
+  }
+  // What the list does when the category changes (func_80107490 case 2):
+  // keep the cursor, clear the rows, rebuild (state 3, then 1).
+  if (!rd8(ctx, kListEmpty)) {
+    callGuest(ctx, fnStoreCursor);
+    callGuest(ctx, fnClearMenuExcept, 0);
+    g_clampRows = true;
+  }
+  swapHalves(ctx);
+  wr8(ctx, kListState, 3);
+  callGuest(ctx, fnPlaySfx10);
+  fmt::print("[chest] vsync={} showing half {} (in the list)\n", now, g_page + 1);
 }
 
 // The hook on vs_menuD_exec (MENUD 0x80108C6C), the transfer screen.
@@ -722,22 +825,51 @@ void hook_chest_transfer(recomp_context *ctx) {
       callGuest(ctx, fnPlaySfx10);
       fmt::print("[chest] vsync={} showing half {}\n", now, g_page + 1);
     }
+    listSwitch(ctx, state, now);
     if (state == 6 && g_page == 1)
       swapHalves(ctx); // the PS1 half goes back, for the card
-    if (state == 6) // the transfer is done: B is the live second half now
+    if (state == 6) { // the transfer is done: B is the live second half now
       std::memcpy(g_b.data.data(), g_other.data(), kContainerSize);
+      restoreMenuTitle(ctx);
+    }
     setTint(g_page == 1 && rd8(ctx, kViewInventory) == 0 && (state == 4 || state == 5));
     if (state >= 2 && state <= 5) {
-      // Which half, above the CONTAINER panels; "L1 SWITCH" on the picker.
-      drawText(ctx, g_page ? "CHEST: EXPANDED" : "CHEST: NORMAL", 0x98, 0x05);
+      // Which half, in the top-right slot of the "MENU" title (hidden while
+      // the chest is up); "L1 SWITCH" wherever L1 switches.
+      hideMenuTitle(ctx);
+      const std::string label = g_page ? "CHEST: EXPANDED" : "CHEST: NORMAL";
+      drawText(ctx, label, kLabelRight - textWidth(ctx, label), kLabelY);
       if (state == 3 && rd8(ctx, kPickerState) == 3)
-        drawSwitchPrompt(ctx);
+        drawSwitchPrompt(ctx, 0x10, 0x26);
+      else if (chestListUp(ctx, state) && !transferPending(ctx))
+        drawSwitchPrompt(ctx, 0x10 + 0x48, 0x36);
     }
   } else if (state >= 2 && state <= 5) {
     if (const int n = totalItems(g_b.data.data()))
       drawText(ctx, fmt::format("{} ITEM{} KEPT IN THE MODERN HALF", n, n == 1 ? "" : "S"),
                16, 0xA6);
   }
+}
+
+// The hook on vs_mainmenu_setMenuRows(rowCount, rowInfo, ...) (MAINMENU
+// 0x801005E0): after L1 rebuilt a chest list from the other half, the cursor
+// it restores goes to the last row if the new list is shorter (the game would
+// put it back on the first).
+void hook_chest_rows(recomp_context *ctx) {
+  if (!g_clampRows)
+    return;
+  g_clampRows = false;
+  const int rows = static_cast<int>(ctx->r[4]);
+  const uint32_t info = ctx->r[5];
+  const uint32_t mem = kCursorMemories + (info & 0xFF) * 2;
+  const int visible = 10 - static_cast<int>((info >> 8) & 0xF);
+  int row = rd8(ctx, mem), page = rd8(ctx, mem + 1);
+  if (rows <= 0 || row + page < rows)
+    return;
+  page = std::clamp(rows - visible, 0, page);
+  row = rows - 1 - page;
+  wr8(ctx, mem, static_cast<uint8_t>(row));
+  wr8(ctx, mem + 1, static_cast<uint8_t>(page));
 }
 
 // The hook on func_80106464(capacity, xy, count) (MENUD 0x80106464), which
@@ -926,6 +1058,7 @@ void psyq_register_chest() {
   psyq_register_entry_hook("vs_chest_transfer", &hook_chest_transfer);
   psyq_register_arg_hook("vs_chest_total", &hook_chest_total);
   psyq_register_entry_hook("vs_chest_package", &hook_chest_package);
+  psyq_register_entry_hook("vs_chest_rows", &hook_chest_rows);
   ps1::bios::cardfs::setRenameObserver(&onCardRename);
   if (const char *e = std::getenv("PS1_DEBUG_CHEST_FILL"))
     g_debugFill = std::atoi(e);
