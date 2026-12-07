@@ -1,6 +1,8 @@
 #include "runtime/gpu/presenter.h"
 #include "runtime/gpu/presenter_vulkan.h"
+#if !defined(__ANDROID__) // Android: Vulkan only (the GL presenter is desktop GL 3.3)
 #include "runtime/gpu/renderer_opengl.h"
+#endif
 
 #include <cstdlib>
 #include <fmt/format.h>
@@ -31,6 +33,9 @@ std::unique_ptr<Presenter> makePresenter(GPU &gpu, const std::string &requested,
     fmt::print(stderr, "[Presenter] Vulkan unavailable ({}); falling back to OpenGL\n", why);
   }
 
+#if defined(__ANDROID__)
+  return nullptr;
+#else
   auto gl = std::make_unique<RendererOpenGL>(gpu);
   if (gl->init(windowTitle)) {
     fmt::print("[Presenter] OpenGL\n");
@@ -38,6 +43,7 @@ std::unique_ptr<Presenter> makePresenter(GPU &gpu, const std::string &requested,
   }
   gl->destroy();
   return nullptr;
+#endif
 }
 
 } // namespace ps1::gpu

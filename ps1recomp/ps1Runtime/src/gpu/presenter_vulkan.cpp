@@ -829,7 +829,27 @@ bool PresenterVulkan::createSwapchain() {
   needRecreate_ = true; // cleared only when a complete swapchain exists
   SDL_Vulkan_GetDrawableSize(window_, &lastDrawW_, &lastDrawH_);
   VkSurfaceCapabilitiesKHR caps;
-  if (v.vkGetPhysicalDeviceSurfaceCapabilitiesKHR(v.phys, v.surface, &caps) != VK_SUCCESS)
+  VkResult capsResult = v.surface
+                            ? v.vkGetPhysicalDeviceSurfaceCapabilitiesKHR(v.phys, v.surface, &caps)
+                            : VK_ERROR_SURFACE_LOST_KHR;
+  if (capsResult == VK_ERROR_SURFACE_LOST_KHR || surfaceLost_) {
+    // The window's surface went away (Android destroys it while the app is
+    // in the background, e.g. behind the file picker): make a new one.
+    v.vkDeviceWaitIdle(v.device);
+    destroySwapchain();
+    if (v.surface)
+      v.vkDestroySurfaceKHR(v.instance, v.surface, nullptr);
+    v.surface = VK_NULL_HANDLE;
+    if (!SDL_Vulkan_CreateSurface(window_, v.instance, &v.surface)) {
+      v.surface = VK_NULL_HANDLE; // no window yet (in the background): try again later
+      surfaceLost_ = true;
+      return true;
+    }
+    surfaceLost_ = false;
+    fmt::print("[Vulkan] surface lost: made a new one\n");
+    capsResult = v.vkGetPhysicalDeviceSurfaceCapabilitiesKHR(v.phys, v.surface, &caps);
+  }
+  if (capsResult != VK_SUCCESS)
     return fail("surface capabilities");
   if (!(caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT))
     return fail("swapchain images can't be transfer destinations");
@@ -840,6 +860,22 @@ bool PresenterVulkan::createSwapchain() {
     extent.height = std::clamp<uint32_t>(static_cast<uint32_t>(std::max(lastDrawH_, 1)),
                                          caps.minImageExtent.height, caps.maxImageExtent.height);
   }
+  VkSurfaceTransformFlagBitsKHR preTransform = caps.currentTransform;
+#if defined(__ANDROID__)
+  // A rotated display reports a 90/270 transform. Draw upright at the
+  // window's size and let the compositor rotate (the blit can't): identity,
+  // and the extent the same way round as the window.
+  if ((caps.currentTransform & (VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR |
+                                VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR)) &&
+      (caps.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR)) {
+    preTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+    if ((extent.width > extent.height) != (lastDrawW_ > lastDrawH_))
+      std::swap(extent.width, extent.height);
+  }
+  fmt::print("[Vulkan] swapchain {}x{} (window {}x{}, transform {:#x} -> {:#x})\n", extent.width,
+             extent.height, lastDrawW_, lastDrawH_, static_cast<unsigned>(caps.currentTransform),
+             static_cast<unsigned>(preTransform));
+#endif
   if (extent.width == 0 || extent.height == 0) {
     needRecreate_ = true; // minimised: try again later
     return true;
@@ -898,7 +934,7 @@ bool PresenterVulkan::createSwapchain() {
   ci.imageUsage = VK_IMAGE_USAGE_TRANSFER_DST_BIT |
                   (canRender ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT : 0u);
   ci.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
-  ci.preTransform = caps.currentTransform;
+  ci.preTransform = preTransform;
   ci.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
   if (!(caps.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR))
     ci.compositeAlpha = static_cast<VkCompositeAlphaFlagBitsKHR>(
@@ -907,8 +943,13 @@ bool PresenterVulkan::createSwapchain() {
   ci.clipped = VK_TRUE;
   ci.oldSwapchain = old;
   VkSwapchainKHR sc = VK_NULL_HANDLE;
-  if (VkResult r = v.vkCreateSwapchainKHR(v.device, &ci, nullptr, &sc); r != VK_SUCCESS)
+  if (VkResult r = v.vkCreateSwapchainKHR(v.device, &ci, nullptr, &sc); r != VK_SUCCESS) {
+    if (r == VK_ERROR_SURFACE_LOST_KHR || r == VK_ERROR_NATIVE_WINDOW_IN_USE_KHR) {
+      surfaceLost_ = true; // a new surface next frame
+      return true;
+    }
     return fail(fmt::format("vkCreateSwapchainKHR: VkResult {}", static_cast<int>(r)));
+  }
   destroySwapchain(); // the old one, and its per-image semaphores
   v.swapchain = sc;
   v.swapFormat = chosen.format;
@@ -1307,6 +1348,15 @@ bool PresenterVulkan::captureOne(const FilterParams &filter, uint32_t outW, uint
   return true;
 }
 
+// Android reports SUBOPTIMAL for as long as preTransform isn't the display's
+// rotation, which createSwapchain chooses on purpose; size changes are still
+// caught by the drawable-size check.
+#if defined(__ANDROID__)
+static constexpr bool kRecreateOnSuboptimal = false;
+#else
+static constexpr bool kRecreateOnSuboptimal = true;
+#endif
+
 void PresenterVulkan::renderFrame() {
   if (!vk_ || !vk_->device || !window_)
     return;
@@ -1374,13 +1424,14 @@ void PresenterVulkan::renderFrame() {
   uint32_t idx = 0;
   VkResult r = v.vkAcquireNextImageKHR(v.device, v.swapchain, UINT64_MAX, v.imageReady,
                                        VK_NULL_HANDLE, &idx);
-  if (r == VK_ERROR_OUT_OF_DATE_KHR) {
-    needRecreate_ = true;
+  if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_ERROR_SURFACE_LOST_KHR) {
+    needRecreate_ = true; // createSwapchain makes a new surface if it's lost
+    surfaceLost_ = surfaceLost_ || r == VK_ERROR_SURFACE_LOST_KHR;
     return;
   }
   if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR)
     return;
-  if (r == VK_SUBOPTIMAL_KHR)
+  if (r == VK_SUBOPTIMAL_KHR && kRecreateOnSuboptimal)
     needRecreate_ = true; // still present this image
   const VkImage swapImg = v.swapImages[idx];
 
@@ -1432,8 +1483,11 @@ void PresenterVulkan::renderFrame() {
   pi.pSwapchains = &v.swapchain;
   pi.pImageIndices = &idx;
   r = v.vkQueuePresentKHR(v.queue, &pi);
-  if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR)
+  if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_ERROR_SURFACE_LOST_KHR ||
+      (r == VK_SUBOPTIMAL_KHR && kRecreateOnSuboptimal))
     needRecreate_ = true;
+  if (r == VK_ERROR_SURFACE_LOST_KHR)
+    surfaceLost_ = true;
 }
 
 void PresenterVulkan::destroy() {

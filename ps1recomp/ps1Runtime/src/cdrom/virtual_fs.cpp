@@ -92,7 +92,7 @@ std::string VirtualFs::fileNameForLba(uint32_t lba) {
           if (e.is_directory)
             dir(e.extent_lba, e.data_length, prefix + name + "/", depth + 1);
           else
-            out.push_back({e.extent_lba, (e.data_length + SECTOR_SIZE_DATA - 1) / SECTOR_SIZE_DATA,
+            out.push_back({e.extent_lba, static_cast<uint32_t>((e.data_length + SECTOR_SIZE_DATA - 1) / SECTOR_SIZE_DATA),
                            prefix + name});
         }
       }

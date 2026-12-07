@@ -1,0 +1,96 @@
+// Itinerant Tale for Android. See docs/android.md; tools/android.py fetches
+// SDL's source into android/third_party/ and runs this build.
+//
+// The native code is the desktop runtime plus generated/recompiled_out.cpp,
+// compiled from the local file (it is never committed or bundled anywhere
+// committed). The APK carries no game data: the player picks their own disc
+// image with the system file picker on first launch.
+
+plugins {
+    id "com.android.application"
+}
+
+def repoRoot = file("../..")
+def sdlDir = file(project.findProperty("sdlDir") ?: "../third_party/SDL2")
+if (!new File(sdlDir, "CMakeLists.txt").exists())
+    throw new GradleException("SDL2 source not found at ${sdlDir}: run `python -I tools/android.py fetch` first")
+
+android {
+    namespace "io.github.itineranttale"
+    compileSdk 35
+    ndkVersion "28.2.13676358"
+
+    defaultConfig {
+        applicationId "io.github.itineranttale"
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName "0.1"
+        externalNativeBuild {
+            cmake {
+                // Release native code even in a debug APK: -O0 recompiled
+                // code is far too slow to play.
+                arguments "-DCMAKE_BUILD_TYPE=Release",
+                          "-DSDL2_SOURCE_DIR=${sdlDir.absolutePath.replace('\\', '/')}",
+                          "-DANDROID_STL=c++_static"
+                targets "ps1Runtime", "SDL2"
+            }
+        }
+        ndk {
+            abiFilters "arm64-v8a", "x86_64"
+        }
+    }
+
+    // `-Pabi=x86_64` builds one ABI (emulator testing; halves the build).
+    if (project.hasProperty("abi")) {
+        defaultConfig.ndk.abiFilters.clear()
+        defaultConfig.ndk.abiFilters.add(project.property("abi"))
+    }
+
+    externalNativeBuild {
+        cmake {
+            path "CMakeLists.txt"
+            version "3.31.6"
+            buildStagingDirectory "../build/cxx"
+        }
+    }
+
+    buildTypes {
+        debug {
+            // Native code is Release (above); keep symbols for tombstones.
+            jniDebuggable true
+        }
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.debug
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    sourceSets {
+        main {
+            // SDL's Java glue (SDLActivity and friends), from its source tree.
+            java.srcDirs += "${sdlDir}/android-project/app/src/main/java"
+            assets.srcDirs += "${buildDir}/generated/itAssets"
+        }
+    }
+}
+
+// The runtime's own text files (config, known dumps, original icons): copied
+// into the APK's assets/data/ and unpacked to the app's files folder at launch.
+def stageAssets = tasks.register("stageItAssets", Sync) {
+    into "${buildDir}/generated/itAssets/data"
+    from("${repoRoot}/configs") {
+        include "*.toml"
+        into "configs"
+    }
+    from("${repoRoot}/assets") {
+        include "icons/**"
+        into "assets"
+    }
+}
+tasks.named("preBuild") { dependsOn stageAssets }

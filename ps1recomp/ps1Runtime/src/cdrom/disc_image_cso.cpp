@@ -17,6 +17,7 @@
 // 2352-byte sectors; the caller (DiscImage) detects which.
 
 #include "runtime/cdrom/disc_image.h"
+#include "runtime/cdrom/image_stream.h"
 
 #include <algorithm>
 #include <cstring>
@@ -168,7 +169,7 @@ private:
   }
 
   std::string name_;
-  std::ifstream file_;
+  ImageStream file_;
   uint64_t fileSize_ = 0, total_ = 0;
   uint32_t blockSize_ = 0;
   uint8_t version_ = 0, shift_ = 0;
