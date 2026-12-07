@@ -446,6 +446,12 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - **Skipped under `--debug` / `PS1_DEBUG=1` (user request, 2026-12-06),** so a debug boot goes straight into the game. The skip doesn't set `first_boot_done`, so a later normal launch still shows the menu.
     - Also skipped when the host runs headless or scripted: smoke.py, regress.py, lockstep and `PS1_INPUT_SCRIPT` runs. Those tools must never have to navigate it.
     - `--first-boot` forces it on even with `--debug`, for testing the menu itself.
+  - **Preview stills (user request, 2026-12-07; merged):**
+    - Ashley and the Dragon on the save menu's cross backdrop, the title screen, and a Wine Cellar room (MAP021).
+    - Rendered at runtime from the disc through a private software GPU; cached in ignored `game_assets/first_boot/`.
+    - L2/R2 flips stills on every preview page.
+    - Dither share of changed pixels: room 40%, Dragon 15%, Ashley 4%.
+    - **Left:** Ashley's weapon; internal-res stills; a dither page once the three-way Dithering setting lands.
   - **Game files first (user decision, 2026-12-07):** if no game files (disc image) are found at start-up, First Boot's very first page asks for their location, and nothing else can continue until valid files are given.
     - Every later page and the game itself need the disc.
     - **Page:** a controller-navigable file/folder browser in the toolkit, plus an optional native file dialog for mouse users.
