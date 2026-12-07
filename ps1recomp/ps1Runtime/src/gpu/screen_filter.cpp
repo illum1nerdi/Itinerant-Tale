@@ -111,7 +111,6 @@ bool parseOnOff(std::string_view name, bool &out) {
 const char *ditherStyleName(DitherStyle s) {
   switch (s) {
   case DitherStyle::HighRes: return "high_res";
-  case DitherStyle::TrueGradient: return "true_gradient";
   default: return "original";
   }
 }
@@ -119,6 +118,11 @@ const char *ditherStyleName(DitherStyle s) {
 bool parseDitherStyle(std::string_view name, DitherStyle &out) {
   std::string n = lower(name);
   std::replace(n.begin(), n.end(), '-', '_');
+  // Retired choice: a settings file from before it was removed.
+  if (n == "true_gradient" || n == "true_colour" || n == "true_color") {
+    out = DitherStyle::Original;
+    return true;
+  }
   for (int i = 0; i < static_cast<int>(DitherStyle::Count); ++i)
     if (n == ditherStyleName(static_cast<DitherStyle>(i))) {
       out = static_cast<DitherStyle>(i);
@@ -188,34 +192,13 @@ int applyDisplayToml(std::string_view text, FilterSettings &s, std::vector<std::
         continue;
       }
       s.setScaling(sc);
-    } else if (name == "true_color") {
-      bool on = false;
-      const bool ok = v.is_boolean() ? (on = v.as_boolean(), true)
-                      : v.is_string() ? parseOnOff(v.as_string(), on)
-                                      : false;
-      if (!ok) {
-        errors.push_back(fmt::format("{}: expected true or false", where));
-        continue;
-      }
-      s.trueColor.store(on, std::memory_order_relaxed);
-    } else if (name == "dither") {
-      DitherMode m = DitherMode::Auto;
-      bool on = false;
-      const bool ok = v.is_boolean() ? (on = v.as_boolean(), true)
-                      : v.is_string() ? parseDitherMode(v.as_string(), m)
-                                      : false;
-      if (!ok) {
-        errors.push_back(fmt::format("{}: expected \"auto\", \"on\" or \"off\"", where));
-        continue;
-      }
-      if (v.is_boolean())
-        m = on ? DitherMode::On : DitherMode::Off;
-      s.setDither(m);
+    } else if (name == "true_color" || name == "dither") {
+      // Retired keys (older settings files): the Dithering setting replaces them.
     } else if (name == "dithering") {
       DitherStyle st;
       if (!v.is_string() || !parseDitherStyle(v.as_string(), st)) {
         errors.push_back(fmt::format(
-            "{}: expected \"original\", \"high_res\" or \"true_gradient\"", where));
+            "{}: expected \"original\" or \"high_res\"", where));
         continue;
       }
       haveStyle = true;

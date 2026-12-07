@@ -64,12 +64,12 @@ bool parseDitherMode(std::string_view name, DitherMode &out);
 enum class DitherStyle : int {
   Original = 0, // the PS1's 4x4 dither at its original pixel size, also at 2x-4x
   HighRes,      // the same pattern at the output pixel size (finer at 2x-4x)
-  TrueGradient, // no dither: shading and blending kept at 8 bits a channel
   Count
 };
-/// "original", "high_res", "true_gradient".
+/// "original", "high_res".
 const char *ditherStyleName(DitherStyle s);
-/// Parses a name (case-insensitive; "-" for "_" too).
+/// Parses a name (case-insensitive; "-" for "_" too). The retired
+/// "true_gradient" / "true_colour" names parse as Original.
 bool parseDitherStyle(std::string_view name, DitherStyle &out);
 
 /// Parses an on/off switch: "on"/"off", "true"/"false", "1"/"0", "yes"/"no".
@@ -127,7 +127,8 @@ struct FilterSettings {
   /// window at start-up and on F11 / Alt+Enter; the presenters don't read it.
   std::atomic<int> windowMode{static_cast<int>(WindowMode::Fullscreen)};
   /// The GPU's colour options (GPU::setDither / setTrueColor): the host
-  /// hands them to the GPU at start-up and keeps them in step on F2 / F9.
+  /// hands them to the GPU at start-up and keeps them in step with the Dithering setting. Dither Auto and
+  /// trueColor are debug only (PS1_DITHER, PS1_TRUE_COLOR).
   std::atomic<int> dither{static_cast<int>(DitherMode::Auto)};
   std::atomic<bool> trueColor{false};
   /// GPU::setHiResDither (the "High-res dither" style).
@@ -161,17 +162,15 @@ struct FilterSettings {
     return static_cast<DitherMode>(dither.load(std::memory_order_relaxed));
   }
   void setDither(DitherMode m) { dither.store(static_cast<int>(m), std::memory_order_relaxed); }
-  /// The Dithering style the colour options make (true colour wins; any
-  /// 15-bit setting without the high-res dither counts as Original).
+  /// The Dithering style the colour options make (anything without the
+  /// high-res dither, true colour included, counts as Original).
   DitherStyle currentDitherStyle() const {
-    if (trueColor.load(std::memory_order_relaxed))
-      return DitherStyle::TrueGradient;
     return hiResDither.load(std::memory_order_relaxed) ? DitherStyle::HighRes
                                                        : DitherStyle::Original;
   }
   /// Sets the colour options for a style (dither Auto: on in 15-bit colour).
   void setDitherStyle(DitherStyle s) {
-    trueColor.store(s == DitherStyle::TrueGradient, std::memory_order_relaxed);
+    trueColor.store(false, std::memory_order_relaxed);
     hiResDither.store(s == DitherStyle::HighRes, std::memory_order_relaxed);
     setDither(DitherMode::Auto);
   }
@@ -187,7 +186,8 @@ struct FilterSettings {
 FilterSettings &filterSettings();
 
 /// Applies controls.toml's [display] table (`filter`, `scanline_strength`,
-/// `crt_curvature`, `brightness`, `gamma`, `signal`, `mode`, `scaling`, `true_color`, `dither`) to `s`. Bad entries are described in `errors` and
+/// `crt_curvature`, `brightness`, `gamma`, `signal`, `mode`, `scaling`, `dithering`, `internal_resolution`; the retired `true_color`
+/// and `dither` keys are accepted and ignored) to `s`. Bad entries are described in `errors` and
 /// skipped. Returns the number of entries applied.
 int applyDisplayToml(std::string_view text, FilterSettings &s, std::vector<std::string> &errors);
 

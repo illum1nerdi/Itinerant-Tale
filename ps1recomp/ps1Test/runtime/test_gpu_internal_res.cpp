@@ -319,13 +319,21 @@ TEST(DitherStyle, NamesAndColourOptions) {
   EXPECT_TRUE(parseDitherStyle("High-Res", st));
   EXPECT_EQ(st, DitherStyle::HighRes);
   EXPECT_FALSE(parseDitherStyle("auto", st));
+  // The retired "true gradient" choice (older settings files) is Original.
+  EXPECT_TRUE(parseDitherStyle("true_gradient", st));
+  EXPECT_EQ(st, DitherStyle::Original);
+  EXPECT_TRUE(parseDitherStyle("True-Gradient", st));
+  EXPECT_EQ(st, DitherStyle::Original);
+  EXPECT_EQ(static_cast<int>(DitherStyle::Count), 2);
 
   FilterSettings fs;
   EXPECT_EQ(fs.currentDitherStyle(), DitherStyle::Original);
-  fs.setDitherStyle(DitherStyle::TrueGradient);
-  EXPECT_TRUE(fs.trueColor.load());
+  // PS1_TRUE_COLOR (debug) still counts as Original; choosing a style clears it.
+  fs.trueColor.store(true);
+  EXPECT_EQ(fs.currentDitherStyle(), DitherStyle::Original);
+  fs.setDitherStyle(DitherStyle::Original);
+  EXPECT_FALSE(fs.trueColor.load());
   EXPECT_FALSE(fs.hiResDither.load());
-  EXPECT_EQ(fs.currentDitherStyle(), DitherStyle::TrueGradient);
   fs.setDitherStyle(DitherStyle::HighRes);
   EXPECT_FALSE(fs.trueColor.load());
   EXPECT_TRUE(fs.hiResDither.load());
@@ -336,12 +344,18 @@ TEST(DitherStyle, NamesAndColourOptions) {
 TEST(DitherStyle, SettingsFileKeys) {
   FilterSettings fs;
   std::vector<std::string> errors;
+  // Old files: "true_gradient", true_color and dither keys give Original, no error.
   EXPECT_EQ(applyDisplayToml("[display]\ndithering = \"true_gradient\"\n"
+                             "true_color = true\ndither = \"off\"\n"
                              "internal_resolution = 3\n",
                              fs, errors),
-            2);
+            4);
   EXPECT_TRUE(errors.empty());
-  EXPECT_EQ(fs.currentDitherStyle(), DitherStyle::TrueGradient);
+  EXPECT_EQ(fs.currentDitherStyle(), DitherStyle::Original);
+  EXPECT_FALSE(fs.trueColor.load());
+  EXPECT_EQ(fs.currentDither(), DitherMode::Auto);
+  EXPECT_EQ(applyDisplayToml("[display]\ndithering = \"high-res\"\n", fs, errors), 1);
+  EXPECT_EQ(fs.currentDitherStyle(), DitherStyle::HighRes);
   EXPECT_EQ(fs.internalRes.load(), 3);
   EXPECT_EQ(applyDisplayToml("[display]\ndithering = \"auto\"\ninternal_resolution = 8\n",
                              fs, errors),
@@ -352,12 +366,13 @@ TEST(DitherStyle, SettingsFileKeys) {
   errors.clear();
   applyDisplayToml("[display]\ndithering = \"original\"\ntrue_color = true\ndither = \"off\"\n",
                    fs, errors);
+  EXPECT_FALSE(fs.trueColor.load());
   EXPECT_TRUE(errors.empty());
   EXPECT_EQ(fs.currentDitherStyle(), DitherStyle::Original);
   EXPECT_EQ(fs.currentDither(), DitherMode::Auto);
 }
 
-// True colour wins: no shadow picture while it is on.
+// True colour (debug, PS1_TRUE_COLOR) wins: no shadow picture while it is on.
 TEST_F(GpuInternalResTest, TrueColourTakesPrecedence) {
   gpu.setInternalRes(2);
   gpu.setTrueColor(true);

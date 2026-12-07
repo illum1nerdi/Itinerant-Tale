@@ -57,7 +57,7 @@ A report is about 4 MB plus the PNGs (a busy frame is ~90 KB).
 
 ## What the first version does, and the choices made
 
-- **Keys.** F12, not the planned F9: F9 already toggles true colour. The chord
+- **Keys.** F12, not the planned F9 (which was the true-colour toggle then; F9 is now free). The chord
   is L3+R3 as planned. In Vagrant Story L3 is the first-person view and R3 is
   fast forward alone, so the chord can toggle first person as a side effect;
   the R3 half never starts fast forward (the hold is cancelled the moment the

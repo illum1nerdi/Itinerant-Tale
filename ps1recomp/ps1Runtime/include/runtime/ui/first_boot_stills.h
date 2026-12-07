@@ -29,11 +29,11 @@ namespace ps1::ui {
 /// box they have.
 constexpr int kStillW = 160, kStillH = 120;
 
-/// The ways a still can be shown on the dither comparison.
+/// The ways a still can be shown. Only the console's own look is rendered:
+/// the Dithering setting offers Original and High-res dither, which are the
+/// same picture at the stills' 1x size, so there is nothing to compare.
 enum class StillLook : int {
   Original = 0, // as the console draws it: 15-bit colour, its 4x4 dither
-  NoDither,     // 15-bit colour, no dither (bands)
-  TrueColor,    // 8 bits per channel shading, no dither
   Count
 };
 
@@ -56,17 +56,13 @@ using DiscFileReader = std::function<std::optional<std::vector<uint8_t>>(const s
 std::vector<Still> renderFirstBootStills(const DiscFileReader &read, std::string &log,
                                          const std::string &roomOverride = {});
 
-/// The share of a still's pixels the dither changes (Original vs NoDither),
-/// 0..1: how much a dither comparison shows on it.
-double ditheredShare(const Still &s);
-
 /// The cache (game_assets/first_boot/stills.bin): `key` names the disc and
 /// the renderer's version; a load with another key fails.
 bool saveStills(const std::filesystem::path &file, uint64_t key, const std::vector<Still> &stills);
 bool loadStills(const std::filesystem::path &file, uint64_t key, std::vector<Still> &stills);
 /// The renderer's version, part of the cache key: bump it when the stills
 /// would look different.
-constexpr uint32_t kStillsVersion = 1;
+constexpr uint32_t kStillsVersion = 2; // 2: only the Original look is cached
 
 /// Draws `s` 1:1 into a window frame at (x, y), w x h, cropped about its
 /// centre to fit.
