@@ -13,7 +13,14 @@ static const bool s_cdVerbose = (std::getenv("PS1_BIOS_DEBUG") != nullptr);
 // read that never completes shows its last commands without the rest of the
 // PS1_BIOS_DEBUG output. Each line carries the wall time since start-up
 // (t=ms), so the length of a load can be read off the log.
+// The value is the line cap: 1 (or any value under 2) keeps the default 4000;
+// a long scripted run (a fight, then the scenes after it) can ask for more.
 static const bool s_cdTrace = (std::getenv("PS1_CD_TRACE") != nullptr);
+static const long s_cdTraceCap = [] {
+  const char *e = std::getenv("PS1_CD_TRACE");
+  const long n = e ? std::strtol(e, nullptr, 10) : 0;
+  return n >= 2 ? n : 4000L;
+}();
 static const auto s_cdTraceStart = std::chrono::steady_clock::now();
 
 namespace ps1::cdrom {
@@ -632,8 +639,8 @@ void CdromController::pushResponse(CdromInt intType,
 void CdromController::executeCommand(uint8_t cmd) {
   CDROM_LOG("[CDROM] Command 0x{:02X}\n", cmd);
   if (s_cdTrace) {
-    static int traced = 0;
-    if (++traced <= 4000) {
+    static long traced = 0;
+    if (++traced <= s_cdTraceCap) {
       std::string ps;
       for (uint8_t v : paramFifo_)
         ps += fmt::format(" {:02X}", v);

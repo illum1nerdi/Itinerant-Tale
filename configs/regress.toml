@@ -122,14 +122,17 @@ shots = 0
 # the dragon: a switch in BATTLE's colour fade (0x800AC168) whose table pointer
 # is set before its loop was not recognised, and its cases were dispatched as
 # functions.
-# From boot, not from_save: after loading the opening save the stairs scene
-# freezes (cinematic on the stairs; last CD read LBA 135431).
+# The scenes after the fight only move on with presses, so the repeat runs
+# for the whole window (~1000 VBlanks a second at max speed). With it ending at
+# 140000 or 220000, a long fight ran the script out during the stairs scene
+# (last CD read LBA 135431, N_LEA.GIM) and the run "froze" there; a long fight
+# also filled the 4000-line CD trace before the Wine Cellar, hence the cap.
 input = "1100:start,1300:cross,21400:circle,wait:0x80000000=0x99/39000:circle@20"
-repeat = { from = 61000, every = 1200, to = 220000, steps = """\
+repeat = { from = 61000, every = 1200, to = 700000, steps = """\
 0:down/30,0:right/30,60:circle,110:circle,160:circle,210:circle,260:circle,\
 300:up/30,300:left/30,360:circle,410:circle,460:circle,510:circle,560:circle,\
 600:down/30,600:left/30,660:circle,710:circle,760:circle,810:circle,860:circle,\
 900:up/30,900:right/30,960:circle,1010:circle,1060:circle,1110:circle,1160:circle""" }
-env = ["PS1_CD_TRACE=1", "PS1_DEBUG=1", "PS1_CHEATS=invincible,strong"]
+env = ["PS1_CD_TRACE=100000", "PS1_DEBUG=1", "PS1_CHEATS=invincible,strong"]
 expect = ['\[CD-TRACE\].*target=2846\b']
 allow = ['wait:0x80000000=0x99/39000:circle@20 TIMED OUT']
