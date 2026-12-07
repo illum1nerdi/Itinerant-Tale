@@ -402,11 +402,19 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - **Extended slots look different (user request, 2026-12-06).** In the chest lists, the slots beyond the Classic limit (the half stored in the sidecar) are drawn in a distinct tint, e.g. a different row/frame colour via a recoloured CLUT. A player who wants to export a save can then move items out of the tinted slots into normal ones: everything in untinted slots is in the PS1 save and exports cleanly. A short legend (e.g. "Tinted slots stay in this version only") on the chest screen. Mock this up from a real chest screenshot first and get the user's OK on the colour.
     - **Switching back to Classic** with more items than fit: decide a safe behaviour (refuse, or keep the overflow in the sidecar untouched). Ask the user if unclear.
     - Asked in the First Boot menu (see there) and in Settings → Gameplay.
-- [ ] **Skip the card-slot menu (user request, 2026-12-06; on by default).** Saving and loading go straight to the file list, with no "Memory Card Slot 1/2" picker.
-  - **Facts (rood-reverse memcard.h):** VS saves are 92 × 256 bytes (3 card blocks), and the file list shows 5 files per card (15 blocks).
-  - **Modern view:** list the files of both cards in one list (up to 10), labelled by card. Alternatively, default to slot 1 and show slot 2 only when it has VS saves. Pick whichever needs the smaller patch to MENU's card flow, and keep "Classic" as an option.
-  - **Blank cards:** if a card is blank, format it silently when first saving to it, and say so.
-  - *Done when:* save and load show files directly, with both cards reachable, and Classic restores the slot picker.
+- [ ] **One save list of 50 slots (user request, 2026-12-06; on by default).** There is no "Memory Card Slot 1/2" picker: save and load go straight to one scrollable list of 50 slots.
+  - **Layout:** each group of 5 slots is one memory-card file, 10 cards in all. Slot N lives on card ceil(N/5): slot 1 is on card 1, and slot 20 is on card 4.
+  - **Card files:** cards are created and formatted silently the first time a slot on them is used. Each is a 128 KB `.mcr`, so all 10 come to about 1.3 MB.
+  - **Facts (rood-reverse memcard.h):** a VS save is 92 × 256 bytes (3 blocks), and the game lists 5 files per card.
+  - **Mapping to the game:** the game only knows ports 1 and 2. The port mounts the card that holds the chosen slot into port 1 for the read or write; the list itself reads the headers of all 10 card files.
+  - **Card label:** each save's location thumbnail shows "S#" in its upper-left corner, giving the memory card that file is on. Settings has a toggle to hide it.
+  - **Classic** restores the slot picker with two cards.
+  - **Export:** each card file stays a standard PS1 card, usable by emulators or a real PS1.
+  - *Done when:*
+    - saving to slots 1, 7 and 50 writes card files 1, 2 and 10, and loads from them work;
+    - the list scrolls across all 50 slots and shows the S# labels;
+    - the toggle hides the labels;
+    - Classic works.
 - [ ] **Swap confirm/cancel (user request, 2026-12-06).** A setting in Settings → Controls that flips the confirm and cancel buttons. It is also asked in the First Boot menu.
   - **Default: modern.** Cross (bottom face button) confirms and Circle (right face button) cancels. That is flipped from the game's native layout, where Circle confirms.
   - **Original:** the game's own layout, for purists.
