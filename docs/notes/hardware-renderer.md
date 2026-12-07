@@ -103,6 +103,31 @@ The **cleaner** alternative is native-wide (VSR, MAC): the draw area, display wi
 - **HUD re-anchoring** to the edges is the separate "Widescreen UI layout" item (patch tables per element).
 - **Fixed 2D screens** (the title at 512×448, MDEC movies, ENDING): the GPU knows no GTE projection ran, so the picture is pillarboxed. That matches the user's decision for the title.
 
+### As built (increments 6 and 7, 2026-12-07)
+
+The design held, with one change: the wide picture can't live in the VRAM-shaped shadow (its margins would overlap the neighbouring buffer and the texture pages), so each displayed 320-wide buffer gets its own display-only **wide buffer** (`GPU::setWidescreen`, `runtime/gpu/widescreen.h`). VRAM stays the authoritative, squeezed 4:3 picture; the wide buffer is a second render of the same commands.
+
+- **Setting:** Settings → Video "Aspect ratio: 4:3 / 16:9 / 16:10 / 21:9" (`[display] aspect_ratio`, `PS1_ASPECT`), default 4:3, on restart. Wide widths 428 / 384 / 568 (even, so the margin is whole). At 4:3 none of this code runs.
+- **GTE:** `doRTPS` squeezes `(SX − OFX)` by 320 / wide width (16.16, before the saturation) and records the output word (11-bit X/Y, so sign-extended or masked copies match) with its unsqueezed X in a hash table (`gtetag`), aged per VBlank. **Age:** 8 VBlanks. The game reuses some packets for many frames (the battle-mode targeting sphere's lines match only with a long age), but a long age lets a 3D scene cover most screen positions and HUD polygons then match by chance (reviewer), which would stretch them; so the sphere is drawn as 2D for now (a fragmented, squeezed sphere in the wide picture).
+- **Classification:** a polygon or line is 3D when every vertex word is a GTE output. **Sprites are always 2D:** with one vertex, HUD digits matched by chance (MP "50" was split). Fills, uploads and copies are "none".
+- **Wide buffers:** one per buffer origin the display has shown (GP1 05; four slots, least recently shown reused). Every polygon, line and sprite drawn into a draw area inside a slot is drawn again into it at the internal resolution: 3D at its unsqueezed X, 2D at its 4:3 position plus the margin (with HUD anchoring, below). A fill across the whole buffer covers the margins; other fills, uploads and copies are copied from 1x VRAM. A draw area smaller than the screen (the minimap) clips where it is in the 4:3 picture.
+- **Frame kind:** a buffer counts its 3D primitives since the display last left it. The snapshot of a buffer with any 3D is the wide picture (`HiResFrame::direct`); anything else (the title, movies, 2D-only screens, 24-bit, interlaced) is the 4:3 picture, which the presenters pillarbox.
+- **Presenters:** `layoutPicture(..., boxW)` picks the scale for the wide box (Integer: the envelope is at least `boxW` wide; Fit: the largest box of that shape), so a 4:3 frame and a wide one have the same height and pixel shape. The windowed default size widens by the same factor.
+- **Overlay (increment 6):** `PS1_TAG_OVERLAY=1` (debug only) tints the displayed 1x picture: green 3D, magenta 2D (and turns off the N x / wide pictures).
+
+**HUD anchoring (user decision, 2026-12-07, supersedes "HUD centred at 4:3"):** edge-anchored HUD pieces move out to the screen edges with the same padding they had from the 4:3 edge; centred ones (messages, dialogue) stay centred. Built as a first pass by screen position (`GPU::hudShift`): a 2D primitive narrower than 160 whose centre is in the top-left band (y < 34: HP, MP, RISK) moves left by the margin, in the top-right band (y < 20: the mode label BATTLE MODE / MENU / COMMAND) right; the COMMAND menu's entries below the label stay centred; the bottom-right corner (x ≥ 200, y ≥ 140: the minimap) moves right; the bottom-left corner below y 190 (Ashley's silhouette) moves left; sprites skip the bottom corners (message text); a draw area smaller than the screen moves as one piece with its 3D. Everything else stays centred. Full-screen menus stay a centred 4:3 for now. A per-element table (the game function that draws each piece) is the "Widescreen UI layout" item.
+
+**Known misclassifications (increment 6's overlay, Wine Cellar):**
+- Some near-camera wall quads (gouraud-textured, GP0 3C, top right of the battle-mode view) are never RTPS/RTPT output, even with an unlimited tag age, so they stay 2D: in widescreen they are drawn at their squeezed position. The room renderer's own subdivision does use RTPT (mips-analyst: `0x80097AEC`/`0x80097CF0` subdivide in object space and project with RTPT), so these come from another emitter. Next step: find it (one mips-analyst question) and tag its packets.
+- Lines and polygons whose vertices the game offsets from GTE output stay 2D.
+
+**Known limits (to fix with later increments):**
+- Popping at the wide edges: the game culls at the 4:3 edges (increment 8). In the Wine Cellar field view the right margin stays mostly empty.
+- The map screen redraws the previous frame through the framebuffer (docs/notes/framebuffer-effects.md); the wide buffer copies squeezed 1x VRAM for that, so its left panel shows ghosts. Copies from another display buffer should copy wide-to-wide, and full-screen menus should stay 4:3.
+- The first frame drawn into each buffer is pillarboxed (its slot appears when the display first shows it). A game that nudges GP1 05 for screen shake would get new slots each time.
+- The margins are cleared only by a fill across the whole buffer; a frame drawn without one keeps older margins.
+- `hudShift` is Vagrant Story's layout hard-coded in the GPU (inert at 4:3); it should move to config with the "Widescreen UI layout" item.
+
 ### Culling
 
 The wider view shows geometry the game culls at the original screen edges. Known tests (docs/references.md, from VSR):
@@ -137,7 +162,7 @@ The octant mask may hide whole objects at the new edges. That needs one mips-ana
   - Leave promptly.
 - `eventState` stays 4 while the camera tweens back, so the end is slightly late.
 
-**Switching without a pop:** animate the projection widening (`ws`) and the pillarbox width together over ~10–15 frames. The 3D squeeze factor is continuous, so the view eases from 4:3 to wide. FMV is always 4:3: a 24-bit display means MDEC, which never gets the wide treatment.
+**Switching (user decision, 2026-12-07): a hard cut**, no easing. Switch the squeeze and the pillarbox together on the frame the cutscene camera takes over, and back on the frame it lets go. FMV is always 4:3: a 24-bit display means MDEC, which never gets the wide treatment.
 
 ## Increments, in order
 
@@ -148,10 +173,10 @@ The octant mask may hide whole objects at the new edges. That needs one mips-ana
 | 3 | **Runtime setting** (F-key, then the Settings menu) plus the dither option for the shadow | Switches live without a crash or a black frame. Memory is released at 1x. |
 | 4 | **GPU replay** of the primitive stream into an N× Vulkan target (GL fallback), with the dirty mask from the CPU | Frame matches increment 2's picture within a tolerance on the regress shots. CPU time per frame drops. |
 | 5 | **Texture filtering** option (3D only, CLUT-aware, holes kept) | Before/after shots of a fight room. No halo around transparent texels. UI unchanged. |
-| 6 | **GTE tagging of 3D primitives** (diagnostic overlay colouring 3D vs 2D) | In the first fight, the opening and the menus, every HUD element is 2D and all room/actor geometry is 3D. |
-| 7 | **Widescreen projection:** GTE X squeeze plus wide shadow target, 2D centred, the rest pillarboxed | 16:9 shot shows more room left and right, HUD identical to 4:3 and centred, nothing stretched (circle test on a sprite). Title pillarboxed. |
+| 6 | **GTE tagging of 3D primitives** (done, `PS1_TAG_OVERLAY=1`) (diagnostic overlay colouring 3D vs 2D) | In the first fight, the opening and the menus, every HUD element is 2D and all room/actor geometry is 3D. |
+| 7 | (done, see "As built") **Widescreen projection:** GTE X squeeze plus wide shadow target, 2D centred, the rest pillarboxed | 16:9 shot shows more room left and right, HUD identical to 4:3 and centred, nothing stretched (circle test on a sprite). Title pillarboxed. |
 | 8 | **Culling patches** (map renderer edges, actors; one mips-analyst question per function) | Panning in the Wine Cellar and the first fight shows no popping inside the wide edges, and the primitive census stays under list limits. |
-| 9 | **4:3 cutscenes** toggle with the poll above, debounce and an eased transition | Opening cutscene after the first fight is 4:3 pillarboxed. Gameplay before and after is wide. No visible pop. FMV always 4:3. |
+| 9 | **4:3 cutscenes** toggle with the poll above and a **hard cut** into and out of 4:3 (user decision, 2026-12-07: no easing). Only cutscenes that take the camera off the default gameplay camera go 4:3; scripted moments at the default camera stay wide | Opening cutscene after the first fight is 4:3 pillarboxed. Gameplay before and after is wide. FMV always 4:3. |
 
 ## Risks and what to measure
 
@@ -188,6 +213,6 @@ The octant mask may hide whole objects at the new edges. That needs one mips-ana
 
 1. Dither in the high-res picture: the original pattern at the original pixel size (blocky, faithful), finer at the internal resolution, or off by default at 2x and above?
 2. Framebuffer effects (MAP fade, cutscene glow, menu crossfade) stay at 1x pixel size until the GPU replay lands. Is that acceptable in the meantime?
-3. Widescreen HUD before the "Widescreen UI layout" item lands: is the 4:3 HUD centred (what this design does) fine?
+3. Widescreen HUD: decided, edge-anchored pieces move to the screen edges with 4:3-equal padding, centred ones stay centred (done for the field/battle HUD; full-screen menus stay 4:3, the map screen is still wrong).
 4. 4:3 cutscenes: should short trigger events (text boxes, "door is locked") also switch to 4:3, or only longer and skippable cinematics?
-5. Transition into a cutscene: eased over ~1/4 s, or an instant cut on the scene change?
+5. Transition into a cutscene: decided, a hard cut.

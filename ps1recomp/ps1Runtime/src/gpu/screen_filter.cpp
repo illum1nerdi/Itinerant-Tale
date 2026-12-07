@@ -1,4 +1,5 @@
 #include "runtime/gpu/screen_filter.h"
+#include "runtime/gpu/widescreen.h"
 
 #include <algorithm>
 #include <cctype>
@@ -209,6 +210,14 @@ int applyDisplayToml(std::string_view text, FilterSettings &s, std::vector<std::
         continue;
       }
       s.internalRes.store(static_cast<int>(v.as_integer()), std::memory_order_relaxed);
+    } else if (name == "aspect_ratio") {
+      AspectRatio a;
+      if (!v.is_string() || !parseAspect(v.as_string(), a)) {
+        errors.push_back(
+            fmt::format("{}: expected \"4:3\", \"16:9\", \"16:10\" or \"21:9\"", where));
+        continue;
+      }
+      s.aspectRatio.store(static_cast<int>(a), std::memory_order_relaxed);
     } else if (name == "brightness" || name == "gamma") {
       const double d = v.is_floating() ? v.as_floating()
                        : v.is_integer() ? static_cast<double>(v.as_integer())

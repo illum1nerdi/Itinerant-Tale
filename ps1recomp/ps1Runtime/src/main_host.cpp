@@ -69,6 +69,7 @@
 #include <runtime/ui/debug_menu.h>
 #include <runtime/ui/settings_menu.h>
 #include <runtime/gpu/screen_filter.h>
+#include <runtime/gpu/widescreen.h>
 #include <runtime/mdec/mdec.h>
 #include <runtime/memory.h>
 #include <runtime/config.h>
@@ -1027,12 +1028,23 @@ static ps1::gpu::WindowSize windowSizeFor(SDL_Window *w, double userScale, bool 
   if (scaleOut)
     *scaleOut = dpi;
   SDL_Rect usable{};
+  int areaW = 0, areaH = 0;
   if (SDL_GetDisplayUsableBounds(std::max(0, SDL_GetWindowDisplayIndex(w)), &usable) == 0 &&
-      usable.w > 0 && usable.h > 0)
-    return ps1::gpu::chooseWindowSize(userScale, dpi,
-                                      static_cast<int>(leftThird ? usable.w / 3.0 : 0.9 * usable.w),
-                                      static_cast<int>(leftThird ? usable.h : 0.9 * usable.h));
-  return ps1::gpu::chooseWindowSize(userScale, dpi, 0, 0);
+      usable.w > 0 && usable.h > 0) {
+    areaW = static_cast<int>(leftThird ? usable.w / 3.0 : 0.9 * usable.w);
+    areaH = static_cast<int>(leftThird ? usable.h : 0.9 * usable.h);
+  }
+  ps1::gpu::WindowSize ws = ps1::gpu::chooseWindowSize(userScale, dpi, areaW, areaH);
+  // Widescreen: the same height, as wide as the wide picture's box (both
+  // axes shrink together if that doesn't fit).
+  if (const int wide = ps1::gpu::wideWidth(); wide > 320) {
+    ws.w = ws.w * wide / 320;
+    if (areaW > 0 && ws.w > areaW) {
+      ws.h = ws.h * areaW / ws.w;
+      ws.w = areaW;
+    }
+  }
+  return ws;
 }
 
 static double g_windowUserScale = 2.0;
@@ -1888,6 +1900,7 @@ static ps1::ui::PortSettings currentPortSettings() {
   s.gamma = fs.gamma.load(std::memory_order_relaxed);
   s.dithering = fs.currentDitherStyle();
   s.internalRes = fs.internalRes.load(std::memory_order_relaxed);
+  s.aspectRatio = fs.aspectRatio.load(std::memory_order_relaxed);
   s.volumePercent =
       std::clamp(static_cast<int>(std::lround(g_volume.load() * 10.0 / 256.0)) * 10, 0, 100);
   s.fastForwardMute = g_fastForwardMute.load(std::memory_order_relaxed);
@@ -2002,6 +2015,15 @@ static void applyPortSettings(const ps1::ui::PortSettings &s, const ps1::ui::Por
     put("display", "internal_resolution", static_cast<int64_t>(s.internalRes));
     if (!g_gpu || g_gpu->internalRes() != s.internalRes)
       fmt::print("[display] internal resolution {}x from the next start\n", s.internalRes);
+  }
+  if (s.aspectRatio != was.aspectRatio) {
+    // Startup only: the GTE squeeze and the wide buffers are set before the
+    // game draws.
+    fs.aspectRatio.store(s.aspectRatio, std::memory_order_relaxed);
+    const char *name = ps1::gpu::aspectName(static_cast<ps1::gpu::AspectRatio>(s.aspectRatio));
+    put("display", "aspect_ratio", std::string(name));
+    if (s.aspectRatio != static_cast<int>(ps1::gpu::widescreen()))
+      fmt::print("[display] aspect ratio {} from the next start\n", name);
   }
   if (s.volumePercent != was.volumePercent) {
     g_volume = volumeFromUnit(s.volumePercent / 100.0);
@@ -2131,6 +2153,7 @@ static bool runSettingsMenu(ps1::gpu::Presenter &renderer,
   ps1::ui::SettingsContext ctx;
   ctx.chestHalf2Saved = chestHalf2Saved();
   ctx.activeInternalRes = g_gpu ? g_gpu->internalRes() : 1;
+  ctx.activeAspect = static_cast<int>(ps1::gpu::widescreen());
   ps1::ui::PortSettings applied = currentPortSettings();
   ps1::ui::SettingsMenu sm(applied, ctx);
   bool closed = false;
@@ -2694,6 +2717,35 @@ int main(int argc, char *argv[]) {
     }
     if (const char *e = std::getenv("PS1_PRESENT_TIMING"); e && *e && std::strcmp(e, "0") != 0)
       gpu.setHiResTiming(true);
+  }
+  // Widescreen (settings.toml [display] aspect_ratio, or PS1_ASPECT=16:9 etc.;
+  // docs/notes/hardware-renderer.md, increment 7). Startup only. Default 4:3.
+  // PS1_TAG_OVERLAY=1 (debug, increment 6) tints the picture by what drew
+  // it: green 3D (GTE output), magenta 2D.
+  {
+    auto a = static_cast<ps1::gpu::AspectRatio>(
+        ps1::gpu::filterSettings().aspectRatio.load(std::memory_order_relaxed));
+    if (const char *e = std::getenv("PS1_ASPECT"); e && *e) {
+      ps1::gpu::AspectRatio v;
+      if (ps1::gpu::parseAspect(e, v)) {
+        a = v;
+        ps1::gpu::filterSettings().aspectRatio.store(static_cast<int>(a),
+                                                     std::memory_order_relaxed);
+      } else {
+        fmt::print(stderr, "[display] PS1_ASPECT: expected 4:3, 16:9, 16:10 or 21:9, got '{}'\n",
+                   e);
+      }
+    }
+    if (const char *e = std::getenv("PS1_TAG_OVERLAY"); e && *e && std::strcmp(e, "0") != 0) {
+      gpu.setTagOverlay(true);
+      fmt::print(stderr, "[display] 3D/2D tag overlay on (green 3D, magenta 2D)\n");
+    }
+    ps1::gpu::setWidescreen(a);
+    if (ps1::gpu::widescreenOn()) {
+      gpu.setWidescreen(ps1::gpu::wideWidth());
+      fmt::print(stderr, "[display] widescreen {} ({} wide)\n", ps1::gpu::aspectName(a),
+                 ps1::gpu::wideWidth());
+    }
   }
   ps1::spu::SPU spu;
   ps1::DMA dma;
@@ -5498,8 +5550,9 @@ int main(int argc, char *argv[]) {
         // window shows.
         ps1::gpu::writeDisplaySnapshotPpm(gpu,
                     fmt::format("{}/disp_{:05}.ppm", shotDir, vblanks).c_str());
-        // PS1_INTERNAL_RES: the same snapshot from the shadow buffer.
-        if (gpu.internalRes() > 1) {
+        // PS1_INTERNAL_RES / widescreen: the same snapshot from the shadow or
+        // the wide buffer (none for a 4:3 frame in widescreen).
+        if (gpu.internalRes() > 1 || gpu.wideWidth() > 320) {
           std::vector<uint8_t> hi;
           uint32_t hw = 0, hh = 0;
           if (gpu.copyHiResSnapshot(hi, hw, hh))

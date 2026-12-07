@@ -90,7 +90,15 @@ int integerScale(int outW, int outH, int srcW, int srcH, bool interlaced);
 ///            same fraction for every mode).
 ///   Fit:     fitViewport().
 /// An empty window or source gives an empty rectangle.
-Viewport layoutPicture(int outW, int outH, int srcW, int srcH, bool interlaced, Scaling s);
+///
+/// Widescreen (widescreen.h): `boxW` is the wide picture's logical width
+/// (e.g. 428 for 16:9; 320 = 4:3). The scale is then chosen for a box that
+/// wide (Integer: the envelope is at least `boxW` wide; Fit: the largest box
+/// of that shape), and the picture keeps its own logical width in it, so a
+/// 4:3 picture is pillarboxed at the same height as the wide one. Both axes
+/// always scale together.
+Viewport layoutPicture(int outW, int outH, int srcW, int srcH, bool interlaced, Scaling s,
+                       int boxW = 320);
 
 /// The default windowed size, in real pixels, for a display whose desktop
 /// scale is `dpiScale` (1.0 = 100%, 1.5 = 150%, ...). `userScale` is

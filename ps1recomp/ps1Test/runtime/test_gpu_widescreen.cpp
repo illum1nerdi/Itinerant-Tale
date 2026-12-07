@@ -1,0 +1,251 @@
+// Widescreen, increments 6 and 7 (docs/notes/hardware-renderer.md): GTE
+// output tags tell 3D primitives from 2D ones, and a display-only wide
+// buffer shows 3D at its unsqueezed X with 2D centred. VRAM stays the 4:3
+// picture the game drew.
+#include "runtime/gpu/display_layout.h"
+#include "runtime/gpu/gpu.h"
+#include "runtime/gpu/vram_dump.h"
+#include "runtime/gpu/widescreen.h"
+#include <gtest/gtest.h>
+
+#include <array>
+#include <cstring>
+#include <vector>
+
+using namespace ps1::gpu;
+
+namespace {
+uint32_t xy(int x, int y) { return (static_cast<uint32_t>(y) << 16) | (x & 0xFFFF); }
+
+void drawArea(GPU &gpu, int x, int y, int w, int h) {
+  gpu.writeGP0(0xE3000000 | (y << 10) | x);
+  gpu.writeGP0(0xE4000000 | ((y + h - 1) << 10) | (x + w - 1));
+  gpu.writeGP0(0xE5000000 | (y << 11) | x); // offset = the area's origin
+}
+
+void flatTri(GPU &gpu, uint32_t colour, uint32_t v0, uint32_t v1, uint32_t v2) {
+  gpu.writeGP0(0x20000000u | colour);
+  gpu.writeGP0(v0);
+  gpu.writeGP0(v1);
+  gpu.writeGP0(v2);
+}
+
+void flatRect(GPU &gpu, uint32_t colour, int x, int y, int w, int h) {
+  gpu.writeGP0(0x60000000 | colour);
+  gpu.writeGP0(xy(x, y));
+  gpu.writeGP0(xy(w, h));
+}
+
+// The wide snapshot's 15-bit sample at logical (x, y) (scale n), or ~0 when
+// the snapshot has no wide frame.
+uint32_t wideAt(const GPU &gpu, int x, int y) {
+  std::vector<Color16> vram;
+  DisplayState ds;
+  std::vector<uint8_t> tc;
+  std::shared_ptr<const HiResFrame> f;
+  gpu.copyDisplaySnapshot(vram, ds, tc, f);
+  if (!f || !f->direct)
+    return ~0u;
+  return f->pix[static_cast<size_t>(y) * f->n * f->w * f->n + static_cast<size_t>(x) * f->n];
+}
+
+constexpr uint16_t kRed = 0x001F, kGreen = 0x03E0;
+} // namespace
+
+class GpuWidescreenTest : public ::testing::Test {
+protected:
+  GPU gpu;
+  void SetUp() override { gtetag::clear(); }
+  void TearDown() override {
+    gtetag::setOn(false);
+    gtetag::setSqueeze(1, 1);
+    gtetag::clear();
+  }
+  // The game's double buffers at (0,0) and (0,256), as Vagrant Story's.
+  void start(int scale = 1) {
+    gpu.reset();
+    gpu.setInternalRes(scale);
+    gpu.setWidescreen(428);
+    gpu.writeGP1(0x03000000);           // display on
+    gpu.writeGP1(0x05000000);           // (0,0) shown once: it gets a slot
+    gpu.writeGP1(0x05000000 | (256 << 10)); // shows (0,256)
+    drawArea(gpu, 0, 0, 320, 240);      // draws (0,0)
+  }
+  void flip() { gpu.writeGP1(0x05000000); } // shows (0,0)
+};
+
+TEST(GteTags, RecordLookupAgeAndElevenBits) {
+  gtetag::clear();
+  int32_t ox = 0;
+  EXPECT_FALSE(gtetag::lookup(xy(10, 20), ox));
+  gtetag::record(xy(10, 20), 33);
+  ASSERT_TRUE(gtetag::lookup(xy(10, 20), ox));
+  EXPECT_EQ(ox, 33);
+  // The GPU reads 11 bits: a sign-extended or masked copy is the same vertex.
+  gtetag::record(xy(-5, 7), -9);
+  EXPECT_TRUE(gtetag::lookup(xy(-5, 7) & 0x07FF07FFu, ox));
+  EXPECT_EQ(ox, -9);
+  for (int i = 0; i < 8; ++i)
+    gtetag::tick();
+  EXPECT_TRUE(gtetag::lookup(xy(10, 20), ox));
+  gtetag::tick();
+  EXPECT_FALSE(gtetag::lookup(xy(10, 20), ox)); // too old
+  gtetag::clear();
+}
+
+TEST(Widescreen, AspectNamesAndWidths) {
+  AspectRatio a{};
+  ASSERT_TRUE(parseAspect("16:9", a));
+  EXPECT_EQ(a, AspectRatio::R16_9);
+  EXPECT_EQ(aspectWideWidth(a), 428);
+  ASSERT_TRUE(parseAspect(" 21x9", a));
+  EXPECT_EQ(aspectWideWidth(a), 568);
+  ASSERT_TRUE(parseAspect("16:10", a));
+  EXPECT_EQ(aspectWideWidth(a), 384);
+  ASSERT_TRUE(parseAspect("4:3", a));
+  EXPECT_EQ(aspectWideWidth(a), 320);
+  EXPECT_FALSE(parseAspect("stretch", a));
+  EXPECT_STREQ(aspectName(AspectRatio::R16_10), "16:10");
+}
+
+// The point of keeping VRAM authoritative: whatever widescreen draws into the
+// wide buffer, VRAM gets exactly the game's own commands.
+TEST_F(GpuWidescreenTest, VramIsIdenticalWithAndWithoutTheWideBuffer) {
+  GPU plain;
+  plain.reset();
+  plain.writeGP1(0x03000000);
+  plain.writeGP1(0x05000000 | (256 << 10));
+  drawArea(plain, 0, 0, 320, 240);
+  start();
+  gtetag::setOn(true);
+  gtetag::record(xy(40, 10), 20);
+  gtetag::record(xy(200, 30), 230);
+  gtetag::record(xy(90, 150), 75);
+  for (GPU *g : {&plain, &gpu}) {
+    flatTri(*g, 0x0000F8, xy(40, 10), xy(200, 30), xy(90, 150));
+    flatRect(*g, 0x00F800, 5, 5, 30, 12);
+    g->writeGP0(0x02000000 | 0x404040); // a fill
+    g->writeGP0(xy(100, 100));
+    g->writeGP0(xy(16, 8));
+  }
+  EXPECT_EQ(std::memcmp(plain.getVRAM(), gpu.getVRAM(), GPU::VRAM_WIDTH * GPU::VRAM_HEIGHT * 2),
+            0);
+}
+
+TEST_F(GpuWidescreenTest, TwoDStaysCentredAndThreeDUnsqueezes) {
+  start();
+  gtetag::setOn(true);
+  // A clear across the buffer covers the margins too.
+  gpu.writeGP0(0x02000000);
+  gpu.writeGP0(xy(0, 0));
+  gpu.writeGP0(xy(320, 240));
+  // 3D: the GTE produced these words (squeezed) from these X values.
+  gtetag::record(xy(100, 50), 50);
+  gtetag::record(xy(140, 50), 130);
+  gtetag::record(xy(100, 90), 50);
+  flatTri(gpu, 0x0000F8, xy(100, 50), xy(140, 50), xy(100, 90));
+  EXPECT_TRUE(gpu.lastPrimitiveWas3D());
+  // 2D: a message box in the middle, and HUD pieces in the top corners.
+  flatRect(gpu, 0x00F800, 140, 120, 20, 10);
+  EXPECT_FALSE(gpu.lastPrimitiveWas3D());
+  flatRect(gpu, 0x00F800, 10, 10, 20, 10);  // top-left (HP)
+  flatRect(gpu, 0x00F800, 290, 10, 20, 10); // top-right (BATTLE MODE)
+  flip();
+  gpu.snapshotDisplayBuffer();
+  const int m = (428 - 320) / 2;
+  // Centred: its 4:3 position plus the margin.
+  EXPECT_EQ(wideAt(gpu, 140 + m, 120), kGreen);
+  EXPECT_EQ(wideAt(gpu, 159 + m, 129), kGreen);
+  EXPECT_EQ(wideAt(gpu, 139 + m, 120), 0u);
+  // Anchored: the same padding from the wide picture's edges.
+  EXPECT_EQ(wideAt(gpu, 10, 10), kGreen);
+  EXPECT_EQ(wideAt(gpu, 9, 10), 0u);
+  EXPECT_EQ(wideAt(gpu, 428 - 11, 10), kGreen);
+  EXPECT_EQ(wideAt(gpu, 428 - 10, 10), 0u);
+  // The triangle from its unsqueezed X: 50..130 wide at the top.
+  EXPECT_EQ(wideAt(gpu, 51 + m, 51), kRed);
+  EXPECT_EQ(wideAt(gpu, 125 + m, 51), kRed);
+  EXPECT_EQ(wideAt(gpu, 135 + m, 51), 0u);
+  // VRAM keeps the squeezed triangle (100..140).
+  EXPECT_EQ(gpu.getVRAM()[51 * 1024 + 101].raw, kRed);
+  EXPECT_EQ(gpu.getVRAM()[51 * 1024 + 95].raw, 0u);
+}
+
+TEST_F(GpuWidescreenTest, AFrameWithoutThreeDIsFourThree) {
+  start();
+  gtetag::setOn(true);
+  flatRect(gpu, 0x00F800, 10, 10, 20, 10);
+  flip();
+  gpu.snapshotDisplayBuffer();
+  EXPECT_EQ(wideAt(gpu, 70, 15), ~0u); // no wide frame: the presenters pillarbox
+  std::vector<Color16> vram;
+  DisplayState ds;
+  std::vector<uint8_t> rgb;
+  uint32_t w = 0, h = 0, scale = 0;
+  composePresentSnapshot(gpu, vram, ds, rgb, w, h, scale);
+  EXPECT_EQ(w, 320u);
+  EXPECT_EQ(scale, 1u);
+}
+
+TEST_F(GpuWidescreenTest, WidePictureAtTwoX) {
+  start(2);
+  gtetag::setOn(true);
+  gtetag::record(xy(100, 50), 50);
+  gtetag::record(xy(140, 50), 130);
+  gtetag::record(xy(100, 90), 50);
+  flatTri(gpu, 0x0000F8, xy(100, 50), xy(140, 50), xy(100, 90));
+  flip();
+  gpu.snapshotDisplayBuffer();
+  std::vector<Color16> vram;
+  DisplayState ds;
+  std::vector<uint8_t> rgb;
+  uint32_t w = 0, h = 0, scale = 0;
+  composePresentSnapshot(gpu, vram, ds, rgb, w, h, scale);
+  EXPECT_EQ(scale, 2u);
+  EXPECT_EQ(w, 856u); // 428 x 2
+  EXPECT_EQ(h, 480u);
+  EXPECT_EQ(wideAt(gpu, 125 + 54, 51), kRed);
+}
+
+TEST_F(GpuWidescreenTest, OverlayTintsThreeDGreenAndTwoDMagenta) {
+  gpu.reset();
+  gpu.setTagOverlay(true);
+  gpu.writeGP1(0x03000000);
+  drawArea(gpu, 0, 0, 320, 240);
+  gtetag::record(xy(100, 50), 100);
+  gtetag::record(xy(140, 50), 140);
+  gtetag::record(xy(100, 90), 100);
+  flatTri(gpu, 0x000000, xy(100, 50), xy(140, 50), xy(100, 90)); // black, 3D
+  flatTri(gpu, 0x000000, xy(10, 10), xy(40, 10), xy(10, 40));    // black, 2D
+  gpu.snapshotDisplayBuffer();
+  const Color16 *d = gpu.getDisplayVRAM();
+  EXPECT_EQ(d[52 * 1024 + 102].raw, 15u << 5);             // green
+  EXPECT_EQ(d[12 * 1024 + 12].raw, 15u | (15u << 10));     // magenta
+  EXPECT_EQ(gpu.getVRAM()[52 * 1024 + 102].raw, 0u);       // VRAM untouched
+  gpu.setTagOverlay(false);
+}
+
+// The presenters' layout: the scale is chosen for the wide box, so the wide
+// picture and a pillarboxed 4:3 one have the same height and pixel shape.
+TEST(WidescreenLayout, SameHeightForWideAndFourThree) {
+  for (Scaling s : {Scaling::Integer, Scaling::Fit}) {
+    const Viewport wide = layoutPicture(1920, 1080, 428, 224, false, s, 428);
+    const Viewport narrow = layoutPicture(1920, 1080, 320, 224, false, s, 428);
+    EXPECT_EQ(wide.h, narrow.h) << static_cast<int>(s);
+    // Width over height is in the same proportion as the logical widths.
+    EXPECT_NEAR(static_cast<double>(wide.w) / narrow.w, 428.0 / 320.0, 0.01);
+    EXPECT_EQ(narrow.x + narrow.w / 2, 960);
+  }
+  // Integer at 1080p: 4x (the 428x240 envelope), as 4:3 gets.
+  const Viewport w4 = layoutPicture(1920, 1080, 428, 224, false, Scaling::Integer, 428);
+  EXPECT_EQ(w4.w, 428 * 4);
+  EXPECT_EQ(w4.h, 224 * 4);
+  // 4:3 (boxW 320) is exactly the old layout.
+  for (Scaling s : {Scaling::Integer, Scaling::Fit}) {
+    const Viewport a = layoutPicture(1366, 768, 320, 224, false, s);
+    const Viewport b = layoutPicture(1366, 768, 320, 224, false, s, 320);
+    EXPECT_EQ(a.x, b.x);
+    EXPECT_EQ(a.w, b.w);
+    EXPECT_EQ(a.h, b.h);
+  }
+}

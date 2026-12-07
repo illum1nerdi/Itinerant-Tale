@@ -8,6 +8,7 @@
 #include <gtest/gtest.h>
 #include <string>
 #include <runtime/gte.h>
+#include <runtime/gpu/widescreen.h>
 
 using namespace ps1;
 
@@ -195,6 +196,29 @@ TEST_F(GteOpsTest, RtpsScreenXyIsIrTimesQuotientPlusOffset) {
   EXPECT_EQ(sx(GTE_SXY2), 160 + 50);
   EXPECT_EQ(sy(GTE_SXY2), 120 - 25);
   expectIR(100, -50, 0x7FFF);
+}
+
+// Widescreen (runtime/gpu/widescreen.h): X squeezed about OFX by 320/428,
+// and the output word remembered with its original X.
+TEST_F(GteOpsTest, RtpsWidescreenSqueezesXAndTagsTheWord) {
+  ps1::gpu::gtetag::clear();
+  ps1::gpu::gtetag::setOn(true);
+  ps1::gpu::gtetag::setSqueeze(320, 428);
+  setDiag(0, 4096, 4096, 4096);
+  setVec(0, 214, -50, 0);
+  setTriple(GTE_TRX, 0, 0, 0x8000);
+  ctx.cop2c[GTE_H] = 0x4000; // quotient 0.5: X = 160 + 107 unsqueezed
+  ctx.cop2c[GTE_OFX] = 160u << 16;
+  ctx.cop2c[GTE_OFY] = 120u << 16;
+  GTE::RTPS(&ctx, true, false);
+  EXPECT_EQ(sx(GTE_SXY2), 160 + 80); // 107 * 320 / 428
+  EXPECT_EQ(sy(GTE_SXY2), 120 - 25); // Y unchanged
+  int32_t ox = 0;
+  EXPECT_TRUE(ps1::gpu::gtetag::lookup(ctx.cop2d[GTE_SXY2], ox));
+  EXPECT_EQ(ox, 267);
+  ps1::gpu::gtetag::setSqueeze(1, 1);
+  ps1::gpu::gtetag::setOn(false);
+  ps1::gpu::gtetag::clear();
 }
 
 TEST_F(GteOpsTest, RtpsSaturatesScreenXyAndRaisesErrorFlag) {

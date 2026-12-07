@@ -1,6 +1,7 @@
 #include "runtime/gpu/presenter_vulkan.h"
 #include "runtime/gpu/vram_dump.h"
 #include "runtime/gpu/host_screen.h"
+#include "runtime/gpu/widescreen.h"
 #include "runtime/gpu/osd.h"
 #include "runtime/psyq/psyq_state.h"
 
@@ -1252,7 +1253,7 @@ bool PresenterVulkan::captureOne(const FilterParams &filter, uint32_t outW, uint
   // Laid out by the logical size: the internal resolution never changes it.
   const Viewport vp = layoutPicture(static_cast<int>(outW), static_cast<int>(outH),
                                     static_cast<int>(w / scale), static_cast<int>(h / scale),
-                                    lines480, filter.scaling);
+                                    lines480, filter.scaling, wideWidth());
   if (vp.w <= 0 || vp.h <= 0)
     return false;
   if (!shaded && !preparePrescale(vp, w, h))
@@ -1360,7 +1361,7 @@ void PresenterVulkan::renderFrame() {
   const Viewport vp =
       layoutPicture(static_cast<int>(v.extent.width), static_cast<int>(v.extent.height),
                     static_cast<int>(w / scale), static_cast<int>(h / scale),
-                    !hostPic && displayLines480(ds), filter.scaling);
+                    !hostPic && displayLines480(ds), filter.scaling, wideWidth());
   if (vp.w <= 0 || vp.h <= 0)
     return;
   const bool shaded =

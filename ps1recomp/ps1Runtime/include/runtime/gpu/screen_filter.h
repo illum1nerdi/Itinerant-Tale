@@ -136,6 +136,9 @@ struct FilterSettings {
   /// The internal resolution, 1..4 (GPU::setInternalRes): read at start-up
   /// only (PS1_INTERNAL_RES overrides it).
   std::atomic<int> internalRes{1};
+  /// The aspect ratio (an AspectRatio, widescreen.h; 0 = 4:3): read at
+  /// start-up only (PS1_ASPECT overrides it).
+  std::atomic<int> aspectRatio{0};
   /// Brightness (-1..1) and gamma (0.5..2); neutral 0 and 1 (F8 / F10).
   std::atomic<float> brightness{0.0f};
   std::atomic<float> gamma{1.0f};
@@ -186,7 +189,7 @@ struct FilterSettings {
 FilterSettings &filterSettings();
 
 /// Applies controls.toml's [display] table (`filter`, `scanline_strength`,
-/// `crt_curvature`, `brightness`, `gamma`, `signal`, `mode`, `scaling`, `dithering`, `internal_resolution`; the retired `true_color`
+/// `crt_curvature`, `brightness`, `gamma`, `signal`, `mode`, `scaling`, `dithering`, `internal_resolution`, `aspect_ratio`; the retired `true_color`
 /// and `dither` keys are accepted and ignored) to `s`. Bad entries are described in `errors` and
 /// skipped. Returns the number of entries applied.
 int applyDisplayToml(std::string_view text, FilterSettings &s, std::vector<std::string> &errors);
