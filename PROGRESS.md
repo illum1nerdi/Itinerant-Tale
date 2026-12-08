@@ -37,6 +37,21 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - The CRT mask, glow and brightness boost (1.25, which slightly clips highlights) are fixed for now: should they be settings like curvature?
 - **Dual-screen layout (asked 2026-12-05).** Which elements should move to the bottom screen by default? My proposal: the area map and HP/MP/RISK always; menus (equipment, inventory, workshop) open on the bottom screen while the game keeps running on top; the Chain/Defense gauges and target info stay on the top screen, because you watch them during combat timing. Not blocking: this needs the Android build, the hardware renderer and the HUD/UI work first.
 
+## Merge, 2026-12-08 (40): texture replacement increment 1
+- **Runtime dump:** `PS1_TEXTURE_DUMP=1` or the debug menu writes `game_assets/texture_dump/<tex>_<clut>.png`, keyed by content hash (upload rect + mode + CLUT), not address.
+  - Keys are stable across runs and room reloads. Wine Cellar 57 keys; first fight 299; 94% of textured prims covered.
+- **Packs:** `texture_packs/<pack>/<key|tex>.png` at 1x-8x; Settings → Video "Texture pack" (live). Shows at 2x+ and on widescreen 3D polys; 1x VRAM untouched.
+- **Cost (3x):** 6.2 → 7.1 ms per VBlank shadow pass.
+- **Disc dumper `tools/dump_textures.py`:** TIM + ZND; 784 TIMs round-trip byte-identical. ZND keys equal the runtime keys.
+- **Procedural test pack** `assets/texture_packs/test-checker/` (MANIFEST entries); viewed: generated checkerboards with hash labels.
+- **Evidence:** `C:\tmp\texpack.png`. 1620 unit tests; regress 52/52 recomp and 52/52 interp.
+- **Left:**
+  - widescreen sprites don't use replacements;
+  - WEP/SHP/MPD texture formats;
+  - first-use PNG decode on the game thread;
+  - texture-window mask nit;
+  - the model increment.
+
 ## Merge, 2026-12-08 (39): 16:9 minimap cube
 - **Cause:** a leftover wide buffer at VRAM (512,16) overlapped the (320,0) game buffer, so `GPU::currentSlot()` sent every other minimap draw into it. It now prefers an exact corner match, then the buffer being drawn, then the last shown.
 - **Minimap "+" marker** now moves with the anchored minimap.
