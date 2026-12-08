@@ -256,8 +256,13 @@ private:
         published = pos;
       }
     }
-    if (stop_)
+    if (stop_) { // closing: nobody will read the result, but wake any waiter
+      std::lock_guard<std::mutex> lk(mu_);
+      failed_ = true;
+      done_ = true;
+      cv_.notify_all();
       return;
+    }
     if (ok && pos + 4 > fileSize) {
       why = "missing the final EDC";
       ok = false;

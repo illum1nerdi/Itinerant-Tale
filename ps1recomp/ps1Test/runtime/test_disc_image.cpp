@@ -658,6 +658,36 @@ TEST_F(DiscImageTest, EcmOpensWithoutTheSizeAndResolvesOnDemand) {
     ASSERT_TRUE(DiscImage::open(path, &err)) << err;
 }
 
+TEST_F(DiscImageTest, DamagedEcmStillFailsTheOpenWhereTheSizeIsNeeded) {
+  SynthDisc synth(3000);
+  auto makeEcm = [&](const char *name) {
+    const auto path = dir / name;
+    {
+      std::ofstream out(path, std::ios::binary);
+      EXPECT_TRUE(writeEcm(synth, out));
+    }
+    fs::resize_file(path, fs::file_size(path) / 2);
+    return path;
+  };
+  std::string err;
+  // CloneCD with a .sub needs the size to check the subchannel length.
+  makeEcm("Cc.img");
+  write("Cc.sub", std::string(size_t(3000) * 96, '\0'));
+  write("Cc.ccd", "[CloneCD]\r\nVersion=3\r\n[Disc]\r\nTocEntries=4\r\nSessions=1\r\n"
+                  "[TRACK 1]\r\nMODE=2\r\nINDEX 1=0\r\n");
+  EXPECT_FALSE(DiscImage::open(dir / "Cc.ccd", &err));
+  EXPECT_NE(err.find("damaged ECM"), std::string::npos) << err;
+  // A cue whose first (non-last) file is the damaged ECM.
+  makeEcm("a.bin");
+  write("b.bin", std::string(size_t(100) * 2352, '\0'));
+  err.clear();
+  EXPECT_FALSE(DiscImage::open(
+      write("two.cue", "FILE \"a.bin\" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\n"
+                      "FILE \"b.bin\" BINARY\n  TRACK 02 AUDIO\n    INDEX 01 00:00:00\n"),
+      &err));
+  EXPECT_NE(err.find("damaged ECM"), std::string::npos) << err;
+}
+
 // --- CHD --------------------------------------------------------------------
 
 namespace {

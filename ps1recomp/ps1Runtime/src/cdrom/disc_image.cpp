@@ -139,8 +139,8 @@ std::optional<fs::path> resolveFile(const fs::path &dir, const std::string &name
 
 // Waits for a source that indexes itself in the background (ECM) and reports
 // the damage it found; true when the file is usable.
-static bool sourceOk(ByteSource &src, std::string *error) {
-  if (src.lazySize())
+static bool sourceOk(ByteSource &src, std::string *error, bool needSize = false) {
+  if (src.lazySize() && !needSize)
     return true; // damage is reported by DiscImage::error() instead
   src.size();
   const std::string e = src.error();
@@ -330,9 +330,12 @@ private:
           warnings_.push_back(fmt::format("{}: {} bytes left over after the last whole sector ({})",
                                           s.src->name(), bytes % s.stride, s.leftoverNote));
         const uint64_t frames = bytes / s.stride;
-        count = frames > s.startFrame
-                    ? uint32_t(std::min<uint64_t>(frames - s.startFrame, kMaxDiscSectors))
-                    : 0;
+        const uint64_t room = s.lba < kMaxDiscSectors ? kMaxDiscSectors - s.lba : 0;
+        const uint64_t have = frames > s.startFrame ? frames - s.startFrame : 0;
+        if (have > room)
+          warnings_.push_back(fmt::format("the image is larger than a CD; sectors past {} are ignored",
+                                          kMaxDiscSectors));
+        count = uint32_t(std::min(have, room));
       }
       totalSectors_ = std::max(totalSectors_, s.lba + count);
     }
@@ -675,6 +678,10 @@ std::unique_ptr<DiscImage> openCue(const fs::path &cuePath, std::string *error) 
 
   // Lay the files out on the disc one after another.  Within a file, track
   // starts are the INDEX times; PREGAP adds unstored sectors.
+  size_t lastFile = 0;
+  for (size_t ti = 0; ti < tracks.size(); ++ti)
+    if (tracks[ti].fileIndex >= 0)
+      lastFile = std::max(lastFile, size_t(tracks[ti].fileIndex));
   int64_t fileBase = 0; // disc LBA of the file's first byte
   int64_t shift = 0;    // PREGAP sectors inserted so far in this file
   for (size_t fi = 0; fi < files.size(); ++fi) {
@@ -690,11 +697,9 @@ std::unique_ptr<DiscImage> openCue(const fs::path &cuePath, std::string *error) 
     modeInfo(tracks[inFile[0]].mode, stride0, st, kind);
     // The last file's size can stay unknown while an ECM is still being
     // indexed; nothing is laid out after it.
-    size_t lastFile = 0;
-    for (size_t ti = 0; ti < tracks.size(); ++ti)
-      if (tracks[ti].fileIndex >= 0)
-        lastFile = std::max(lastFile, size_t(tracks[ti].fileIndex));
     const bool lazyFile = fi == lastFile && sources[fi]->lazySize();
+    if (!lazyFile && !sourceOk(*sources[fi], error, true))
+      return nullptr; // an ECM file whose size is needed here and is damaged
     const uint64_t bytes = lazyFile ? 0 : sources[fi]->size();
     const uint32_t fileFrames = lazyFile ? kMaxDiscSectors : uint32_t(bytes / stride0);
     if (!lazyFile && bytes % stride0)
@@ -837,6 +842,8 @@ std::unique_ptr<DiscImage> openCcd(const fs::path &ccdPath, std::string *error) 
   // A .sub is checked against the image length, which needs the size now.
   const bool lazy = src->lazySize() && !subPath;
   if (!lazy) {
+    if (!sourceOk(*src, error, true))
+      return nullptr;
     s.count = uint32_t(src->size() / 2352);
     if (src->size() % 2352)
       img->warn(fmt::format("{}: {} bytes left over after the last whole sector",
@@ -974,7 +981,7 @@ std::unique_ptr<DiscImage> openMds(const fs::path &mdsPath, std::string *error) 
         return nullptr;
       }
       auto s = openByteSource(*p, error);
-      if (!s || !sourceOk(*s, error))
+      if (!s || !sourceOk(*s, error, true))
         return nullptr;
       img->addFile(p->filename().string());
       src = img->own(std::move(s));

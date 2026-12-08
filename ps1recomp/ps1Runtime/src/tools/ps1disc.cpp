@@ -37,8 +37,16 @@ int usage() {
 std::unique_ptr<DiscImage> openOrDie(const std::string &path) {
   std::string err;
   auto img = DiscImage::open(detail::utf8Path(path), &err);
-  if (!img)
+  if (!img) {
     fmt::print(stderr, "error: {}\n", err);
+    return img;
+  }
+  // An ECM image is sized in the background; damage shows up here.
+  img->getTotalSectors();
+  if (const std::string damage = img->error(); !damage.empty()) {
+    fmt::print(stderr, "error: {}\n", damage);
+    return nullptr;
+  }
   return img;
 }
 

@@ -11,6 +11,7 @@ bool VirtualFs::loadDisc(const std::filesystem::path &imagePath) {
   std::lock_guard<std::recursive_mutex> lock(mutex_);
   unloadDisc();
   lastError_.clear();
+  damageLogged_ = false;
   fileTable_.clear();
   fileTableBuilt_ = false;
   auto img = DiscImage::open(imagePath, &lastError_);
@@ -45,7 +46,15 @@ std::optional<Sector> VirtualFs::readSector(uint32_t lba) {
   std::lock_guard<std::recursive_mutex> lock(mutex_);
   if (!image_)
     return std::nullopt;
-  return image_->readSector(lba);
+  auto sec = image_->readSector(lba);
+  // A failed read on an image still being sized (ECM) may be damage found
+  // after open; say so once, when the size is known.
+  if (!sec && !damageLogged_ && image_->resolved()) {
+    damageLogged_ = true;
+    if (const std::string e = image_->error(); !e.empty())
+      fmt::print(stderr, "[CDROM] {}\n", e);
+  }
+  return sec;
 }
 
 std::optional<std::vector<uint8_t>>
