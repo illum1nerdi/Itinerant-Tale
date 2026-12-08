@@ -25,18 +25,29 @@ void StateRing::push(const StateRecord &r) {
 }
 
 const char *stateCsvHeader() {
-  return "vblank,zone,room,control,menu,transition,event,hp,hp_max,mp\n";
+  return "vblank,zone,room,control,menu,transition,event,hp,hp_max,mp,x,y,z,facing\n";
 }
 
 std::size_t formatStateRow(char *buf, std::size_t n, const StateRecord &r) {
-  int w;
+  int w = std::snprintf(buf, n, "%u,%u,%u,%u,%02X,%u,%u,", r.vblank, r.zone, r.room, r.control,
+                        r.menu, r.transition, r.event);
+  if (w < 0 || static_cast<std::size_t>(w) >= n)
+    return 0;
+  int w2;
   if (r.hasStats)
-    w = std::snprintf(buf, n, "%u,%u,%u,%u,%02X,%u,%u,%u,%u,%u\n", r.vblank, r.zone, r.room,
-                      r.control, r.menu, r.transition, r.event, r.hp, r.hpMax, r.mp);
+    w2 = std::snprintf(buf + w, n - w, "%u,%u,%u,", r.hp, r.hpMax, r.mp);
   else
-    w = std::snprintf(buf, n, "%u,%u,%u,%u,%02X,%u,%u,,,\n", r.vblank, r.zone, r.room, r.control,
-                      r.menu, r.transition, r.event);
-  return (w > 0 && static_cast<std::size_t>(w) < n) ? static_cast<std::size_t>(w) : 0;
+    w2 = std::snprintf(buf + w, n - w, ",,,");
+  if (w2 < 0 || static_cast<std::size_t>(w + w2) >= n)
+    return 0;
+  w += w2;
+  if (r.hasPos)
+    w2 = std::snprintf(buf + w, n - w, "%d,%d,%d,%d\n", r.posX, r.posY, r.posZ, r.facing);
+  else
+    w2 = std::snprintf(buf + w, n - w, ",,,\n");
+  if (w2 < 0 || static_cast<std::size_t>(w + w2) >= n)
+    return 0;
+  return static_cast<std::size_t>(w + w2);
 }
 
 std::string stateCsv(const StateRing &ring) {
