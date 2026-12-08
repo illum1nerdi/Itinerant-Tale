@@ -181,6 +181,7 @@ void GPU::setInternalRes(int scale) {
     hrTag_.resize(vram_.size());
     resetHiResTags();
   }
+  updateTagging();
   configureWide();
   std::lock_guard<std::mutex> lock(displayMutex_);
   displayHi_.reset();
@@ -248,14 +249,46 @@ void GPU::hiResTriangle(const HiResTri &tri) {
                      drawAreaX2_ * n + n - 1, drawAreaY2_ * n + n - 1, true, 0, 0});
 }
 
-void GPU::shadowTriangle(const HiResTri &tri) {
+void GPU::shadowTriangle(const HiResTri &in) {
+  // Clean geometry: each vertex's sub-pixel data, found by its position (a
+  // quad's triangles and the winding reorder the vertices). All three or
+  // none: a polygon is never drawn half precise.
+  HiResTri tri = in;
+  if (primPrecise_) {
+    tri.precise = true;
+    for (int i = 0; i < 3 && tri.precise; ++i) {
+      const PreciseVert *m = nullptr;
+      for (int j = 0; j < precMapN_ && !m; ++j)
+        if (precMap_[j].x == in.v[i].x && precMap_[j].y == in.v[i].y)
+          m = &precMap_[j];
+      if (!m || m->p.z == 0) {
+        tri.precise = false;
+        break;
+      }
+      tri.px[i] = in.v[i].x * 65536 + m->p.fx;
+      tri.py[i] = in.v[i].y * 65536 + m->p.fy;
+      tri.fox[i] = m->p.fox;
+      tri.z[i] = m->p.z;
+    }
+  }
+  hrRetagCheck_ = tri.precise;
   if (hiResActive())
     hiResTriangle(tri);
   if (wideActive())
     wideTriangle(tri);
 }
 
-void GPU::rasterShadow(const HiResTri &tri, const RasterTarget &t) {
+void GPU::swapWinding(HiResTri &t) {
+  std::swap(t.v[1], t.v[2]);
+  std::swap(t.t[1], t.t[2]);
+  std::swap(t.c[1], t.c[2]);
+  std::swap(t.px[1], t.px[2]);
+  std::swap(t.py[1], t.py[2]);
+  std::swap(t.fox[1], t.fox[2]);
+  std::swap(t.z[1], t.z[2]);
+}
+
+void GPU::rasterShadow(const HiResTri &in, const RasterTarget &t) {
   // PS1_PRESENT_TIMING: the shadow pass's own cost.
   struct Timer {
     const GPU &g;
@@ -271,19 +304,47 @@ void GPU::rasterShadow(const HiResTri &tri, const RasterTarget &t) {
   } timer{*this, hrTiming_ ? std::chrono::steady_clock::now()
                            : std::chrono::steady_clock::time_point{}};
   const int n = hrScale_;
-  const Vertex a{tri.v[0].x * n, tri.v[0].y * n}, b{tri.v[1].x * n, tri.v[1].y * n},
-      c{tri.v[2].x * n, tri.v[2].y * n};
-  const int64_t area =
+  // Vertices in units of 1/S sample: S = 1 for whole PS1 pixels, kSub for
+  // Clean geometry's sub-pixel vertices. Those are moved half a pixel up
+  // and left, so they sit around the whole pixel the console draws them at
+  // (which truncates), never more than half a pixel off it.
+  constexpr int kSub = 16;
+  const int S = in.precise ? kSub : 1;
+  auto fix = [&](int32_t v16) {
+    return static_cast<int>(floorDiv((static_cast<int64_t>(v16) - 32768) * n * kSub + 32768, 65536));
+  };
+  Vertex a, b, c;
+  if (in.precise) {
+    a = {fix(in.px[0]), fix(in.py[0])};
+    b = {fix(in.px[1]), fix(in.py[1])};
+    c = {fix(in.px[2]), fix(in.py[2])};
+  } else {
+    a = {in.v[0].x * n, in.v[0].y * n};
+    b = {in.v[1].x * n, in.v[1].y * n};
+    c = {in.v[2].x * n, in.v[2].y * n};
+  }
+  int64_t area =
       static_cast<int64_t>(c.x - a.x) * (b.y - a.y) - static_cast<int64_t>(c.y - a.y) * (b.x - a.x);
+  // (Sub-pixel vertices may wind the other way than their whole pixels.)
+  HiResTri swapped;
+  const HiResTri *tp = &in;
+  if (in.precise && area < 0) {
+    swapped = in;
+    swapWinding(swapped);
+    std::swap(b, c);
+    area = -area;
+    tp = &swapped;
+  }
+  const HiResTri &tri = *tp;
   if (area <= 0)
     return;
   // The clip in shadow samples: 1x pixel x covers samples x*n .. x*n+n-1.
   // (VRAM shadow: X2 is at most 1023, so a sample column always lies inside
   // the buffer; Y2 may reach 1023, so rows wrap as VRAM rows do.)
-  const int minX = std::max(t.clipX0, std::min({a.x, b.x, c.x}));
-  const int minY = std::max(t.clipY0, std::min({a.y, b.y, c.y}));
-  const int maxX = std::min(t.clipX1, std::max({a.x, b.x, c.x}));
-  const int maxY = std::min(t.clipY1, std::max({a.y, b.y, c.y}));
+  const int minX = std::max<int64_t>(t.clipX0, floorDiv(std::min({a.x, b.x, c.x}), S));
+  const int minY = std::max<int64_t>(t.clipY0, floorDiv(std::min({a.y, b.y, c.y}), S));
+  const int maxX = std::min<int64_t>(t.clipX1, floorDiv(std::max({a.x, b.x, c.x}), S));
+  const int maxY = std::min<int64_t>(t.clipY1, floorDiv(std::max({a.y, b.y, c.y}), S));
   if (minX > maxX || minY > maxY)
     return;
   const size_t hw = t.stride, hh = t.rows;
@@ -303,10 +364,11 @@ void GPU::rasterShadow(const HiResTri &tri, const RasterTarget &t) {
   for (int i = 0; i < 3; ++i) {
     const Vertex &p0 = *ends[i][0], &p1 = *ends[i][1];
     const int dx = p1.x - p0.x, dy = p1.y - p0.y;
-    e[i].ey = dy;
-    e[i].ex = dx;
+    e[i].ey = static_cast<int64_t>(dy) * S;
+    e[i].ex = static_cast<int64_t>(dx) * S;
     e[i].bias = (dy > 0 || (dy == 0 && dx < 0)) ? 0 : 1;
-    e[i].row = static_cast<int64_t>(minX - p0.x) * dy - static_cast<int64_t>(minY - p0.y) * dx;
+    e[i].row = (static_cast<int64_t>(minX) * S - p0.x) * dy -
+               (static_cast<int64_t>(minY) * S - p0.y) * dx;
   }
 
   // What is fixed for the triangle, out of the sample loop.
@@ -351,9 +413,12 @@ void GPU::rasterShadow(const HiResTri &tri, const RasterTarget &t) {
   };
 
   // The span loop, specialised on texturing and shading.
-  auto raster = [&](auto texturedTag, auto gouraudTag) {
+  auto raster = [&](auto texturedTag, auto gouraudTag, auto perspTag) {
     constexpr bool kTex = decltype(texturedTag)::value;
     constexpr bool kGou = decltype(gouraudTag)::value;
+    // Clean geometry: UV interpolated perspective-correct, as u/z and 1/z
+    // (the barycentric weights over each vertex's depth).
+    constexpr bool kPersp = kTex && decltype(perspTag)::value;
     // Locals: stores through the shadow row could otherwise alias them.
     const bool raw = tri.raw, blend = tri.blend, maskCheck = maskCheck_;
     const uint16_t flat = tri.flat.raw, maskSet = maskSet_;
@@ -361,9 +426,24 @@ void GPU::rasterShadow(const HiResTri &tri, const RasterTarget &t) {
       return e[0].ey * q0 + e[1].ey * q1 + e[2].ey * q2;
     };
     SpanLerp lu, lv, lr, lg, lb;
-    if constexpr (kTex) {
+    if constexpr (kTex && !kPersp) {
       lu.setStep(dNum(tri.t[0].u, tri.t[1].u, tri.t[2].u), area);
       lv.setStep(dNum(tri.t[0].v, tri.t[1].v, tri.t[2].v), area);
+    }
+    // kPersp: numerators of u and v and the denominator, per sample.
+    double iz[3] = {}, pu = 0, pv = 0, pw = 0, dpu = 0, dpv = 0, dpw = 0;
+    int uLo = 0, uHi = 0, vLo = 0, vHi = 0;
+    if constexpr (kPersp) {
+      for (int k = 0; k < 3; ++k) {
+        iz[k] = 1.0 / tri.z[k];
+        dpu += static_cast<double>(e[k].ey) * iz[k] * tri.t[k].u;
+        dpv += static_cast<double>(e[k].ey) * iz[k] * tri.t[k].v;
+        dpw += static_cast<double>(e[k].ey) * iz[k];
+      }
+      uLo = std::min({tri.t[0].u, tri.t[1].u, tri.t[2].u});
+      uHi = std::max({tri.t[0].u, tri.t[1].u, tri.t[2].u});
+      vLo = std::min({tri.t[0].v, tri.t[1].v, tri.t[2].v});
+      vHi = std::max({tri.t[0].v, tri.t[1].v, tri.t[2].v});
     }
     if constexpr (kGou) {
       lr.setStep(dNum(tri.c[0].r, tri.c[1].r, tri.c[2].r), area);
@@ -388,7 +468,13 @@ void GPU::rasterShadow(const HiResTri &tri, const RasterTarget &t) {
       const int64_t off = xl - minX;
       const int64_t w0 = e[0].row + off * e[0].ey, w1 = e[1].row + off * e[1].ey,
                     w2 = e[2].row + off * e[2].ey;
-      if constexpr (kTex) {
+      if constexpr (kPersp) {
+        const double b0 = static_cast<double>(w0) * iz[0], b1 = static_cast<double>(w1) * iz[1],
+                     b2 = static_cast<double>(w2) * iz[2];
+        pu = b0 * tri.t[0].u + b1 * tri.t[1].u + b2 * tri.t[2].u;
+        pv = b0 * tri.t[0].v + b1 * tri.t[1].v + b2 * tri.t[2].v;
+        pw = b0 + b1 + b2;
+      } else if constexpr (kTex) {
         lu.start(w0 * tri.t[0].u + w1 * tri.t[1].u + w2 * tri.t[2].u, area);
         lv.start(w0 * tri.t[0].v + w1 * tri.t[1].v + w2 * tri.t[2].v, area);
       }
@@ -405,8 +491,27 @@ void GPU::rasterShadow(const HiResTri &tri, const RasterTarget &t) {
       uint32_t lastIdx = ~0u;
       int lastU = -1, lastV = -1;
       uint16_t lastTex = 0;
+      // kPersp: the exact UV every kSeg samples (and at the span's last),
+      // stepped linearly in 16.16 texels in between: one divide per segment.
+      constexpr int kSeg = 8;
+      int segLeft = 0;
+      int32_t uf = 0, vf = 0, duf = 0, dvf = 0;
+      // (A hair over, so a texel boundary at a vertex doesn't round down;
+      // clamped, so rounding never reads outside the polygon's UV.)
+      auto uvAt = [&](double U, double V, double Wd, int32_t &uo, int32_t &vo) {
+        const double r = 65536.0 / Wd;
+        uo = static_cast<int32_t>(std::clamp(U * r + 64.0, uLo * 65536.0, uHi * 65536.0 + 65535.0));
+        vo = static_cast<int32_t>(std::clamp(V * r + 64.0, vLo * 65536.0, vHi * 65536.0 + 65535.0));
+      };
       auto advance = [&] {
-        if constexpr (kTex) {
+        if constexpr (kPersp) {
+          pu += dpu;
+          pv += dpv;
+          pw += dpw;
+          uf += duf;
+          vf += dvf;
+          --segLeft;
+        } else if constexpr (kTex) {
           lu.step(area);
           lv.step(area);
         }
@@ -427,7 +532,27 @@ void GPU::rasterShadow(const HiResTri &tri, const RasterTarget &t) {
         if constexpr (kTex) {
           // Neighbouring samples mostly share a texel (VRAM can't change
           // during the pass), so the last one is kept.
-          const int u = static_cast<int>(lu.q), v = static_cast<int>(lv.q);
+          int u, v;
+          if constexpr (kPersp) {
+            if (segLeft <= 0) {
+              const int len = std::min(kSeg, xr - sx);
+              uvAt(pu, pv, pw, uf, vf);
+              if (len > 0) {
+                int32_t u1, v1;
+                uvAt(pu + len * dpu, pv + len * dpv, pw + len * dpw, u1, v1);
+                duf = (u1 - uf) / len;
+                dvf = (v1 - vf) / len;
+              } else {
+                duf = dvf = 0;
+              }
+              segLeft = std::max(len, 1);
+            }
+            u = uf >> 16;
+            v = vf >> 16;
+          } else {
+            u = static_cast<int>(lu.q);
+            v = static_cast<int>(lv.q);
+          }
           if (u != lastU || v != lastV) {
             lastTex = fetch(u, v);
             lastU = u;
@@ -478,10 +603,12 @@ void GPU::rasterShadow(const HiResTri &tri, const RasterTarget &t) {
   };
   using T = std::true_type;
   using F = std::false_type;
-  if (tri.textured)
-    tri.gouraud ? raster(T{}, T{}) : raster(T{}, F{});
+  if (tri.textured && tri.precise)
+    tri.gouraud ? raster(T{}, T{}, T{}) : raster(T{}, F{}, T{});
+  else if (tri.textured)
+    tri.gouraud ? raster(T{}, T{}, F{}) : raster(T{}, F{}, F{});
   else
-    tri.gouraud ? raster(F{}, T{}) : raster(F{}, F{});
+    tri.gouraud ? raster(F{}, T{}, F{}) : raster(F{}, F{}, F{});
 }
 
 bool GPU::hiResDisplayable(const DisplayState &ds) const {
@@ -2068,7 +2195,9 @@ void GPU::rasterizeTriangle(Vertex v0, Vertex v1, Vertex v2, Color16 color,
   // Check winding and swap if necessary so we have CCW
   int area = edgeFunction(v0, v1, v2);
   censusTriangle(v0, v1, v2, area == 0);
-  if (area == 0)
+  // (Clean geometry: whole pixels in a line may be a sub-pixel triangle,
+  // drawn in the shadow only.)
+  if (area == 0 && !(primPrecise_ && shadowActive()))
     return; // Degenerate
   if (polygonTooLarge(v0, v1, v2))
     return;
@@ -2078,6 +2207,8 @@ void GPU::rasterizeTriangle(Vertex v0, Vertex v1, Vertex v2, Color16 color,
   if (shadowActive()) {
     shadowTriangle({{v0, v1, v2}, {}, {color24, color24, color24}, color, false, false, false,
                    blend, 0, 0});
+    if (area == 0)
+      return;
     hrRetag_ = true;
   }
   RetagGuard retag{hrRetag_};
@@ -2132,7 +2263,7 @@ void GPU::rasterizeTexturedTriangle(Vertex v0, Vertex v1, Vertex v2,
   currentTexpage_ = tpage & 0x1FF;
   int area = edgeFunction(v0, v1, v2);
   censusTriangle(v0, v1, v2, area == 0);
-  if (area == 0)
+  if (area == 0 && !(primPrecise_ && shadowActive()))
     return;
   if (polygonTooLarge(v0, v1, v2))
     return;
@@ -2144,6 +2275,8 @@ void GPU::rasterizeTexturedTriangle(Vertex v0, Vertex v1, Vertex v2,
   if (shadowActive()) {
     shadowTriangle({{v0, v1, v2}, {t0, t1, t2}, {color, color, color}, {}, true, false, isRaw,
                    blend, tpage, clut});
+    if (area == 0)
+      return;
     hrRetag_ = true;
   }
   RetagGuard retag{hrRetag_};
@@ -2830,7 +2963,7 @@ void GPU::rasterizeGouraudTriangle(Vertex v0, Vertex v1, Vertex v2, Color24 c0,
                                    Color24 c1, Color24 c2, bool blend) {
   int area = edgeFunction(v0, v1, v2);
   censusTriangle(v0, v1, v2, area == 0);
-  if (area == 0)
+  if (area == 0 && !(primPrecise_ && shadowActive()))
     return;
   if (polygonTooLarge(v0, v1, v2))
     return;
@@ -2841,6 +2974,8 @@ void GPU::rasterizeGouraudTriangle(Vertex v0, Vertex v1, Vertex v2, Color24 c0,
   }
   if (shadowActive()) {
     shadowTriangle({{v0, v1, v2}, {}, {c0, c1, c2}, {}, false, true, false, blend, 0, 0});
+    if (area == 0)
+      return;
     hrRetag_ = true;
   }
   RetagGuard retag{hrRetag_};
@@ -2896,7 +3031,7 @@ void GPU::rasterizeGouraudTexturedTriangle(Vertex v0, Vertex v1, Vertex v2,
   currentTexpage_ = tpage & 0x1FF;
   int area = edgeFunction(v0, v1, v2);
   censusTriangle(v0, v1, v2, area == 0);
-  if (area == 0)
+  if (area == 0 && !(primPrecise_ && shadowActive()))
     return;
   if (polygonTooLarge(v0, v1, v2))
     return;
@@ -2909,6 +3044,8 @@ void GPU::rasterizeGouraudTexturedTriangle(Vertex v0, Vertex v1, Vertex v2,
   if (shadowActive()) {
     shadowTriangle({{v0, v1, v2}, {t0, t1, t2}, {c0, c1, c2}, {}, true, true, isRaw, blend,
                    tpage, clut});
+    if (area == 0)
+      return;
     hrRetag_ = true;
   }
   RetagGuard retag{hrRetag_};
@@ -3023,15 +3160,11 @@ void GPU::rasterizeGouraudTexturedTriangle(Vertex v0, Vertex v1, Vertex v2,
 void GPU::setWidescreen(int wideWidth) {
   wsW_ = std::clamp(wideWidth & ~1, 320, 640);
   wsM_ = (wsW_ - 320) / 2;
-  gtetag::setOn(wsW_ > 320 || tagOverlay_);
-  tagging_ = gtetag::on();
   // The GTE squeezes screen X by 320 / wideWidth about OFX.
   pillarbox_ = false;
   gtetag::setSqueeze(wsW_ > 320 ? 320 : 1, wsW_ > 320 ? wsW_ : 1);
-  if (wsW_ > 320)
-    packetTags_.assign(size_t{1} << kPacketTagBits, PacketTag{});
-  else
-    std::vector<PacketTag>().swap(packetTags_);
+  std::vector<PacketTag>().swap(packetTags_);
+  updateTagging();
   configureWide();
 }
 
@@ -3049,8 +3182,20 @@ void GPU::setTagOverlay(bool on) {
   tagOverlay_ = on;
   if (on)
     cls_.assign(vram_.size(), uint8_t{0});
-  gtetag::setOn(wsW_ > 320 || tagOverlay_);
+  updateTagging();
+}
+
+void GPU::updateTagging() {
+  // An internal resolution turns the tags on for Clean geometry, which can
+  // then be switched at any time (setPreciseGeometry).
+  gtetag::setOn(wsW_ > 320 || tagOverlay_ || hrScale_ > 1);
   tagging_ = gtetag::on();
+  if (wsW_ > 320 || hrScale_ > 1) {
+    if (packetTags_.empty())
+      packetTags_.assign(size_t{1} << kPacketTagBits, PacketTag{});
+  } else {
+    std::vector<PacketTag>().swap(packetTags_);
+  }
 }
 
 void GPU::configureWide() {
@@ -3074,8 +3219,8 @@ void GPU::configureWide() {
 
 void GPU::classify(const uint32_t *words, int count, bool sext11, uint32_t addr) {
   prim3D_ = count > 0;
-  primSqueezed_ = false;
-  wideMapN_ = 0;
+  primSqueezed_ = primPrecise_ = false;
+  wideMapN_ = precMapN_ = 0;
   primSprite_ = false;
   primX0_ = primY0_ = 1 << 20;
   primX1_ = primY1_ = -(1 << 20);
@@ -3105,6 +3250,32 @@ void GPU::classify(const uint32_t *words, int count, bool sext11, uint32_t addr)
     wideMapN_ = 0;
     primSqueezed_ = false;
   }
+  // Clean geometry: a polygon whose every vertex has its sub-pixel data. The
+  // word must be the GTE's own (a copy masked to 11 bits draws elsewhere).
+  const bool pgxp = count >= 3 && pgxp_.load(std::memory_order_relaxed);
+  auto exactWord = [](uint32_t w) {
+    const int x = static_cast<int16_t>(w & 0xFFFF), y = static_cast<int16_t>(w >> 16);
+    return x == ((x << 21) >> 21) && y == ((y << 21) >> 21);
+  };
+  if (prim3D_ && pgxp) {
+    primPrecise_ = true;
+    for (int i = 0; i < count && primPrecise_; ++i) {
+      int32_t ox = 0;
+      gtetag::Precise p;
+      if (!exactWord(words[i]) || !gtetag::lookupPrecise(words[i], ox, p))
+        primPrecise_ = false;
+      else
+        precMap_[precMapN_++] = {static_cast<int16_t>(words[i] & 0xFFFF) + drawOffsetX_,
+                                 static_cast<int16_t>(words[i] >> 16) + drawOffsetY_, p};
+    }
+    if (!primPrecise_)
+      precMapN_ = 0;
+  }
+  if (hrTiming_ && count >= 3 && prim3D_) {
+    hrPolys3D_.fetch_add(1, std::memory_order_relaxed);
+    if (primPrecise_)
+      hrPolysPrecise_.fetch_add(1, std::memory_order_relaxed);
+  }
   // packetTags_: remember a 3D polygon by its address; a polygon drawn again
   // from the same packet, unchanged, after its tags aged out is still 3D.
   if (addr && count > 0 && count <= 4 && !packetTags_.empty()) {
@@ -3117,6 +3288,9 @@ void GPU::classify(const uint32_t *words, int count, bool sext11, uint32_t addr)
         e.words[i] = words[i];
         e.orig[i] = wideMap_[i].ox - drawOffsetX_;
       }
+      e.hasP = primPrecise_;
+      for (int i = 0; i < precMapN_; ++i)
+        e.p[i] = precMap_[i].p;
     } else if (e.addr == addr && e.n == count &&
                std::equal(words, words + count, e.words)) {
       prim3D_ = true;
@@ -3125,6 +3299,11 @@ void GPU::classify(const uint32_t *words, int count, bool sext11, uint32_t addr)
       for (int i = 0; i < count; ++i) {
         int x = static_cast<int16_t>(words[i] & 0xFFFF), y = static_cast<int16_t>(words[i] >> 16);
         wideMap_[wideMapN_++] = {x + drawOffsetX_, y + drawOffsetY_, e.orig[i] + drawOffsetX_};
+      }
+      if (e.hasP && pgxp) {
+        primPrecise_ = true;
+        for (int i = 0; i < count; ++i)
+          precMap_[precMapN_++] = {wideMap_[i].x, wideMap_[i].y, e.p[i]};
       }
     }
   }
@@ -3316,16 +3495,21 @@ void GPU::wideTriangle(const HiResTri &tri) {
   for (int i = 0; i < 3; ++i)
     t.v[i] = {layer ? layerX(s, tri.v[i].x) : wideX(s, tri.v[i].x, tri.v[i].y),
               tri.v[i].y - ay};
+  // Clean geometry: the unsqueezed X's whole part is wideX's.
+  if (t.precise && (layer || !prim3D_))
+    t.precise = false;
+  if (t.precise)
+    for (int i = 0; i < 3; ++i) {
+      t.px[i] = t.v[i].x * 65536 + tri.fox[i];
+      t.py[i] = tri.py[i] - ay * 65536;
+    }
   if (layer && !tri.blend && primY0_ <= ay && primY1_ >= ay + 224)
     markCleared(s);
   // (The unsqueezed X keeps the winding; rounding could only flatten it.)
   const int64_t area = static_cast<int64_t>(t.v[2].x - t.v[0].x) * (t.v[1].y - t.v[0].y) -
                        static_cast<int64_t>(t.v[2].y - t.v[0].y) * (t.v[1].x - t.v[0].x);
-  if (area < 0) {
-    std::swap(t.v[1], t.v[2]);
-    std::swap(t.t[1], t.t[2]);
-    std::swap(t.c[1], t.c[2]);
-  }
+  if (area < 0)
+    swapWinding(t);
   rasterShadow(t, wideTarget(s));
   if (prim3D_ && primSqueezed_)
     wide_[s].n3d.fetch_add(1, std::memory_order_relaxed);

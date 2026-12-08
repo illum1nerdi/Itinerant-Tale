@@ -1,7 +1,9 @@
 // Widescreen setting and GTE output tags (see widescreen.h).
 #include "runtime/gpu/widescreen.h"
 
+#include <algorithm>
 #include <array>
+#include <cstdlib>
 #include <atomic>
 #include <cctype>
 #include <string>
@@ -79,6 +81,9 @@ struct Entry {
   int32_t orig = 0;
   uint32_t stamp = 0; // generation; 0 never matches
   bool squeezed = false; // projected with the squeeze on (setSqueeze)
+  bool hasP = false;     // `p` is valid
+  bool amb = false;      // two different points this VBlank (no `p`)
+  Precise p;
 };
 std::array<Entry, kSize> g_table{};
 std::atomic<uint32_t> g_gen{kMaxAge + 1};
@@ -99,7 +104,7 @@ void setSqueeze(int32_t num, int32_t den) {
   g_squeezeDen = den;
 }
 
-void record(uint32_t sxyWord, int32_t origX) {
+void record(uint32_t sxyWord, int32_t origX, const Precise *p) {
   const bool squeezed = g_squeezeNum != g_squeezeDen;
   sxyWord = norm(sxyWord);
   const uint32_t gen = g_gen.load(std::memory_order_relaxed);
@@ -108,9 +113,24 @@ void record(uint32_t sxyWord, int32_t origX) {
   for (uint32_t i = 0; i < kProbes; ++i) {
     Entry &e = g_table[(h + i) & (kSize - 1)];
     if (e.key == sxyWord && e.stamp != 0) { // the same word again: latest wins
+      // ... except for the sub-pixel data within one VBlank: a far and a
+      // near point on the same whole pixel (depths more than 1/16 apart)
+      // are ambiguous, and their polygons fall back to whole pixels. (The
+      // position can only be off by under a pixel; the depth would warp
+      // the texture. Closer depths are the same surface: latest wins, as
+      // exact matching dropped a quarter of the Wine Cellar's polygons.)
+      auto farApart = [](uint16_t a, uint16_t b) {
+        return std::abs(static_cast<int>(a) - static_cast<int>(b)) * 16 > std::max(a, b);
+      };
+      const bool ambiguous =
+          e.stamp == gen && (e.amb || (e.hasP != (p != nullptr)) ||
+                             (p && e.hasP && farApart(e.p.z, p->z)));
       e.orig = origX;
       e.stamp = gen;
       e.squeezed = squeezed;
+      e.amb = ambiguous;
+      e.hasP = p != nullptr && !ambiguous;
+      e.p = e.hasP ? *p : Precise{};
       return;
     }
     if (!victim && !fresh(e.stamp, gen))
@@ -126,6 +146,9 @@ void record(uint32_t sxyWord, int32_t origX) {
   victim->orig = origX;
   victim->stamp = gen;
   victim->squeezed = squeezed;
+  victim->hasP = p != nullptr;
+  victim->amb = false;
+  victim->p = p ? *p : Precise{};
 }
 
 bool lookup(uint32_t word, int32_t &origX, bool *squeezed) {
@@ -138,6 +161,23 @@ bool lookup(uint32_t word, int32_t &origX, bool *squeezed) {
       origX = e.orig;
       if (squeezed)
         *squeezed = e.squeezed;
+      return true;
+    }
+  }
+  return false;
+}
+
+bool lookupPrecise(uint32_t word, int32_t &origX, Precise &p) {
+  word = norm(word);
+  const uint32_t gen = g_gen.load(std::memory_order_relaxed);
+  const uint32_t h = slotOf(word);
+  for (uint32_t i = 0; i < kProbes; ++i) {
+    const Entry &e = g_table[(h + i) & (kSize - 1)];
+    if (e.key == word && fresh(e.stamp, gen)) {
+      if (!e.hasP)
+        return false;
+      origX = e.orig;
+      p = e.p;
       return true;
     }
   }

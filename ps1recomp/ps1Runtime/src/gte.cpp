@@ -413,12 +413,29 @@ void GTE::doRTPS(CPUContext *ctx, uint8_t vecIdx, bool sf, bool lm,
     // Widescreen / the 3D-2D overlay (runtime/gpu/widescreen.h): squeeze X
     // about OFX (1/1 at 4:3), and remember the word with its original X.
     const int64_t ofx = static_cast<int64_t>(static_cast<int32_t>(ctx->cop2c[GTE_OFX]));
-    const int64_t orig = sx >> 16;
+    const int64_t origFull = sx, orig = sx >> 16;
     if (ps1::gpu::gtetag::g_squeezeNum != ps1::gpu::gtetag::g_squeezeDen)
       sx = ofx + (sx - ofx) * ps1::gpu::gtetag::g_squeezeNum / ps1::gpu::gtetag::g_squeezeDen;
     pushSXY(ctx, static_cast<int32_t>(sx >> 16), static_cast<int32_t>(sy >> 16));
+    // The sub-pixel part the SXY word drops (the Geometry setting's Clean
+    // mode): only when the word is the unsaturated whole part of sx/sy and
+    // the divide didn't overflow, so whole part + fraction is the true point.
+    const uint16_t h = static_cast<uint16_t>(ctx->cop2c[GTE_H]);
+    const uint16_t sz3 = static_cast<uint16_t>(ctx->cop2d[GTE_SZ3]);
+    const int64_t ix = sx >> 16, iy = sy >> 16;
+    ps1::gpu::gtetag::Precise p;
+    const bool precise = sz3 != 0 && static_cast<uint32_t>(h) < static_cast<uint32_t>(sz3) * 2 &&
+                         ix >= -0x400 && ix <= 0x3FF && iy >= -0x400 && iy <= 0x3FF &&
+                         orig >= -4096 && orig <= 4095;
+    if (precise) {
+      p.fx = static_cast<uint16_t>(sx & 0xFFFF);
+      p.fy = static_cast<uint16_t>(sy & 0xFFFF);
+      p.fox = static_cast<uint16_t>(origFull & 0xFFFF);
+      p.z = sz3;
+    }
     ps1::gpu::gtetag::record(ctx->cop2d[GTE_SXY2],
-                             static_cast<int32_t>(std::clamp<int64_t>(orig, -4096, 4095)));
+                             static_cast<int32_t>(std::clamp<int64_t>(orig, -4096, 4095)),
+                             precise ? &p : nullptr);
   } else {
     pushSXY(ctx, static_cast<int32_t>(sx >> 16), static_cast<int32_t>(sy >> 16));
   }

@@ -405,6 +405,26 @@ TEST(SettingsMenu, LeftRightChangeTheRowUnderTheCursor) {
   EXPECT_FLOAT_EQ(m.values().crtCurvature, 0.1f);
 }
 
+// Geometry: Clean (the default) or Original, right after the internal
+// resolution.
+TEST(SettingsMenu, Geometry) {
+  SettingsMenu m(PortSettings{}, SettingsContext{});
+  const auto its = m.items();
+  const int geo = static_cast<int>(std::find(its.begin(), its.end(), Item::Geometry) - its.begin());
+  const int res =
+      static_cast<int>(std::find(its.begin(), its.end(), Item::InternalRes) - its.begin());
+  ASSERT_EQ(geo, res + 1);
+  EXPECT_TRUE(m.values().geometryClean);
+  EXPECT_EQ(m.view({}).rows[geo].value, "Clean");
+  while (m.cursor() < geo)
+    m.handle(Action::Down);
+  m.handle(Action::Right);
+  EXPECT_FALSE(m.values().geometryClean);
+  EXPECT_EQ(m.view({}).rows[geo].value, "Original");
+  m.handle(Action::Left);
+  EXPECT_TRUE(m.values().geometryClean);
+}
+
 // Dithering is one three-way choice; the internal resolution shows when it
 // takes effect.
 TEST(SettingsMenu, DitheringAndInternalResolution) {

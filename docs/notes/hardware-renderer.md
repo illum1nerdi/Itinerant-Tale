@@ -193,6 +193,16 @@ The octant mask may hide whole objects at the new edges. That needs one mips-ana
 
 **Offscreen buffers as textures.** A framebuffer-textured sprite may now sample a slot the display never showed (the cutscene glow's buffer at (704,256), a 320x224 draw area) once it is `cleared` and holds squeezed 3D, so 3D drawn into its margins reaches the frame's margins; the copy's edge test allows the glow's ±2 px offsets. Not yet seen on screen at 16:9: the glow seen so far is in cinematics, which are 4:3 now.
 
+## Geometry precision (ROADMAP "Geometry precision"; increment 1, 2026-12-08)
+
+Settings → Video "Geometry": **Clean** (default) or **Original** (`[display] geometry`, `PS1_PGXP=1/0`, switches live; `PS1_PGXP_AB=<n>` alternates every n VBlanks for A/B captures). Our own implementation of the PGXP idea, value-keyed like VagrantStory-Port's notes describe (no DuckStation code read).
+
+- **GTE:** `doRTPS` keeps the 16 fraction bits its SXY word drops (X after the squeeze, the unsqueezed X, Y) and SZ3 in the gtetag entry of that word (`gtetag::Precise`). None when a coordinate saturates or the divide overflows, and none for a word that a far and a near point (depths more than 1/16 apart) projected to in the same VBlank (ambiguous: they would swap depths and warp the texture; requiring exact equality instead dropped a quarter of the polygons). Value matching follows the game's copies through registers, scratchpad and BATTLE's `$gp`/`$fp` code, and works the same on both CPU executors (one GTE).
+- **GPU:** `classify` looks every polygon vertex up; the word must be the GTE's own (a masked 11-bit copy that reads differently as int16 doesn't count). All vertices found → `primPrecise_`, and the display-only passes (N x shadow, wide buffer) draw it with vertices in 1/16 sample, moved half a pixel up-left (so they sit within half a pixel of the console's truncated vertex), and perspective-correct UV (u/z, 1/z; one divide per 8 samples, linear between, clamped to the polygon's UV range). Gouraud colour stays affine. Any vertex missing → the whole polygon takes the unchanged integer path (never mixed). Frozen ordering tables keep their sub-pixel data through `packetTags_` (now also on at 4:3 with N > 1).
+- **VRAM is unchanged:** the 1x pass is the same. Since the sub-pixel shadow need not cover every pixel the 1x pass draws, `plot()` drops (instead of re-tagging) a block the shadow pass left stale. Integer-degenerate triangles that are not degenerate at sub-pixel precision are drawn into the shadow only (no cracks).
+- **Measured** (Wine Cellar, 3x, `PS1_PRESENT_TIMING=1`): 99.1% of 3D polygons get sub-pixel data; shadow pass 3.3 → 4.25 ms per VBlank. At 1x without widescreen there is no display-only pass, so Clean changes nothing there (1x widescreen's wide buffer does use it).
+- **Limits:** 2D-classified 3D (the near-camera wall quads of another emitter, offset vertices, sprites) stays whole-pixel. A sub-pixel polygon next to a whole-pixel one (a vertex without data, an ambiguous word) can leave a sliver up to half a pixel showing what was under the edge (reviewer, 2026-12-08: accepted; snapping such neighbours is a later step).
+
 ## Increments, in order
 
 | # | Increment | Done when |

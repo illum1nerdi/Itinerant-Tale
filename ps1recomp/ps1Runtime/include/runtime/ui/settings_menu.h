@@ -11,7 +11,8 @@
 //
 // Categories (L1/R1, or Left/Right on the category row at the top):
 //   Video     display mode, scaling, filter, scanline strength, signal, CRT
-//             curvature, brightness, gamma, dithering, internal resolution
+//             curvature, brightness, gamma, dithering, internal resolution,
+//             geometry, aspect ratio
 //   Audio     volume, sound while fast forwarding
 //   Gameplay  confirm/cancel layout, storage chest, chest limits, save list,
 //             list paging, hold menu for map (and how long), fast-forward
@@ -40,6 +41,7 @@ struct PortSettings {
   float brightness = 0.0f;
   float gamma = 1.0f;
   gpu::DitherStyle dithering = gpu::DitherStyle::Original;
+  bool geometryClean = true; // Clean (sub-pixel, perspective) or Original
   int internalRes = 1; // 1..4; takes effect on the next start
   int aspectRatio = 0; // a gpu::AspectRatio; takes effect on the next start
   // Audio
@@ -80,7 +82,7 @@ public:
   enum class Item {
     // Video
     DisplayMode, Scaling, Filter, Scanlines, Signal, Curvature, Brightness, Gamma, Dither,
-    InternalRes, Aspect,
+    InternalRes, Geometry, Aspect,
     // Audio
     Volume, FastForwardAudio,
     // Gameplay
