@@ -293,6 +293,7 @@ state_bad = "STATE {slot} IS DAMAGED"
 state_mismatch = "STATE {slot} IS FROM ANOTHER BUILD"
 state_needs_interp = "SAVE STATES NEED THE INTERPRETER"
 state_waiting = "SAVING STATE {slot}..."
+state_confirm = "PRESS AGAIN TO LOAD SLOT {slot}"
 
 # --- Title screen -----------------------------------------------------------
 [title]

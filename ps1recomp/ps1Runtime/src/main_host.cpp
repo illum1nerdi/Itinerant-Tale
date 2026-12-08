@@ -482,6 +482,9 @@ static std::atomic<int> g_stateSlot{1};
 static std::atomic<int> g_stateSaveRequest{-1}; // slot; -1 none
 static std::atomic<int> g_stateLoadRequest{-1};
 static std::atomic<bool> g_stateWriting{false};
+// Pad buttons (PS1 bits) of a closed save-state chord, held back from the game
+// until the chord's buttons are all let go (the pad filter applies it).
+static std::atomic<uint16_t> g_stateChordMask{0};
 static std::string g_stateDir = "savestates";
 static std::string g_stateGame;     // the disc's serial (or the config's name)
 static std::string g_cpuMetadata;   // the interpreter's metadata (a load on recomp)
@@ -501,7 +504,8 @@ static void showStateSlot(ps1::gpu::OsdBanner banner, int slot, uint32_t ms) {
   std::string err;
   const std::string path = ps1::savestate::slotPath(g_stateDir, g_stateGame, slot);
   if (ps1::savestate::readInfo(path, info, err) != ps1::savestate::Problem::None) {
-    ps1::gpu::osd().showState(banner == ps1::gpu::OsdBanner::StateSlot
+    ps1::gpu::osd().showState(banner == ps1::gpu::OsdBanner::StateSlot ||
+                                      banner == ps1::gpu::OsdBanner::StateConfirm
                                   ? ps1::gpu::OsdBanner::StateEmpty
                                   : banner,
                               slot, ms);
@@ -526,6 +530,27 @@ static void requestStateSave(const char *why) {
 }
 static void requestStateLoad(const char *why) {
   const int slot = g_stateSlot.load(std::memory_order_relaxed);
+  // A player's load (F7, the pad chord) asks to be pressed again within 2 s;
+  // scripts and the PS1_STATE_* test hooks don't (PS1_STATE_CONFIRM=0: nor
+  // the keys).
+  static const bool skipAll = [] {
+    const char *e = std::getenv("PS1_STATE_CONFIRM");
+    return e && std::string(e) == "0";
+  }();
+  const bool interactive = std::string(why) == "F7" || std::string(why) == "controller";
+  if (interactive && !skipAll) {
+    static int armedSlot = -1;
+    static uint32_t armedAt = 0;
+    const uint32_t now = SDL_GetTicks();
+    if (armedSlot != slot || now - armedAt > 2000) {
+      armedSlot = slot;
+      armedAt = now;
+      showStateSlot(ps1::gpu::OsdBanner::StateConfirm, slot, 2000);
+      fmt::print("[state] load from slot {}: press again to confirm ({})\n", slot, why);
+      return;
+    }
+    armedSlot = -1;
+  }
   g_stateLoadRequest.store(slot, std::memory_order_release);
   fmt::print("[state] load from slot {} requested ({})\n", slot, why);
 }
@@ -808,7 +833,8 @@ static uint32_t hostTouchButtons() {
 }
 static void applyTouchControls() {
 #if defined(__ANDROID__)
-  ps1::platform::setTouchControls(g_touchEnabled, g_touchOpacity);
+  ps1::platform::setTouchControls(g_touchEnabled, g_touchOpacity,
+                                  ps1::gpu::wideWidth() * 100 / 240);
 #endif
 }
 // No gamepad (left): on Android the prompts show the touch buttons' shapes.
@@ -5249,6 +5275,8 @@ int main(int argc, char *argv[]) {
                        lastWall = std::optional<std::chrono::steady_clock::time_point>{}](int port, uint16_t buttons) mutable {
       if (port != 0)
         return buttons;
+      buttons = static_cast<uint16_t>(
+          buttons & ~g_stateChordMask.load(std::memory_order_relaxed));
       const uint8_t *ram = memory.ramPtr();
       const bool mapDown = g_mapKeyDown.load(std::memory_order_relaxed) ||
                            g_mapPadDown.load(std::memory_order_relaxed) ||
@@ -5970,6 +5998,28 @@ int main(int argc, char *argv[]) {
             saveHeld = s;
             loadHeld = l;
             slotHeld = n;
+            // A closed chord's buttons don't reach the game, until they are
+            // all up again. Select alone and other combos still do.
+            static uint16_t chordMask = 0;
+            static uint32_t chordSdl = 0;
+            if (s || l || n) {
+              const auto fam = padFamilyOf(event.cbutton.which);
+              for (const auto *c : {&g_bindings.stateSaveChord, &g_bindings.stateLoadChord,
+                                    &g_bindings.stateSlotChord}) {
+                if (!ps1::input::Bindings::chordDown(*c, padDownMask))
+                  continue;
+                for (int b : *c) {
+                  chordMask = static_cast<uint16_t>(
+                      chordMask | g_bindings.pad(static_cast<uint8_t>(b), fam));
+                  if (b >= 0 && b < 32)
+                    chordSdl |= 1u << b;
+                }
+              }
+            } else if (chordMask && !(padDownMask & chordSdl)) {
+              chordMask = 0;
+              chordSdl = 0;
+            }
+            g_stateChordMask.store(chordMask, std::memory_order_relaxed);
           }
         }
         break;

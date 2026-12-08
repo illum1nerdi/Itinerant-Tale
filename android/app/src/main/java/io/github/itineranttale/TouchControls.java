@@ -24,9 +24,11 @@ import android.view.View;
  * game's own picture is scaled) and blown up without filtering, so they look
  * like the game's pixels rather than smooth phone widgets.
  *
- * In landscape the 4:3 picture leaves a column on each side: the buttons
- * live there (d-pad and L buttons left, face and R buttons right); on a
- * squarer screen they overlap the picture's edges.
+ * In landscape the picture (4:3, or the widescreen one) leaves a column on
+ * each side: the buttons live there (d-pad and L buttons left, face and R
+ * buttons right), shrunk to fit a narrow column. Only when there is hardly a
+ * column (a squarer screen, or a picture as wide as the screen) do they
+ * overlap the picture's edges.
  *
  * Multi-touch: every finger presses what it is over, and can slide from one
  * button to another; the d-pad takes diagonals, and a finger between two
@@ -121,15 +123,39 @@ public class TouchControls extends View {
         mDrawn = -1;
     }
 
+    /** The picture's aspect (width over height; 4/3 unless widescreen is on). */
+    void setPictureAspect(float aspect) {
+        if (aspect < 1f)
+            aspect = 4f / 3f;
+        if (aspect == mAspect)
+            return;
+        mAspect = aspect;
+        if (mBitmap != null) {
+            arrange(mBitmap.getWidth(), mBitmap.getHeight());
+            mDrawn = -1;
+            invalidate();
+        }
+    }
+
+    private float mAspect = 4f / 3f;
+
     private void arrange(int lw, int lh) {
-        final float u = lh / 240f; // one PS1 line
-        // The side columns the 4:3 picture leaves; the buttons sit in their
-        // middle, or near the edges when the columns are narrow.
-        final float margin = Math.max(0, (lw - lh * 4f / 3f) / 2f);
-        final float colHalf = Math.max(margin / 2f, 48 * u);
+        final float u0 = lh / 240f; // one PS1 line
+        // The side columns the picture (4:3, or the wide one) leaves. The
+        // controls are drawn in whole at 78 lines wide (the face buttons'
+        // cluster); in a narrower column they shrink to fit it, so they never
+        // cover the picture. Only when the picture leaves (almost) no column
+        // (e.g. 21:9 on a 20:9 phone) do they sit at their smallest size at
+        // the screen's edges, over the picture: the last resort.
+        final float picW = Math.min(lw, lh * mAspect);
+        final float margin = Math.max(0, (lw - picW) / 2f);
+        final float fullW = 78 * u0, minK = 0.55f;
+        final float k = Math.max(minK, Math.min(1f, margin / fullW));
+        final float u = u0 * k; // one line of a control
+        final float colHalf = margin >= fullW * minK ? margin / 2f : 39 * u;
         final float leftX = colHalf, rightX = lw - colHalf;
 
-        final float shW = 40 * u, shH = 15 * u, gap = 4 * u, top = 8 * u;
+        final float shW = 40 * u, shH = 15 * u, gap = 4 * u, top = 8 * u0;
         place(L2, leftX - shW / 2, top, shW, shH);
         place(L1, leftX - shW / 2, top + shH + gap, shW, shH);
         place(R2, rightX - shW / 2, top, shW, shH);
@@ -149,7 +175,7 @@ public class TouchControls extends View {
         placeRound(CROSS, rightX, midY + d, r);
         placeRound(SQUARE, rightX - d, midY, r);
 
-        final float pillW = 40 * u, pillH = 12 * u, bottom = lh - 8 * u - pillH;
+        final float pillW = 40 * u, pillH = 12 * u, bottom = lh - 8 * u0 - pillH;
         place(SELECT, leftX - pillW / 2, bottom, pillW, pillH);
         place(START, rightX - pillW / 2, bottom, pillW, pillH);
     }

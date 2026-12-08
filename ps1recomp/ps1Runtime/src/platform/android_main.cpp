@@ -141,14 +141,15 @@ uint32_t touchButtons() {
   return g_touchButtons.load(std::memory_order_acquire) | pressed;
 }
 
-void setTouchControls(bool enabled, int opacityPercent) {
+void setTouchControls(bool enabled, int opacityPercent, int pictureAspectX100) {
   auto *env = static_cast<JNIEnv *>(SDL_AndroidGetJNIEnv());
   auto activity = static_cast<jobject>(SDL_AndroidGetActivity());
   if (!env || !activity)
     return;
   jclass cls = env->GetObjectClass(activity);
-  if (jmethodID m = env->GetMethodID(cls, "setTouchControls", "(ZI)V"))
-    env->CallVoidMethod(activity, m, static_cast<jboolean>(enabled), static_cast<jint>(opacityPercent));
+  if (jmethodID m = env->GetMethodID(cls, "setTouchControls", "(ZII)V"))
+    env->CallVoidMethod(activity, m, static_cast<jboolean>(enabled), static_cast<jint>(opacityPercent),
+                        static_cast<jint>(pictureAspectX100));
   if (env->ExceptionCheck()) {
     env->ExceptionDescribe();
     env->ExceptionClear();

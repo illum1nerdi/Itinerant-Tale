@@ -147,8 +147,10 @@ public class ItinerantActivity extends SDLActivity {
     }
 
     /** Called from native code (the Settings menu; at start-up). */
-    public void setTouchControls(boolean enabled, int opacityPercent) {
+    public void setTouchControls(boolean enabled, int opacityPercent, int pictureAspectX100) {
         runOnUiThread(() -> {
+            if (mTouch != null)
+                mTouch.setPictureAspect(pictureAspectX100 / 100f);
             mTouchEnabled = enabled;
             mTouchOpacity = Math.max(10, Math.min(100, opacityPercent));
             updateTouchVisibility();

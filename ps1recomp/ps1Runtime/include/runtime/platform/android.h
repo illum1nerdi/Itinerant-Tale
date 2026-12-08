@@ -84,7 +84,9 @@ inline constexpr uint32_t kTouchFastForward = 1u << 16;
 uint32_t touchButtons();
 // The Settings menu's choices: the overlay on (it still hides itself while a
 // gamepad is connected) and its opacity, 10..100 percent.
-void setTouchControls(bool enabled, int opacityPercent);
+/// `pictureAspectX100`: the picture's width over height times 100 (133 at 4:3),
+/// so the buttons stay in the side bars.
+void setTouchControls(bool enabled, int opacityPercent, int pictureAspectX100);
 
 } // namespace ps1::platform
 
