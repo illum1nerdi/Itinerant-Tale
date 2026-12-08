@@ -5670,6 +5670,8 @@ int main(int argc, char *argv[]) {
         ps1::debug::setCurrentVblank(newCount);
         if (auto *states = ps1::debug::stateRing())
           states->push(sampleGameState(memory, newCount));
+        if (auto *ins = ps1::debug::inputRing())
+          ins->push(newCount, input.buttonState(0));
         // PS1_PGXP_AB=<n> (A/B captures, debug): Geometry is Clean for n
         // VBlanks, then Original for n, and so on.
         static const int pgxpAB = [] {
@@ -5730,6 +5732,15 @@ int main(int argc, char *argv[]) {
 #endif
             std::strftime(when, sizeof when, "%Y-%m-%d %H:%M:%S", &localNow);
             c.inputs = padLog.changes();
+            auto fillInputScript = [](ps1::debug::BugReportCapture &c) {
+              if (auto *ins = ps1::debug::inputRing(); ins && ins->size() > 0) {
+                c.inputScript = ps1::debug::inputScriptText(*ins);
+                c.summary.hasInputs = !c.inputScript.empty();
+                c.summary.inputsFrom = ins->at(0).vblank;
+                c.summary.inputsTo = ins->at(ins->size() - 1).vblank;
+              }
+            };
+            fillInputScript(c);
             if (auto *states = ps1::debug::stateRing()) {
               c.states.reserve(states->size());
               for (std::size_t i = 0; i < states->size(); ++i)
@@ -6546,6 +6557,12 @@ int main(int argc, char *argv[]) {
         if (auto *states = ps1::debug::stateRing())
           for (std::size_t i = 0; i < states->size(); ++i)
             c.states.push_back(states->at(i));
+        if (auto *ins = ps1::debug::inputRing(); ins && ins->size() > 0) {
+          c.inputScript = ps1::debug::inputScriptText(*ins);
+          c.summary.hasInputs = !c.inputScript.empty();
+          c.summary.inputsFrom = ins->at(0).vblank;
+          c.summary.inputsTo = ins->at(ins->size() - 1).vblank;
+        }
         if (auto *ev = ps1::debug::eventRing()) {
           c.events = ev->text(v);
           c.summary.lastEvents = ev->last(10);

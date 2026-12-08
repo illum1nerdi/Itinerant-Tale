@@ -160,6 +160,7 @@ namespace {
 std::atomic<uint32_t> g_vblank{0};
 StateRing *g_state = nullptr;
 EventRing *g_events = nullptr;
+InputRing *g_inputs = nullptr;
 } // namespace
 
 void setCurrentVblank(uint32_t v) { g_vblank.store(v, std::memory_order_relaxed); }
@@ -170,10 +171,78 @@ void initReportRings() {
     g_state = new StateRing(kRingVblanks);
   if (!g_events)
     g_events = new EventRing(4096);
+  if (!g_inputs)
+    g_inputs = new InputRing(kRingVblanks);
 }
 
 StateRing *stateRing() { return g_state; }
 EventRing *eventRing() { return g_events; }
+InputRing *inputRing() { return g_inputs; }
+
+InputRing::InputRing(std::size_t capacity)
+    : buf_(new InputRecord[capacity ? capacity : 1]), cap_(capacity ? capacity : 1) {}
+
+void InputRing::push(uint32_t vblank, uint16_t pad) {
+  buf_[head_] = InputRecord{vblank, pad};
+  head_ = (head_ + 1) % cap_;
+  if (count_ < cap_)
+    ++count_;
+}
+
+void dumpInputScript(const InputRing &ring, void (*write)(void *, const char *, std::size_t),
+                     void *ctx) {
+  // Names in the order of BTN_* bit 0..15.
+  static constexpr const char *kNames[16] = {"select", "l3", "r3",   "start", "up",   "right",
+                                             "down",   "left", "l2", "r2",    "l1",   "r1",
+                                             "triangle", "circle", "cross", "square"};
+  uint32_t runStart[16];
+  bool held[16] = {};
+  bool first = true;
+  uint32_t prev = 0;
+  char item[64];
+  auto emit = [&](int b, uint32_t endExclusive) {
+    const int n = std::snprintf(item, sizeof item, "%s%u:%s/%u", first ? "" : ",", runStart[b],
+                                kNames[b], endExclusive - runStart[b]);
+    if (n > 0)
+      write(ctx, item, static_cast<std::size_t>(n));
+    first = false;
+    held[b] = false;
+  };
+  const std::size_t count = std::min(ring.size(), ring.capacity());
+  for (std::size_t i = 0; i < count; ++i) {
+    const InputRecord &r = ring.at(i);
+    if (i > 0 && r.vblank != prev + 1) // a gap: every run ended at prev + 1
+      for (int b = 0; b < 16; ++b)
+        if (held[b])
+          emit(b, prev + 1);
+    for (int b = 0; b < 16; ++b) {
+      const bool down = (r.pad & (1u << b)) == 0;
+      if (down && !held[b]) {
+        held[b] = true;
+        runStart[b] = r.vblank;
+      } else if (!down && held[b]) {
+        emit(b, r.vblank);
+      }
+    }
+    prev = r.vblank;
+  }
+  for (int b = 0; b < 16; ++b)
+    if (held[b])
+      emit(b, prev + 1);
+}
+
+std::string inputScriptText(const InputRing &ring) {
+  std::string out;
+  dumpInputScript(
+      ring, [](void *c, const char *p, std::size_t n) { static_cast<std::string *>(c)->append(p, n); },
+      &out);
+  return out;
+}
+
+void dumpInputsRaw(void (*write)(void *, const char *, std::size_t), void *ctx) {
+  if (g_inputs)
+    dumpInputScript(*g_inputs, write, ctx);
+}
 
 void noteLogLine(std::string_view line, int level) {
   if (g_events && isEventLine(line, level))

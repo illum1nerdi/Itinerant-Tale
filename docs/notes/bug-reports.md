@@ -41,6 +41,7 @@ into the run's folder (`runs/<run>/bug_reports/`).
 |---|---|
 | `note.txt` | questions to answer: what happened, what you expected, what you did just before, how often |
 | `report.json` | build (git commit at configure time, "+dirty" if the tree had changes, and the compile time), local time, trigger, VBlank, speed and fast forward, renderer, config, controls file, disc image, colour and screen settings |
+| `inputs.txt` | the last 5 minutes of pad input as a `PS1_INPUT_SCRIPT` (one line, `<vblank>:<button>/<frames>` per held run, from the ring in `report_rings.h`). Replay: load a save state taken at or before the first VBlank (see summary.txt), then run with `PS1_INPUT_SCRIPT=@inputs.txt`. Buttons only (the game reads a digital pad) |
 | `inputs.csv` | every pad state since boot, as changes only: VBlank, both pads' raw words and the held buttons by name |
 | `screen.png` | the frame on screen at the report, as the window shows it (true colour included) |
 | `shots/vblank_<n>.png` | one picture per 60 VBlanks, the last 30 |
@@ -101,7 +102,7 @@ A report is about 4 MB plus the PNGs (a busy frame is ~90 KB).
   walks the ISO directory once).
 - **Crash and hang.** On a crash (exception, signal, terminate, abort) the
   existing crash dump also writes `crashes/crash_<stamp>.state.csv` and
-  `.events.log` beside the crash log, using only fixed buffers and raw writes
+  `.events.log` and `.inputs.txt` beside the crash log, using only fixed buffers and raw writes
   (no allocation, no locks), so it is safe in the handler. No RAM or pictures
   there (`crashes/` is ignored; keeping it game-data free). A hang watchdog on
   the main thread (the guest VBlank counter has not moved for 20 s, no menu

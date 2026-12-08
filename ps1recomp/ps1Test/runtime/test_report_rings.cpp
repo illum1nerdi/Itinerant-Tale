@@ -5,9 +5,93 @@
 #include <runtime/debug/bug_report.h>
 #include <runtime/debug/report_rings.h>
 
+#include <runtime/input/input_script.h>
+
+#include <filesystem>
+#include <fstream>
 #include <string>
+#include <vector>
 
 using namespace ps1::debug;
+
+TEST(InputRing, WrapsAndKeepsTheNewest) {
+  InputRing r(3);
+  for (uint32_t i = 1; i <= 5; ++i)
+    r.push(i, 0xFFFF);
+  ASSERT_EQ(r.size(), 3u);
+  EXPECT_EQ(r.at(0).vblank, 3u);
+  EXPECT_EQ(r.at(2).vblank, 5u);
+}
+
+TEST(InputRing, ScriptHasOneStepPerHeldRun) {
+  InputRing r(100);
+  // cross (bit 14) down for vblanks 10..12 and again at 14; up (bit 4) at 11.
+  for (uint32_t v = 8; v <= 14; ++v) {
+    uint16_t pad = 0xFFFF;
+    if ((v >= 10 && v <= 12) || v == 14)
+      pad &= ~(1u << 14);
+    if (v == 11)
+      pad &= ~(1u << 4);
+    r.push(v, pad);
+  }
+  EXPECT_EQ(inputScriptText(r), "11:up/1,10:cross/3,14:cross/1");
+}
+
+TEST(InputRing, AGapInTheVblanksEndsTheRun) {
+  InputRing r(10);
+  r.push(5, 0xFFFF & ~(1u << 12));
+  r.push(6, 0xFFFF & ~(1u << 12));
+  r.push(3, 0xFFFF & ~(1u << 12)); // a state load moved the counter back
+  EXPECT_EQ(inputScriptText(r), "5:triangle/2,3:triangle/1");
+  EXPECT_EQ(inputScriptText(InputRing(4)), "");
+}
+
+TEST(InputRing, ScriptParsesBackAndReplaysTheSamePresses) {
+  InputRing r(200);
+  for (uint32_t v = 1; v <= 60; ++v) {
+    uint16_t pad = 0xFFFF;
+    if (v >= 5 && v < 20)
+      pad &= ~(1u << 6); // down
+    if (v >= 7 && v < 9)
+      pad &= ~(1u << 15); // square
+    r.push(v, pad);
+  }
+  std::vector<std::string> errors;
+  auto script = ps1::input::InputScript::parse(inputScriptText(r), &errors);
+  EXPECT_TRUE(errors.empty());
+  uint16_t held = 0;
+  auto read = [](uint32_t) { return uint8_t(0); };
+  for (uint32_t v = 1; v <= 60; ++v) {
+    for (auto &e : script.step(v, read))
+      held = e.down ? (held | e.button) : (held & ~e.button);
+    EXPECT_EQ(static_cast<uint16_t>(~held), r.at(v - 1).pad) << "vblank " << v;
+  }
+}
+
+TEST(BugReportWriter, WritesInputsTxtAndTheReplayNote) {
+  BugReportCapture c;
+  c.wallTime = 1700000000;
+  c.inputScript = "10:cross/3";
+  c.summary.hasInputs = true;
+  c.summary.inputsFrom = 10;
+  c.summary.inputsTo = 99;
+  BugReportWriter w;
+  const auto root = std::filesystem::temp_directory_path() / "ps1_input_replay_test";
+  std::filesystem::remove_all(root);
+  w.setRoot(root);
+  const auto dir = w.write(c);
+  ASSERT_FALSE(dir.empty());
+  std::string got, st;
+  {
+    std::ifstream in(dir / "inputs.txt", std::ios::binary);
+    got.assign(std::istreambuf_iterator<char>(in), {});
+    std::ifstream sum(dir / "summary.txt");
+    st.assign(std::istreambuf_iterator<char>(sum), {});
+  }
+  EXPECT_EQ(got, "10:cross/3");
+  EXPECT_NE(st.find("PS1_INPUT_SCRIPT=@inputs.txt"), std::string::npos);
+  std::filesystem::remove_all(root);
+}
 
 TEST(StateRing, WrapsAndKeepsTheNewestAtFixedCapacity) {
   StateRing r(4);
