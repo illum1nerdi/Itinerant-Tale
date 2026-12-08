@@ -330,6 +330,12 @@ target_link_libraries(ps1Runtime
         SDL2::SDL2
         ps1Analyzer_lib
 )
+# Without the translated game code only the cached interpreter can run the
+# game (docs/notes/interpreter.md): main_host defaults to it. This is the
+# shippable build (Android's `interp` flavour, releases).
+if(RECOMP_SRC STREQUAL "src/recompiled_out_stub.cpp")
+    target_compile_definitions(ps1Runtime PRIVATE PS1RECOMP_NO_GAME_CODE=1)
+endif()
 if(ANDROID)
     target_link_libraries(ps1Runtime PRIVATE android log)
 else()

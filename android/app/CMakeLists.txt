@@ -14,8 +14,13 @@ set(SDL_TEST OFF CACHE BOOL "" FORCE)
 add_subdirectory("${SDL2_SOURCE_DIR}" SDL2)
 
 set(IT_REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../..")
-if(NOT EXISTS "${IT_REPO_ROOT}/generated/recompiled_out.cpp")
+# The `interp` flavour (PS1RECOMP_USE_STUB=ON) links the stub instead of the
+# recompiled code: the cached interpreter runs the game from the player's
+# disc, and the APK contains no game code (shippable). The `recomp` flavour
+# is the development build with generated/recompiled_out.cpp.
+if(NOT PS1RECOMP_USE_STUB AND NOT EXISTS "${IT_REPO_ROOT}/generated/recompiled_out.cpp")
     message(FATAL_ERROR "generated/recompiled_out.cpp not found: run "
-                        "`python -I tools/regen.py` on this machine first")
+                        "`python -I tools/regen.py` on this machine first, or build "
+                        "the interp flavour")
 endif()
 add_subdirectory("${IT_REPO_ROOT}" game)

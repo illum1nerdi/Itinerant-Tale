@@ -9,6 +9,7 @@
 #include <jni.h>
 #include <unistd.h>
 
+#include <atomic>
 #include <condition_variable>
 #include <cstdio>
 #include <mutex>
@@ -72,7 +73,20 @@ std::condition_variable g_pickCv;
 bool g_pickDone = false;
 std::optional<std::string> g_pickResult;
 
+// TouchControls.java's buttons (nativeTouchButtons, the UI thread).
+std::atomic<uint32_t> g_touchButtons{0};
+// Buttons pressed since the host last looked: a tap shorter than one poll
+// still counts as one press (held for that one read).
+std::atomic<uint32_t> g_touchPressed{0};
+
 } // namespace
+
+extern "C" JNIEXPORT void JNICALL
+Java_io_github_itineranttale_TouchControls_nativeTouchButtons(JNIEnv *, jclass, jint mask) {
+  const uint32_t now = static_cast<uint32_t>(mask);
+  const uint32_t before = g_touchButtons.exchange(now, std::memory_order_acq_rel);
+  g_touchPressed.fetch_or(now & ~before, std::memory_order_acq_rel);
+}
 
 extern "C" JNIEXPORT void JNICALL
 Java_io_github_itineranttale_ItinerantActivity_nativeDiscPicked(JNIEnv *env, jclass,
@@ -120,6 +134,27 @@ std::optional<std::string> pickDiscImage() {
   std::unique_lock<std::mutex> lock(g_pickMutex);
   g_pickCv.wait(lock, [] { return g_pickDone; });
   return g_pickResult;
+}
+
+uint32_t touchButtons() {
+  const uint32_t pressed = g_touchPressed.exchange(0, std::memory_order_acq_rel);
+  return g_touchButtons.load(std::memory_order_acquire) | pressed;
+}
+
+void setTouchControls(bool enabled, int opacityPercent) {
+  auto *env = static_cast<JNIEnv *>(SDL_AndroidGetJNIEnv());
+  auto activity = static_cast<jobject>(SDL_AndroidGetActivity());
+  if (!env || !activity)
+    return;
+  jclass cls = env->GetObjectClass(activity);
+  if (jmethodID m = env->GetMethodID(cls, "setTouchControls", "(ZI)V"))
+    env->CallVoidMethod(activity, m, static_cast<jboolean>(enabled), static_cast<jint>(opacityPercent));
+  if (env->ExceptionCheck()) {
+    env->ExceptionDescribe();
+    env->ExceptionClear();
+  }
+  env->DeleteLocalRef(cls);
+  env->DeleteLocalRef(activity);
 }
 
 } // namespace ps1::platform

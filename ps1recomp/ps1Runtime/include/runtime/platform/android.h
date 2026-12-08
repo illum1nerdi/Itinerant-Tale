@@ -10,6 +10,7 @@
 #if defined(__ANDROID__)
 
 #include <cstddef>
+#include <cstdint>
 #include <exception>
 #include <functional>
 #include <memory>
@@ -74,6 +75,16 @@ private:
 // is remembered (a persisted URI permission) and handed to the next launch as
 // PS1_DISC.
 std::optional<std::string> pickDiscImage();
+
+// The on-screen touch buttons (android/.../TouchControls.java, a View over
+// the game): the PS1 buttons (input::BTN_* bits) the fingers hold now, plus
+// kTouchFastForward. Zero while the overlay is hidden. A button tapped and
+// let go since the last call is included once. Main thread only.
+inline constexpr uint32_t kTouchFastForward = 1u << 16;
+uint32_t touchButtons();
+// The Settings menu's choices: the overlay on (it still hides itself while a
+// gamepad is connected) and its opacity, 10..100 percent.
+void setTouchControls(bool enabled, int opacityPercent);
 
 } // namespace ps1::platform
 

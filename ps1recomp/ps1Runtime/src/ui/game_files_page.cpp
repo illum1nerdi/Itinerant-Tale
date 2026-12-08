@@ -84,7 +84,14 @@ GameFilesPage::GameFilesPage(Hooks hooks, const fs::path &startDir, std::string 
 
 void GameFilesPage::enter(const fs::path &dir, const fs::path &select) {
   std::vector<Entry> folders, files;
-  if (!dir.empty()) {
+#if defined(__ANDROID__)
+  // Only the system file picker: the app's own folders hold no disc image,
+  // and the rest of the device is reached through the picker.
+  const bool browse = false;
+#else
+  const bool browse = true;
+#endif
+  if (browse && !dir.empty()) {
     std::error_code ec;
     fs::directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec);
     if (ec) {
@@ -116,7 +123,7 @@ void GameFilesPage::enter(const fs::path &dir, const fs::path &select) {
 #else
     entries_.push_back({Entry::Kind::Dialog, tr("game_files.open_dialog"), {}});
 #endif
-  if (!dir_.empty() && (dir_.parent_path() != dir_ || hooks_.drives))
+  if (browse && !dir_.empty() && (dir_.parent_path() != dir_ || hooks_.drives))
     entries_.push_back({Entry::Kind::Up, tr("game_files.up_one"), {}});
   if (dir_.empty() && hooks_.drives)
     for (const auto &d : hooks_.drives())
@@ -226,7 +233,11 @@ View GameFilesPage::view(const FirstBootIcons &icons) const {
   v.title = tr("first_boot.title");
   v.heading = tr("game_files.heading");
   v.body.push_back(intro(hooks_.game));
+#if defined(__ANDROID__) // no folder browser: no path line
+  v.body.push_back(tr("game_files.picker_note"));
+#else
   v.body.push_back(fit(dir_.empty() ? tr("game_files.drives") : displayPath(dir_), kTextW, true));
+#endif
   const int vis = visibleRows();
   const int n = static_cast<int>(entries_.size());
   for (int i = top_; i < std::min(n, top_ + vis); ++i) {
@@ -240,8 +251,10 @@ View GameFilesPage::view(const FirstBootIcons &icons) const {
   if (n > vis)
     v.pageInfo = fmt::format("{}/{}", cursor_ + 1, n);
   v.footnote = message_;
+#if !defined(__ANDROID__) // Android: two rows, no folders
   v.prompts.push_back(Prompt{{icons.pageL, icons.pageR}, tr("prompt.scroll")});
   v.prompts.push_back(Prompt{{icons.back}, tr("prompt.up_folder")});
+#endif
   v.prompts.push_back(Prompt{{icons.confirm}, tr("prompt.select")});
   return v;
 }

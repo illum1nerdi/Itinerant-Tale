@@ -679,10 +679,68 @@ static void startPreviewTone() { g_previewToneRestart.store(true, std::memory_or
 // The Settings menu has the game paused: the sound driver's ticks stop with
 // it, so the SPU would hold its notes; play silence (and the preview tone).
 static std::atomic<bool> g_audioPaused{false};
+// The app is in the background (Android: home, app switch, the screen off).
+// Set from SDL's app events as they are queued (appEventWatch, any thread):
+// the game thread holds at its next VBlank (vblankTick) and the audio plays
+// silence until the app is back. The VBlank schedule and the CD's slices drop
+// the time away (their resync), so there is no catch-up sprint afterwards.
+static std::atomic<bool> g_appBackground{false};
+
+// The prompts before any input. Android: the on-screen touch buttons (PS1
+// shapes, android/.../TouchControls.java) or a gamepad, never the keyboard.
+static ps1::input::PromptDevice initialPromptDevice(bool pads) {
+#if defined(__ANDROID__)
+  (void)pads;
+  return ps1::input::PromptDevice::Gamepad;
+#else
+  return pads ? ps1::input::PromptDevice::Gamepad : ps1::input::PromptDevice::Keyboard;
+#endif
+}
+// The on-screen touch buttons (Android; TouchControls.java draws them and
+// hands over what the fingers hold). settings.toml [touch] enabled / opacity.
+static bool g_touchEnabled = true;
+static int g_touchOpacity = 60; // percent, 10..100
+static uint32_t hostTouchButtons() {
+#if defined(__ANDROID__)
+  return ps1::platform::touchButtons();
+#else
+  return 0;
+#endif
+}
+static void applyTouchControls() {
+#if defined(__ANDROID__)
+  ps1::platform::setTouchControls(g_touchEnabled, g_touchOpacity);
+#endif
+}
+// No gamepad (left): on Android the prompts show the touch buttons' shapes.
+static void touchPrompts(ps1::input::ActiveDeviceTracker &t, uint64_t nowMs) {
+#if defined(__ANDROID__)
+  t.onPadButton(ps1::input::PadFamily::PlayStation, nowMs);
+#else
+  (void)t, (void)nowMs;
+#endif
+}
+static std::atomic<bool> g_appTerminating{false};
+static int appEventWatch(void *, SDL_Event *e) {
+  // Android quits a backgrounded app by resuming its event loop: the game
+  // stays held through the teardown.
+  if (e->type == SDL_QUIT || e->type == SDL_APP_TERMINATING)
+    g_appTerminating.store(true, std::memory_order_release);
+  if (e->type == SDL_APP_WILLENTERBACKGROUND || e->type == SDL_APP_DIDENTERBACKGROUND) {
+    if (!g_appBackground.exchange(true, std::memory_order_acq_rel))
+      fmt::print("[app] in the background: the game is paused\n");
+  } else if (e->type == SDL_APP_DIDENTERFOREGROUND &&
+             !g_appTerminating.load(std::memory_order_acquire)) {
+    if (g_appBackground.exchange(false, std::memory_order_acq_rel))
+      fmt::print("[app] back in the foreground: the game carries on\n");
+  }
+  return 1;
+}
 
 static void audioCallback(void * /*userdata*/, uint8_t *stream, int len) {
   if (!g_spu || g_spuOnGameThread.load(std::memory_order_relaxed) ||
-      g_audioPaused.load(std::memory_order_relaxed)) {
+      g_audioPaused.load(std::memory_order_relaxed) ||
+      g_appBackground.load(std::memory_order_relaxed)) {
     std::memset(stream, 0, len);
     // The menus' volume tone plays before the game starts, too.
     const uint32_t frames = len / (2 * sizeof(int16_t));
@@ -915,6 +973,9 @@ static void loadSettingsFile(const std::string &configPath) {
     fmt::print("[settings] {} (not written yet)\n", g_settings.path().string());
     return;
   }
+  g_touchEnabled = g_settings.getBool("touch", "enabled", true);
+  g_touchOpacity =
+      std::clamp(static_cast<int>(g_settings.getNumber("touch", "opacity", 60)) / 10 * 10, 10, 100);
   const std::string text = g_settings.text();
   std::vector<std::string> errors;
   int applied = g_bindings.applyToml(text, errors);
@@ -1443,12 +1504,12 @@ static bool runHostMenu(ps1::gpu::Presenter &renderer,
 
   menu.apply(scripted);
 
-  ps1::input::ActiveDeviceTracker device(
-      g_bindings.prompts, gamepads.empty() ? ps1::input::PromptDevice::Keyboard
-                                           : ps1::input::PromptDevice::Gamepad);
+  ps1::input::ActiveDeviceTracker device(g_bindings.prompts, initialPromptDevice(!gamepads.empty()));
   if (!gamepads.empty())
     device.onPadButton(
         ps1::input::padFamilyFromSdlType(SDL_GameControllerGetType(gamepads.front())), 0);
+  else
+    touchPrompts(device, 0);
   auto familyOf = [](SDL_JoystickID which) {
     SDL_GameController *c = SDL_GameControllerFromInstanceID(which);
     return ps1::input::padFamilyFromSdlType(c ? SDL_GameControllerGetType(c)
@@ -1462,6 +1523,7 @@ static bool runHostMenu(ps1::gpu::Presenter &renderer,
   uint64_t heldNextMs = 0;
   int stickX = 0, stickY = 0; // -1, 0, +1 past half tilt
   bool triggerL = false, triggerR = false;
+  uint32_t touchPrev = hostTouchButtons(); // held as the menu opened: no press
 
   ps1::ui::Canvas canvas;
   size_t scriptPos = 0;
@@ -1494,8 +1556,13 @@ static bool runHostMenu(ps1::gpu::Presenter &renderer,
       switch (ev.type) {
       case SDL_QUIT: live = false; break;
       case SDL_KEYDOWN: {
-        device.onKeyPress(now);
         const SDL_Keycode k = ev.key.keysym.sym;
+        if (k == SDLK_AC_BACK) { // Android's Back (gesture or button): not a keyboard
+          if (!ev.key.repeat)
+            press(Action::Back);
+          break;
+        }
+        device.onKeyPress(now);
         if (k == SDLK_RETURN || k == SDLK_KP_ENTER) {
           if (!ev.key.repeat && !(ev.key.keysym.mod & KMOD_ALT))
             press(Action::Confirm);
@@ -1578,13 +1645,35 @@ static bool runHostMenu(ps1::gpu::Presenter &renderer,
           SDL_GameControllerClose(*it);
           gamepads.erase(it);
         }
-        if (gamepads.empty())
+        if (gamepads.empty()) {
           device.onAllPadsRemoved(now);
+          touchPrompts(device, now);
+        }
         heldDir = Action::None;
         break;
       }
       default: break;
       }
+    }
+    // The touch buttons (Android), as a gamepad's: a press acts, a held
+    // direction repeats.
+    if (const uint32_t t = hostTouchButtons(); t != touchPrev) {
+      for (uint32_t bit = 1; bit <= 0x8000u; bit <<= 1) {
+        if (!((t ^ touchPrev) & bit))
+          continue;
+        const Action a = bit == ps1::input::BTN_L2   ? Action::PrevStill
+                         : bit == ps1::input::BTN_R2 ? Action::NextStill
+                         : ps1::ui::actionForButton(static_cast<uint16_t>(bit), modernNow);
+        if (t & bit) {
+          if (isDir(a))
+            hold(a);
+          else
+            press(a);
+        } else if (a == heldDir) {
+          heldDir = Action::None;
+        }
+      }
+      touchPrev = t;
     }
     if (heldDir != Action::None && now >= heldNextMs) {
       press(heldDir);
@@ -1923,6 +2012,8 @@ static ps1::ui::PortSettings currentPortSettings() {
   s.holdMenuForMapMs = static_cast<int>(g_holdMapMsLive.load(std::memory_order_relaxed));
   // The nearest of the menu's speeds.
   s.fastForwardSpeed = ps1::input::snapFastForwardSpeed(g_ffSpeed);
+  s.touchControls = g_touchEnabled;
+  s.touchOpacity = g_touchOpacity;
   return s;
 }
 
@@ -2082,6 +2173,13 @@ static void applyPortSettings(const ps1::ui::PortSettings &s, const ps1::ui::Por
     g_holdMenuForMapMs = static_cast<uint32_t>(s.holdMenuForMapMs);
     g_holdMapMsLive.store(g_holdMenuForMapMs, std::memory_order_relaxed);
     put("game", "hold_menu_for_map_ms", static_cast<int64_t>(s.holdMenuForMapMs));
+  }
+  if (s.touchControls != was.touchControls || s.touchOpacity != was.touchOpacity) {
+    g_touchEnabled = s.touchControls;
+    g_touchOpacity = s.touchOpacity;
+    put("touch", "enabled", s.touchControls);
+    put("touch", "opacity", static_cast<int64_t>(s.touchOpacity));
+    applyTouchControls();
   }
   if (!(s == was))
     saveSettingsFile();
@@ -3086,6 +3184,8 @@ int main(int argc, char *argv[]) {
     fmt::print(stderr, "SDL_Init failed: {}\n", SDL_GetError());
     return 1;
   }
+  SDL_AddEventWatch(&appEventWatch, nullptr); // background pause (mobile)
+  applyTouchControls();
 
   // Initialize renderer (creates window + OpenGL context)
   // Vulkan by default, OpenGL as the fallback (see makePresenter).
@@ -3321,6 +3421,12 @@ int main(int argc, char *argv[]) {
         filesProblem =
             ps1::cdrom::checkGameFiles(disc.path, g_gameFilesDb ? &*g_gameFilesDb : nullptr)
                 .message;
+#if defined(__ANDROID__)
+      } else if (!disc.found) {
+        // No DISC folder, no paths (a stale /proc/self/fd/N means nothing):
+        // the system picker is the way in.
+        filesProblem = ps1::ui::tr("game_files.no_disc_android");
+#endif
       } else if (!disc.found && !explicitDisc && !discCandidates.installRoot.empty() &&
                  disc.source != ps1::cdrom::GameFilesSource::Settings) {
         // Looked everywhere: point the player at DISC/.
@@ -3649,6 +3755,13 @@ int main(int argc, char *argv[]) {
     }
     if (const char *e = std::getenv("PS1_CPU"); e && *e && !ps1::cpu::parseBackend(e, be))
       fmt::print(stderr, "[cpu] PS1_CPU={}: expected recomp or interp\n", e);
+#if defined(PS1RECOMP_NO_GAME_CODE)
+    // Built without the recompiled code (the stub): the interpreter is the
+    // only executor there is.
+    if (be != ps1::cpu::Backend::Interp)
+      fmt::print("[cpu] this build has no recompiled code: using the interpreter\n");
+    be = ps1::cpu::Backend::Interp;
+#endif
     ps1::cpu::setBackend(be);
     if (be == ps1::cpu::Backend::Interp) {
       std::string err;
@@ -4779,6 +4892,11 @@ int main(int argc, char *argv[]) {
       // host hitch.
       if (g_debug && g_debugMenuRequest.exchange(false, std::memory_order_acq_rel))
         pauseGameForDebugMenu(cdromCtrl.virtualFs());
+      // The app went to the background: hold here, the same way, until it
+      // is back (or the host quits). Nothing else waits on this thread.
+      while (g_appBackground.load(std::memory_order_acquire) &&
+             !g_hostQuitting.load(std::memory_order_acquire) && !g_shutdown_requested)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
       // The fast-forward indicator (runtime/gpu/osd.h), for the presenters
       // and the display dumps.
       ps1::gpu::osd().fastForward.store(fastForwardActive(), std::memory_order_relaxed);
@@ -5060,8 +5178,10 @@ int main(int argc, char *argv[]) {
       std::setvbuf(pacingLog, nullptr, _IOLBF, 0); // shutdown may _Exit
   // Which device the button prompts follow (sticky; runtime/input/active_device.h).
   // No on-screen prompts yet: changes are logged for now.
-  ps1::input::ActiveDeviceTracker promptDevice(
-      g_bindings.prompts, !gamepads.empty() ? ps1::input::PromptDevice::Gamepad : ps1::input::PromptDevice::Keyboard);
+  ps1::input::ActiveDeviceTracker promptDevice(g_bindings.prompts,
+                                               initialPromptDevice(!gamepads.empty()));
+  if (gamepads.empty())
+    touchPrompts(promptDevice, 0);
   auto padFamilyOf = [](SDL_JoystickID which) {
     SDL_GameController *c = SDL_GameControllerFromInstanceID(which);
     return ps1::input::padFamilyFromSdlType(c ? SDL_GameControllerGetType(c)
@@ -5127,7 +5247,8 @@ int main(int argc, char *argv[]) {
     fmt::print(stderr, "[input] map button is bound to a pad button; map button off\n");
     g_bindings.mapButton = -1;
   }
-  bool ffByKey = false, ffByPad = false, r3ToGame = false;
+  bool ffByKey = false, ffByPad = false, ffByTouch = false, r3ToGame = false;
+  uint32_t touchHeld = 0; // the touch buttons the game holds now
   uint16_t ffTapButton = 0;
   const bool ffShared = g_bindings.fastForwardButton >= 0 &&
                         g_bindings.pad(static_cast<uint8_t>(g_bindings.fastForwardButton)) != 0;
@@ -5156,7 +5277,8 @@ int main(int argc, char *argv[]) {
         lastMove = now;
       lastIter = now;
       if (v != lastV || g_debugPause.load(std::memory_order_relaxed) != 0 ||
-          g_settingsPause.load(std::memory_order_relaxed) != 0 || step) {
+          g_settingsPause.load(std::memory_order_relaxed) != 0 ||
+          g_appBackground.load(std::memory_order_relaxed) || step) {
         lastV = v;
         lastMove = now;
         hangReported = false;
@@ -5240,7 +5362,7 @@ int main(int argc, char *argv[]) {
         }
         break;
       case SDL_KEYDOWN:
-        if (!event.key.repeat)
+        if (!event.key.repeat && event.key.keysym.sym != SDLK_AC_BACK)
           notePromptChange(promptDevice.onKeyPress(eventMs));
         if (event.key.keysym.sym == SDLK_ESCAPE) {
           if (!event.key.repeat) // a key held from a host menu doesn't quit
@@ -5355,7 +5477,7 @@ int main(int argc, char *argv[]) {
         else if (g_bindings.fastForwardKey != SDLK_UNKNOWN &&
             event.key.keysym.sym == g_bindings.fastForwardKey) {
           ffByKey = false;
-          g_fastForwardHeld.store(ffByPad, std::memory_order_relaxed);
+          g_fastForwardHeld.store(ffByPad || ffByTouch, std::memory_order_relaxed);
         } else if (const uint16_t btn = g_bindings.key(event.key.keysym.sym))
           held.set(ps1::input::HeldButtons::Keyboard, btn, false, padSink);
         break;
@@ -5443,6 +5565,7 @@ int main(int argc, char *argv[]) {
         if (gamepads.empty()) {
           SDL_SetWindowTitle(g_hostWindow, "ps1Recomp");
           notePromptChange(promptDevice.onAllPadsRemoved(eventMs));
+          touchPrompts(promptDevice, eventMs);
         } else {
           announceController(gamepads.back());
         }
@@ -5455,7 +5578,26 @@ int main(int argc, char *argv[]) {
     r3.update(SDL_GetTicks64());
     if (r3.holding() != ffByPad) {
       ffByPad = r3.holding();
-      g_fastForwardHeld.store(ffByKey || ffByPad, std::memory_order_relaxed);
+      g_fastForwardHeld.store(ffByKey || ffByPad || ffByTouch, std::memory_order_relaxed);
+    }
+    // The touch buttons (Android): their own source, as a gamepad's buttons;
+    // the ">>" button is fast forward while held.
+    if (const uint32_t t = hostTouchButtons(); t != touchHeld) {
+      for (uint32_t bit = 1; bit <= 0x8000u; bit <<= 1) {
+        if (!((t ^ touchHeld) & bit))
+          continue;
+        if (bit == ps1::input::BTN_TRIANGLE && (t & bit))
+          requestTitleSettings("triangle", 6); // TITLE itself ignores Triangle
+        held.set(ps1::input::HeldButtons::Touch, static_cast<uint16_t>(bit), (t & bit) != 0,
+                 padSink);
+      }
+#if defined(__ANDROID__)
+      if (const bool ff = (t & ps1::platform::kTouchFastForward) != 0; ff != ffByTouch) {
+        ffByTouch = ff;
+        g_fastForwardHeld.store(ffByKey || ffByPad || ffByTouch, std::memory_order_relaxed);
+      }
+#endif
+      touchHeld = t;
     }
     if (r3.gameButton() != r3ToGame) {
       r3ToGame = r3.gameButton();
@@ -5495,18 +5637,23 @@ int main(int argc, char *argv[]) {
       held.releaseSource(ps1::input::HeldButtons::PadButtons, padSink);
       held.releaseSource(ps1::input::HeldButtons::Stick, padSink);
       held.releaseSource(ps1::input::HeldButtons::RightStick, padSink);
+      held.releaseSource(ps1::input::HeldButtons::Touch, padSink);
       g_mapKeyDown.store(false, std::memory_order_relaxed);
       g_mapPadDown.store(false, std::memory_order_relaxed);
       padDownMask = 0;
       reportChordHeld = debugChordHeld = false;
       r3.cancel();
-      ffByKey = ffByPad = false;
+      ffByKey = ffByPad = ffByTouch = false;
+      touchHeld = 0;
       g_fastForwardHeld.store(false, std::memory_order_relaxed);
       ps1::gpu::osd().hideHint();
       g_audioPaused.store(true, std::memory_order_relaxed);
       if (!(settingsWaits ? runSettingsMenu(renderer, gamepads)
                           : runDebugMenu(renderer, gamepads, memory)))
         running = false;
+      // Touch is a level, not an edge: a finger still on a button the menu
+      // used is not a new press for the game (only its release is seen).
+      touchHeld = hostTouchButtons();
       g_audioPaused.store(false, std::memory_order_relaxed);
       (settingsWaits ? g_settingsPause : g_debugPause).store(2, std::memory_order_release);
       publishPrompts();
