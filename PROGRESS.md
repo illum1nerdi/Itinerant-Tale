@@ -6,7 +6,7 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 
 ## Loop state (read first; updated by every loop run, see docs/loop-runbook.md)
 - **Runner:** local scheduled task `itinerant-loop`, every 20 min, a fresh session per run. Lock: `.git/itinerant-loop.lock`; agent reports: `.git/loop-reports/`.
-- **In flight (7 Sonnet implementers; worktree branches named in their reports):**
+- **In flight (8 Sonnet implementers, the cap; worktree branches named in their reports):**
   1. (2026-12-08 ~16:35 UTC) 16:9 state-load fallbacks: `cutscene-16x9`, `map-field-button-16x9` from the cached state (`--strict-state`); `map-field-no-trails` `no_state`. Contact sheet `C:\tmp\state16x9.png`.
   2. (2026-12-08 ~16:35 UTC) Settings as a real title-menu entry (title half). Contact sheet `C:\tmp\title_settings.png`.
   3. (2026-12-08 ~16:55 UTC) Text packs increment 2: per-box width checker and auto-wrap. Contact sheet `C:\tmp\textwrap.png`.
@@ -14,8 +14,9 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   5. (2026-12-08 ~18:00 UTC) Bug reports: Ashley's field position found, verified and logged in state.csv/summary.txt. `C:\tmp\player_pos.png`.
   7. (2026-12-08 ~18:15 UTC) Rumble, sent back after review: one clock for the timeout, VS actuator address behind a game TOML key, pad-type gate (builds on `worktree-agent-ae64424ddc3b9c2cd`; review in `.git/loop-reports/merged/*.sent-back.md`). Needs no second reviewer pass unless it adds new threading.
   8. (2026-12-08 ~18:20 UTC) ECM, sent back after review: try/catch in the indexer thread, open without waiting for the full index (lazy last-segment size), open times before/after (builds on `worktree-agent-ab2faa179a2b1d1ec`). Reviewer pass on the final diff before merging (threading).
+  9. (2026-12-08 ~18:32 UTC) MPD rooms increment 2: runtime room replacement by content hash + procedural Wine Cellar test pack. Contact sheet `C:	mp\mpd_runtime.png`.
 - **Merge note:** `git pull --rebase --autostash` flattened the merge-51 `--no-ff` merges into linear commits (content intact, not force-pushed). Use `git pull --rebase=merges --autostash origin main` after merging.
-- **Cleanup backlog:** about 23 merged agent worktrees left in `.claude/worktrees/` (10 more removed 2026-12-08 ~17:35 UTC; 119 GB free on C:). They hold submodules, so after removing the junctions use `git worktree remove --force`, on clean merged ones only. `worktree-agent-a5df2a9b4911e1d5d` skipped: its `game_assets/` is a real directory, not a junction. About 28 unmerged worktrees are 37-48 h old. Keep removing a few per run, junction-safe; skip any touched in the last 6 h or dirty (in-flight agents have no commits yet and look "merged"). `runs/` has 3788 dirs, none older than 3 days yet.
+- **Cleanup backlog:** about 23 merged agent worktrees left in `.claude/worktrees/` (6 more removed 2026-12-08 ~18:32 UTC; 117 GB free on C:). They hold submodules, so after removing the junctions use `git worktree remove --force`, on clean merged ones only. `worktree-agent-a5df2a9b4911e1d5d` skipped: its `game_assets/` is a real directory, not a junction. About 28 unmerged worktrees are 37-48 h old. Keep removing a few per run, junction-safe; skip any touched in the last 6 h or dirty (in-flight agents have no commits yet and look "merged"). `runs/` has 3788 dirs, none older than 3 days yet.
 - **Next ROADMAP items:** Settings in-game main-menu bar + remove SOUND/VIBRATION from the title menu (both after the title half merges); recompiler archive (after the queue, plan in docs/notes/recomp-archive-plan.md); glow timing, frame-rate cap and BFI 60/240 Hz checks with the machine to itself.
 
 ## Feedback from the user (loop runs read this first; newest first)
