@@ -36,6 +36,16 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - The CRT mask, glow and brightness boost (1.25, which slightly clips highlights) are fixed for now: should they be settings like curvature?
 - **Dual-screen layout (asked 2026-12-05).** Which elements should move to the bottom screen by default? My proposal: the area map and HP/MP/RISK always; menus (equipment, inventory, workshop) open on the bottom screen while the game keeps running on top; the Chain/Defense gauges and target info stay on the top screen, because you watch them during combat timing. Not blocking: this needs the Android build, the hardware renderer and the HUD/UI work first.
 
+## Merge, 2026-12-07 (30): interpreter increment 2
+- **40:21 was sweep input timing:** `--advance-max` now defaults to 100000; interp arrives at VBlank 24917. Interp sweep: 355/360 rooms arrive, and the misses match recomp's.
+- **past-the-dragon** now starts from the `opening` fixture with load-relative input, speed 12.
+- **Differential test `PS1_DIFF=N`:** each callee runs sandboxed on interp vs recomp. 0 divergences in ~19.6k comparisons (Wine Cellar, first fight, boot → 40:21).
+- **Speed:** RAM/scratchpad fast paths, `jr` link, inlined block executor. In game: Wine Cellar 310 → 333 fps, battle 329 → 359.
+  - CPU-only (`tools/cpu_bench.py`): field 36x → 46x, battle 26x → 33x real time.
+  - Drawing is 62-76% of game-thread time. Android estimate (SD 8 Gen 2): CPU ~21x field / ~15x battle vs the 4x target, so the renderer is the limit.
+- **Tests:** 1577 unit tests; regress 49/49 recomp; `--cpu interp` 48/49.
+  - The miss: boot-to-new-game failed once in the parallel run but passed 5/5 alone. A flake under load, to watch.
+
 ## Merge, 2026-12-07 (29): widescreen fog margins; 4:3 cutscenes (increment 9)
 - **Snowfly seam:** the game paints a flat full-screen 2D backdrop and never clears the frame. Untextured / <4-texel full-4:3 layers now cover the wide margins; detailed pictures stay centred (no stretch). Fades darken the margins too.
 - **Cutscenes:** `eventState>=2 && playMode==3 && scene byte 0x800EB9AF==1`, checked at BATTLE's frame swap (hook 0x8007629C, so the interpreter fires it too). Cut to 4:3 at once, back to wide after 3 frames. In-fight scripted moments stay wide.

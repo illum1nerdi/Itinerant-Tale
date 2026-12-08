@@ -443,6 +443,7 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - **Fast forward is capped at 8x** (the user: even 4x borders on overkill). That sets the interpreter's speed target: at least 8x real time on a low-end desktop at 1x internal resolution, and at least 2x on an Android handheld.
 - [ ] **Cached interpreter CPU backend (user decision, 2026-12-07).**
   - **Increment 1 merged 2026-12-07:** regress 47/48 on interp; 10.5x real time in the Wine Cellar on this PC. Left: the 40:21 sweep difference, the past-the-dragon deadline at max speed, a differential test, a cheaper store check, and an Android device benchmark.
+  - **Increment 2 merged 2026-12-07:** a differential test with 0 divergences; regress 49/49 recomp and 48/49 interp (one load flake); CPU-only 46x field / 33x battle. The CPU is no longer the bottleneck: the renderer is (62-76% of frame time).
   - A second CPU executor running guest code from RAM: R3000A + GTE + COP0, load delays, branch delay slots, exceptions/IRQs at the same points as the recompiled path.
   - The same entry hooks (`configs/entry_hooks.txt`), HLE BIOS/PsyQ hooks and dispatch tables, keyed by guest PC.
   - A block cache invalidated on RAM writes to cached code, overlay loads and DMA into code.
