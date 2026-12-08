@@ -178,6 +178,12 @@ public:
   uint64_t textureLookups() const { return texLookups_; }
   uint64_t textureFound() const { return texFound_; }
   uint64_t textureReplaced() const { return texReplaced_; }
+  /// Per textured primitive: the pack has a file for its key (`covered`),
+  /// that file was decoded and ready (`hit`), and a draw path (N x shadow
+  /// or wide buffer) drew it with the replacement (`drawn`).
+  uint64_t textureCovered() const { return texCovered_; }
+  uint64_t textureHit() const { return texHit_; }
+  uint64_t textureDrawn() const { return texDrawn_; }
   // The last VBlank snapshot's display area at the internal resolution, as
   // RGB888 (`w` x `h` = N x the display size). False when the scale is 1 or
   // the snapshot has no such picture (24-bit, blanked, display off, true
@@ -678,13 +684,28 @@ private:
   struct TexUse {
     const texrep::Replacement *rep = nullptr;
     int u0 = 0, v0 = 0;
+    bool drawn = false;
   } texUse_;
+  // A draw path is drawing texUse_.rep (counts the primitive once).
+  void texRepDrawn() {
+    if (!texUse_.drawn) {
+      texUse_.drawn = true;
+      ++texDrawn_;
+    }
+  }
   uint32_t texDrawGen_ = 0;
   int texArea_[4] = {-1, -1, -1, -1};
   bool texDrawHits_ = false;
   uint64_t texLookups_ = 0, texFound_ = 0, texReplaced_ = 0;
-  // An upload or copy destination became a source.
-  void texSource(int x, int y, int w, int h);
+  uint64_t texCovered_ = 0, texHit_ = 0, texDrawn_ = 0;
+  // The words of the CPU-to-VRAM upload in progress as the game sent them
+  // (before the mask bits): a source's key is their hash.
+  std::vector<uint16_t> texUpload_;
+  // An upload or copy destination became a source. `words` (stride apart):
+  // the data as sent; null: VRAM's words there.
+  // `hash` (if given): the source's hash itself (a copy of a whole source).
+  void texSource(int x, int y, int w, int h, const uint16_t *words = nullptr, size_t stride = 0,
+                 const uint64_t *hash = nullptr);
   // A drawing primitive (opcode 0x20-0x7F) may draw over sources.
   void texDrawCheck(uint32_t opcode);
   // A textured primitive samples [uLo,uHi] x [vLo,vHi] of `tpage` through
@@ -810,6 +831,8 @@ private:
   int allocSlot(uint32_t key);
   void wideTriangle(const HiResTri &tri);
   void wideBlock(const RasterTarget &t, int X, int Y, Color16 fg, bool blend);
+  void wideRectRep(const RasterTarget &t, int X0, int Y0, int w, int h, int uBase, int vBase,
+                   bool blend, bool raw, int cR, int cG, int cB);
   void wideRect(const Vertex &v, int w, int h, bool textured, bool blend, bool raw,
                 Color16 flat, int cR, int cG, int cB, int uBase, int vBase, uint16_t clut);
   void wideLine(int x0, int y0, uint32_t c0, int x1, int y1, uint32_t c1, bool gouraud,
