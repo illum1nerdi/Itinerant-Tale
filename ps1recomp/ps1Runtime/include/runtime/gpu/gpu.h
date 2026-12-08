@@ -14,6 +14,7 @@
  */
 
 #include "runtime/gpu/widescreen.h"
+#include "runtime/gpu/texture_replace.h"
 #include <string>
 #include <atomic>
 #include <cstdint>
@@ -171,6 +172,12 @@ public:
   // Call before the game thread starts drawing (PS1_INTERNAL_RES).
   void setInternalRes(int scale);
   int internalRes() const { return hrScale_; }
+  /// Texture sources being tracked (texture_replace.h), and the textured
+  /// primitives looked up / found in one / drawn with a replacement.
+  size_t textureSourceCount() const { return texSrc_.size(); }
+  uint64_t textureLookups() const { return texLookups_; }
+  uint64_t textureFound() const { return texFound_; }
+  uint64_t textureReplaced() const { return texReplaced_; }
   // The last VBlank snapshot's display area at the internal resolution, as
   // RGB888 (`w` x `h` = N x the display size). False when the scale is 1 or
   // the snapshot has no such picture (24-bit, blanked, display off, true
@@ -635,6 +642,10 @@ private:
     bool precise = false, persp = false;
     int32_t px[3]{}, py[3]{};
     uint16_t fox[3]{}, z[3]{};
+    // Texture replacement (texture_replace.h): sampled instead of VRAM;
+    // repU0/repV0 are the texel position of the source's corner in the page.
+    const texrep::Replacement *rep = nullptr;
+    int repU0 = 0, repV0 = 0;
   };
   void hiResTriangle(const HiResTri &tri);
   // Swaps vertices 1 and 2 with their attributes (the winding).
@@ -660,6 +671,28 @@ private:
     int dOffX, dOffY;
   };
   void rasterShadow(const HiResTri &tri, const RasterTarget &t);
+  // Texture dump and replacement (runtime/gpu/texture_replace.h): the
+  // sources the game uploaded or copied, and what the primitive being drawn
+  // samples (texLookup).
+  texrep::Tracker texSrc_;
+  struct TexUse {
+    const texrep::Replacement *rep = nullptr;
+    int u0 = 0, v0 = 0;
+  } texUse_;
+  uint32_t texDrawGen_ = 0;
+  int texArea_[4] = {-1, -1, -1, -1};
+  bool texDrawHits_ = false;
+  uint64_t texLookups_ = 0, texFound_ = 0, texReplaced_ = 0;
+  // An upload or copy destination became a source.
+  void texSource(int x, int y, int w, int h);
+  // A drawing primitive (opcode 0x20-0x7F) may draw over sources.
+  void texDrawCheck(uint32_t opcode);
+  // A textured primitive samples [uLo,uHi] x [vLo,vHi] of `tpage` through
+  // `clut`: dumps its key (if on) and sets texUse_ (null: no replacement).
+  void texLookup(uint16_t tpage, uint16_t clut, int uLo, int uHi, int vLo, int vHi);
+  // A textured sprite with a replacement into the N x shadow.
+  void shadowSpriteRep(const Vertex &v, int w, int h, int uBase, int vBase, bool raw, bool blend,
+                       int cR, int cG, int cB);
   // A polygon's display-only passes: the N x shadow and the wide buffer.
   bool shadowActive() const { return hiResActive() || wideActive(); }
   void shadowTriangle(const HiResTri &tri);

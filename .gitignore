@@ -77,3 +77,7 @@ android/third_party/
 android/local.properties
 *.apk
 *.aab
+
+# Texture packs the player installs (runtime/gpu/texture_replace.h); the
+# original test pack lives in assets/texture_packs/.
+/texture_packs/
