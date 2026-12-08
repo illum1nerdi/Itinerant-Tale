@@ -81,3 +81,6 @@ android/local.properties
 # Texture packs the player installs (runtime/gpu/texture_replace.h); the
 # original test pack lives in assets/texture_packs/.
 /texture_packs/
+
+# Release artifacts (tools/package_release.py); never committed
+dist/

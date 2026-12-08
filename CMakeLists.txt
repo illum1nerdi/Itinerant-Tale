@@ -12,8 +12,18 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
 endif()
 
+# ITINERANT_GAME_CODE=OFF is the release build: the stub is linked instead of
+# generated/recompiled_out.cpp (a translation of the game's code, never
+# shipped), so the cached interpreter runs the game from the player's disc.
+# tools/check_no_game_code.py verifies the result. Default ON for development.
+option(ITINERANT_GAME_CODE "Link the locally recompiled game code (development only)" ON)
+
 set(IT_GENERATED_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/generated/recompiled_out.cpp")
-if(EXISTS "${IT_GENERATED_SOURCE}")
+if(NOT ITINERANT_GAME_CODE)
+    set(PS1RECOMP_USE_STUB ON CACHE BOOL "" FORCE)
+    set(PS1RECOMP_RECOMPILED_SOURCE "" CACHE FILEPATH "" FORCE)
+    message(STATUS "ITINERANT_GAME_CODE=OFF -- interpreter-only release build")
+elseif(EXISTS "${IT_GENERATED_SOURCE}")
     set(PS1RECOMP_RECOMPILED_SOURCE "${IT_GENERATED_SOURCE}" CACHE FILEPATH "" FORCE)
 else()
     message(WARNING "generated/recompiled_out.cpp not found -- building the "

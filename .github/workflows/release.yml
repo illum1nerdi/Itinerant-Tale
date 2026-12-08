@@ -1,0 +1,131 @@
+name: release
+
+# Builds the two public packages WITHOUT any game data and attaches them to a
+# DRAFT release for a human to review and publish (docs/releasing.md).
+# Never runs on push. Trigger: a manually started run, or pushing a v* tag.
+#
+# There is no disc and no generated/recompiled_out.cpp in CI. The packages are
+# the interpreter-only builds (-DITINERANT_GAME_CODE=OFF, Android `interp`
+# flavour); the symbol half of tools/check_no_game_code.py runs on them (the
+# byte-pattern half needs the local disc and is skipped: extracted/ is absent).
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version, e.g. 0.1.0 (the tag is v<version>)"
+        required: true
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python tools/guard_game_data.py tree HEAD
+
+  windows:
+    needs: guard
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: >-
+            mingw-w64-x86_64-toolchain
+            mingw-w64-x86_64-cmake
+            mingw-w64-x86_64-ninja
+            mingw-w64-x86_64-SDL2
+            mingw-w64-x86_64-python
+      - name: Install Inno Setup
+        shell: pwsh
+        run: choco install innosetup -y --no-progress
+      - name: Version
+        id: v
+        run: |
+          V="${{ github.event.inputs.version }}"
+          if [ -z "$V" ]; then V="${GITHUB_REF_NAME#v}"; fi
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+      - name: Package
+        env:
+          MINGW_BIN: C:\msys64\mingw64\bin
+        run: python -I tools/package_release.py windows --version "${{ steps.v.outputs.version }}" --installer
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: |
+            dist/*-windows.zip
+            dist/*-setup.exe
+
+  android:
+    needs: guard
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+      - run: sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;28.2.13676358" "cmake;3.31.6"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Version
+        id: v
+        run: |
+          V="${{ github.event.inputs.version }}"
+          if [ -z "$V" ]; then V="${GITHUB_REF_NAME#v}"; fi
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+      - name: Package (debug-key signed unless the IT_KEYSTORE secrets exist)
+        env:
+          KEYSTORE_B64: ${{ secrets.IT_KEYSTORE_B64 }}
+          IT_KEYSTORE_PASSWORD: ${{ secrets.IT_KEYSTORE_PASSWORD }}
+          IT_KEY_ALIAS: ${{ secrets.IT_KEY_ALIAS }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/it.keystore"
+            export IT_KEYSTORE="$RUNNER_TEMP/it.keystore"
+          fi
+          python -I tools/package_release.py android --version "${{ steps.v.outputs.version }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: dist/*-android.apk
+
+  draft-release:
+    needs: [windows, android]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V="${{ github.event.inputs.version }}"
+          if [ -z "$V" ]; then V="${GITHUB_REF_NAME#v}"; fi
+          gh release create "v$V" dist/* --repo "$GITHUB_REPOSITORY" --draft \
+            --title "Itinerant Tale $V" \
+            --notes "Interpreter-only builds: no game code and no game data inside. You need your own US Vagrant Story disc image (see README.txt in the Windows package, or the first-launch picker on Android)."
