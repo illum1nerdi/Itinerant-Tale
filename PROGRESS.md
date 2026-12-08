@@ -37,6 +37,21 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - The CRT mask, glow and brightness boost (1.25, which slightly clips highlights) are fixed for now: should they be settings like curvature?
 - **Dual-screen layout (asked 2026-12-05).** Which elements should move to the bottom screen by default? My proposal: the area map and HP/MP/RISK always; menus (equipment, inventory, workshop) open on the bottom screen while the game keeps running on top; the Chain/Defense gauges and target info stay on the top screen, because you watch them during combat timing. Not blocking: this needs the Android build, the hardware renderer and the HUD/UI work first.
 
+## Merge, 2026-12-08 (44): release packaging (no releases published)
+- **Interp-only build:** `-DITINERANT_GAME_CODE=OFF`, 9.6 MB exe.
+- **`tools/check_no_game_code.py`:**
+  - symbol scan: dev exe 4860 recomp names, release 0;
+  - local byte-window scan against SLUS/overlays: dev fails, release exe/zip/APK pass, planted window caught.
+- **`tools/package_release.py`:**
+  - Windows zip (5 MB): booted to the Wine Cellar from a clean folder.
+  - Inno Setup installer: built, not run.
+  - Android interp APK (12.9 MB): not installed.
+- **Release workflow:** `.github/workflows/release.yml` drafts a release; never triggered. `docs/releasing.md`.
+- **Regress:**
+  - recomp 52/52;
+  - interp 48/52 under heavy load (5 agents running, 160 s per save test); the 4 failing save checkpoints were rerun at -j 2 and passed 4/4 (31 s), so it was a load flake.
+- **Open:** does the packaged exe's overlay-hook gating lose precision without `extracted/`?
+
 ## Merge, 2026-12-08 (43): display pacing, Classic Framerate, black frame insertion, latency probe
 - **New Settings → Motion page (4/5):**
   - Classic Framerate;
