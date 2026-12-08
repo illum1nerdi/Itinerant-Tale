@@ -526,6 +526,13 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - Its look can use the real menu frames and font built from the user's disc into `game_assets/` (see CLAUDE.md), with an original fallback.
   - **Storage:** settings live in a config file next to the save data. Changes apply live where possible, otherwise on restart, with a note saying so.
   - *Done when:* the title menu shows a Settings entry, every category opens and closes with only a controller, and a changed setting survives a restart.
+- [ ] **Settings as a real title-menu entry and an in-game main-menu bar (user request, 2026-12-08).** Replaces the floating "△ Settings" hint.
+  - **Title screen:** add SETTINGS as an entry of the title's own menu (alongside NEW GAME / CONTINUE / SOUND), navigated and selected exactly like the others.
+    - The title's entries are baked art in four slots, so the label must be built at runtime from the user's disc (the game's own title-menu font/art in `game_assets/`, same colours, glow, spacing and animation), never shipped.
+    - **User condition:** only ship it if it looks native. If the art can't be matched convincingly, keep the hint and say why in PROGRESS with side-by-side shots.
+  - **In-game:** a "Settings" bar on the main menu screen (the one with Status / Items / etc.), drawn like the game's other bars (same frame, font, cursor and sounds), opening the port settings over the paused game.
+    - Again only if it matches the native bars. Pause semantics: the game stays paused; settings that need a restart say so.
+  - *Done when:* side-by-side shots show the new entries indistinguishable in style from the originals at 1x and 3x. The title entry and the in-game bar open Settings with only a controller. Regress covers both.
 - [ ] **First Boot menu (user request, 2026-12-06).** A one-time setup screen the first time the game is run.
   - **First version merged 2026-12-07:**
     - `settings.toml` beside the memcards, layered over controls.toml;
