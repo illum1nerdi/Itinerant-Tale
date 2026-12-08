@@ -6,16 +6,12 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 
 ## Loop state (read first; updated by every loop run, see docs/loop-runbook.md)
 - **Runner:** local scheduled task `itinerant-loop`, every 20 min, a fresh session per run. Lock: `.git/itinerant-loop.lock`; agent reports: `.git/loop-reports/`.
-- **In flight (8 Sonnet implementers, the cap; worktree branches named in their reports):**
+- **In flight (4 Sonnet implementers; worktree branches named in their reports):**
   1. (2026-12-08 ~16:35 UTC) 16:9 state-load fallbacks: `cutscene-16x9`, `map-field-button-16x9` from the cached state (`--strict-state`); `map-field-no-trails` `no_state`. Contact sheet `C:\tmp\state16x9.png`.
   2. (2026-12-08 ~16:35 UTC) Settings as a real title-menu entry (title half). Contact sheet `C:\tmp\title_settings.png`.
   3. (2026-12-08 ~16:55 UTC) Text packs increment 2: per-box width checker and auto-wrap. Contact sheet `C:\tmp\textwrap.png`.
-  4. (2026-12-08 ~18:00 UTC) Disc errors shown on the First Boot game-files page (good / bad dump / unreadable). Contact sheet `C:\tmp\disc_errors.png`.
-  5. (2026-12-08 ~18:00 UTC) Bug reports: Ashley's field position found, verified and logged in state.csv/summary.txt. `C:\tmp\player_pos.png`.
-  7. (2026-12-08 ~18:15 UTC) Rumble, sent back after review: one clock for the timeout, VS actuator address behind a game TOML key, pad-type gate (builds on `worktree-agent-ae64424ddc3b9c2cd`; review in `.git/loop-reports/merged/*.sent-back.md`). Needs no second reviewer pass unless it adds new threading.
-  8. (2026-12-08 ~18:20 UTC) ECM, sent back after review: try/catch in the indexer thread, open without waiting for the full index (lazy last-segment size), open times before/after (builds on `worktree-agent-ab2faa179a2b1d1ec`). Reviewer pass on the final diff before merging (threading).
   9. (2026-12-08 ~18:32 UTC) MPD rooms increment 2: runtime room replacement by content hash + procedural Wine Cellar test pack. Contact sheet `C:\tmp\mpd_runtime.png`.
-- **Merge note:** `git pull --rebase --autostash` flattened the merge-51 `--no-ff` merges into linear commits (content intact, not force-pushed). Use `git pull --rebase=merges --autostash origin main` after merging.
+- **Merge note:** pull with `git pull --rebase=merges --autostash origin main` after merging (plain `--rebase` flattened merge 51). Merges 53-55 (rumble, player position + disc errors, ECM lazy open) landed 2026-12-08 ~19:00-20:10 UTC; worktrees of agent-ae64424ddc3b9c2cd, agent-acdc81ca7412c1f48 and agent-ad1ce746a3514971a are merged with junctions already removed, but were locked by their agent processes: `git worktree remove --force --force` them next run.
 - **Cleanup backlog:** about 23 merged agent worktrees left in `.claude/worktrees/` (6 more removed 2026-12-08 ~18:32 UTC; 117 GB free on C:). They hold submodules, so after removing the junctions use `git worktree remove --force`, on clean merged ones only. `worktree-agent-a5df2a9b4911e1d5d` skipped: its `game_assets/` is a real directory, not a junction. About 28 unmerged worktrees are 37-48 h old. Keep removing a few per run, junction-safe; skip any touched in the last 6 h or dirty (in-flight agents have no commits yet and look "merged"). `runs/` has 3788 dirs, none older than 3 days yet.
 - **Next ROADMAP items:** Settings in-game main-menu bar + remove SOUND/VIBRATION from the title menu (both after the title half merges); recompiler archive (after the queue, plan in docs/notes/recomp-archive-plan.md); glow timing, frame-rate cap and BFI 60/240 Hz checks with the machine to itself.
 
@@ -55,6 +51,11 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - Should F3–F6 be rebindable in controls.toml?
   - The CRT mask, glow and brightness boost (1.25, which slightly clips highlights) are fixed for now: should they be settings like curvature?
 - **Dual-screen layout (asked 2026-12-05).** Which elements should move to the bottom screen by default? My proposal: the area map and HP/MP/RISK always; menus (equipment, inventory, workshop) open on the bottom screen while the game keeps running on top; the Chain/Defense gauges and target info stay on the top screen, because you watch them during combat timing. Not blocking: this needs the Android build, the hardware renderer and the HUD/UI work first.
+
+## Merge, 2026-12-08 (55): ECM index in the background; ECM images open without waiting for it
+- **What:** the ECM chunk index builds on a background thread (published every 1 MB or 4096 chunks; exceptions caught). `ByteSource::lazySize()` + a lazy last segment in `SegmentedImage` (resolved once, `call_once`) let raw/cue/ccd ECM images open at once; CCD with `.sub`, MDS and a cue's non-last ECM file still size at open and fail with "(damaged ECM file?)". `ps1disc` fails on a truncated ECM (exit 3); VirtualFs logs the error on the first failed read.
+- **Review:** two reviewer passes ("ship after fixes" both times: terminate on exception, start-up still blocking; then damaged ECM opening silently), all items fixed on `worktree-agent-a11aa8187be1b7190`, which supersedes `ab2faa179a2b1d1ec`.
+- **Evidence (main after merge):** unit tests 1686 passed, ECM tests ×10 clean; regress interp 53/53 (-j 2, 953 s; card fallbacks this run: debug-menu-actions, debug-menu-warp, modern-chest-save-screen, past-the-wyvern, snowfly-forest-map; the set changes every run under load). User's ECM, open + read sector 16: 1.5 ms (was 112 ms warm, 1536 ms cold). `C:\tmp\ecm_lazy.png` (local): ECM boot to the title.
 
 ## Merge, 2026-12-08 (54): Ashley's position in bug reports; bad-dump warning on the First Boot game-files page
 - **Player position:** `vs_battle_actors[0]` (0x800F1928) +0x44 → EntityBase*, x/y/z s16 at +0x1C/+0x1E/+0x20 (y = height), facing s16 at +0x26 (4096 = full turn). state.csv gains `x,y,z,facing`; summary.txt an `Ashley:` line. Evidence in `docs/notes/bug-reports.md` (Wine Cellar walk: position moves only while a direction is held, y stays 0, facing follows travel). `C:\tmp\player_pos.png` (local).
