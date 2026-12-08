@@ -6,15 +6,16 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 
 ## Loop state (read first; updated by every loop run, see docs/loop-runbook.md)
 - **Runner (changed 2026-12-08 ~20:50 UTC, user decision):** the scheduled task `itinerant-loop` is **paused**. The loop runs again as a single `/loop` in one main session that reports progress in its own thread (the user found per-run sessions too hard to follow). The main session holds `.git/itinerant-loop.lock` while it merges the last workers; any old run session woken by an agent finishing must only file the report and stop. After those merges, testing pauses until the user restarts the loop.
-- **In flight (8 Sonnet implementers; worktree branches named in their reports):**
-  1. (2026-12-08 ~16:35 UTC) 16:9 state-load fallbacks: `cutscene-16x9`, `map-field-button-16x9` from the cached state (`--strict-state`); `map-field-no-trails` `no_state`. Contact sheet `C:\tmp\state16x9.png`.
-  2. (2026-12-08 ~16:35 UTC) Settings as a real title-menu entry (title half). Contact sheet `C:\tmp\title_settings.png`.
-  3. (2026-12-08 ~16:55 UTC) Text packs increment 2: per-box width checker and auto-wrap. Contact sheet `C:\tmp\textwrap.png`.
-  4. (2026-12-08 ~21:45 UTC) Replacement WEP/SHP models depth-tested against the replacement room's 1/z buffer (reviewer pass at merge). Contact sheet `C:\tmp\room_model_depth.png`.
-  5. (2026-12-08 ~20:40 UTC) Bad-dump notice for PS1_DISC/command line/saved path (one-time, dismissable) + first verify hash on a background thread. Contact sheet `C:\tmp\bad_dump_notice.png`.
-  6. (2026-12-08, loop run started 19:51 UTC by local clock) Save-state leftovers: Select+L1/R1 swallowed from the game, saved/loaded OSD message. Contact sheet `C:\tmp\savestate_osd.png`.
-  7. (same run) GPU: sign-extend polygon vertices to 11 bits like lines (get a reviewer pass at merge). Contact sheet `C:\tmp\poly_sext.png`.
-  8. (2026-12-08 ~21:45 UTC) Bug reports: input replay (`inputs.txt` from a 5-min RAM ring, replayable via PS1_INPUT_SCRIPT). Contact sheet `C:\tmp\input_replay.png`.
+- **Handoff to the next main session (2026-12-08 ~21:40 UTC).** Start it with `/loop` (single thread). Merges 58 and 59 are done here.
+  - **Reports waiting in `.git/loop-reports/`:**
+    - `worktree-agent-ac349d0940bb7d555`: input replay in bug reports. Merge it.
+    - `worktree-agent-a714c08521d533f30`: replacement WEP/SHP hidden by room depth. **Do not merge:** model replacement is on hold (ROADMAP, user 2026-12-08). Leave the branch and move the report to `merged/` with a note.
+  - **Workers still running (dispatched by scheduled runs; each files its report when done):**
+    - 16:9 state-load fallbacks (`C:	mp\state16x9.png`);
+    - SETTINGS as a title-menu entry (`C:	mp	itle_settings.png`);
+    - text-pack auto-wrap (`C:	mp	extwrap.png`);
+    - bad-dump notice at boot (`worktree-agent-a416e5cd756822b56`, `C:	mpad_dump_notice.png`).
+  - **Unit tests:** build them with `cmake --build build/tests --target ps1Runtime_tests` (not `build`). Before running, check that the binary is newer than the merge.
 - **Merge note:** pull with `git pull --rebase=merges --autostash origin main` after merging (plain `--rebase` flattened merge 51). Merges 53-55 (rumble, player position + disc errors, ECM lazy open) landed 2026-12-08 ~19:00-20:10 UTC; Merge 56 (runtime MPD rooms) 2026-12-08 ~20:35 UTC; merge 57 (MPD depth + near clip) ~21:45 UTC: its worktree `agent-a9284b6b22f4b2962` has its junctions removed but is still locked by a live claude.exe (pid 51944); remove it and delete its branch on a later run. Worktrees of merges 53-56 unregistered and branches deleted; empty dirs `.claude/worktrees/agent-a33fc1912fe986dad` and `agent-ae64424ddc3b9c2cd` were still busy on the next run too (held by a process): retry later.
 - **Cleanup backlog:** about 23 merged agent worktrees left in `.claude/worktrees/` (6 more removed 2026-12-08 ~18:32 UTC; 117 GB free on C:). They hold submodules, so after removing the junctions use `git worktree remove --force`, on clean merged ones only. `worktree-agent-a5df2a9b4911e1d5d` skipped: its `game_assets/` is a real directory, not a junction. About 28 unmerged worktrees are 37-48 h old. Keep removing a few per run, junction-safe; skip any touched in the last 6 h or dirty (in-flight agents have no commits yet and look "merged"). `runs/` has 3788 dirs, none older than 3 days yet.
 - **Next ROADMAP items:** Settings in-game main-menu bar + remove SOUND/VIBRATION from the title menu (both after the title half merges); recompiler archive (after the queue, plan in docs/notes/recomp-archive-plan.md); glow timing, frame-rate cap and BFI 60/240 Hz checks with the machine to itself.
