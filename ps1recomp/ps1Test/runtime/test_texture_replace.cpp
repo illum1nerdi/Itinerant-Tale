@@ -2,6 +2,7 @@
 // docs/notes/texture-replacement.md).
 #include "runtime/gpu/gpu.h"
 #include "runtime/gpu/texture_replace.h"
+#include "runtime/gpu/widescreen.h"
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -119,9 +120,12 @@ protected:
     fs::create_directories(dir / "pack");
     gpu.reset();
     drawArea(gpu, 0, 0, 320, 240);
+    texrep::controller().setAsync(false); // decode inside find: deterministic
   }
   void TearDown() override {
     auto &c = texrep::controller();
+    c.waitDecoded();
+    c.setAsync(true);
     c.flush();
     c.setDump(false);
     c.setPack("");
@@ -365,4 +369,108 @@ TEST_F(TextureReplaceTest, BadSizeIgnoredAndAlphaIsAHole) {
   uint32_t w = 0, h = 0;
   ASSERT_TRUE(g.composeHiResDisplay(rgb, w, h));
   EXPECT_EQ(at(rgb, w, 25, 25), (std::array<uint8_t, 3>{0, 0, 0}));
+}
+
+// Async decoding (the default): the original texture draws until the
+// worker has indexed the pack and decoded the file; then the replacement.
+TEST_F(TextureReplaceTest, AsyncDecodeDrawsOriginalUntilReady) {
+  const auto keys = dumpOf([&] {
+    uploadTexture(gpu, 640);
+    quad(gpu, 640, 10, 10);
+  });
+  ASSERT_EQ(keys.size(), 1u);
+  writeSolid(dir / "pack" / (keys[0] + ".png"), 32, 32, 255, 0, 0);
+  auto &c = texrep::controller();
+  c.setAsync(true);
+  c.setPack((dir / "pack").string());
+  GPU g;
+  g.reset();
+  drawArea(g, 0, 0, 320, 240);
+  g.setInternalRes(2);
+  uploadTexture(g, 640); // starts the index
+  quad(g, 640, 10, 10);
+  EXPECT_EQ(g.textureHit(), 0u); // still indexing: the original drew
+  c.waitDecoded();
+  uploadTexture(g, 640); // the index is in: the upload starts the decode
+  c.waitDecoded();
+  quad(g, 640, 10, 10);
+  EXPECT_EQ(g.textureHit(), 2u); // the quad's two triangles
+  EXPECT_EQ(g.textureDrawn(), 2u);
+  std::vector<uint8_t> rgb;
+  uint32_t w = 0, h = 0;
+  ASSERT_TRUE(g.composeHiResDisplay(rgb, w, h));
+  EXPECT_EQ(at(rgb, w, 25, 25), (std::array<uint8_t, 3>{255, 0, 0}));
+}
+
+// Widescreen: sprites in the wide buffer sample the replacement too.
+TEST_F(TextureReplaceTest, WideSpritesUseTheReplacement) {
+  const auto keys = dumpOf([&] {
+    uploadTexture(gpu, 640);
+    sprite(gpu, 640, 40, 10);
+  });
+  ASSERT_EQ(keys.size(), 1u);
+  writeSolid(dir / "pack" / (keys[0] + ".png"), 32, 32, 255, 0, 0);
+  auto reds = [&](bool pack) {
+    texrep::controller().setPack(pack ? (dir / "pack").string() : "");
+    GPU g;
+    g.reset();
+    g.setInternalRes(2);
+    g.setWidescreen(428);
+    gtetag::clear();
+    gtetag::setOn(true);
+    g.writeGP1(0x03000000);
+    g.writeGP1(0x05000000 | (256 << 10));
+    drawArea(g, 0, 0, 320, 224);
+    gtetag::record(xy(100, 50), 50); // one 3D triangle: the frame is wide
+    gtetag::record(xy(140, 50), 130);
+    gtetag::record(xy(100, 90), 50);
+    g.writeGP0(0x2000F800); // green
+    g.writeGP0(xy(100, 50));
+    g.writeGP0(xy(140, 50));
+    g.writeGP0(xy(100, 90));
+    uploadTexture(g, 640);
+    sprite(g, 640, 40, 10);
+    g.writeGP1(0x05000000);
+    g.snapshotDisplayBuffer();
+    std::vector<Color16> vram;
+    DisplayState ds;
+    std::vector<uint8_t> tc;
+    std::shared_ptr<const HiResFrame> f;
+    g.copyDisplaySnapshot(vram, ds, tc, f);
+    gtetag::setOn(false);
+    gtetag::setSqueeze(1, 1);
+    gtetag::clear();
+    size_t n = 0;
+    if (f && f->direct)
+      for (const uint16_t p : f->pix)
+        n += (p & 0x7FFF) == 0x001F;
+    return std::make_pair(f && f->direct, n);
+  };
+  const auto [wideA, plain] = reds(false);
+  const auto [wideB, replaced] = reds(true);
+  ASSERT_TRUE(wideA);
+  ASSERT_TRUE(wideB);
+  EXPECT_EQ(plain, 0u);
+  EXPECT_EQ(replaced, 16u * 16 * 4); // the 16x16 sprite at 2x, every sample
+}
+
+// A source's key is the hash of the words the game sent: an upload under
+// GP0(E6) "set mask bit" (VRAM gets bit 15) keeps the same texture key.
+TEST_F(TextureReplaceTest, KeyIgnoresTheMaskBit) {
+  const auto plain = dumpOf([&] {
+    uploadTexture(gpu, 640);
+    quad(gpu, 640, 10, 10);
+  });
+  GPU g;
+  g.reset();
+  drawArea(g, 0, 0, 320, 240);
+  const auto masked = dumpOf([&] {
+    g.writeGP0(0xE6000001); // set the mask bit on writes
+    uploadTexture(g, 640);
+    g.writeGP0(0xE6000000);
+    quad(g, 640, 10, 10);
+  });
+  ASSERT_EQ(plain.size(), 1u);
+  ASSERT_EQ(masked.size(), 1u);
+  EXPECT_EQ(plain[0].substr(0, 16), masked[0].substr(0, 16));
 }

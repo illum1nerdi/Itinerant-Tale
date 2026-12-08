@@ -15,8 +15,8 @@
 //   committed), on a worker thread.
 // - Replace: a pack folder holds <key>.png at any integer scale (1x-8x of the
 //   source's texel size), or <tex>.png (any CLUT). The N x shadow raster
-//   (polygons, sprites) and the wide buffers (polygons) sample it instead of
-//   VRAM; 1x VRAM never changes.
+//   and the wide buffers (polygons and sprites) sample it instead of VRAM;
+//   1x VRAM never changes. PNGs are decoded on worker threads.
 //
 // Alpha follows the PS1's texel rules: a 0x0000 texel (transparent) is
 // alpha 0, a texel with bit 15 set (semi-transparent where the primitive
@@ -25,12 +25,14 @@
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <set>
 #include <span>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace ps1::gpu::texrep {
@@ -77,6 +79,12 @@ public:
   /// Sources it covers entirely are dropped; ones it overlaps stay (their
   /// other texels are unchanged) but no longer answer for the overlap.
   void add(const uint16_t *vram, int x, int y, int w, int h);
+  /// The same with the hash of the words as the game sent them
+  /// (hashRect), before VRAM's mask bits changed any: a source's key never
+  /// depends on the GP0(E6) state it was uploaded under.
+  void addHashed(int x, int y, int w, int h, uint64_t hash);
+  /// A source's hash: the size, then each row of `w` words (`stride` apart).
+  static uint64_t hashRect(const uint16_t *p, size_t stride, int w, int h);
   /// A write that is not a texture (a fill, a draw): sources it touches go.
   void invalidate(int x, int y, int w, int h);
   bool overlaps(int x, int y, int w, int h) const;
@@ -123,8 +131,28 @@ public:
   bool active() const { return dump() || packOn_.load(std::memory_order_relaxed); }
 
   /// Game thread: the replacement for `k` whose source is texW x texH
-  /// texels, or null. Loads it on first use.
-  const Replacement *find(const Key &k, int texW, int texH);
+  /// texels, or null. `covered` (if given): whether the pack has a file for
+  /// `k` (ready or not). With async decoding (the default) a file not yet
+  /// decoded is queued on a worker and null returned until it is ready, so
+  /// the original texture draws meanwhile and the game thread never waits
+  /// on a PNG.
+  const Replacement *find(const Key &k, int texW, int texH, bool *covered = nullptr);
+  /// Game thread: a source of `w` x `h` VRAM words with hash `sourceHash`
+  /// was uploaded. Pack files for its texture in any colour mode start
+  /// decoding now, so a room's replacements are usually ready by the time
+  /// it is first drawn (rooms upload their textures while loading).
+  void prefetch(uint64_t sourceHash, int w, int h);
+  /// Decode on worker threads (default), or on the game thread inside find
+  /// (tests; PS1_TEXTURE_PACK_SYNC=1 for comparisons).
+  void setAsync(bool on) { async_.store(on); }
+  bool async() const { return async_.load(std::memory_order_relaxed); }
+  /// Waits until the pack index and every queued decode are done and their
+  /// results are taken by the next find (tests, measurements); at most
+  /// `timeoutMs` if >= 0.
+  void waitDecoded(int timeoutMs = -1);
+  /// Game-thread nanoseconds spent on pack work since the last call:
+  /// indexing, decoding (sync mode) and taking finished decodes.
+  uint64_t takePackNs() { return packNs_.exchange(0, std::memory_order_relaxed); }
   /// Game thread: a key was sampled. With dumping on and the key not yet
   /// dumped, `decode` fills the RGBA picture to write.
   template <class F> void sampled(const Key &k, F &&decode) {
@@ -143,18 +171,46 @@ public:
   /// Waits for queued dumps (tests, exit); at most `timeoutMs` if >= 0.
   void flush(int timeoutMs = -1);
 
+  /// The pack's files by key (what indexing a pack folder finds).
+  struct Index {
+    std::map<Key, std::string> files;          // exact keys
+    std::map<uint64_t, std::string> anyClut;   // <tex>.png
+    std::unordered_map<uint64_t, std::vector<std::string>> byTex; // both, by tex
+  };
+  /// Indexes a pack folder (or a pack name in the pack roots); null if not found.
+  static std::unique_ptr<Index> indexPack(const std::string &name);
+
 private:
   void queueDump(const Key &k, RgbaImage img);
   void reindex();      // game thread, when the pack changed
   void loadDumped();   // game thread, when dumping starts
+  void takeResults();  // game thread: finished index / decodes
+  void request(const std::string &path, int texW, int texH); // game thread
   std::atomic<bool> dump_{false}, packOn_{false}, packDirty_{false}, dumpScan_{false};
+  std::atomic<bool> async_{true};
+  std::atomic<uint64_t> packNs_{0};
   mutable std::mutex mu_; // pack_, dumpDir_
   std::string pack_, dumpDir_ = "game_assets/texture_dump";
   // Game thread only.
-  std::map<Key, std::string> files_;      // exact keys
-  std::map<uint64_t, std::string> anyClut_; // <tex>.png
+  uint64_t packGen_ = 0;                // bumps on every reindex
+  std::unique_ptr<Index> index_;        // null: none, or still indexing
   std::map<Key, const Replacement *> loaded_;                   // null: none / failed
-  std::map<std::string, std::unique_ptr<Replacement>> byPath_; // decoded files
+  std::map<std::string, std::unique_ptr<Replacement>> byPath_; // decoded files (null: failed)
+  std::set<std::string> pending_;       // queued decodes
+  // Decode workers and their finished work (any thread -> game thread).
+  struct Decoder;
+  std::unique_ptr<Decoder> decoder_;
+  struct Result {
+    uint64_t gen = 0;
+    std::string path;                 // empty: an index
+    std::unique_ptr<Replacement> rep; // null: failed
+    std::unique_ptr<Index> index;
+  };
+  std::mutex resMu_;
+  std::vector<Result> results_;
+  std::atomic<bool> resReady_{false};
+  std::atomic<int> inFlight_{0};
+  std::atomic<uint64_t> curGen_{0}; // packGen_, for the workers: stale jobs stop
   std::set<Key> dumped_; // on disk or queued
   // The writer thread.
   struct Worker;

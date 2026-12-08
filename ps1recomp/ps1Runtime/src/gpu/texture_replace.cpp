@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <filesystem>
@@ -259,9 +260,19 @@ void Tracker::add(const uint16_t *vram, int x, int y, int w, int h) {
     invalidate(x - 1024, y - 512, w, h);
     return;
   }
+  addHashed(x, y, w, h, hashRect(vram + static_cast<size_t>(y) * 1024 + x, 1024, w, h));
+}
+
+uint64_t Tracker::hashRect(const uint16_t *p, size_t stride, int w, int h) {
   uint64_t hv = hashWords(nullptr, 0, static_cast<uint64_t>(w) << 32 | static_cast<uint64_t>(h));
   for (int j = 0; j < h; ++j)
-    hv = hashWords(vram + static_cast<size_t>(y + j) * 1024 + x, static_cast<size_t>(w), hv);
+    hv = hashWords(p + static_cast<size_t>(j) * stride, static_cast<size_t>(w), hv);
+  return hv;
+}
+
+void Tracker::addHashed(int x, int y, int w, int h, uint64_t hv) {
+  if (w <= 0 || h <= 0 || x < 0 || y < 0 || x + w > 1024 || y + h > 512)
+    return;
   std::erase_if(src_, [&](const Source &s) {
     return s.x >= x && s.y >= y && s.x + s.w <= x + w && s.y + s.h <= y + h;
   });
@@ -360,18 +371,57 @@ struct Controller::Worker {
   }
 };
 
-// The writer starts with the controller, so the game thread (queueDump) and
-// the main thread (flush) never race to create it.
-Controller::Controller() : worker_(std::make_unique<Worker>()) {}
+// Pack decoding: a few worker threads running queued jobs (an index, a PNG).
+struct Controller::Decoder {
+  std::mutex mu;
+  std::condition_variable cv;
+  std::deque<std::function<void()>> jobs;
+  std::vector<std::thread> th;
+  Decoder() {
+    const unsigned hw = std::max(2u, std::thread::hardware_concurrency());
+    const unsigned n = std::clamp(hw / 4, 1u, 4u);
+    for (unsigned i = 0; i < n; ++i)
+      th.emplace_back([this] {
+        for (;;) {
+          std::function<void()> job;
+          {
+            std::unique_lock<std::mutex> lk(mu);
+            cv.wait(lk, [&] { return !jobs.empty(); });
+            job = std::move(jobs.front());
+            jobs.pop_front();
+          }
+          job();
+        }
+      });
+  }
+  void push(std::function<void()> f) {
+    {
+      std::lock_guard<std::mutex> lk(mu);
+      jobs.push_back(std::move(f));
+    }
+    cv.notify_one();
+  }
+};
+
+// The writer and the decoders start with the controller, so the game thread
+// (queueDump, find) and the main thread (flush) never race to create them.
+Controller::Controller()
+    : worker_(std::make_unique<Worker>()), decoder_(std::make_unique<Decoder>()) {
+  if (const char *e = std::getenv("PS1_TEXTURE_PACK_SYNC"); e && *e && std::strcmp(e, "0") != 0)
+    async_.store(false);
+}
 Controller::~Controller() {
-  // The process-wide controller outlives main: its writer is left running
+  // The process-wide controller outlives main: its threads are left running
   // (joining a thread during static destruction can hang); main_host
-  // flushes the queue before it returns.
+  // flushes the dump queue before it returns.
   (void)worker_.release();
+  (void)decoder_.release();
 }
 
 Controller &controller() {
-  static Controller c;
+  // Never destroyed: decoder threads may still finish jobs (which use the
+  // controller) while static destructors run at exit.
+  static Controller &c = *new Controller;
   return c;
 }
 
@@ -414,15 +464,7 @@ std::vector<std::string> Controller::listPacks() {
   return out;
 }
 
-void Controller::reindex() {
-  packDirty_.store(false);
-  files_.clear();
-  anyClut_.clear();
-  loaded_.clear();
-  byPath_.clear();
-  const std::string name = pack();
-  if (name.empty())
-    return;
+std::unique_ptr<Controller::Index> Controller::indexPack(const std::string &name) {
   fs::path dir;
   std::error_code ec;
   if (fs::is_directory(name, ec) && name.find_first_of("/\\") != std::string::npos) {
@@ -436,8 +478,9 @@ void Controller::reindex() {
   }
   if (dir.empty()) {
     fmt::print(stderr, "[texpack] pack '{}' not found\n", name);
-    return;
+    return nullptr;
   }
+  auto ix = std::make_unique<Index>();
   for (const auto &e : fs::recursive_directory_iterator(dir, ec)) {
     if (!e.is_regular_file(ec) || e.path().extension() != ".png")
       continue;
@@ -445,54 +488,213 @@ void Controller::reindex() {
     bool any = false;
     if (!parseKeyName(e.path().stem().string(), k, any))
       continue;
+    const std::string path = e.path().string();
     if (any)
-      anyClut_[k.tex] = e.path().string();
+      ix->anyClut[k.tex] = path;
     else
-      files_[k] = e.path().string();
+      ix->files[k] = path;
+    ix->byTex[k.tex].push_back(path);
   }
   fmt::print(stderr, "[texpack] pack '{}' ({}): {} textures, {} for any CLUT\n", name,
-             dir.string(), files_.size(), anyClut_.size());
+             dir.string(), ix->files.size(), ix->anyClut.size());
+  return ix;
 }
 
-const Replacement *Controller::find(const Key &k, int texW, int texH) {
+namespace {
+
+// Reads and checks one pack file: null (and a log line) if it is unusable.
+std::unique_ptr<Replacement> loadReplacement(const std::string &path, int texW, int texH) {
+  RgbaImage img;
+  std::string err;
+  const std::vector<uint8_t> bytes = readFile(path);
+  if (!decodePng(bytes, img, err)) {
+    fmt::print(stderr, "[texpack] {}: {}\n", path, err);
+    return nullptr;
+  }
+  if (img.w % texW || img.h % texH || img.w / texW != img.h / texH || img.w / texW < 1 ||
+      img.w / texW > 8) {
+    fmt::print(stderr, "[texpack] {}: {}x{} is not 1x-8x of the texture's {}x{}\n", path, img.w,
+               img.h, texW, texH);
+    return nullptr;
+  }
+  auto rep = std::make_unique<Replacement>();
+  rep->scale = img.w / texW;
+  rep->img = std::move(img);
+  return rep;
+}
+
+// Adds the time from construction to destruction to `acc`.
+struct NsTimer {
+  std::atomic<uint64_t> &acc;
+  std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+  ~NsTimer() {
+    const auto d = std::chrono::steady_clock::now() - t0;
+    acc.fetch_add(
+        static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(d).count()),
+        std::memory_order_relaxed);
+  }
+};
+
+} // namespace
+
+void Controller::reindex() {
+  NsTimer t{packNs_};
+  packDirty_.store(false);
+  ++packGen_;
+  curGen_.store(packGen_);
+  index_.reset();
+  loaded_.clear();
+  byPath_.clear();
+  pending_.clear();
+  const std::string name = pack();
+  if (name.empty())
+    return;
+  if (!async()) {
+    index_ = indexPack(name);
+    if (!index_)
+      index_ = std::make_unique<Index>();
+    return;
+  }
+  // Indexing walks the pack folder: a worker does it, and lookups find
+  // nothing until it is done (the original textures draw).
+  const uint64_t gen = packGen_;
+  inFlight_.fetch_add(1);
+  decoder_->push([this, gen, name] {
+    if (gen != curGen_.load()) { // switched away before it started
+      inFlight_.fetch_sub(1);
+      return;
+    }
+    Result r;
+    r.gen = gen;
+    r.index = indexPack(name);
+    if (!r.index)
+      r.index = std::make_unique<Index>(); // not found: an empty pack
+    if (gen == curGen_.load()) {
+      std::lock_guard<std::mutex> lk(resMu_);
+      results_.push_back(std::move(r));
+      resReady_.store(true);
+    }
+    inFlight_.fetch_sub(1);
+  });
+}
+
+void Controller::takeResults() {
+  NsTimer t{packNs_};
+  std::vector<Result> rs;
+  {
+    std::lock_guard<std::mutex> lk(resMu_);
+    rs.swap(results_);
+    resReady_.store(false);
+  }
+  for (Result &r : rs) {
+    if (r.gen != packGen_)
+      continue; // for a pack since switched away from
+    if (r.index) {
+      index_ = std::move(r.index);
+      continue;
+    }
+    pending_.erase(r.path);
+    if (r.rep)
+      fmt::print(stderr, "[texpack] ready {} ({}x)\n", fs::path(r.path).filename().string(),
+                 r.rep->scale);
+    byPath_[r.path] = std::move(r.rep);
+  }
+}
+
+void Controller::request(const std::string &path, int texW, int texH) {
+  if (byPath_.count(path) || pending_.count(path))
+    return;
+  if (!async()) {
+    NsTimer t{packNs_};
+    std::unique_ptr<Replacement> rep = loadReplacement(path, texW, texH);
+    if (rep)
+      fmt::print(stderr, "[texpack] replacing {} ({}x)\n", fs::path(path).filename().string(),
+                 rep->scale);
+    byPath_[path] = std::move(rep);
+    return;
+  }
+  pending_.insert(path);
+  const uint64_t gen = packGen_;
+  inFlight_.fetch_add(1);
+  decoder_->push([this, gen, path, texW, texH] {
+    if (gen != curGen_.load()) { // switched away before it started
+      inFlight_.fetch_sub(1);
+      return;
+    }
+    Result r;
+    r.gen = gen;
+    r.path = path;
+    r.rep = loadReplacement(path, texW, texH);
+    if (gen == curGen_.load()) {
+      std::lock_guard<std::mutex> lk(resMu_);
+      results_.push_back(std::move(r));
+      resReady_.store(true);
+    }
+    inFlight_.fetch_sub(1);
+  });
+}
+
+void Controller::prefetch(uint64_t sourceHash, int w, int h) {
   if (packDirty_.load(std::memory_order_relaxed))
     reindex();
+  if (resReady_.load(std::memory_order_relaxed))
+    takeResults(); // (with the pack off: drops what is left)
+  if (!packOn_.load(std::memory_order_relaxed) || !async())
+    return; // sync mode decodes at first use
+  if (!index_)
+    return;
+  for (int depth = 0; depth < 3; ++depth) {
+    const auto it = index_->byTex.find(texKey(sourceHash, depth));
+    if (it == index_->byTex.end())
+      continue;
+    const int ppw = depth == 0 ? 4 : depth == 1 ? 2 : 1;
+    for (const std::string &path : it->second)
+      request(path, w * ppw, h);
+  }
+}
+
+const Replacement *Controller::find(const Key &k, int texW, int texH, bool *covered) {
+  if (covered)
+    *covered = false;
+  if (packDirty_.load(std::memory_order_relaxed))
+    reindex();
+  if (resReady_.load(std::memory_order_relaxed))
+    takeResults(); // (with the pack off: drops what is left)
   if (!packOn_.load(std::memory_order_relaxed))
     return nullptr;
-  if (auto it = loaded_.find(k); it != loaded_.end())
+  if (!index_)
+    return nullptr; // still indexing
+  if (auto it = loaded_.find(k); it != loaded_.end()) {
+    if (covered)
+      *covered = true;
     return it->second;
+  }
   std::string path;
-  if (auto f = files_.find(k); f != files_.end())
+  if (auto f = index_->files.find(k); f != index_->files.end())
     path = f->second;
-  else if (auto a = anyClut_.find(k.tex); a != anyClut_.end())
+  else if (auto a = index_->anyClut.find(k.tex); a != index_->anyClut.end())
     path = a->second;
+  if (path.empty())
+    return nullptr; // not in the pack (a set lookup each time: cheap)
+  if (covered)
+    *covered = true;
   // One decode per file: an any-CLUT file serves every palette of its
   // texture (an animated CLUT is a new key each frame).
-  if (auto it = byPath_.find(path); !path.empty() && it != byPath_.end())
-    return loaded_[k] = it->second.get();
-  std::unique_ptr<Replacement> rep;
-  if (!path.empty()) {
-    RgbaImage img;
-    std::string err;
-    const std::vector<uint8_t> bytes = readFile(path);
-    if (!decodePng(bytes, img, err)) {
-      fmt::print(stderr, "[texpack] {}: {}\n", path, err);
-    } else if (img.w % texW || img.h % texH || img.w / texW != img.h / texH ||
-               img.w / texW < 1 || img.w / texW > 8) {
-      fmt::print(stderr, "[texpack] {}: {}x{} is not 1x-8x of the texture's {}x{}\n", path,
-                 img.w, img.h, texW, texH);
-    } else {
-      rep = std::make_unique<Replacement>();
-      rep->scale = img.w / texW;
-      rep->img = std::move(img);
-      fmt::print(stderr, "[texpack] replacing {} ({}x)\n", keyName(k), rep->scale);
-    }
+  request(path, texW, texH);
+  const auto it = byPath_.find(path);
+  if (it == byPath_.end())
+    return nullptr; // decoding: the original draws until it is ready
+  return loaded_[k] = it->second.get(); // null: failed (logged once)
+}
+
+void Controller::waitDecoded(int timeoutMs) {
+  const auto t0 = std::chrono::steady_clock::now();
+  while (inFlight_.load() > 0) {
+    if (timeoutMs >= 0 &&
+        std::chrono::steady_clock::now() - t0 > std::chrono::milliseconds(timeoutMs))
+      return;
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
   }
-  const Replacement *r = rep.get();
-  loaded_[k] = r;
-  if (!path.empty())
-    byPath_[path] = std::move(rep);
-  return r;
 }
 
 void Controller::loadDumped() {
