@@ -7,8 +7,8 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 ## Loop state (read first; updated by every loop run, see docs/loop-runbook.md)
 - **Runner:** local scheduled task `itinerant-loop`, every 20 min, a fresh session per run. Lock: `.git/itinerant-loop.lock`; agent reports: `.git/loop-reports/`.
 - **In flight (dispatched 2026-12-08 ~16:35 by the scheduled loop, 2 Sonnet implementers, worktree branches named in their reports):**
-  1. 16:9 state-load fallbacks: make `cutscene-16x9` and `map-field-button-16x9` pass from the cached state (`--strict-state`); look at `map-field-no-trails` `no_state`. Contact sheet `C:	mp\state16x9.png`.
-  2. Settings as a real title-menu entry (title half only; in-game bar later). Native-look condition applies. Contact sheet `C:	mp	itle_settings.png`.
+  1. 16:9 state-load fallbacks: make `cutscene-16x9` and `map-field-button-16x9` pass from the cached state (`--strict-state`); look at `map-field-no-trails` `no_state`. Contact sheet `C:\tmp\state16x9.png`.
+  2. Settings as a real title-menu entry (title half only; in-game bar later). Native-look condition applies. Contact sheet `C:\tmp\title_settings.png`.
 - **Next ROADMAP items:** Settings in-game main-menu bar (after the title half merges); recompiler archive (after the queue, plan in docs/notes/recomp-archive-plan.md); glow timing checks with the machine to itself.
 
 ## Questions for the user
