@@ -58,7 +58,7 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 
 ## Merge, 2026-12-08 (58): save-state pad chord gate
 - **What:** new `runtime/input/state_chord.h` (StateChordGate): the Select+L1/R1 save-state chord is hidden from the game until every button is up. A lone Select is held back 150 ms, then passed to the game 80 ms later, so a plain tap still works. 6 new unit tests. The "STATE n SAVED/LOADED" banners already existed, so they needed no change.
-- **Evidence (main, single-thread loop):** the 5 checkpoints that fell back to the card on the branch were rerun alone with `--strict-state`, all from the save state: 5/5 on main and 5/5 on the merge. Unit tests 1692 passed. Full regress interp `-j 2`: 55/55 in 807 s; card fallbacks under load were debug-menu-actions, debug-menu-warp, instant-chest-triangle and snowfly-forest-map. `C:	mp\savestate_osd.png` (local).
+- **Evidence (main, single-thread loop):** the 5 checkpoints that fell back to the card on the branch were rerun alone with `--strict-state`, all from the save state: 5/5 on main and 5/5 on the merge. Unit tests 1692 passed. Full regress interp `-j 2`: 55/55 in 807 s; card fallbacks under load were debug-menu-actions, debug-menu-warp, instant-chest-triangle and snowfly-forest-map. `C:\tmp\savestate_osd.png` (local).
 - **Left:** the controller chord itself is only unit-tested, because scripted runs use script tokens.
 
 ## Merge, 2026-12-08 (57): MPD rooms increment 3, depth ordering + near-plane clip
