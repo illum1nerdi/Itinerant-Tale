@@ -6,8 +6,10 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 
 ## Loop state (read first; updated by every loop run, see docs/loop-runbook.md)
 - **Runner:** local scheduled task `itinerant-loop`, every 20 min, a fresh session per run. Lock: `.git/itinerant-loop.lock`; agent reports: `.git/loop-reports/`.
-- **In flight:** none (2026-12-08 ~11:40: the interactive session merged glow, international, icons, models, text and save-state tests, and released the lock).
-- **Next ROADMAP items:** investigate the two 16:9 card fallbacks and the minimap `no_state` (state-load gaps); Settings as a real title-menu entry (unblocked by the glow merge); recompiler archive (after the queue, plan in docs/notes/recomp-archive-plan.md); glow timing checks with the machine to itself.
+- **In flight (dispatched 2026-12-08 ~16:35 by the scheduled loop, 2 Sonnet implementers, worktree branches named in their reports):**
+  1. 16:9 state-load fallbacks: make `cutscene-16x9` and `map-field-button-16x9` pass from the cached state (`--strict-state`); look at `map-field-no-trails` `no_state`. Contact sheet `C:	mp\state16x9.png`.
+  2. Settings as a real title-menu entry (title half only; in-game bar later). Native-look condition applies. Contact sheet `C:	mp	itle_settings.png`.
+- **Next ROADMAP items:** Settings in-game main-menu bar (after the title half merges); recompiler archive (after the queue, plan in docs/notes/recomp-archive-plan.md); glow timing checks with the machine to itself.
 
 ## Questions for the user
 - **Disk cleanup (2026-12-08):** may the loop delete the merged agent worktrees in `.claude/worktrees/` (about 55, junctions removed first)? About 27 unmerged ones are listed separately for you to decide.
