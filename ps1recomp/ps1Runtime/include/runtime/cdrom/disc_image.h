@@ -49,6 +49,9 @@ public:
   virtual uint64_t size() const = 0;
   // The name used in messages (file name without directory).
   virtual std::string name() const = 0;
+  // Damage found after open (ECM indexes in the background, so a truncated
+  // file shows up once size() has returned); "" when fine.
+  virtual std::string error() const { return {}; }
 };
 
 // Opens `path` as a plain file or, when it is an ECM file (by content), as
