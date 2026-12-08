@@ -2124,6 +2124,7 @@ static ps1::ui::PortSettings currentPortSettings() {
   s.brightness = fs.brightness.load(std::memory_order_relaxed);
   s.gamma = fs.gamma.load(std::memory_order_relaxed);
   s.dithering = fs.currentDitherStyle();
+  s.geometryClean = fs.preciseGeometry.load(std::memory_order_relaxed);
   s.internalRes = fs.internalRes.load(std::memory_order_relaxed);
   s.aspectRatio = fs.aspectRatio.load(std::memory_order_relaxed);
   s.volumePercent =
@@ -2231,6 +2232,12 @@ static void applyPortSettings(const ps1::ui::PortSettings &s, const ps1::ui::Por
       g_gpu->setHiResDither(fs.hiResDither.load(std::memory_order_relaxed));
     }
     put("display", "dithering", std::string(ps1::gpu::ditherStyleName(s.dithering)));
+  }
+  if (s.geometryClean != was.geometryClean) {
+    fs.preciseGeometry.store(s.geometryClean, std::memory_order_relaxed);
+    if (g_gpu)
+      g_gpu->setPreciseGeometry(s.geometryClean);
+    put("display", "geometry", std::string(s.geometryClean ? "clean" : "original"));
   }
   if (s.internalRes != was.internalRes) {
     // Startup only: the shadow buffer is sized before the game draws.
@@ -2954,6 +2961,16 @@ int main(int argc, char *argv[]) {
     }
     if (const char *e = std::getenv("PS1_PRESENT_TIMING"); e && *e && std::strcmp(e, "0") != 0)
       gpu.setHiResTiming(true);
+    // Geometry (settings.toml [display] geometry = "clean" | "original", or
+    // PS1_PGXP=1/0): Clean draws GTE-projected polygons with sub-pixel
+    // vertices and perspective-correct texturing in the N x / wide pictures.
+    if (const char *e = std::getenv("PS1_PGXP"); e && *e)
+      ps1::gpu::filterSettings().preciseGeometry.store(std::strcmp(e, "0") != 0,
+                                                       std::memory_order_relaxed);
+    const bool clean = ps1::gpu::filterSettings().preciseGeometry.load(std::memory_order_relaxed);
+    gpu.setPreciseGeometry(clean);
+    if (n >= 2)
+      fmt::print(stderr, "[display] geometry: {}\n", clean ? "clean" : "original");
   }
   // Widescreen (settings.toml [display] aspect_ratio, or PS1_ASPECT=16:9 etc.;
   // docs/notes/hardware-renderer.md, increment 7). Startup only. Default 4:3.
@@ -4566,9 +4583,11 @@ int main(int argc, char *argv[]) {
         worst = std::max(worst, ms);
         if (++n == 600) {
           // The shadow pass (game thread) per VBlank over the same span.
+          uint64_t p3 = 0, pp = 0;
+          gpu.takePreciseStats(p3, pp);
           fmt::print("[perf] snapshot {}x: {:.3f} ms avg, {:.3f} max (600 VBlanks); shadow "
-                     "pass {:.2f} ms per VBlank\n",
-                     gpu.internalRes(), sum / n, worst, gpu.takeHiResNanos() / 1e6 / n);
+                     "pass {:.2f} ms per VBlank; clean geometry {} of {} 3D polygons\n",
+                     gpu.internalRes(), sum / n, worst, gpu.takeHiResNanos() / 1e6 / n, pp, p3);
           sum = worst = 0;
           n = 0;
         }
@@ -4900,6 +4919,18 @@ int main(int argc, char *argv[]) {
         ps1::debug::setCurrentVblank(newCount);
         if (auto *states = ps1::debug::stateRing())
           states->push(sampleGameState(memory, newCount));
+        // PS1_PGXP_AB=<n> (A/B captures, debug): Geometry is Clean for n
+        // VBlanks, then Original for n, and so on.
+        static const int pgxpAB = [] {
+          const char *e = std::getenv("PS1_PGXP_AB");
+          return e ? std::atoi(e) : 0;
+        }();
+        if (pgxpAB > 0 && newCount % pgxpAB == 0) {
+          const bool clean = (newCount / pgxpAB) % 2 == 0;
+          gpu.setPreciseGeometry(clean);
+          fmt::print(stderr, "[display] vsync={} geometry: {}\n", newCount,
+                     clean ? "clean" : "original");
+        }
         if (gpu.wideWidth() > 320) {
           // Full-screen menus and cutscenes are 4:3 (vs_widescreen.cpp; a
           // cutscene switches at BATTLE's frame swap, this only follows).

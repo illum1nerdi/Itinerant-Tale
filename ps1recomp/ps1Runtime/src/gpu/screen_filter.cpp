@@ -204,6 +204,13 @@ int applyDisplayToml(std::string_view text, FilterSettings &s, std::vector<std::
       }
       haveStyle = true;
       style = st;
+    } else if (name == "geometry") {
+      const std::string g = v.is_string() ? v.as_string() : std::string();
+      if (g != "clean" && g != "original") {
+        errors.push_back(fmt::format("{}: expected \"clean\" or \"original\"", where));
+        continue;
+      }
+      s.preciseGeometry.store(g == "clean", std::memory_order_relaxed);
     } else if (name == "internal_resolution") {
       if (!v.is_integer() || v.as_integer() < 1 || v.as_integer() > 4) {
         errors.push_back(fmt::format("{}: expected 1, 2, 3 or 4", where));

@@ -133,6 +133,9 @@ struct FilterSettings {
   std::atomic<bool> trueColor{false};
   /// GPU::setHiResDither (the "High-res dither" style).
   std::atomic<bool> hiResDither{false};
+  /// The Geometry setting (GPU::setPreciseGeometry): Clean (true, the
+  /// default) or Original. Switches live.
+  std::atomic<bool> preciseGeometry{true};
   /// The internal resolution, 1..4 (GPU::setInternalRes): read at start-up
   /// only (PS1_INTERNAL_RES overrides it).
   std::atomic<int> internalRes{1};
@@ -189,7 +192,7 @@ struct FilterSettings {
 FilterSettings &filterSettings();
 
 /// Applies controls.toml's [display] table (`filter`, `scanline_strength`,
-/// `crt_curvature`, `brightness`, `gamma`, `signal`, `mode`, `scaling`, `dithering`, `internal_resolution`, `aspect_ratio`; the retired `true_color`
+/// `crt_curvature`, `brightness`, `gamma`, `signal`, `mode`, `scaling`, `dithering`, `geometry`, `internal_resolution`, `aspect_ratio`; the retired `true_color`
 /// and `dither` keys are accepted and ignored) to `s`. Bad entries are described in `errors` and
 /// skipped. Returns the number of entries applied.
 int applyDisplayToml(std::string_view text, FilterSettings &s, std::vector<std::string> &errors);

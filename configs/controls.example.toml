@@ -179,6 +179,10 @@ signal = "rgb"
 # is stored in settings.toml, not here). The older true_color and dither keys
 # are ignored: some dither is always on. For A/B debugging only, PS1_TRUE_COLOR=1
 # draws 8-bit shading with no dither, and PS1_DITHER=auto|on|off forces the pattern.
+# Geometry is set in Settings > Video too ("Clean", the default, or "Original";
+# settings.toml [display] geometry = "clean" | "original"; PS1_PGXP=1/0). Clean
+# draws 3D with sub-pixel vertices and perspective-correct textures at an
+# internal resolution above 1x; Original keeps the PS1's wobble and warping.
 
 [audio]
 # Output volume, 0 (silent) to 1 (the PS1's own level); default 0.5.

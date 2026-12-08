@@ -52,13 +52,25 @@ void setOn(bool on);
 /// The X squeeze about OFX, as num/den (1/1: none).
 extern int32_t g_squeezeNum, g_squeezeDen;
 void setSqueeze(int32_t num, int32_t den);
+/// Sub-pixel data of a projected vertex (the Geometry setting's Clean mode,
+/// GPU::setPreciseGeometry): the 16 fraction bits the GTE drops from its
+/// screen X (after the squeeze), its unsqueezed X and Y, and the depth SZ3
+/// it divided by (> 0). The whole parts are the SXY word's (and origX).
+struct Precise {
+  uint16_t fx = 0, fox = 0, fy = 0, z = 0;
+};
 /// A projected vertex: the SXY word the GTE produced (after the squeeze and
-/// the saturation) and its original screen X (before the squeeze).
-void record(uint32_t sxyWord, int32_t origX);
+/// the saturation) and its original screen X (before the squeeze); `p`
+/// its sub-pixel data, or null when it has none (a saturated coordinate or
+/// a divide overflow).
+void record(uint32_t sxyWord, int32_t origX, const Precise *p = nullptr);
 /// Whether a GP0 vertex word is a recent GTE output; `origX` gets its
 /// unsqueezed X, and `squeezed` (if given) whether the squeeze was on when
 /// it was projected (off while a full-screen menu shows 4:3).
 bool lookup(uint32_t word, int32_t &origX, bool *squeezed = nullptr);
+/// lookup(), with the vertex's sub-pixel data: false when the word is not a
+/// recent GTE output or was projected without it.
+bool lookupPrecise(uint32_t word, int32_t &origX, Precise &p);
 /// Ages the table (once a VBlank): words older than a few frames stop
 /// matching.
 void tick();

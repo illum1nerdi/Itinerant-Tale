@@ -13,6 +13,7 @@
  * the VBlank tick on the game thread.  Internal state is single-writer.
  */
 
+#include "runtime/gpu/widescreen.h"
 #include <string>
 #include <atomic>
 #include <cstdint>
@@ -188,7 +189,23 @@ public:
   // Diagnostics (PS1_PRESENT_TIMING): the time the shadow pass took since
   // the last call, in nanoseconds. Enable before the game thread starts.
   void setHiResTiming(bool on) { hrTiming_ = on; }
+  // Geometry (Settings "Geometry", PS1_PGXP; ROADMAP "Geometry precision"):
+  // Clean (on) draws polygons whose vertices all came from the GTE with the
+  // sub-pixel position and depth it projected them at (gtetag::Precise):
+  // sub-pixel edges and perspective-correct texturing in the display-only
+  // passes (the N x shadow, the wide buffer). Original (off) snaps them to
+  // whole PS1 pixels and maps textures affinely, as the console. VRAM is
+  // the same either way. Takes effect from the next primitive.
+  void setPreciseGeometry(bool on) { pgxp_.store(on, std::memory_order_relaxed); }
+  bool preciseGeometry() const { return pgxp_.load(std::memory_order_relaxed); }
   uint64_t takeHiResNanos() { return hrNanos_.exchange(0, std::memory_order_relaxed); }
+  // The same diagnostics: polygons drawn since the last call whose vertices
+  // all came from the GTE (3D), and of those, how many had every vertex's
+  // sub-pixel data (Clean geometry).
+  void takePreciseStats(uint64_t &polys3D, uint64_t &precise) {
+    polys3D = hrPolys3D_.exchange(0, std::memory_order_relaxed);
+    precise = hrPolysPrecise_.exchange(0, std::memory_order_relaxed);
+  }
   // Widescreen (docs/notes/hardware-renderer.md, increment 7; widescreen.h):
   // `wideWidth` is the wide picture's logical width for a 320-wide display
   // (aspectWideWidth: 428 for 16:9; 320 = off, the default). Every primitive
@@ -214,6 +231,8 @@ public:
   void setTagOverlay(bool on);
   // Whether the last polygon, line or sprite was 3D (tests).
   bool lastPrimitiveWas3D() const { return prim3D_; }
+  // Whether the last polygon was drawn with its sub-pixel vertices (tests).
+  bool lastPrimitiveWasPrecise() const { return primPrecise_; }
   // The same from the live buffers (game thread; tests).
   bool composeHiResDisplay(std::vector<uint8_t> &rgb, uint32_t &w, uint32_t &h) const;
 
@@ -549,12 +568,17 @@ private:
   // Writes a drawn pixel, honouring the E6 mask settings: never over a pixel
   // whose bit 15 is set when checking, and bit 15 forced on when setting.
   void plot(uint32_t idx, Color16 c) {
-    if (maskCheck_ && (vram_[idx].raw & 0x8000))
+    const uint16_t old = vram_[idx].raw;
+    if (maskCheck_ && (old & 0x8000))
       return;
     c.raw |= maskSet_;
     vram_[idx] = c;
     if (hrScale_ > 1) // a polygon's own 1x pass keeps its shadow block
-      hrTag_[idx] = hrRetag_ ? c.raw : static_cast<uint16_t>(~c.raw);
+      // (Clean geometry: the shadow pass need not cover every pixel the 1x
+      // pass draws, so a block it left stale is dropped, not re-tagged.)
+      hrTag_[idx] = hrRetag_ && (!hrRetagCheck_ || hrTag_[idx] == old)
+                        ? c.raw
+                        : static_cast<uint16_t>(~c.raw);
     if (tagOverlay_)
       cls_[idx] = primClass_;
   }
@@ -564,9 +588,12 @@ private:
   // after its shadow pass, so plot() re-tags instead of dropping the block.
   int hrScale_ = 1;
   bool hrRetag_ = false;
+  bool hrRetagCheck_ = false; // the shadow pass was a Clean-geometry one
+  std::atomic<bool> pgxp_{false};
   std::atomic<bool> hrDither_{false};
   bool hrTiming_ = false;
   mutable std::atomic<uint64_t> hrNanos_{0};
+  std::atomic<uint64_t> hrPolys3D_{0}, hrPolysPrecise_{0};
   std::vector<Color16> hrVram_;
   std::vector<uint16_t> hrTag_;
   // The snapshot's frame (guarded by displayMutex_; consumers share it), and
@@ -596,8 +623,16 @@ private:
     Color16 flat; // untextured, unshaded
     bool textured, gouraud, raw, blend;
     uint16_t tpage, clut;
+    // Clean geometry (setPreciseGeometry): each vertex in 16.16 target
+    // pixels, its unsqueezed X's fraction (for the wide pass) and its
+    // depth (> 0). Drawn with sub-pixel edges and perspective-correct UV.
+    bool precise = false;
+    int32_t px[3]{}, py[3]{};
+    uint16_t fox[3]{}, z[3]{};
   };
   void hiResTriangle(const HiResTri &tri);
+  // Swaps vertices 1 and 2 with their attributes (the winding).
+  static void swapWinding(HiResTri &t);
   // Runs a polygon's shadow pass (when on and true colour is off) and arms
   // the re-tag for its 1x pass; the returned guard disarms it.
   struct RetagGuard {
@@ -640,6 +675,18 @@ private:
   };
   WideVert wideMap_[4]{};
   int wideMapN_ = 0;
+  // Clean geometry: whether every vertex of the polygon has its sub-pixel
+  // data, and each vertex (VRAM position) with it.
+  bool primPrecise_ = false;
+  struct PreciseVert {
+    int32_t x, y;
+    gtetag::Precise p;
+  };
+  PreciseVert precMap_[4]{};
+  int precMapN_ = 0;
+  // gtetag on for widescreen, the overlay or an internal resolution (Clean
+  // geometry); tagging_ follows it.
+  void updateTagging();
   // Classifies a primitive from its vertex words (`sext11`: lines sign-
   // extend 11 bits, polygons and sprites 16).
   // `addr`: the polygon's RAM address in a DMA list (0: none), for
@@ -657,6 +704,8 @@ private:
     bool squeezed = false;
     uint32_t words[4]{};
     int32_t orig[4]{};
+    bool hasP = false; // Clean geometry: each vertex's sub-pixel data
+    gtetag::Precise p[4]{};
   };
   std::vector<PacketTag> packetTags_;
   static constexpr int kPacketTagBits = 15;
@@ -664,8 +713,8 @@ private:
   uint32_t cmdAddr_ = 0; // ... of the current command's first word
   void notDrawn() {
     primClass_ = 0;
-    prim3D_ = primSqueezed_ = false;
-    wideMapN_ = 0;
+    prim3D_ = primSqueezed_ = primPrecise_ = false;
+    wideMapN_ = precMapN_ = 0;
   }
   // The wide buffers, one per displayed 320-wide buffer (keyed by its VRAM
   // origin; allocated once by setWidescreen/setInternalRes, never resized

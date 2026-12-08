@@ -31,6 +31,7 @@ constexpr const char *kSignalIds[] = {"video.signal.rgb", "video.signal.componen
                                       "video.signal.rf"};
 constexpr gpu::DitherStyle kDithers[] = {gpu::DitherStyle::Original, gpu::DitherStyle::HighRes};
 constexpr const char *kDitherIds[] = {"video.dither.original", "video.dither.highres"};
+constexpr const char *kGeometryIds[] = {"video.geometry.clean", "video.geometry.original"};
 constexpr int kInternalRes[] = {1, 2, 3, 4};
 constexpr int kAspects[] = {0, 1, 2, 3}; // gpu::AspectRatio
 
@@ -79,7 +80,7 @@ std::vector<Item> SettingsMenu::items() const {
 #endif
         Item::Scaling,    Item::Filter, Item::Scanlines,  Item::Signal,
         Item::Curvature,  Item::Brightness, Item::Gamma, Item::Dither,
-        Item::InternalRes, Item::Aspect};
+        Item::InternalRes, Item::Geometry, Item::Aspect};
   case Category::Audio: return {Item::Volume, Item::FastForwardAudio};
   case Category::Gameplay:
     return {Item::Confirm,    Item::Chest,   Item::ChestLimits, Item::SaveList,
@@ -171,6 +172,10 @@ Row SettingsMenu::row(Item it) const {
     list("settings.label.dither", i, 2, tr(kDitherIds[i]));
     break;
   }
+  case Item::Geometry:
+    list("settings.label.geometry", v.geometryClean ? 0 : 1, 2,
+         tr(kGeometryIds[v.geometryClean ? 0 : 1]));
+    break;
   case Item::InternalRes: {
     const int i = indexOf(kInternalRes, v.internalRes);
     list("settings.label.internal_res", i, 4,
@@ -264,6 +269,7 @@ void SettingsMenu::change(Item it, int d) {
     break;
   case Item::Gamma: v.gamma = gpu::stepTenthsIn(v.gamma, d, gpu::kGammaMin, gpu::kGammaMax); break;
   case Item::Dither: v.dithering = step(kDithers, v.dithering, d); break;
+  case Item::Geometry: v.geometryClean = !right; break;
   case Item::InternalRes: v.internalRes = step(kInternalRes, v.internalRes, d); break;
   case Item::Aspect: v.aspectRatio = step(kAspects, v.aspectRatio, d); break;
   case Item::Volume: {
@@ -340,6 +346,7 @@ std::string SettingsMenu::help(Item it) const {
   case Item::Brightness: return tr("settings.help.brightness");
   case Item::Gamma: return tr("settings.help.gamma");
   case Item::Dither: return tr("settings.help.dither");
+  case Item::Geometry: return tr("settings.help.geometry");
   case Item::InternalRes: return tr("settings.help.internal_res");
   case Item::Aspect: return tr("settings.help.aspect");
   case Item::Volume: return tr("settings.help.volume");
