@@ -25,7 +25,7 @@ The `.git/` paths are never committed and are shared by every worktree.
    - Delete it as the last thing you do, even after a failure.
 2. **Disk check and garbage collection** (user request, 2026-12-08: storage is limited).
    - Read free space on C: (`df -h /c` or `Get-PSDrive C`).
-   - **Every run, once something is merged:** remove that agent's worktree, junction-safe (CLAUDE.md "Worktree hygiene": `cmd /c rmdir` each junction first, then `git worktree remove`). Delete the branch if it's fully merged. Delete `runs/` directories older than 3 days.
+   - **Every run, once something is merged:** remove that agent's worktree, junction-safe, with `powershell -NoProfile -File tools/prune_worktree.ps1 agent-<id> ...` (it removes every reparse point, checks none is left, then deletes through a `\\?\` long path). Don't hand-roll this in Git Bash: on 2026-12-08 a `cmd //c "dir /AL /B ..."` check quoted wrong, found no junctions and let `git worktree remove --force` run with them in place (git did not follow them, but don't rely on it). Delete the branch if it's fully merged. Delete `runs/` directories older than 3 days.
    - **Under 60 GB free:** also remove stale unmerged worktrees: agents not in "Loop state" and untouched for over 2 days. Keep their branches unless they're empty or marked superseded. Don't dispatch new agents until free space is back above 60 GB.
    - **Under 30 GB free:** dispatch nothing. Note it under "Questions for the user" and only merge and clean.
 3. **Read** CLAUDE.md, the "Loop state" section of PROGRESS.md, and the first unchecked items of the current ROADMAP phase.
