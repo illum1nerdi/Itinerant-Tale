@@ -135,6 +135,18 @@ std::optional<fs::path> resolveFile(const fs::path &dir, const std::string &name
 
 } // namespace detail
 
+// Waits for a source that indexes itself in the background (ECM) and reports
+// the damage it found; true when the file is usable.
+static bool sourceOk(ByteSource &src, std::string *error) {
+  src.size();
+  const std::string e = src.error();
+  if (e.empty())
+    return true;
+  if (error)
+    *error = e;
+  return false;
+}
+
 std::unique_ptr<ByteSource> openByteSource(const fs::path &path, std::string *error) {
   auto f = detail::openFile(path, error);
   if (!f)
@@ -335,7 +347,7 @@ std::optional<RawLayout> probeRaw(ByteSource &src) {
 
 std::unique_ptr<DiscImage> openRaw(const fs::path &path, std::string *error) {
   auto src = openByteSource(path, error);
-  if (!src)
+  if (!src || !sourceOk(*src, error))
     return nullptr;
   auto img = std::make_unique<SegmentedImage>();
   bool ecm = false, cso = false;
@@ -583,7 +595,7 @@ std::unique_ptr<DiscImage> openCue(const fs::path &cuePath, std::string *error) 
                               "are supported (convert the image to BIN/CUE or CHD)",
                               f.name, f.type));
     auto src = openByteSource(*resolved, error);
-    if (!src)
+    if (!src || !sourceOk(*src, error))
       return nullptr;
     if (src->size() != fs::file_size(*resolved))
       ecm = true; // decoded (ECM) stream
@@ -736,7 +748,7 @@ std::unique_ptr<DiscImage> openCcd(const fs::path &ccdPath, std::string *error) 
     return nullptr;
   }
   auto src = openByteSource(*imgPath, error);
-  if (!src)
+  if (!src || !sourceOk(*src, error))
     return nullptr;
   auto img = std::make_unique<SegmentedImage>();
   img->setFormat("CloneCD (CCD/IMG)");
@@ -876,7 +888,7 @@ std::unique_ptr<DiscImage> openMds(const fs::path &mdsPath, std::string *error) 
         return nullptr;
       }
       auto s = openByteSource(*p, error);
-      if (!s)
+      if (!s || !sourceOk(*s, error))
         return nullptr;
       img->addFile(p->filename().string());
       src = img->own(std::move(s));
