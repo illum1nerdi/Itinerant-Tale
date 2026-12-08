@@ -14,8 +14,9 @@
 //   PNG in game_assets/texture_dump/<key>.png (an ignored folder; never
 //   committed), on a worker thread.
 // - Replace: a pack folder holds <key>.png at any integer scale (1x-8x of the
-//   source's texel size), or <tex>.png (any CLUT). The N x shadow raster and
-//   the wide buffers sample it instead of VRAM; 1x VRAM never changes.
+//   source's texel size), or <tex>.png (any CLUT). The N x shadow raster
+//   (polygons, sprites) and the wide buffers (polygons) sample it instead of
+//   VRAM; 1x VRAM never changes.
 //
 // Alpha follows the PS1's texel rules: a 0x0000 texel (transparent) is
 // alpha 0, a texel with bit 15 set (semi-transparent where the primitive
@@ -82,6 +83,9 @@ public:
   /// The source holding the VRAM word rect [x0,x1] x [y0,y1] (inclusive),
   /// or null: none does, or a newer source covers part of it.
   const Source *find(int x0, int y0, int x1, int y1) const;
+  /// Whether a source newer than `s` (from find) overwrote part of it: its
+  /// key still names what was uploaded, but VRAM no longer holds all of it.
+  bool overwritten(const Source *s) const;
   /// Bumps whenever the list changes.
   uint32_t generation() const { return gen_; }
   size_t size() const { return src_.size(); }
@@ -136,8 +140,8 @@ public:
   }
   /// Keys first seen and dumped by this run (diagnostics).
   uint64_t dumpedThisRun() const { return dumpedRun_.load(std::memory_order_relaxed); }
-  /// Waits for queued dumps (tests, exit).
-  void flush();
+  /// Waits for queued dumps (tests, exit); at most `timeoutMs` if >= 0.
+  void flush(int timeoutMs = -1);
 
 private:
   void queueDump(const Key &k, RgbaImage img);
@@ -149,7 +153,8 @@ private:
   // Game thread only.
   std::map<Key, std::string> files_;      // exact keys
   std::map<uint64_t, std::string> anyClut_; // <tex>.png
-  std::map<Key, std::unique_ptr<Replacement>> loaded_; // null: failed
+  std::map<Key, const Replacement *> loaded_;                   // null: none / failed
+  std::map<std::string, std::unique_ptr<Replacement>> byPath_; // decoded files
   std::set<Key> dumped_; // on disk or queued
   // The writer thread.
   struct Worker;

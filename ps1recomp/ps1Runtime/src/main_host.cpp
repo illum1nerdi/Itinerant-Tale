@@ -6585,6 +6585,7 @@ int main(int argc, char *argv[]) {
       // doubling the ones already reported.
       gpu.publishMetrics();
       ps1::metrics::dumpJson();
+      ps1::gpu::texrep::controller().flush(2000); // queued texture dumps
       ps1::debug::finishLogCapture("game quit (forced exit)");
       std::_Exit(0);
     }
@@ -6600,7 +6601,7 @@ int main(int argc, char *argv[]) {
     SDL_GameControllerClose(pad);
   renderer.destroy();
   SDL_Quit();
-  ps1::gpu::texrep::controller().flush(); // queued texture dumps
+  ps1::gpu::texrep::controller().flush(10000); // queued texture dumps
 
   fmt::print("Simulation ended after {} frames.\n", frameCount);
   return 0;

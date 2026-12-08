@@ -299,6 +299,8 @@ struct RepSampler {
     x1 = std::clamp((b - u0 + 1) * R - 1, 0, w - 1);
     y0 = std::clamp((c - v0) * R, 0, h - 1);
     y1 = std::clamp((d - v0 + 1) * R - 1, 0, h - 1);
+    x1 = std::max(x1, x0);
+    y1 = std::max(y1, y0);
     bias = static_cast<int64_t>(R) * 32768 / n;
     bilinear = filterSettings().current() == ScreenFilter::Bilinear;
   }
@@ -467,7 +469,10 @@ void GPU::texLookup(uint16_t tpage, uint16_t clut, int uLo, int uHi, int vLo, in
   k.tex = texrep::texKey(s->hash, depth);
   k.clut = nPal ? static_cast<uint32_t>(texrep::hashWords(pal, nPal, 0)) : 0;
   const int texW = s->w * ppw, texH = s->h;
-  ctl.sampled(k, [&](texrep::RgbaImage &img) {
+  // A source partly overwritten since its upload is not dumped: the picture
+  // would no longer match its key.
+  if (!texSrc_.overwritten(s))
+    ctl.sampled(k, [&](texrep::RgbaImage &img) {
     img.w = texW;
     img.h = texH;
     img.rgba.resize(static_cast<size_t>(texW) * texH * 4);
@@ -1825,6 +1830,13 @@ void GPU::writeGP1(uint32_t val) {
     commandQueue_.clear();
     isCommandExecuting_ = false;
     polyline_ = false;
+    if (vramTransfer_.isWritingToVRAM) // an upload cut short still wrote
+      for (int wy : {0, -static_cast<int>(VRAM_HEIGHT)})
+        for (int wx : {0, -static_cast<int>(VRAM_WIDTH)})
+          texSrc_.invalidate(static_cast<int>(vramTransfer_.destX) + wx,
+                             static_cast<int>(vramTransfer_.destY) + wy,
+                             static_cast<int>(vramTransfer_.width),
+                             static_cast<int>(vramTransfer_.height));
     vramTransfer_.isWritingToVRAM = false;
     vramTransfer_.isReadingFromVRAM = false;
     break;

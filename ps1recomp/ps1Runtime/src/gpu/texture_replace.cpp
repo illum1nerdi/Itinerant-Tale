@@ -7,6 +7,7 @@
 #include <miniz.h>
 
 #include <algorithm>
+#include <chrono>
 #include <condition_variable>
 #include <cstring>
 #include <deque>
@@ -247,9 +248,17 @@ void Tracker::reset() {
 }
 
 void Tracker::add(const uint16_t *vram, int x, int y, int w, int h) {
-  // A rect that wraps around VRAM's edge is not tracked (none seen).
-  if (w <= 0 || h <= 0 || x < 0 || y < 0 || x + w > 1024 || y + h > 512)
+  if (w <= 0 || h <= 0)
     return;
+  // A rect that wraps around VRAM's edge is no source (none seen), but it
+  // still overwrote what was under it.
+  if (x < 0 || y < 0 || x + w > 1024 || y + h > 512) {
+    invalidate(x, y, w, h);
+    invalidate(x - 1024, y, w, h);
+    invalidate(x, y - 512, w, h);
+    invalidate(x - 1024, y - 512, w, h);
+    return;
+  }
   uint64_t hv = hashWords(nullptr, 0, static_cast<uint64_t>(w) << 32 | static_cast<uint64_t>(h));
   for (int j = 0; j < h; ++j)
     hv = hashWords(vram + static_cast<size_t>(y + j) * 1024 + x, static_cast<size_t>(w), hv);
@@ -271,6 +280,15 @@ void Tracker::invalidate(int x, int y, int w, int h) {
   });
   if (src_.size() != before)
     ++gen_;
+}
+
+bool Tracker::overwritten(const Source *s) const {
+  for (size_t i = static_cast<size_t>(s - src_.data()) + 1; i < src_.size(); ++i) {
+    const Source &n = src_[i];
+    if (n.x < s->x + s->w && s->x < n.x + n.w && n.y < s->y + s->h && s->y < n.y + n.h)
+      return true;
+  }
+  return false;
 }
 
 bool Tracker::overlaps(int x, int y, int w, int h) const {
@@ -342,7 +360,9 @@ struct Controller::Worker {
   }
 };
 
-Controller::Controller() = default;
+// The writer starts with the controller, so the game thread (queueDump) and
+// the main thread (flush) never race to create it.
+Controller::Controller() : worker_(std::make_unique<Worker>()) {}
 Controller::~Controller() {
   // The process-wide controller outlives main: its writer is left running
   // (joining a thread during static destruction can hang); main_host
@@ -399,6 +419,7 @@ void Controller::reindex() {
   files_.clear();
   anyClut_.clear();
   loaded_.clear();
+  byPath_.clear();
   const std::string name = pack();
   if (name.empty())
     return;
@@ -439,12 +460,16 @@ const Replacement *Controller::find(const Key &k, int texW, int texH) {
   if (!packOn_.load(std::memory_order_relaxed))
     return nullptr;
   if (auto it = loaded_.find(k); it != loaded_.end())
-    return it->second.get();
+    return it->second;
   std::string path;
   if (auto f = files_.find(k); f != files_.end())
     path = f->second;
   else if (auto a = anyClut_.find(k.tex); a != anyClut_.end())
     path = a->second;
+  // One decode per file: an any-CLUT file serves every palette of its
+  // texture (an animated CLUT is a new key each frame).
+  if (auto it = byPath_.find(path); !path.empty() && it != byPath_.end())
+    return loaded_[k] = it->second.get();
   std::unique_ptr<Replacement> rep;
   if (!path.empty()) {
     RgbaImage img;
@@ -464,7 +489,9 @@ const Replacement *Controller::find(const Key &k, int texW, int texH) {
     }
   }
   const Replacement *r = rep.get();
-  loaded_[k] = std::move(rep);
+  loaded_[k] = r;
+  if (!path.empty())
+    byPath_[path] = std::move(rep);
   return r;
 }
 
@@ -487,8 +514,6 @@ void Controller::loadDumped() {
 }
 
 void Controller::queueDump(const Key &k, RgbaImage img) {
-  if (!worker_)
-    worker_ = std::make_unique<Worker>();
   fs::path dir;
   {
     std::lock_guard<std::mutex> lk(mu_);
@@ -503,11 +528,13 @@ void Controller::queueDump(const Key &k, RgbaImage img) {
   worker_->cv.notify_one();
 }
 
-void Controller::flush() {
-  if (!worker_)
-    return;
+void Controller::flush(int timeoutMs) {
   std::unique_lock<std::mutex> lk(worker_->mu);
-  worker_->idle.wait(lk, [&] { return worker_->jobs.empty() && !worker_->busy; });
+  auto done = [&] { return worker_->jobs.empty() && !worker_->busy; };
+  if (timeoutMs < 0)
+    worker_->idle.wait(lk, done);
+  else
+    worker_->idle.wait_for(lk, std::chrono::milliseconds(timeoutMs), done);
 }
 
 } // namespace ps1::gpu::texrep
