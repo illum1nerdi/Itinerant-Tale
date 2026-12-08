@@ -117,6 +117,8 @@ android {
             // SDL's Java glue (SDLActivity and friends), from its source tree.
             java.srcDirs += "${sdlDir}/android-project/app/src/main/java"
             assets.srcDirs += "${buildDir}/generated/itAssets"
+            // Launcher icons (tools/make_app_icons.py): binaries live under assets/.
+            res.srcDirs += "${repoRoot}/assets/app_icon/android/res"
         }
     }
 }

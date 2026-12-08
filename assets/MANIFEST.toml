@@ -153,3 +153,206 @@ license = "GPL-3.0-or-later"
 created = 2026-12-08
 description = "Test model pack: a procedurally lathed broadsword: its texture atlas (steel with the key printed, leather, gold), 256x256"
 # END tools/make_test_model.py
+
+# BEGIN tools/make_app_icons.py
+
+[[asset]]
+path = "app_icon/icon_512.png"
+origin = "original"
+author = "Itinerant-Tale project (procedural, tools/make_app_icons.py)"
+license = "GPL-3.0-or-later"
+created = 2026-12-08
+description = "Itinerant Tale app icon (iron sigil on transparency), 512x512"
+
+[[asset]]
+path = "app_icon/icon_256.png"
+origin = "original"
+author = "Itinerant-Tale project (procedural, tools/make_app_icons.py)"
+license = "GPL-3.0-or-later"
+created = 2026-12-08
+description = "Itinerant Tale app icon (iron sigil on transparency), 256x256"
+
+[[asset]]
+path = "app_icon/icon_128.png"
+origin = "original"
+author = "Itinerant-Tale project (procedural, tools/make_app_icons.py)"
+license = "GPL-3.0-or-later"
+created = 2026-12-08
+description = "Itinerant Tale app icon (iron sigil on transparency), 128x128"
+
+[[asset]]
+path = "app_icon/icon_64.png"
+origin = "original"
+author = "Itinerant-Tale project (procedural, tools/make_app_icons.py)"
+license = "GPL-3.0-or-later"
+created = 2026-12-08
+description = "Itinerant Tale app icon (iron sigil on transparency), 64x64"
+
+[[asset]]
+path = "app_icon/icon_48.png"
+origin = "original"
+author = "Itinerant-Tale project (procedural, tools/make_app_icons.py)"
+license = "GPL-3.0-or-later"
+created = 2026-12-08
+description = "Itinerant Tale app icon (iron sigil on transparency), 48x48"
+
+[[asset]]
+path = "app_icon/icon_32.png"
+origin = "original"
+author = "Itinerant-Tale project (procedural, tools/make_app_icons.py)"
+license = "GPL-3.0-or-later"
+created = 2026-12-08
+description = "App icon, 32x32 pixel art (small fixed palette, 1-bit alpha)"
+
+[[asset]]
+path = "app_icon/icon_16.png"
+origin = "original"
+author = "Itinerant-Tale project (procedural, tools/make_app_icons.py)"
+license = "GPL-3.0-or-later"
+created = 2026-12-08
+description = "App icon, 16x16 hand-authored pixel art (1-bit alpha)"
+
+[[asset]]
+path = "app_icon/itinerant_tale.ico"
+origin = "original"
+author = "Itinerant-Tale project (procedural, tools/make_app_icons.py)"
+license = "GPL-3.0-or-later"
+created = 2026-12-08
+description = "Windows icon: 16,20,24,32,40,48,64,128,256 (PNG-compressed entries)"
+
+[[asset]]
+path = "app_icon/store_512.png"
+origin = "original"
+author = "Itinerant-Tale project (procedural, tools/make_app_icons.py)"
+license = "GPL-3.0-or-later"
+created = 2026-12-08
+description = "Store/release icon 512x512: iron sigil on weathered stone, full square"
+
+[[asset]]
+path = "app_icon/android/res/drawable-nodpi/ic_launcher_foreground.png"
+origin = "original"
+author = "Itinerant-Tale project (procedural, tools/make_app_icons.py)"
+license = "GPL-3.0-or-later"
+created = 2026-12-08
+description = "Android adaptive icon foreground 432x432: sigil in the 66dp safe zone, soft shadow"
+
+[[asset]]
+path = "app_icon/android/res/drawable-nodpi/ic_launcher_background.png"
+origin = "original"
+author = "Itinerant-Tale project (procedural, tools/make_app_icons.py)"
+license = "GPL-3.0-or-later"
+created = 2026-12-08
+description = "Android adaptive icon background 432x432: full-bleed weathered stone, vignette"
+
+[[asset]]
+path = "app_icon/android/res/drawable-nodpi/ic_launcher_monochrome.png"
+origin = "original"
+author = "Itinerant-Tale project (procedural, tools/make_app_icons.py)"
+license = "GPL-3.0-or-later"
+created = 2026-12-08
+description = "Android 13 themed-icon monochrome layer 432x432: one-colour sigil silhouette"
+
+[[asset]]
+path = "app_icon/android/res/mipmap-anydpi-v26/ic_launcher.xml"
+origin = "original"
+author = "Itinerant-Tale project (procedural, tools/make_app_icons.py)"
+license = "GPL-3.0-or-later"
+created = 2026-12-08
+description = "Android adaptive icon definition (background, foreground, monochrome)"
+
+[[asset]]
+path = "app_icon/android/res/mipmap-anydpi-v26/ic_launcher_round.xml"
+origin = "original"
+author = "Itinerant-Tale project (procedural, tools/make_app_icons.py)"
+license = "GPL-3.0-or-later"
+created = 2026-12-08
+description = "Android adaptive icon definition (background, foreground, monochrome)"
+
+[[asset]]
+path = "app_icon/android/res/mipmap-mdpi/ic_launcher.png"
+origin = "original"
+author = "Itinerant-Tale project (procedural, tools/make_app_icons.py)"
+license = "GPL-3.0-or-later"
+created = 2026-12-08
+description = "Android legacy launcher icon 48x48 (rounded square, stone background baked in)"
+
+[[asset]]
+path = "app_icon/android/res/mipmap-mdpi/ic_launcher_round.png"
+origin = "original"
+author = "Itinerant-Tale project (procedural, tools/make_app_icons.py)"
+license = "GPL-3.0-or-later"
+created = 2026-12-08
+description = "Android legacy launcher icon 48x48 (circle, stone background baked in)"
+
+[[asset]]
+path = "app_icon/android/res/mipmap-hdpi/ic_launcher.png"
+origin = "original"
+author = "Itinerant-Tale project (procedural, tools/make_app_icons.py)"
+license = "GPL-3.0-or-later"
+created = 2026-12-08
+description = "Android legacy launcher icon 72x72 (rounded square, stone background baked in)"
+
+[[asset]]
+path = "app_icon/android/res/mipmap-hdpi/ic_launcher_round.png"
+origin = "original"
+author = "Itinerant-Tale project (procedural, tools/make_app_icons.py)"
+license = "GPL-3.0-or-later"
+created = 2026-12-08
+description = "Android legacy launcher icon 72x72 (circle, stone background baked in)"
+
+[[asset]]
+path = "app_icon/android/res/mipmap-xhdpi/ic_launcher.png"
+origin = "original"
+author = "Itinerant-Tale project (procedural, tools/make_app_icons.py)"
+license = "GPL-3.0-or-later"
+created = 2026-12-08
+description = "Android legacy launcher icon 96x96 (rounded square, stone background baked in)"
+
+[[asset]]
+path = "app_icon/android/res/mipmap-xhdpi/ic_launcher_round.png"
+origin = "original"
+author = "Itinerant-Tale project (procedural, tools/make_app_icons.py)"
+license = "GPL-3.0-or-later"
+created = 2026-12-08
+description = "Android legacy launcher icon 96x96 (circle, stone background baked in)"
+
+[[asset]]
+path = "app_icon/android/res/mipmap-xxhdpi/ic_launcher.png"
+origin = "original"
+author = "Itinerant-Tale project (procedural, tools/make_app_icons.py)"
+license = "GPL-3.0-or-later"
+created = 2026-12-08
+description = "Android legacy launcher icon 144x144 (rounded square, stone background baked in)"
+
+[[asset]]
+path = "app_icon/android/res/mipmap-xxhdpi/ic_launcher_round.png"
+origin = "original"
+author = "Itinerant-Tale project (procedural, tools/make_app_icons.py)"
+license = "GPL-3.0-or-later"
+created = 2026-12-08
+description = "Android legacy launcher icon 144x144 (circle, stone background baked in)"
+
+[[asset]]
+path = "app_icon/android/res/mipmap-xxxhdpi/ic_launcher.png"
+origin = "original"
+author = "Itinerant-Tale project (procedural, tools/make_app_icons.py)"
+license = "GPL-3.0-or-later"
+created = 2026-12-08
+description = "Android legacy launcher icon 192x192 (rounded square, stone background baked in)"
+
+[[asset]]
+path = "app_icon/android/res/mipmap-xxxhdpi/ic_launcher_round.png"
+origin = "original"
+author = "Itinerant-Tale project (procedural, tools/make_app_icons.py)"
+license = "GPL-3.0-or-later"
+created = 2026-12-08
+description = "Android legacy launcher icon 192x192 (circle, stone background baked in)"
+
+[[asset]]
+path = "app_icon/android/ic_launcher-playstore.png"
+origin = "original"
+author = "Itinerant-Tale project (procedural, tools/make_app_icons.py)"
+license = "GPL-3.0-or-later"
+created = 2026-12-08
+description = "Google Play listing icon 512x512: full square, no rounding, no shadow"
+# END tools/make_app_icons.py

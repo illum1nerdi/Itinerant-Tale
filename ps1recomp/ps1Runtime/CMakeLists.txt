@@ -321,6 +321,16 @@ else()
         src/ui/native_file_dialog.cpp
         ${RECOMP_SRC}
     )
+    # The exe's Explorer / taskbar icon (resource id 1), from the project's own
+    # procedural icon set (tools/make_app_icons.py).
+    set(IT_APP_ICO "${CMAKE_CURRENT_SOURCE_DIR}/../../assets/app_icon/itinerant_tale.ico")
+    if(WIN32 AND EXISTS "${IT_APP_ICO}")
+        enable_language(RC)
+        file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/app_icon.rc" "1 ICON \"${IT_APP_ICO}\"\n")
+        target_sources(ps1Runtime PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/app_icon.rc")
+        set_property(SOURCE "${CMAKE_CURRENT_BINARY_DIR}/app_icon.rc"
+                     APPEND PROPERTY OBJECT_DEPENDS "${IT_APP_ICO}")
+    endif()
 endif()
 
 target_include_directories(ps1Runtime

@@ -8,6 +8,7 @@
 #define SDL_MAIN_HANDLED // we own main(); no SDL2main shim needed
 #include <SDL2/SDL.h>
 #include <SDL2/SDL_syswm.h>
+#include "ui/app_icon_64.h"
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -3808,6 +3809,9 @@ int main(int argc, char *argv[]) {
   // without this, Windows reports a smaller desktop and stretches the
   // window's image, so integer scaling would be neither integer nor sharp.
   SDL_SetHint(SDL_HINT_WINDOWS_DPI_AWARENESS, "permonitorv2");
+  // Use the exe's embedded icon (resource id 1) for the window, big and small.
+  SDL_SetHint(SDL_HINT_WINDOWS_INTRESOURCE_ICON, "1");
+  SDL_SetHint(SDL_HINT_WINDOWS_INTRESOURCE_ICON_SMALL, "1");
   if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMECONTROLLER) < 0) {
     fmt::print(stderr, "SDL_Init failed: {}\n", SDL_GetError());
     return 1;
@@ -3852,6 +3856,18 @@ int main(int argc, char *argv[]) {
         usable.w > 0 && usable.h > 0;
     const auto ws = windowSizeFor(w, scale, leftThird, &g_windowDpiScale);
     const int ww = ws.w, wh = ws.h;
+    {
+      // Window icon (all platforms; Windows also has the exe resource).
+      SDL_Surface *ico = SDL_CreateRGBSurfaceWithFormatFrom(
+          const_cast<unsigned char *>(kAppIcon64), 64, 64, 32, 64 * 4, SDL_PIXELFORMAT_RGBA32);
+      if (ico) {
+        SDL_SetWindowIcon(w, ico);
+        SDL_FreeSurface(ico);
+        fmt::print("[display] window icon set (64x64)\n");
+      } else {
+        fmt::print(stderr, "[display] window icon failed: {}\n", SDL_GetError());
+      }
+    }
 #if !defined(__ANDROID__) // Android: the window is the screen (SDL would report this size)
     SDL_SetWindowSize(w, ww, wh);
 #endif
