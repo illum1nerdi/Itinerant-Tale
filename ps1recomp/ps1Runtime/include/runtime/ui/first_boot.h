@@ -9,7 +9,8 @@
 // menu itself), saves chosen() when takeSaveRequest() says so, and stops when
 // finished(). No SDL; unit-tested in test_first_boot.cpp.
 //
-// Pages: display mode, scaling, screen filter (nothing preselected), CRT
+// Pages: display mode (on a fixed screen, Android: a welcome page with no
+// choice), scaling, screen filter (nothing preselected), CRT
 // curvature (only with the CRT filter: a second step of the filter page,
 // under the same page number), video signal, confirm/cancel
 // layout (Modern preselected), storage chest limits, brightness/gamma
@@ -63,7 +64,17 @@ public:
     Done,
   };
 
-  explicit FirstBootMenu(FirstBootChoices initial);
+  /// A platform whose game always fills the screen (Android): no window or
+  /// full-screen choice and no keyboard shortcut on the first page.
+#if defined(__ANDROID__)
+  static constexpr bool kFixedScreen = true;
+#else
+  static constexpr bool kFixedScreen = false;
+#endif
+
+  /// `fixedScreen`: the first page welcomes without asking full screen or
+  /// window (the window mode is left as it is).
+  explicit FirstBootMenu(FirstBootChoices initial, bool fixedScreen = kFixedScreen);
 
   void handle(Action a);
 
@@ -115,6 +126,7 @@ private:
   const std::vector<Still> *stills_ = nullptr;
   int still_ = 0;
   Page page_ = Page::Display;
+  bool fixedScreen_ = false;
   int cursor_ = 0;
   bool save_ = false, tone_ = false, finished_ = false;
 };
