@@ -228,6 +228,7 @@ forbid = ['\[manual\]']
 
 [[checkpoint]]
 name = "l2-shortcut-panel"
+no_state = true  # starts from the card: the icon repaint it expects happens while the game loads
 seconds = 40
 shots = 0
 from_save = "opening"
@@ -755,6 +756,7 @@ min_width = 428
 # trails pile up from ~800 to ~2000 (checked 2026-12-07 by disabling E6).
 [[checkpoint]]
 name = "map-field-no-trails"
+no_state = true  # starts from the card: its minimap check needs the room drawn by a real load
 seconds = 40
 shots = 10
 from_save = "wine-cellar"
@@ -974,6 +976,7 @@ forbid = ['\[debugmenu\] closed \(window closed\)', "doesn't look like", 'nothin
 # stats and everything learned. `report` logs them without changing anything.
 [[checkpoint]]
 name = "debug-actions-reload"
+no_state = true  # starts from the card: the actions report fires once, while the save loads
 seconds = 40
 shots = 0
 from_save = "maxed"

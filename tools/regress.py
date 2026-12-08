@@ -20,6 +20,17 @@ passed. Runs go in parallel (-j N); fixtures are made first, one at a time, and
 a checkpoint that continues from another's cards or settings waits for it. A
 checkpoint that is timing-sensitive under load sets `serial = true` and runs
 alone after the parallel batch.
+
+A from_save checkpoint starts from a save state (PS1_STATE_LOAD) instead of
+walking the title and LOAD screens: a state is made on the interpreter from
+each fixture's card right after "Game loaded." and cached under
+game_assets/test_fixtures/states, keyed by the exe, card and load script (an
+unchanged build reuses it across runs); each checkpoint loads it at the first
+VBlank. The card is still copied in. Checkpoints with their own
+`load` or a `from_card` (they test loading) keep the card path, as does
+--no-state; a checkpoint failing from a state is retried from the card and
+reported as "PASS (card fallback)" (listed after the totals; --strict-state
+makes those fail).
 """
 
 import argparse
@@ -164,7 +175,66 @@ def script(cp):
     return ",".join(parts)
 
 
-def run(cp, build, fixtures):
+def wants_state(cp):
+    """Whether this checkpoint may start from the fixture's save state instead
+    of playing the fixture's load script (the interpreter is the CPU under
+    test; a state load hands any recompiled run over to it), not for one that tests loading
+    from the card (its own `load`, or `from_card`), nor one using states."""
+    return bool(cp.get("from_save") and not NO_STATE and not cp.get("load") and not cp.get("no_state")
+                and not cp.get("from_card")
+                and not any(kv.startswith(("PS1_STATE_", "PS1_WARP=")) for kv in cp["env"]))
+
+
+def state_ok(cp):
+    return wants_state(cp) and cp["from_save"] in STATES and cp["from_save"] not in STATE_BAD
+
+
+def state_key(fx, fixtures):
+    """What a state depends on: the executable (a state loads only into the
+    build that made it), the fixture's card and its load script."""
+    import hashlib
+    h = hashlib.sha1()
+    for path in (os.path.join(REPO, "build", "game", "ps1recomp", "ps1Runtime", "ItinerantTale.exe"), fixture_path(fx)):
+        with open(path, "rb") as f:
+            h.update(hashlib.sha1(f.read()).digest())
+    h.update(fixtures[fx]["load"].encode())
+    return h.hexdigest()[:16]
+
+
+def make_state(fx, fixtures):
+    """Play the fixture's load script on the interpreter and save a state of
+    the loaded field to a file kept for this run. Returns an error or None."""
+    cache = os.path.join(FIXTURES, "states")
+    os.makedirs(cache, exist_ok=True)
+    key = state_key(fx, fixtures)
+    dst = os.path.join(cache, f"{fx}-{key}.state")
+    if os.path.exists(dst):
+        # An unchanged build, card and load script: reuse the state.
+        STATES[fx] = dst
+        print(f"  save state '{fx}' reused ({key})", flush=True)
+        return None
+    for old in glob.glob(os.path.join(cache, fx + "-*.state")):
+        os.remove(old)  # made by another build
+    d = os.path.join(REPO, "runs", f"_states-{os.getpid()}")
+    os.makedirs(d, exist_ok=True)
+    cp = {"name": "state-" + fx, "seconds": 60, "speed": "8", "shots": 0,
+          "from_save": fx, "load": fixtures[fx]["load"], "input": "+30:state_save",
+          "env": ["PS1_CPU=interp", "PS1_STATE_DIR=" + d, "PS1_STATE_CONFIRM=0",
+                  "PS1_SAVE_LIST=classic"],
+          "expect": [r"\[state\] saved "]}
+    print(f"  making save state '{fx}' ...", flush=True)
+    t0 = time.time()
+    run_dir, problems = run(cp, False, fixtures, make=True)
+    files = glob.glob(os.path.join(d, "*.state"))
+    if problems or not files:
+        return "; ".join(problems) or "no state file written"
+    os.replace(files[0], dst)
+    STATES[fx] = dst
+    print(f"  save state '{fx}' ready ({time.time() - t0:.0f} s)", flush=True)
+    return None
+
+
+def run(cp, build, fixtures, make=False):
     """One smoke run. With `from_save`, its card is copied in and the
     fixture's `load` script runs first (`fixtures`: the [fixture] tables)."""
     tag = "regress-" + cp["name"]
@@ -175,8 +245,18 @@ def run(cp, build, fixtures):
         cmd.append("--build")
     steps = script(cp)
     env = list(cp["env"]) + EXTRA_ENV
+    use_state = not make and state_ok(cp)
+    USED_STATE[cp["name"]] = use_state
     if cp.get("from_save"):
         load_steps = cp.get("load") or fixtures[cp["from_save"]]["load"]
+        if use_state:
+            # Start from the state of the loaded field: no title/LOAD walk
+            # (the card is still copied in, for checkpoints that save).
+            # The script starts at VBlank 1, before the state is applied: wait
+            # for the field's control mode (0 at boot) so its waits see the state.
+            load_steps = "wait:0x800F196C=1/600"
+            env.append("PS1_STATE_LOAD=" + STATES[cp["from_save"]])
+            env.append("PS1_STATE_CONFIRM=0")
         if "PS1_CONFIRM=modern" in env:
             # The fixture's load script presses the game's own confirm
             # (circle); with the modern layout that button is cross.
@@ -377,6 +457,11 @@ def check_pixels(run_dir, log, chk):
 RUN_DIRS = {}   # checkpoint name -> its latest run directory (for `from_card`)
 EARLY = {}      # run dir -> smoke.py stopped it once the expects matched
 EXTRA_ENV = []  # --env: added to every run (fixtures too), e.g. PS1_CPU=interp
+STATES = {}      # fixture -> save state file made this run (interpreter only)
+STATE_BAD = set()  # fixtures whose state failed a checkpoint: back to the card
+FALLBACK = set()  # passed only on the card retry after failing from a state
+USED_STATE = {}  # checkpoint -> its last run started from a state
+NO_STATE = False
 REBUILT = set()  # fixtures already remade after a failure in this run
 
 
@@ -398,7 +483,15 @@ def main():
     ap.add_argument("--cpu", choices=["recomp", "interp"], default="interp",
                     help="CPU executor for every run (PS1_CPU; default interp: the "
                          "recompiled build is mothballed)")
+    ap.add_argument("--no-state", action="store_true",
+                    help="start every from_save checkpoint from the memory card's load script "
+                         "(default: from a save state, cached per build, card and load script)")
+    ap.add_argument("--strict-state", action="store_true",
+                    help="a checkpoint that failed from its save state and passed only "
+                         "from the card counts as a failure")
     a = ap.parse_args()
+    global NO_STATE
+    NO_STATE = a.no_state
     if a.cpu:
         EXTRA_ENV.append(f"PS1_CPU={a.cpu}")
     EXTRA_ENV.extend(a.env)
@@ -473,6 +566,14 @@ def main():
         fx = cp.get("from_save")
         if fx and not ensure(fx):
             results[cp["name"]] = (None, [f"fixture '{fx}' could not be made"])
+    # One save state per fixture, interpreter runs only (a state is tied to the
+    # build that made it, so it is made here and kept for this run only).
+    for fx in sorted({c["from_save"] for c in cps
+                      if c["name"] not in results and wants_state(c)}):
+        err = make_state(fx, fixtures)
+        if err:
+            print(f"  save state '{fx}' failed ({err[:100]}); its checkpoints use the card")
+            STATE_BAD.add(fx)
     lock = threading.RLock()
     total = len(cps)
     finished = [len(results)]
@@ -481,6 +582,15 @@ def main():
         t0 = time.time()
         fx = cp.get("from_save")
         run_dir, problems = run(cp, False, fixtures)
+        if problems and USED_STATE.get(cp["name"]):
+            print(f"  {cp['name']}: failed from the save state ({problems[0][:100]}"
+                  + (f"; {os.path.relpath(run_dir, REPO)}" if run_dir else "")
+                  + "); retrying from the card", flush=True)
+            with lock:
+                STATE_BAD.add(fx)
+            run_dir, problems = run(cp, False, fixtures)
+            if not problems:
+                FALLBACK.add(cp["name"])
         if problems and fx and not cp.get("from_card"):
             with lock:
                 if fx not in REBUILT:
@@ -498,6 +608,8 @@ def main():
                     a.make_fixtures = False
                     if ok:
                         run_dir, problems = run(cp, False, fixtures)
+        if not problems and a.strict_state and cp["name"] in FALLBACK:
+            problems = ["passed only from the card; failed from the save state"]
         return run_dir, problems, time.time() - t0
 
     def finish(cp, run_dir, problems, secs):
@@ -508,7 +620,8 @@ def main():
             results[cp["name"]] = (run_dir, problems)
             finished[0] += 1
             print(f"[{finished[0]}/{total}] {cp['name']:<22} "
-                  + ("PASS" if not problems else "FAIL") + f"  {secs:5.0f} s"
+                  + (("PASS (card fallback)" if cp["name"] in FALLBACK else "PASS")
+                     if not problems else "FAIL") + f"  {secs:5.0f} s"
                   + (f"  ({problems[0][:100]})" if problems else "")
                   + (f"  {os.path.relpath(run_dir, REPO)}" if run_dir else ""), flush=True)
             for p in problems:
@@ -572,6 +685,9 @@ def main():
     failed = [n for n, r in results.items() if r[1]]
     print(f"\n{len(results) - len(failed)}/{len(results)} checkpoints passed"
           f" (-j {a.jobs}, {time.time() - T_START:.0f} s)")
+    fell = [n for n in FALLBACK if n in results and not results[n][1]]
+    if fell:
+        print("passed only from the card (failed from the save state): " + ", ".join(sorted(fell)))
     return 1 if failed else 0
 
 
