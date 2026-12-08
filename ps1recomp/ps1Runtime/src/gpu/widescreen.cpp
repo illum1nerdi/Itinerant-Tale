@@ -82,8 +82,14 @@ struct Entry {
   uint32_t stamp = 0; // generation; 0 never matches
   bool squeezed = false; // projected with the squeeze on (setSqueeze)
   bool hasP = false;     // `p` is valid
-  bool amb = false;      // two different points this VBlank (no `p`)
+  bool amb = false;      // different points this VBlank (no `p`)
   Precise p;
+  // A second point on the same whole pixel this VBlank at a clearly
+  // different depth (amb set): lookupCandidates offers both, and the GPU
+  // picks by the polygon's other vertices. A third gives up (has2 off).
+  bool has2 = false;
+  Precise p2;
+  int32_t origP = 0, orig2 = 0; // each point's unsqueezed X (`orig`: the latest)
 };
 std::array<Entry, kSize> g_table{};
 std::atomic<uint32_t> g_gen{kMaxAge + 1};
@@ -122,15 +128,43 @@ void record(uint32_t sxyWord, int32_t origX, const Precise *p) {
       auto farApart = [](uint16_t a, uint16_t b) {
         return std::abs(static_cast<int>(a) - static_cast<int>(b)) * 16 > std::max(a, b);
       };
-      const bool ambiguous =
-          e.stamp == gen && (e.amb || (e.hasP != (p != nullptr)) ||
-                             (p && e.hasP && farApart(e.p.z, p->z)));
       e.orig = origX;
-      e.stamp = gen;
       e.squeezed = squeezed;
-      e.amb = ambiguous;
-      e.hasP = p != nullptr && !ambiguous;
-      e.p = e.hasP ? *p : Precise{};
+      if (e.stamp != gen) { // a new VBlank: this point alone
+        e.stamp = gen;
+        e.amb = e.has2 = false;
+        e.hasP = p != nullptr;
+        e.p = p ? *p : Precise{};
+        e.origP = origX;
+        return;
+      }
+      if (e.amb && !e.has2) // already given up this VBlank
+        return;
+      if (!p || (!e.amb && !e.hasP)) { // with and without sub-pixel data
+        e.amb = true;
+        e.hasP = e.has2 = false;
+        return;
+      }
+      // Two candidates or one: the same surface again replaces its own.
+      if (!e.amb) {
+        if (farApart(e.p.z, p->z)) {
+          e.amb = e.has2 = true;
+          e.hasP = false;
+          e.p2 = *p;
+          e.orig2 = origX;
+        } else {
+          e.p = *p;
+          e.origP = origX;
+        }
+      } else if (!farApart(e.p.z, p->z)) {
+        e.p = *p;
+        e.origP = origX;
+      } else if (!farApart(e.p2.z, p->z)) {
+        e.p2 = *p;
+        e.orig2 = origX;
+      } else {
+        e.has2 = false;
+      }
       return;
     }
     if (!victim && !fresh(e.stamp, gen))
@@ -147,8 +181,9 @@ void record(uint32_t sxyWord, int32_t origX, const Precise *p) {
   victim->stamp = gen;
   victim->squeezed = squeezed;
   victim->hasP = p != nullptr;
-  victim->amb = false;
+  victim->amb = victim->has2 = false;
   victim->p = p ? *p : Precise{};
+  victim->origP = origX;
 }
 
 bool lookup(uint32_t word, int32_t &origX, bool *squeezed) {
@@ -182,6 +217,43 @@ bool lookupPrecise(uint32_t word, int32_t &origX, Precise &p) {
     }
   }
   return false;
+}
+
+char state(uint32_t word) {
+  word = norm(word);
+  const uint32_t gen = g_gen.load(std::memory_order_relaxed);
+  const uint32_t h = slotOf(word);
+  for (uint32_t i = 0; i < kProbes; ++i) {
+    const Entry &e = g_table[(h + i) & (kSize - 1)];
+    if (e.key == word && fresh(e.stamp, gen))
+      return e.hasP ? 'P' : e.has2 ? '2' : e.amb ? 'A' : 'N';
+  }
+  return '-';
+}
+
+int lookupCandidates(uint32_t word, int32_t origX[2], Precise out[2]) {
+  word = norm(word);
+  const uint32_t gen = g_gen.load(std::memory_order_relaxed);
+  const uint32_t h = slotOf(word);
+  for (uint32_t i = 0; i < kProbes; ++i) {
+    const Entry &e = g_table[(h + i) & (kSize - 1)];
+    if (e.key == word && fresh(e.stamp, gen)) {
+      if (e.hasP) {
+        out[0] = e.p;
+        origX[0] = e.origP;
+        return 1;
+      }
+      if (e.has2) {
+        out[0] = e.p;
+        out[1] = e.p2;
+        origX[0] = e.origP;
+        origX[1] = e.orig2;
+        return 2;
+      }
+      return 0;
+    }
+  }
+  return 0;
 }
 
 void tick() { g_gen.fetch_add(1, std::memory_order_relaxed); }

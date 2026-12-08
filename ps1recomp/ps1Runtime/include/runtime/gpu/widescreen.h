@@ -71,6 +71,17 @@ bool lookup(uint32_t word, int32_t &origX, bool *squeezed = nullptr);
 /// lookup(), with the vertex's sub-pixel data: false when the word is not a
 /// recent GTE output or was projected without it.
 bool lookupPrecise(uint32_t word, int32_t &origX, Precise &p);
+/// lookupPrecise(), keeping an ambiguous word's two points: a far and a
+/// near one projected to the same whole pixel in one VBlank. Returns how
+/// many candidates `out` got: 1 (the word's data), 2 (the caller picks one,
+/// e.g. by the depth of the polygon's other vertices) or 0 (none: not a
+/// recent output, projected without data, or three or more points), and
+/// `origX` each one's unsqueezed X.
+int lookupCandidates(uint32_t word, int32_t origX[2], Precise out[2]);
+/// Diagnostics (PS1_PGXP_MISS): a word's entry, 'P' with sub-pixel data,
+/// '2' two candidates, 'A' ambiguous otherwise, 'N' without (saturated,
+/// divide overflow), '-' none.
+char state(uint32_t word);
 /// Ages the table (once a VBlank): words older than a few frames stop
 /// matching.
 void tick();

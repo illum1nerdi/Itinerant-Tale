@@ -207,25 +207,62 @@ TEST_F(GpuPgxpTest, EdgesAtSubPixelPositions) {
   EXPECT_EQ(word(rgb, 960, 62, y), 0x03E0);
 }
 
-// A polygon with a vertex the GTE didn't project (or projected without
-// sub-pixel data) is drawn whole-pixel, exactly as Original.
-TEST_F(GpuPgxpTest, FallsBackWholePolygon) {
+// A polygon with a vertex the GTE projected without sub-pixel data (an
+// ambiguous or saturated word) keeps that vertex on its whole pixel and the
+// others sub-pixel, so every polygon puts a vertex word at the same place.
+// One that isn't a GTE output at all is drawn whole-pixel, as Original.
+TEST_F(GpuPgxpTest, VertexWithoutDataStaysOnItsWholePixel) {
+  project(20, 10, 0xC000, 0, 100);
+  project(20, 50, 0xC000, 0, 100);
+  gtetag::record(xy(60, 10), 60); // no sub-pixel data
+  gtetag::record(xy(60, 50), 60);
+  flatQuad(gpu, 0x00F800, xy(20, 10), xy(60, 10), xy(20, 50), xy(60, 50));
+  ASSERT_TRUE(gpu.lastPrimitiveWasPrecise());
+  auto rgb = picture();
+  const int y = 30 * 3;
+  EXPECT_NE(word(rgb, 960, 60, y), 0x03E0); // the left edge at 20.25
+  EXPECT_EQ(word(rgb, 960, 61, y), 0x03E0);
+  EXPECT_EQ(word(rgb, 960, 179, y), 0x03E0); // the right edge whole: 60.0
+  EXPECT_NE(word(rgb, 960, 180, y), 0x03E0);
+
   GPU orig;
   orig.reset();
   orig.setInternalRes(3);
   drawArea(orig, 0, 0, 320, 240);
-  project(20, 10, 0xC000, 0x3000, 100);
-  project(60, 10, 0x1000, 0, 100);
-  project(20, 50, 0xC000, 0x7000, 100);
-  gtetag::record(xy(61, 52), 61); // no sub-pixel data
+  drawArea(gpu, 0, 0, 320, 240);
   for (GPU *g : {&orig, &gpu})
-    flatQuad(*g, 0x00F800, xy(20, 10), xy(60, 10), xy(20, 50), xy(61, 52));
+    flatQuad(*g, 0x001F, xy(120, 10), xy(160, 10), xy(120, 50), xy(160, 51)); // not GTE output
   EXPECT_FALSE(gpu.lastPrimitiveWasPrecise());
   std::vector<uint8_t> a, b;
   uint32_t w = 0, h = 0;
   ASSERT_TRUE(orig.composeHiResDisplay(a, w, h));
   ASSERT_TRUE(gpu.composeHiResDisplay(b, w, h));
-  EXPECT_EQ(a, b);
+  for (int sy = 30; sy < 150; ++sy)
+    for (int sx = 360; sx < 480; ++sx)
+      ASSERT_EQ(word(a, 960, sx, sy), word(b, 960, sx, sy)) << sx << "," << sy;
+}
+
+// Neighbours, one with every vertex's data and one with a vertex without:
+// their shared edge is drawn at the same place, so no sample between them
+// shows the background.
+TEST_F(GpuPgxpTest, NoCrackNextToAPartlyPrecisePolygon) {
+  gpu.writeGP0(0x02000000 | 0x0000F8); // red fill: the background (1x)
+  gpu.writeGP0(xy(0, 0));
+  gpu.writeGP0(xy(256, 128));
+  project(10, 11, 0x9999, 0x1234, 100);
+  project(100, 13, 0x4321, 0xEEEE, 300);
+  project(14, 97, 0x0101, 0x7777, 120);
+  project(103, 99, 0xFFFF, 0x0001, 500);
+  gtetag::record(xy(190, 12), 190); // no data: ambiguous
+  project(195, 96, 0x7000, 0xC000, 200);
+  flatQuad(gpu, 0x00F800, xy(10, 11), xy(100, 13), xy(14, 97), xy(103, 99));
+  ASSERT_TRUE(gpu.lastPrimitiveWasPrecise());
+  flatQuad(gpu, 0x00F800, xy(100, 13), xy(190, 12), xy(103, 99), xy(195, 96));
+  ASSERT_TRUE(gpu.lastPrimitiveWasPrecise());
+  auto rgb = picture();
+  for (int sy = 16 * 3; sy < 94 * 3; ++sy)
+    for (int sx = 17 * 3; sx < 185 * 3; ++sx)
+      ASSERT_EQ(word(rgb, 960, sx, sy), 0x03E0) << sx << "," << sy;
 }
 
 // Two triangles of a quad share their diagonal's sub-pixel vertices: no
@@ -304,4 +341,220 @@ TEST(Geometry, SettingsFileKey) {
   EXPECT_TRUE(s.preciseGeometry.load());
   EXPECT_EQ(applyDisplayToml("[display]\ngeometry = \"wobbly\"\n", s, errors), 0);
   EXPECT_EQ(errors.size(), 1u);
+}
+
+// An ambiguous word keeps its two points (a far and a near surface on the
+// same whole pixel); a third gives up.
+TEST_F(GteTagsPrecise, TwoCandidatesThenNone) {
+  int32_t ox[2] = {};
+  gtetag::Precise c[2];
+  project(30, 40, 0x1000, 0x1000, 4000);
+  EXPECT_EQ(gtetag::lookupCandidates(xy(30, 40), ox, c), 1);
+  project(30, 40, 0xC000, 0x8000, 200);
+  ASSERT_EQ(gtetag::lookupCandidates(xy(30, 40), ox, c), 2);
+  EXPECT_EQ(c[0].z, 4000);
+  EXPECT_EQ(c[1].z, 200);
+  project(30, 40, 0xD000, 0x8000, 205); // the near surface again
+  ASSERT_EQ(gtetag::lookupCandidates(xy(30, 40), ox, c), 2);
+  EXPECT_EQ(c[1].fx, 0xD000);
+  project(30, 40, 0x1000, 0x1000, 1000); // a third: none
+  EXPECT_EQ(gtetag::lookupCandidates(xy(30, 40), ox, c), 0);
+  gtetag::tick();
+  project(30, 40, 0x2000, 0x1000, 900);
+  EXPECT_EQ(gtetag::lookupCandidates(xy(30, 40), ox, c), 1);
+}
+
+// A vertex nearer than H/2 overflows the divide: the console draws it at
+// the saturated quotient, and it keeps that position's fraction with the
+// depth that projects it there (H / quotient), not its own.
+TEST_F(GteTagsPrecise, RtpsDivideOverflowKeepsTheDrawnPosition) {
+  ps1::CPUContext ctx{};
+  ctx.cop2c[0] = 0x1000;
+  ctx.cop2c[2] = 0x1000;
+  ctx.cop2c[4] = 0x1000;
+  ctx.cop2c[24] = 160 << 16;
+  ctx.cop2c[25] = 120 << 16;
+  ctx.cop2c[26] = 200;               // H
+  ctx.cop2d[0] = (5u << 16) | 13u;   // (13, 5)
+  ctx.cop2d[1] = 60;                 // VZ0 < H / 2
+  ps1::GTE::RTPS(&ctx, true, false);
+  const uint32_t sxy = ctx.cop2d[14];
+  int32_t ox = 0;
+  gtetag::Precise p;
+  ASSERT_TRUE(gtetag::lookupPrecise(sxy, ox, p));
+  const double q = 0x1FFFF / 65536.0; // the saturated quotient
+  const double sx = static_cast<int16_t>(sxy & 0xFFFF) + p.fx / 65536.0;
+  const double sy = static_cast<int16_t>(sxy >> 16) + p.fy / 65536.0;
+  EXPECT_NEAR(sx, 160 + 13 * q, 0.01);
+  EXPECT_NEAR(sy, 120 + 5 * q, 0.01);
+  EXPECT_NEAR(p.z, 200 / q, 1);
+}
+
+// An ambiguous vertex takes the point nearer in depth to the polygon's
+// other vertices: here the near one (fraction 0xC000), so its edge sits at
+// x = 20.75 (drawn at 20.25) as EdgesAtSubPixelPositions'.
+TEST_F(GpuPgxpTest, AmbiguousVertexPicksTheMatchingDepth) {
+  project(20, 10, 0xC000, 0, 100);
+  project(60, 10, 0, 0, 110);
+  project(20, 50, 0x0000, 0, 5000); // a far surface's point ...
+  project(20, 50, 0xC000, 0, 105);  // ... and the polygon's own
+  project(60, 50, 0, 0, 100);
+  flatQuad(gpu, 0x00F800, xy(20, 10), xy(60, 10), xy(20, 50), xy(60, 50));
+  ASSERT_TRUE(gpu.lastPrimitiveWasPrecise());
+  auto rgb = picture();
+  const int y = 45 * 3;
+  EXPECT_NE(word(rgb, 960, 60, y), 0x03E0);
+  EXPECT_EQ(word(rgb, 960, 61, y), 0x03E0);
+}
+
+// Sub-pixel vertices that wind the other way than their whole pixels: the
+// triangle is drawn (vertices and attributes swapped), not dropped. Whole
+// pixels (10,10) (30,11) (20,10): c is above the line a-b; at its sub-pixel
+// y (10.94) it is below. Gouraud: c is blue, so samples near it are blue.
+TEST_F(GpuPgxpTest, WindingFlippedBySubPixelsStillDraws) {
+  project(10, 10, 0, 0, 100);
+  project(30, 11, 0, 0, 100);
+  project(20, 10, 0, 0xF000, 100);
+  gpu.writeGP0(0x300000F8); // gouraud triangle: a red
+  gpu.writeGP0(xy(10, 10));
+  gpu.writeGP0(0x000000F8); // b red
+  gpu.writeGP0(xy(30, 11));
+  gpu.writeGP0(0x00F80000); // c blue
+  gpu.writeGP0(xy(20, 10));
+  ASSERT_TRUE(gpu.lastPrimitiveWasPrecise());
+  auto rgb = picture();
+  const uint8_t *s = rgb.data() + (static_cast<size_t>(31) * 960 + 58) * 3;
+  EXPECT_GT(s[2], s[0]); // blue over red near c
+  EXPECT_GT(s[2], 64);
+}
+
+// An ordering table drawn again without being projected (the COMMAND menu
+// freezes the field): the same packet keeps its sub-pixel vertices after
+// the tags aged out, and draws the same picture.
+TEST_F(GpuPgxpTest, FrozenPacketKeepsItsSubPixelData) {
+  std::vector<uint8_t> ram(2 * 1024 * 1024);
+  auto put = [&](uint32_t addr, uint32_t w) { std::memcpy(&ram[addr], &w, 4); };
+  put(0x1000, 0x05FFFFFFu); // 5 words, the end of the list
+  put(0x1004, 0x2800F800u);
+  put(0x1008, xy(20, 10));
+  put(0x100C, xy(60, 10));
+  put(0x1010, xy(20, 50));
+  put(0x1014, xy(60, 50));
+  project(20, 10, 0xC000, 0x4000, 100);
+  project(60, 10, 0x3000, 0x4000, 100);
+  project(20, 50, 0xC000, 0x9000, 100);
+  project(60, 50, 0x3000, 0x9000, 100);
+  for (int pass = 0; pass < 2; ++pass) {
+    if (pass) {
+      for (int i = 0; i < 10; ++i)
+        gtetag::tick(); // the tags age out
+      gpu.writeGP0(0x02000000); // clear
+      gpu.writeGP0(xy(0, 0));
+      gpu.writeGP0(xy(320, 240));
+    }
+    gpu.processLinkedList(0x1000, ram.data());
+    ASSERT_TRUE(gpu.lastPrimitiveWasPrecise()) << pass;
+    auto rgb = picture(); // the left edge at 20.75 (drawn at 20.25)
+    EXPECT_NE(word(rgb, 960, 60, 90), 0x03E0) << pass;
+    EXPECT_EQ(word(rgb, 960, 61, 90), 0x03E0) << pass;
+  }
+  put(0x1008, xy(21, 10)); // changed: a different polygon, whole-pixel
+  gpu.processLinkedList(0x1000, ram.data());
+  EXPECT_FALSE(gpu.lastPrimitiveWasPrecise());
+}
+
+// 16:9 at 3x: the wide buffer draws a precise polygon at its unsqueezed
+// X's sub-pixel position. Its left edge at unsqueezed x = 50.75 (drawn at
+// 50.25) leaves the wide picture's sample at 50.0 outside; Original fills it.
+TEST(GeometryWide, WideBufferUsesTheUnsqueezedFraction) {
+  for (const bool clean : {true, false}) {
+    gtetag::clear();
+    GPU gpu;
+    gpu.reset();
+    gpu.setInternalRes(3);
+    gpu.setWidescreen(428);
+    gpu.setPreciseGeometry(clean);
+    gpu.writeGP1(0x03000000);
+    gpu.writeGP1(0x05000000);
+    gpu.writeGP1(0x05000000 | (256 << 10));
+    drawArea(gpu, 0, 0, 320, 240);
+    gtetag::setOn(true);
+    auto rec = [](int x, int y, int ox, uint16_t fx, uint16_t fox) {
+      gtetag::Precise p;
+      p.fx = fx;
+      p.fox = fox;
+      p.z = 100;
+      gtetag::record(xy(x, y), ox, &p);
+    };
+    rec(100, 50, 50, 0x1111, 0xC000); // squeezed 100, unsqueezed 50.75
+    rec(140, 50, 130, 0, 0);
+    rec(100, 90, 50, 0x1111, 0xC000);
+    gpu.writeGP0(0x200000F8);
+    gpu.writeGP0(xy(100, 50));
+    gpu.writeGP0(xy(140, 50));
+    gpu.writeGP0(xy(100, 90));
+    EXPECT_EQ(gpu.lastPrimitiveWasPrecise(), clean);
+    gpu.writeGP1(0x05000000); // flip
+    gpu.snapshotDisplayBuffer();
+    std::vector<Color16> vram;
+    DisplayState ds;
+    std::vector<uint8_t> tc;
+    std::shared_ptr<const HiResFrame> f;
+    gpu.copyDisplaySnapshot(vram, ds, tc, f);
+    ASSERT_TRUE(f && f->direct);
+    ASSERT_EQ(f->w, 428u);
+    const size_t stride = f->w * f->n;
+    auto at = [&](int sx, int sy) { return f->pix[static_cast<size_t>(sy) * stride + sx]; };
+    const int m = (428 - 320) / 2, sy = 52 * 3;
+    EXPECT_EQ(at((50 + m) * 3, sy) == 0x001F, !clean) << clean;
+    EXPECT_EQ(at((50 + m) * 3 + 1, sy), 0x001F) << clean;
+    gtetag::setOn(false);
+    gtetag::clear();
+  }
+}
+
+// 16:9: an ambiguous word's chosen point brings its own unsqueezed X (whole
+// part and fraction), not the last point's: the far point at 133.9 (drawn
+// at 133.4), not 134.9.
+TEST(GeometryWide, ChosenPointKeepsItsUnsqueezedX) {
+  gtetag::clear();
+  GPU gpu;
+  gpu.reset();
+  gpu.setInternalRes(3);
+  gpu.setWidescreen(428);
+  gpu.setPreciseGeometry(true);
+  gpu.writeGP1(0x03000000);
+  gpu.writeGP1(0x05000000);
+  gpu.writeGP1(0x05000000 | (256 << 10));
+  drawArea(gpu, 0, 0, 320, 240);
+  gtetag::setOn(true);
+  auto rec = [](int x, int y, int ox, uint16_t fox, uint16_t z) {
+    gtetag::Precise p;
+    p.fox = fox;
+    p.z = z;
+    gtetag::record(xy(x, y), ox, &p);
+  };
+  rec(100, 50, 133, 0xE666, 5000); // far
+  rec(100, 50, 134, 0xE666, 100);  // near, recorded last
+  rec(140, 50, 200, 0, 5000);
+  rec(100, 90, 133, 0xE666, 5000);
+  gpu.writeGP0(0x200000F8);
+  gpu.writeGP0(xy(100, 50));
+  gpu.writeGP0(xy(140, 50));
+  gpu.writeGP0(xy(100, 90));
+  ASSERT_TRUE(gpu.lastPrimitiveWasPrecise());
+  gpu.writeGP1(0x05000000);
+  gpu.snapshotDisplayBuffer();
+  std::vector<Color16> vram;
+  DisplayState ds;
+  std::vector<uint8_t> tc;
+  std::shared_ptr<const HiResFrame> f;
+  gpu.copyDisplaySnapshot(vram, ds, tc, f);
+  ASSERT_TRUE(f && f->direct);
+  const size_t stride = f->w * f->n;
+  const int m = (428 - 320) / 2, sy = 52 * 3;
+  EXPECT_EQ(f->pix[sy * stride + (133 + m) * 3 + 2], 0x001F);
+  EXPECT_NE(f->pix[sy * stride + (133 + m) * 3], 0x001F);
+  gtetag::setOn(false);
+  gtetag::clear();
 }

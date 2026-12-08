@@ -2,6 +2,7 @@
 // PS1-accurate fixed-point math for all 22 GTE commands
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <runtime/gte.h>
 #include <runtime/gpu/widescreen.h>
@@ -418,20 +419,30 @@ void GTE::doRTPS(CPUContext *ctx, uint8_t vecIdx, bool sf, bool lm,
       sx = ofx + (sx - ofx) * ps1::gpu::gtetag::g_squeezeNum / ps1::gpu::gtetag::g_squeezeDen;
     pushSXY(ctx, static_cast<int32_t>(sx >> 16), static_cast<int32_t>(sy >> 16));
     // The sub-pixel part the SXY word drops (the Geometry setting's Clean
-    // mode): only when the word is the unsaturated whole part of sx/sy and
-    // the divide didn't overflow, so whole part + fraction is the true point.
+    // mode): only when the word is the unsaturated whole part of sx/sy, so
+    // whole part + fraction is the point the console draws at.
+    // A vertex nearer than H/2 overflows the divide (quotient 0x1FFFF): the
+    // console draws it pulled in towards OFX, and so do we, at the depth
+    // that projects it there (H / quotient), so that its texture maps
+    // without a warp (the near-camera wall corners).
     const uint16_t h = static_cast<uint16_t>(ctx->cop2c[GTE_H]);
     const uint16_t sz3 = static_cast<uint16_t>(ctx->cop2d[GTE_SZ3]);
     const int64_t ix = sx >> 16, iy = sy >> 16;
     ps1::gpu::gtetag::Precise p;
-    const bool precise = sz3 != 0 && static_cast<uint32_t>(h) < static_cast<uint32_t>(sz3) * 2 &&
-                         ix >= -0x400 && ix <= 0x3FF && iy >= -0x400 && iy <= 0x3FF &&
+    const bool overflow = static_cast<uint32_t>(h) >= static_cast<uint32_t>(sz3) * 2;
+    const uint32_t z = overflow ? (static_cast<uint32_t>(h) << 16) / std::max<uint32_t>(quotient, 1)
+                                : sz3;
+    static const bool legacy = [] { // PS1_PGXP_LEGACY (gpu.cpp)
+      const char *e = std::getenv("PS1_PGXP_LEGACY");
+      return e && *e && *e != '0';
+    }();
+    const bool precise = z != 0 && !(legacy && overflow) && ix >= -0x400 && ix <= 0x3FF && iy >= -0x400 && iy <= 0x3FF &&
                          orig >= -4096 && orig <= 4095;
     if (precise) {
       p.fx = static_cast<uint16_t>(sx & 0xFFFF);
       p.fy = static_cast<uint16_t>(sy & 0xFFFF);
       p.fox = static_cast<uint16_t>(origFull & 0xFFFF);
-      p.z = sz3;
+      p.z = static_cast<uint16_t>(std::min<uint32_t>(z, 0xFFFF));
     }
     ps1::gpu::gtetag::record(ctx->cop2d[GTE_SXY2],
                              static_cast<int32_t>(std::clamp<int64_t>(orig, -4096, 4095)),
