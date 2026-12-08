@@ -132,7 +132,7 @@ bool loadModel(const std::string &path, Model &out, std::string &err) {
       if (prim.type != cgltf_primitive_type_triangles)
         continue;
       const cgltf_accessor *apos = nullptr, *anrm = nullptr, *auv = nullptr, *ajnt = nullptr,
-                           *awgt = nullptr;
+                           *awgt = nullptr, *acol = nullptr;
       for (size_t a = 0; a < prim.attributes_count; ++a) {
         const cgltf_attribute &at = prim.attributes[a];
         if (at.type == cgltf_attribute_type_position)
@@ -141,6 +141,8 @@ bool loadModel(const std::string &path, Model &out, std::string &err) {
           anrm = at.data;
         else if (at.type == cgltf_attribute_type_texcoord && at.index == 0)
           auv = at.data;
+        else if (at.type == cgltf_attribute_type_color && at.index == 0)
+          acol = at.data;
         else if (at.type == cgltf_attribute_type_joints && at.index == 0)
           ajnt = at.data;
         else if (at.type == cgltf_attribute_type_weights && at.index == 0)
@@ -153,6 +155,8 @@ bool loadModel(const std::string &path, Model &out, std::string &err) {
       mesh.pos.resize(n * 3);
       mesh.nrm.assign(n * 3, 0.0f);
       mesh.uv.assign(n * 2, 0.0f);
+      if (acol && acol->count >= n)
+        mesh.col.assign(n * 3, 1.0f);
       for (size_t i = 0; i < n; ++i) {
         float p[3] = {};
         cgltf_accessor_read_float(apos, i, p, 3);
@@ -183,6 +187,11 @@ bool loadModel(const std::string &path, Model &out, std::string &err) {
         }
         if (auv && i < auv->count)
           cgltf_accessor_read_float(auv, i, &mesh.uv[i * 2], 2);
+        if (!mesh.col.empty()) {
+          float q[4] = {1, 1, 1, 1};
+          cgltf_accessor_read_float(acol, i, q, 4);
+          std::copy_n(q, 3, &mesh.col[i * 3]);
+        }
         if (!jointBone.empty() && ajnt && awgt && i < ajnt->count && i < awgt->count) {
           cgltf_uint j[4] = {};
           float w[4] = {};
@@ -405,6 +414,94 @@ bool parseShpBlock(const uint8_t *b, size_t len, Shp &out, int64_t ramAddr) {
     out.parent[i] = static_cast<int8_t>(p >= 0 && static_cast<size_t>(p) < nb ? p : -1);
   }
   return true;
+}
+
+bool parseRoom(const uint8_t *g, size_t len, Room &out) {
+  out = {};
+  if (len < 4 + 64 + 8)
+    return false;
+  const uint32_t ng = rd32(g);
+  if (ng == 0 || ng > 4096 || 4 + 64 * static_cast<size_t>(ng) + 8 > len)
+    return false;
+  size_t p = 4 + 64 * static_cast<size_t>(ng);
+  for (uint32_t gi = 0; gi < ng; ++gi) {
+    if (p + 8 > len)
+      return false;
+    const uint32_t nt = rd32(g + p), nq = rd32(g + p + 4);
+    if (nt > 65536 || nq > 65536)
+      return false;
+    p += 8;
+    for (uint32_t k = 0; k < nt + nq; ++k) {
+      const bool quad = k >= nt;
+      const size_t n = quad ? 40 : 32;
+      if (p + n > len || (g[p + 15] & 0xF4) != 0x34)
+        return false;
+      int16_t v1[3] = {rd16s(g + p), rd16s(g + p + 2), rd16s(g + p + 4)};
+      out.verts.insert(packVec(v1));
+      for (const int o : {6, 9, 32}) {
+        if (o == 32 && !quad)
+          break;
+        int16_t v[3];
+        for (int a = 0; a < 3; ++a)
+          v[a] = static_cast<int16_t>(v1[a] + 8 * static_cast<int8_t>(g[p + o + a]));
+        out.verts.insert(packVec(v));
+      }
+      p += n;
+      ++out.polys;
+    }
+  }
+  if (!out.polys)
+    return false; // (a section with no polygons: nothing to replace)
+  out.size = p;
+  // The key: the group count, then per group its polygon counts and each
+  // polygon's corners (vertex 1 and the offsets, bytes 0..11, a quad's
+  // fourth offset, bytes 32..34): the game rewrites the rest in RAM
+  // (tools/mpd_model.py stable_words).
+  std::vector<uint8_t> kb(g, g + 4);
+  size_t q = 4 + 64 * static_cast<size_t>(ng);
+  for (uint32_t gi = 0; gi < ng; ++gi) {
+    const uint32_t nt = rd32(g + q), nq = rd32(g + q + 4);
+    kb.insert(kb.end(), g + q, g + q + 8);
+    q += 8;
+    for (uint32_t k = 0; k < nt + nq; ++k) {
+      const bool quad = k >= nt;
+      kb.insert(kb.end(), g + q, g + q + 12);
+      if (quad)
+        kb.insert(kb.end(), g + q + 32, g + q + 35);
+      q += quad ? 40 : 32;
+    }
+  }
+  if (kb.size() & 1)
+    kb.push_back(0);
+  std::vector<uint16_t> w(kb.size() / 2);
+  for (size_t i = 0; i < w.size(); ++i)
+    w[i] = rd16(kb.data() + 2 * i);
+  out.key = texrep::hashWords(w.data(), w.size(), 0x4D5032);
+  return out.polys > 0; // (a section with no polygons: nothing to replace)
+}
+
+bool findRoom(const uint8_t *ram, size_t ramSize, const std::unordered_set<uint64_t> &wanted,
+              Room &out) {
+  for (size_t p = 0; p + 4 + 64 + 8 <= ramSize; p += 4) {
+    const uint32_t ng = rd32(ram + p);
+    if (ng == 0 || ng > 4096)
+      continue;
+    const size_t q = p + 4 + 64 * static_cast<size_t>(ng);
+    if (q + 8 + 32 > ramSize)
+      continue;
+    const uint32_t nt = rd32(ram + q), nq = rd32(ram + q + 4);
+    if (nt > 65536 || nq > 65536 || (nt + nq && (ram[q + 8 + 15] & 0xF4) != 0x34))
+      continue;
+    if (nt + nq == 0 && ng == 1)
+      continue; // (zeroed RAM)
+    Room r;
+    if (!parseRoom(ram + p, ramSize - p, r) || !wanted.count(r.key))
+      continue;
+    r.addr = static_cast<uint32_t>(p);
+    out = std::move(r);
+    return true;
+  }
+  return false;
 }
 
 bool parseShp(const uint8_t *d, size_t len, Shp &out) {

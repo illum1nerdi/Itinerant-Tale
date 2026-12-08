@@ -346,4 +346,114 @@ TEST_F(ModelReplaceTest, DrawsTheReplacementInsteadOfTheWeapon) {
   EXPECT_EQ(none, base);
 }
 
+
+// A room geometry section: one group, a triangle and a quad (the layout
+// tools/mpd_model.py documents). Corners are multiples of 8 apart.
+std::vector<uint8_t> roomSection() {
+  std::vector<uint8_t> g(4 + 64 + 8 + 32 + 40, 0);
+  put32(g, 0, 1);
+  put32(g, 4 + 64, 1);
+  put32(g, 4 + 64 + 4, 1);
+  auto poly = [&](size_t at, bool quad, int x, int y, int z) {
+    put16(g, at, x);
+    put16(g, at + 2, y);
+    put16(g, at + 4, z);
+    g[at + 6] = 4; // vertex 2 = v1 + (32, 0, 0)
+    g[at + 10] = 4; // vertex 3 = v1 + (0, 32, 0)
+    g[at + 15] = quad ? 0x3C : 0x34;
+    if (quad) {
+      g[at + 32] = 4; // vertex 4 = v1 + (32, 32, 0)
+      g[at + 33] = 4;
+    }
+  };
+  poly(4 + 64 + 8, false, 100, 0, 0);
+  poly(4 + 64 + 8 + 32, true, -16, -16, 0);
+  return g;
+}
+
+TEST(ModelRepRoom, ParsesTheSectionAndFindsItInRam) {
+  const std::vector<uint8_t> g = roomSection();
+  modelrep::Room r;
+  ASSERT_TRUE(modelrep::parseRoom(g.data(), g.size(), r));
+  EXPECT_EQ(r.polys, 2u);
+  EXPECT_EQ(r.size, g.size());
+  const int16_t c[4][3] = {{-16, -16, 0}, {16, -16, 0}, {-16, 16, 0}, {16, 16, 0}};
+  for (const auto &v : c)
+    EXPECT_TRUE(r.verts.count(modelrep::packVec(v)));
+  const int16_t tri2[3] = {132, 0, 0};
+  EXPECT_TRUE(r.verts.count(modelrep::packVec(tri2)));
+  // Cut short, or a polygon without the GPU command: not a section.
+  EXPECT_FALSE(modelrep::parseRoom(g.data(), g.size() - 4, r));
+  std::vector<uint8_t> bad = g;
+  bad[4 + 64 + 8 + 15] = 0;
+  EXPECT_FALSE(modelrep::parseRoom(bad.data(), bad.size(), r));
+  // In RAM at an aligned offset, found by its key.
+  modelrep::Room want;
+  ASSERT_TRUE(modelrep::parseRoom(g.data(), g.size(), want));
+  std::vector<uint8_t> ram(0x4000, 0);
+  std::copy(g.begin(), g.end(), ram.begin() + 0x1230);
+  modelrep::Room found;
+  EXPECT_FALSE(modelrep::findRoom(ram.data(), ram.size(), {want.key + 1}, found));
+  ASSERT_TRUE(modelrep::findRoom(ram.data(), ram.size(), {want.key}, found));
+  EXPECT_EQ(found.addr, 0x1230u);
+  EXPECT_EQ(found.key, want.key);
+}
+
+// A room's polygons (the quad's four corners are vertices of the room in
+// RAM) are left out of the 2x picture and the pack's room drawn where the
+// camera's GTE state puts it; 1x VRAM is what the game drew; with no pack
+// nothing changes.
+TEST_F(ModelReplaceTest, DrawsTheReplacementRoomInsteadOfItsPolygons) {
+  const std::vector<uint8_t> g = roomSection();
+  std::copy(g.begin(), g.end(), ram.begin() + 0x2000);
+  modelrep::Room r;
+  ASSERT_TRUE(modelrep::parseRoom(g.data(), g.size(), r));
+  const int16_t corners[4][3] = {{-16, -16, 0}, {16, -16, 0}, {-16, 16, 0}, {16, 16, 0}};
+  auto frame = [&](GPU &gp) {
+    gp.reset();
+    drawArea(gp, 0, 0, 320, 240);
+    gp.setInternalRes(2);
+    upload(gp, 640, 0, 16, 16, weaponTexture());
+    modelrep::gtecap::clear();
+    gteState(1000);
+    for (const auto &c : corners)
+      modelrep::gtecap::record(xy(160 + c[0], 120 + c[1]), cop2c, c[0], c[1], c[2], 1, 1);
+    gp.writeGP0(0x2D808080); // textured quad, raw
+    gp.writeGP0(xy(144, 104));
+    gp.writeGP0(0u << 16 | 0);
+    gp.writeGP0(xy(176, 104));
+    gp.writeGP0(static_cast<uint32_t>((2u << 7) | (640 / 64)) << 16 | 15);
+    gp.writeGP0(xy(144, 136));
+    gp.writeGP0(15u << 8 | 0);
+    gp.writeGP0(xy(176, 136));
+    gp.writeGP0(15u << 8 | 15);
+  };
+  char name[32];
+  std::snprintf(name, sizeof name, "room_%016llx", static_cast<unsigned long long>(r.key));
+  writeModel(dir / "pack" / "models", name);
+  GPU plain;
+  frame(plain);
+  texrep::controller().setPack((dir / "pack").string());
+  frame(gpu);
+  for (size_t i = 0; i < 1024 * 512; ++i)
+    ASSERT_EQ(gpu.getVRAM()[i].raw, plain.getVRAM()[i].raw) << i;
+  std::vector<uint8_t> rgb, base;
+  uint32_t w = 0, h = 0;
+  ASSERT_TRUE(gpu.composeHiResDisplay(rgb, w, h));
+  ASSERT_TRUE(plain.composeHiResDisplay(base, w, h));
+  EXPECT_EQ(at(base, w, 320, 240)[0], at(base, w, 320, 240)[1]); // the original's grey
+  const auto c = at(rgb, w, 320, 240);
+  EXPECT_GE(c[0], 240); // the replacement's red
+  EXPECT_EQ(c[1], 0);
+  EXPECT_EQ(at(rgb, w, 250, 240), at(base, w, 250, 240));
+
+  // A room whose section is not in RAM: the original draws.
+  std::fill(ram.begin() + 0x2000, ram.begin() + 0x2000 + g.size(), 0);
+  GPU gone;
+  frame(gone);
+  std::vector<uint8_t> noRoom;
+  ASSERT_TRUE(gone.composeHiResDisplay(noRoom, w, h));
+  EXPECT_EQ(noRoom, base);
+}
+
 } // namespace

@@ -701,6 +701,18 @@ private:
   // the same, for the SHP block in RAM whose vertices it projects.
   bool charPoly(const HiResTri &tri);
   bool suppressModelPoly(const HiResTri &tri); // leave the original out of the display passes
+  // A polygon of a room (MPD) the pack replaces: the first of a frame draws
+  // the replacement room with the camera's GTE state; every polygon of the
+  // room's geometry (its corners are in the room's vertex set) is left out.
+  bool roomPoly(const HiResTri &tri);
+  struct RoomBind {
+    std::shared_ptr<modelrep::Room> room; // the pack room whose section is in RAM
+    std::unordered_set<uint64_t> keys;    // the pack's room keys
+    uint32_t checked = 0, next = 0;       // VBlanks: last check, next search
+    uint32_t drawn = ~0u;                 // the VBlank its replacement was drawn
+    uint32_t lastHit = 0, bound = 0;      // the last room polygon seen; when it was bound
+    modelrep::gtecap::Snap cam;           // the camera state it was drawn with
+  } roomBind_;
   struct ModelInst {
     uint64_t key = 0;
     uint32_t blk = 0; // a character's SHP block (RAM offset); 0: a weapon
@@ -712,6 +724,7 @@ private:
       uint64_t snap = 0;           // the GTE state (gtecap::Snap::id)
       bool claimed = false;        // unresolved: snap is its first polygon's
     };
+    bool vcol = false;       // a room: the mesh's vertex colours, no view shading
     std::vector<Bone> bones; // per game bone
     int anchor = 0;          // the bone rigid meshes follow
   };
