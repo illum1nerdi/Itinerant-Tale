@@ -395,8 +395,9 @@ def main():
     ap.add_argument("--env", action="append", default=[], metavar="KEY=VALUE",
                     help="extra environment for every run, repeatable; e.g. --env PS1_CPU=interp "
                          "runs the suite on the cached interpreter")
-    ap.add_argument("--cpu", choices=["recomp", "interp"],
-                    help="CPU executor for every run (PS1_CPU; default: the config's, recomp)")
+    ap.add_argument("--cpu", choices=["recomp", "interp"], default="interp",
+                    help="CPU executor for every run (PS1_CPU; default interp: the "
+                         "recompiled build is mothballed)")
     a = ap.parse_args()
     if a.cpu:
         EXTRA_ENV.append(f"PS1_CPU={a.cpu}")
