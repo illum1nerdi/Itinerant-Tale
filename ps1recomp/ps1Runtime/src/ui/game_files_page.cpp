@@ -213,6 +213,15 @@ void GameFilesPage::choose(const fs::path &file) {
   const cdrom::GameFilesCheck r =
       hooks_.check ? hooks_.check(file) : cdrom::GameFilesCheck{false, tr("game_files.no_checker"), {}, {}};
   message_ = r.message;
+  if (r.ok && !r.message.empty() && warned_ != file) {
+    // A usable image with a warning (a bad dump, no movies): shown first;
+    // choosing the same file again goes on with it.
+    warned_ = file;
+    message_ += " " + tr("game_files.continue_hint");
+    scrollToCursor();
+    return;
+  }
+  warned_.clear();
   if (r.ok) {
     std::error_code ec;
     const fs::path abs = fs::absolute(file, ec);

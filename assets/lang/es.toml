@@ -141,6 +141,7 @@ picker_note = "Para un BIN/CUE elige el archivo .cue y luego permite el acceso a
 not_found = "No encontrado: {path}"
 no_checker = "Sin comprobación"
 unknown_error = "error desconocido"
+continue_hint = "Elígelo de nuevo para jugar de todos modos."
 
 [game_files.check]
 cant_open = "No se puede abrir {name}: {error}"
@@ -150,6 +151,7 @@ cant_read_pvd = "No se puede leer {name} (sector 16). El volcado puede estar da�
 incomplete = "{name} está incompleto: el disco tiene {volume} sectores, la imagen solo {total}. Vuelve a volcar el disco."
 cant_read_end = "No se puede leer {name} hasta el final (sector {sector}). El volcado puede estar dañado."
 cooked = "{name} tiene sectores de 2048 bytes: faltarán vídeos y voces. Un BIN/CUE en bruto o un CHD hecho a partir de uno los incluye."
+bad_dump = "{name} es un volcado dañado o modificado de {game}. Puede fallar, perder vídeos o voces, o cerrarse."
 cant_read = "No se puede leer {name}: {error}"
 
 # --- Settings ---------------------------------------------------------------

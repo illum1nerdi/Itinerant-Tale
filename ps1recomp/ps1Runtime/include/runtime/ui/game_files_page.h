@@ -52,7 +52,8 @@ public:
 
   void handle(Action a);
   /// Checks `file` (from the list or the native dialog): accepted(), or the
-  /// reason in message().
+  /// reason in message(). A check that passes with a message (a warning)
+  /// shows it first; choosing the same file again accepts it.
   void choose(const std::filesystem::path &file);
   /// True once after "Open file dialog..." was confirmed: the host opens it
   /// and passes the result to choose().
@@ -85,6 +86,7 @@ private:
   std::string message_;
   bool dialogRequest_ = false, accepted_ = false, quit_ = false;
   std::string acceptedPath_;
+  std::filesystem::path warned_; // the file whose warning is on screen
 };
 
 /// The drive roots present on this machine ("C:/", "D:/"); empty off Windows.

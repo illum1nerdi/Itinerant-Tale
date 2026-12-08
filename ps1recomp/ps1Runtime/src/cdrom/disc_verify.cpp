@@ -517,6 +517,67 @@ void printReport(const VerifyReport &r, bool cached) {
 
 } // namespace
 
+namespace {
+
+std::optional<VerifyReport> readCachedVerdict(const fs::path &cacheFile, const std::string &key) {
+  std::ifstream in(cacheFile);
+  std::string line;
+  while (std::getline(in, line)) {
+    auto tab = line.find('\t');
+    if (tab == std::string::npos || line.substr(0, tab) != key)
+      continue;
+    VerifyReport r;
+    std::istringstream fields(line.substr(tab + 1));
+    std::string verdict;
+    std::getline(fields, verdict, '\t');
+    const auto v = verdictFromName(verdict);
+    if (!v)
+      continue; // an older or damaged entry: verify again
+    r.verdict = *v;
+    std::getline(fields, r.summary, '\t');
+    for (std::string d; std::getline(fields, d, '\t');)
+      r.details.push_back(d);
+    return r;
+  }
+  return std::nullopt;
+}
+
+void writeCachedVerdict(const fs::path &cacheFile, const std::string &key, const VerifyReport &r) {
+  std::error_code ec;
+  if (!cacheFile.parent_path().empty())
+    fs::create_directories(cacheFile.parent_path(), ec);
+  std::ofstream out(cacheFile, std::ios::app);
+  if (out) {
+    out << key << '\t' << verdictName(r.verdict) << '\t' << r.summary;
+    for (const auto &d : r.details)
+      out << '\t' << d;
+    out << '\n';
+  }
+}
+
+} // namespace
+
+std::optional<VerifyReport> verifyImageNow(const fs::path &image, const DumpDb &db,
+                                           const fs::path &cacheFile,
+                                           const VerifyOptions &options) {
+  try {
+    std::string err;
+    auto disc = DiscImage::open(image, &err);
+    if (!disc)
+      return std::nullopt;
+    const std::string key = imageCacheKey(*disc, image);
+    if (auto cached = readCachedVerdict(cacheFile, key))
+      return cached;
+    VerifyOptions opt = options;
+    opt.sidecarSubchannel = hasSubchannelSidecar(image);
+    auto r = verifyDisc(*disc, db, opt);
+    writeCachedVerdict(cacheFile, key, r);
+    return r;
+  } catch (const std::exception &) {
+    return std::nullopt;
+  }
+}
+
 BackgroundVerifier::~BackgroundVerifier() {
   stop_ = true;
   if (thread_.joinable())
@@ -550,28 +611,9 @@ void BackgroundVerifier::run(const fs::path &image, const DumpDb &db,
       return;
     }
     const std::string key = imageCacheKey(*disc, image);
-    // Cached verdict for these exact files?
-    {
-      std::ifstream in(cacheFile);
-      std::string line;
-      while (std::getline(in, line)) {
-        auto tab = line.find('\t');
-        if (tab == std::string::npos || line.substr(0, tab) != key)
-          continue;
-        VerifyReport r;
-        std::istringstream fields(line.substr(tab + 1));
-        std::string verdict;
-        std::getline(fields, verdict, '\t');
-        const auto v = verdictFromName(verdict);
-        if (!v)
-          continue; // an older or damaged entry: verify again
-        r.verdict = *v;
-        std::getline(fields, r.summary, '\t');
-        for (std::string d; std::getline(fields, d, '\t');)
-          r.details.push_back(d);
-        printReport(r, true);
-        return;
-      }
+    if (auto cached = readCachedVerdict(cacheFile, key)) {
+      printReport(*cached, true);
+      return;
     }
     VerifyOptions opt;
     opt.sidecarSubchannel = hasSubchannelSidecar(image);
@@ -580,16 +622,7 @@ void BackgroundVerifier::run(const fs::path &image, const DumpDb &db,
     if (stop_)
       return;
     printReport(r, false);
-    std::error_code ec;
-    if (!cacheFile.parent_path().empty())
-      fs::create_directories(cacheFile.parent_path(), ec);
-    std::ofstream out(cacheFile, std::ios::app);
-    if (out) {
-      out << key << '\t' << verdictName(r.verdict) << '\t' << r.summary;
-      for (const auto &d : r.details)
-        out << '\t' << d;
-      out << '\n';
-    }
+    writeCachedVerdict(cacheFile, key, r);
   }
 }
 
