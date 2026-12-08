@@ -253,25 +253,48 @@ void GPU::shadowTriangle(const HiResTri &in) {
   // Clean geometry: each vertex's sub-pixel data, found by its position (a
   // quad's triangles and the winding reorder the vertices). All three or
   // none: a polygon is never drawn half precise.
+  // A vertex without data sits on its whole pixel (fraction one half, which
+  // the raster's half-pixel shift puts exactly there), and the triangle then
+  // maps its texture affinely (persp off).
   HiResTri tri = in;
   if (primPrecise_) {
-    tri.precise = true;
-    for (int i = 0; i < 3 && tri.precise; ++i) {
+    tri.precise = tri.persp = true;
+    int found = 0;
+    for (int i = 0; i < 3; ++i) {
       const PreciseVert *m = nullptr;
       for (int j = 0; j < precMapN_ && !m; ++j)
         if (precMap_[j].x == in.v[i].x && precMap_[j].y == in.v[i].y)
           m = &precMap_[j];
       if (!m || m->p.z == 0) {
-        tri.precise = false;
-        break;
+        tri.persp = false;
+        tri.px[i] = in.v[i].x * 65536 + 0x8000;
+        tri.py[i] = in.v[i].y * 65536 + 0x8000;
+        tri.fox[i] = 0x8000;
+        tri.z[i] = 0;
+        continue;
       }
+      ++found;
       tri.px[i] = in.v[i].x * 65536 + m->p.fx;
       tri.py[i] = in.v[i].y * 65536 + m->p.fy;
       tri.fox[i] = m->p.fox;
       tri.z[i] = m->p.z;
     }
+    if (!found)
+      tri.precise = tri.persp = false;
   }
   hrRetagCheck_ = tri.precise;
+  // PS1_PGXP_PROBE (executeFillRect): a large opaque untextured 2D polygon
+  // (a frame clear, like the field's black fan) is magenta in the shadow.
+  static const bool probe = [] {
+    const char *e = std::getenv("PS1_PGXP_PROBE");
+    return e && *e && *e != '0';
+  }();
+  if (probe && !tri.textured && !tri.blend && !prim3D_ && primX1_ - primX0_ >= 100 &&
+      primY1_ - primY0_ >= 80) {
+    tri.flat.raw = 0x7C1F;
+    for (Color24 &c : tri.c)
+      c = {255, 0, 255};
+  }
   if (hiResActive())
     hiResTriangle(tri);
   if (wideActive())
@@ -603,7 +626,7 @@ void GPU::rasterShadow(const HiResTri &in, const RasterTarget &t) {
   };
   using T = std::true_type;
   using F = std::false_type;
-  if (tri.textured && tri.precise)
+  if (tri.textured && tri.precise && tri.persp)
     tri.gouraud ? raster(T{}, T{}, T{}) : raster(T{}, F{}, T{});
   else if (tri.textured)
     tri.gouraud ? raster(T{}, T{}, F{}) : raster(T{}, F{}, F{});
@@ -1004,6 +1027,7 @@ void GPU::onVBlank() {
   constexpr uint32_t kInterlace = 1u << 22, kOdd = 1u << 31, kField = 1u << 13;
   if (recording())
     record('V', nullptr, 0); // a frame marker for the replay's checkpoints
+  ++vblanks_;
   if (tagging_)
     gtetag::tick();
   if (gpuStat_ & kInterlace) {
@@ -1581,6 +1605,27 @@ void GPU::executeGP0Command() {
       for (int i = 0; i < verts; ++i)
         words[i] = commandQueue_[1 + i * stride];
       classify(words, verts, false, cmdAddr_);
+      // PS1_PGXP_MISS=<n> (diagnostic): the first n polygons drawn without
+      // sub-pixel data for every vertex, with their packet address and each
+      // vertex's gtetag::state, for finding what Clean geometry misses.
+      static const long missMax = [] {
+        const char *e = std::getenv("PS1_PGXP_MISS");
+        return e ? std::strtol(e, nullptr, 10) : 0L;
+      }();
+      if (missMax > 0) {
+        static long missN = 0;
+        std::string st, w;
+        bool all = true;
+        for (int i = 0; i < verts; ++i) {
+          st += gtetag::state(words[i]);
+          all = all && st.back() == 'P';
+          w += fmt::format(" ({},{})", static_cast<int16_t>(words[i] & 0xFFFF),
+                           static_cast<int16_t>(words[i] >> 16));
+        }
+        if ((!all || !primPrecise_) && missN++ < missMax)
+          fmt::print("[pgxp-miss] vs={} op={:02X} addr={:08X} 3d={} v={}{}\n", vblanks_, opcode,
+                     cmdAddr_, prim3D_ ? 1 : 0, st, w);
+      }
     } else if (opcode >= 0x40 && opcode < 0x60) { // a line's first segment
       const uint32_t words[2] = {commandQueue_[1], commandQueue_[(opcode & 0x10) ? 3 : 2]};
       classify(words, 2, true);
@@ -2670,12 +2715,30 @@ void GPU::executeFillRect() {
   Color16 c16;
   c16.raw = r5 | (g5 << 5) | (b5 << 10) | (a1 << 15);
 
+  // PS1_PGXP_PROBE=1 (diagnostic, N x only): a frame clear (a fill of at
+  // least 256x200) paints the shadow magenta and keeps it current, so a
+  // sample no polygon covers afterwards shows magenta in the N x picture:
+  // the cracks tools/pgxp_holes.py counts. VRAM is unchanged.
+  static const bool probe = [] {
+    const char *e = std::getenv("PS1_PGXP_PROBE");
+    return e && *e && *e != '0';
+  }();
+  const bool probeFill = probe && hrScale_ > 1 && w >= 256 && h >= 200;
   for (uint32_t dy = 0; dy < h; ++dy) {
     for (uint32_t dx = 0; dx < w; ++dx) {
       uint32_t px = (x + dx) % VRAM_WIDTH;
       uint32_t py = (y + dy) % VRAM_HEIGHT;
       vram_[py * VRAM_WIDTH + px] = c16;
-      forgetHiRes(py * VRAM_WIDTH + px);
+      if (probeFill) {
+        const uint32_t idx = py * VRAM_WIDTH + px;
+        materializeHiRes(idx);
+        const size_t hw = static_cast<size_t>(VRAM_WIDTH) * hrScale_;
+        for (int j = 0; j < hrScale_; ++j)
+          std::fill_n(hrVram_.begin() + (py * hrScale_ + j) * hw + px * hrScale_, hrScale_,
+                      Color16{0x7C1F});
+      } else {
+        forgetHiRes(py * VRAM_WIDTH + px);
+      }
       if (trueColor_) { // the fill colour at 8 bits
         hiRgb_[py * VRAM_WIDTH + px] = color;
         hiTag_[py * VRAM_WIDTH + px] = c16.raw;
@@ -3257,24 +3320,69 @@ void GPU::classify(const uint32_t *words, int count, bool sext11, uint32_t addr)
     const int x = static_cast<int16_t>(w & 0xFFFF), y = static_cast<int16_t>(w >> 16);
     return x == ((x << 21) >> 21) && y == ((y << 21) >> 21);
   };
+  // A vertex without it (an ambiguous or saturated word) keeps its whole
+  // pixel and the polygon its affine UV, but the others stay sub-pixel:
+  // every polygon then draws a vertex word at the same place, so neighbours
+  // that share it meet without a gap (precMap_ holds every vertex; z == 0
+  // for one without data).
+  // An ambiguous word with two points (a far and a near surface on that
+  // whole pixel) takes the one nearer in depth to the polygon's vertices
+  // that have a single point; with none of those it has no data. (So two
+  // neighbours can still draw such a word at different places, up to a
+  // pixel apart: one with a single-point vertex, one without.)
+  int nPrecise = 0;
   if (prim3D_ && pgxp) {
-    primPrecise_ = true;
-    for (int i = 0; i < count && primPrecise_; ++i) {
-      int32_t ox = 0;
+    gtetag::Precise cand[4][2];
+    int32_t candOx[4][2] = {};
+    int nCand[4] = {};
+    for (int i = 0; i < count; ++i)
+      nCand[i] = exactWord(words[i]) ? gtetag::lookupCandidates(words[i], candOx[i], cand[i]) : 0;
+    auto relDiff = [](uint16_t a, uint16_t b) {
+      return static_cast<float>(std::abs(static_cast<int>(a) - static_cast<int>(b))) /
+             static_cast<float>(std::max(a, b));
+    };
+    for (int i = 0; i < count; ++i) {
       gtetag::Precise p;
-      if (!exactWord(words[i]) || !gtetag::lookupPrecise(words[i], ox, p))
-        primPrecise_ = false;
-      else
-        precMap_[precMapN_++] = {static_cast<int16_t>(words[i] & 0xFFFF) + drawOffsetX_,
-                                 static_cast<int16_t>(words[i] >> 16) + drawOffsetY_, p};
+      if (nCand[i] == 1) {
+        p = cand[i][0];
+      } else if (nCand[i] == 2) {
+        float best[2] = {2.f, 2.f};
+        for (int j = 0; j < count; ++j)
+          if (nCand[j] == 1)
+            for (int k = 0; k < 2; ++k)
+              best[k] = std::min(best[k], relDiff(cand[i][k].z, cand[j][0].z));
+        if (best[0] < 2.f) {
+          const int k = best[1] < best[0] ? 1 : 0;
+          p = cand[i][k];
+          // (the wide pass: the chosen point's unsqueezed X, whole part too)
+          if (i < wideMapN_)
+            wideMap_[i].ox = candOx[i][k] + drawOffsetX_;
+        }
+      }
+      if (p.z)
+        ++nPrecise;
+      precMap_[precMapN_++] = {static_cast<int16_t>(words[i] & 0xFFFF) + drawOffsetX_,
+                               static_cast<int16_t>(words[i] >> 16) + drawOffsetY_, p};
     }
+    // PS1_PGXP_LEGACY=1 (diagnostic, A/B against increment 1): all vertices
+    // with a single point or the whole polygon whole-pixel.
+    static const bool legacy = [] {
+      const char *e = std::getenv("PS1_PGXP_LEGACY");
+      return e && *e && *e != '0';
+    }();
+    bool single = true;
+    for (int i = 0; i < count; ++i)
+      single = single && nCand[i] == 1;
+    primPrecise_ = legacy ? single : nPrecise > 0;
     if (!primPrecise_)
       precMapN_ = 0;
   }
   if (hrTiming_ && count >= 3 && prim3D_) {
     hrPolys3D_.fetch_add(1, std::memory_order_relaxed);
-    if (primPrecise_)
+    if (nPrecise == count)
       hrPolysPrecise_.fetch_add(1, std::memory_order_relaxed);
+    else if (nPrecise > 0)
+      hrPolysMixed_.fetch_add(1, std::memory_order_relaxed);
   }
   // packetTags_: remember a 3D polygon by its address; a polygon drawn again
   // from the same packet, unchanged, after its tags aged out is still 3D.
@@ -3497,7 +3605,7 @@ void GPU::wideTriangle(const HiResTri &tri) {
               tri.v[i].y - ay};
   // Clean geometry: the unsqueezed X's whole part is wideX's.
   if (t.precise && (layer || !prim3D_))
-    t.precise = false;
+    t.precise = t.persp = false;
   if (t.precise)
     for (int i = 0; i < 3; ++i) {
       t.px[i] = t.v[i].x * 65536 + tri.fox[i];

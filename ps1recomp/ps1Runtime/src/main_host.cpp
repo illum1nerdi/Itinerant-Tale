@@ -4583,11 +4583,13 @@ int main(int argc, char *argv[]) {
         worst = std::max(worst, ms);
         if (++n == 600) {
           // The shadow pass (game thread) per VBlank over the same span.
-          uint64_t p3 = 0, pp = 0;
-          gpu.takePreciseStats(p3, pp);
+          uint64_t p3 = 0, pp = 0, pm = 0;
+          gpu.takePreciseStats(p3, pp, &pm);
           fmt::print("[perf] snapshot {}x: {:.3f} ms avg, {:.3f} max (600 VBlanks); shadow "
-                     "pass {:.2f} ms per VBlank; clean geometry {} of {} 3D polygons\n",
-                     gpu.internalRes(), sum / n, worst, gpu.takeHiResNanos() / 1e6 / n, pp, p3);
+                     "pass {:.2f} ms per VBlank; clean geometry {} of {} 3D polygons ({} "
+                     "partly)\n",
+                     gpu.internalRes(), sum / n, worst, gpu.takeHiResNanos() / 1e6 / n, pp, p3,
+                     pm);
           sum = worst = 0;
           n = 0;
         }

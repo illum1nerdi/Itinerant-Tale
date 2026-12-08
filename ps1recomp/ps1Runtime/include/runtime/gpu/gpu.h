@@ -201,10 +201,14 @@ public:
   uint64_t takeHiResNanos() { return hrNanos_.exchange(0, std::memory_order_relaxed); }
   // The same diagnostics: polygons drawn since the last call whose vertices
   // all came from the GTE (3D), and of those, how many had every vertex's
-  // sub-pixel data (Clean geometry).
-  void takePreciseStats(uint64_t &polys3D, uint64_t &precise) {
+  // sub-pixel data (Clean geometry), and how many had it for some vertices
+  // only (drawn with those sub-pixel, the rest whole-pixel, affine UV).
+  void takePreciseStats(uint64_t &polys3D, uint64_t &precise, uint64_t *mixed = nullptr) {
     polys3D = hrPolys3D_.exchange(0, std::memory_order_relaxed);
     precise = hrPolysPrecise_.exchange(0, std::memory_order_relaxed);
+    const uint64_t m = hrPolysMixed_.exchange(0, std::memory_order_relaxed);
+    if (mixed)
+      *mixed = m;
   }
   // Widescreen (docs/notes/hardware-renderer.md, increment 7; widescreen.h):
   // `wideWidth` is the wide picture's logical width for a 320-wide display
@@ -593,7 +597,7 @@ private:
   std::atomic<bool> hrDither_{false};
   bool hrTiming_ = false;
   mutable std::atomic<uint64_t> hrNanos_{0};
-  std::atomic<uint64_t> hrPolys3D_{0}, hrPolysPrecise_{0};
+  std::atomic<uint64_t> hrPolys3D_{0}, hrPolysPrecise_{0}, hrPolysMixed_{0};
   std::vector<Color16> hrVram_;
   std::vector<uint16_t> hrTag_;
   // The snapshot's frame (guarded by displayMutex_; consumers share it), and
@@ -626,7 +630,9 @@ private:
     // Clean geometry (setPreciseGeometry): each vertex in 16.16 target
     // pixels, its unsqueezed X's fraction (for the wide pass) and its
     // depth (> 0). Drawn with sub-pixel edges and perspective-correct UV.
-    bool precise = false;
+    // (A vertex without data has its whole pixel here, fraction 0x8000;
+    // persp: every vertex has its depth, so the UV is perspective-correct.)
+    bool precise = false, persp = false;
     int32_t px[3]{}, py[3]{};
     uint16_t fox[3]{}, z[3]{};
   };
@@ -678,6 +684,7 @@ private:
   // Clean geometry: whether every vertex of the polygon has its sub-pixel
   // data, and each vertex (VRAM position) with it.
   bool primPrecise_ = false;
+  uint32_t vblanks_ = 0; // onVBlank calls (diagnostics)
   struct PreciseVert {
     int32_t x, y;
     gtetag::Precise p;
