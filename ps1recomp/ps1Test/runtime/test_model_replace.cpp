@@ -219,7 +219,8 @@ std::vector<uint16_t> weaponTexture() { return std::vector<uint16_t>(16 * 16, 0x
 
 // A replacement: a square -20..20 (game units) at z 0, two triangles, a red
 // 4x4 texture, in a .gltf with its .bin beside it.
-void writeModel(const fs::path &models, const std::string &key) {
+void writeModel(const fs::path &models, const std::string &key,
+                std::array<uint8_t, 3> col = {255, 0, 0}) {
   const float s = 0.20f; // glTF metres; game = 100 * (x, -y, -z)
   const float pos[6][3] = {{-s, -s, 0}, {s, -s, 0}, {-s, s, 0}, {s, -s, 0}, {s, s, 0}, {-s, s, 0}};
   const float uv[6][2] = {{0, 1}, {1, 1}, {0, 0}, {1, 1}, {1, 0}, {0, 0}};
@@ -231,16 +232,16 @@ void writeModel(const fs::path &models, const std::string &key) {
   texrep::RgbaImage img;
   img.w = img.h = 4;
   for (int i = 0; i < 16; ++i)
-    img.rgba.insert(img.rgba.end(), {255, 0, 0, 255});
+    img.rgba.insert(img.rgba.end(), {col[0], col[1], col[2], 255});
   const std::vector<uint8_t> png = texrep::encodePng(img);
-  std::ofstream(models / "red.png", std::ios::binary)
+  std::ofstream(models / ("img_" + key + ".png"), std::ios::binary)
       .write(reinterpret_cast<const char *>(png.data()), static_cast<std::streamsize>(png.size()));
-  std::ofstream(models / (key + ".gltf")) << R"({
+  std::string gltf = R"({
  "asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0]}],
  "nodes": [{"mesh": 0}],
  "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "TEXCOORD_0": 1}, "material": 0}]}],
  "materials": [{"pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}}],
- "textures": [{"source": 0}], "images": [{"uri": "red.png"}],
+ "textures": [{"source": 0}], "images": [{"uri": "IMG"}],
  "buffers": [{"uri": "m.bin", "byteLength": 120}],
  "bufferViews": [{"buffer": 0, "byteOffset": 0, "byteLength": 72},
                  {"buffer": 0, "byteOffset": 72, "byteLength": 48}],
@@ -248,6 +249,8 @@ void writeModel(const fs::path &models, const std::string &key) {
                 "min": [-0.2, -0.2, 0], "max": [0.2, 0.2, 0]},
                {"bufferView": 1, "componentType": 5126, "count": 6, "type": "VEC2"}]
 })";
+  gltf.replace(gltf.find("IMG"), 3, "img_" + key + ".png");
+  std::ofstream(models / (key + ".gltf")) << gltf;
 }
 
 TEST(ModelRepLoad, ReadsMeshesInGameSpace) {
@@ -649,6 +652,81 @@ TEST_F(ModelReplaceTest, RoomTriangleCrossingTheNearPlaneIsClipped) {
       red += c[0] >= 240 && c[1] == 0 && c[2] == 0;
     }
   EXPECT_GT(red, 500);
+}
+
+// A replacement character or weapon is tested against the replacement room's
+// depth too: the room's red quad at z 1000, a green weapon quad drawn after
+// it at z 2000 (behind: hidden where they overlap) or z 500 (in front).
+TEST_F(ModelReplaceTest, RoomHidesAFartherReplacementWeapon) {
+  const std::vector<uint8_t> g = roomSection();
+  std::copy(g.begin(), g.end(), ram.begin() + 0x2000);
+  modelrep::Room r;
+  ASSERT_TRUE(modelrep::parseRoom(g.data(), g.size(), r));
+  std::vector<uint8_t> blk = wepBlock(0x1000);
+  const int16_t wc[4][3] = {{-10, -10, 0}, {10, -10, 0}, {-10, 10, 0}, {10, 10, 0}};
+  const uint32_t vo = 0x40 + 3 * 16 + 2 * 4;
+  for (int i = 0; i < 4; ++i)
+    for (int k = 0; k < 3; ++k)
+      put16(blk, vo + 8 * i + 2 * k, wc[i][k]);
+  put16(blk, 0x40 + 3 * 16 + 2, 4);
+  put16(blk, 0x40 + 3 * 16 + 4, 1);
+  put16(blk, 0x40 + 3 * 16 + 6, 4);
+  std::copy(blk.begin(), blk.end(), ram.begin() + 0x1000);
+  const int16_t rc[4][3] = {{-16, -16, 0}, {16, -16, 0}, {-16, 16, 0}, {16, 16, 0}};
+  const std::vector<uint16_t> roomTex(16 * 16, 0x2108); // another texture: not the weapon's key
+  char name[32];
+  std::snprintf(name, sizeof name, "room_%016llx", static_cast<unsigned long long>(r.key));
+  writeModel(dir / "pack" / "models", name, {255, 0, 0});
+  const uint64_t key =
+      texrep::texKey(texrep::Tracker::hashRect(weaponTexture().data(), 16, 16, 16), 2);
+  char wname[17];
+  std::snprintf(wname, sizeof wname, "%016llx", static_cast<unsigned long long>(key));
+  writeModel(dir / "pack" / "models", wname, {0, 255, 0});
+  texrep::controller().setPack((dir / "pack").string());
+  auto quad = [&](GPU &gp, int x0, int y0, int x1, int y1, int tpx) {
+    gp.writeGP0(0x2D808080);
+    gp.writeGP0(xy(x0, y0));
+    gp.writeGP0(0u << 16 | 0);
+    gp.writeGP0(xy(x1, y0));
+    gp.writeGP0(static_cast<uint32_t>((2u << 7) | (tpx / 64)) << 16 | 15);
+    gp.writeGP0(xy(x0, y1));
+    gp.writeGP0(15u << 8 | 0);
+    gp.writeGP0(xy(x1, y1));
+    gp.writeGP0(15u << 8 | 15);
+  };
+  auto frame = [&](GPU &gp, int weaponZ) {
+    gp.reset();
+    drawArea(gp, 0, 0, 320, 240);
+    gp.setInternalRes(2);
+    upload(gp, 640, 0, 16, 16, weaponTexture());
+    upload(gp, 704, 0, 16, 16, roomTex);
+    modelrep::gtecap::clear();
+    gteState(1000);
+    for (const auto &c : rc)
+      modelrep::gtecap::record(xy(160 + c[0], 120 + c[1]), cop2c, c[0], c[1], c[2], 1, 1);
+    quad(gp, 144, 104, 176, 136, 704);
+    gteState(weaponZ);
+    cop2c[26] = 1000; // the room's camera lens
+    cop2c[5] = 15 * weaponZ / 1000; // the weapon is 15 px right of the room
+    for (const auto &c : wc)
+      modelrep::gtecap::record(xy(175 + c[0], 120 + c[1]), cop2c, c[0], c[1], c[2], 1, 1);
+    quad(gp, 165, 110, 185, 130, 640);
+  };
+  GPU farGpu, nearGpu;
+  frame(farGpu, 2000);
+  frame(nearGpu, 500);
+  std::vector<uint8_t> farImg, nearImg;
+  uint32_t w = 0, h = 0;
+  ASSERT_TRUE(farGpu.composeHiResDisplay(farImg, w, h));
+  ASSERT_TRUE(nearGpu.composeHiResDisplay(nearImg, w, h));
+  const auto behind = at(farImg, w, 340, 240), front = at(nearImg, w, 340, 240);
+  EXPECT_GE(behind[0], 240); // the room's red: the weapon is behind it
+  EXPECT_EQ(behind[1], 0);
+  EXPECT_GE(front[1], 240); // the weapon's green: in front
+  EXPECT_EQ(front[0], 0);
+  // Beyond the room (it ends at 2x pixel 360) the weapon shows either way (20 units: 20 * 1000 / z px wide).
+  EXPECT_GE(at(farImg, w, 365, 240)[1], 240);
+  EXPECT_EQ(farGpu.getVRAM()[120 * 1024 + 160].raw, nearGpu.getVRAM()[120 * 1024 + 160].raw);
 }
 
 } // namespace

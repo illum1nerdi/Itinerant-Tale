@@ -1508,6 +1508,12 @@ void GPU::rasterModel(const modelrep::Model &m, const ModelInst &inst,
     zLocal.assign(static_cast<size_t>(zw) * zh, 0.0f);
     zb = zLocal.data();
   }
+  // A replacement character or weapon behind this VBlank's replacement room
+  // (roomZ_, same target) is hidden where the room is nearer.
+  // Only for the room's own camera (a menu's model has its own projection).
+  const modelrep::depth::Buffer *roomZ = (!inst.vcol && !legacy) ? roomZLive(t.pix) : nullptr;
+  if (roomZ && (s.h != roomBind_.cam.h || s.ofx != roomBind_.cam.ofx || s.ofy != roomBind_.cam.ofy))
+    roomZ = nullptr;
   const bool maskCheck = maskCheck_;
   const uint16_t maskSet = maskSet_;
   for (size_t mi = 0; mi < m.meshes.size(); ++mi) {
@@ -1574,6 +1580,8 @@ void GPU::rasterModel(const modelrep::Model &m, const ModelInst &inst,
           const double iz = l0 * a.iz + l1 * b.iz + l2 * c.iz;
           float &z = zb[static_cast<size_t>(sy - zy0) * zw + (sx - zx0)];
           if (iz <= z)
+            continue;
+          if (roomZ && roomZ->has(sx, sy) && modelrep::depth::hidden(roomZ->at(sx, sy), iz))
             continue;
           float tx[4];
           texel((l0 * u0 + l1 * u1 + l2 * u2) / iz, (l0 * v0 + l1 * v1 + l2 * v2) / iz, tx);
