@@ -885,6 +885,112 @@ bool Bios::nativeIrqEnabled() const {
          (ctx_.cop0[COP0_SR] & (kIEc | kIM2)) == (kIEc | kIM2);
 }
 
+void Bios::installCustomException(uint32_t buf) {
+  customExceptionBuf_ = buf;
+  if (buf == 0) {
+    customExceptionCallback_ = nullptr;
+    customExceptionRegistered_.store(false, std::memory_order_release);
+  } else {
+    customExceptionCallback_ = [this, buf]() {
+      hle_longjmp_emulator(ctx_, *ctx_.mem, buf);
+    };
+    customExceptionRegistered_.store(true, std::memory_order_release);
+  }
+}
+
+void Bios::saveState(state::Writer &w) const {
+  Bios &self = const_cast<Bios &>(*this);
+  w.begin("BIOS");
+  heap_.saveState(w);
+  fileIo_.saveState(w);
+  w.io(cardChangeAcked_);
+  w.io(cardStatus_);
+  w.io(cardFiles_);
+  w.io(cardSearch_);
+  w.io(cardSearchSlot_);
+  w.io(cardSearchNext_);
+  w.io(padBuf1Addr_);
+  w.io(padBuf1Size_);
+  w.io(padBuf2Addr_);
+  w.io(padBuf2Size_);
+  w.io(padActive_);
+  w.io(cdIntPending_);
+  w.io(cdExceptionPending_);
+  w.io(vblankExceptionPending_);
+  w.io(lastIntrTickFrame_);
+  w.io(customExceptionBuf_);
+  w.io(customExceptionRegistered_);
+  w.io(nativeIrq_);
+  w.io(hookEntryBuf_);
+  {
+    // The queue can only be read by emptying a copy.
+    std::lock_guard<std::mutex> lk(self.cdEventQueueMtx_);
+    std::queue<uint8_t> copy = cdEventQueue_;
+    std::vector<uint8_t> q;
+    while (!copy.empty()) {
+      q.push_back(copy.front());
+      copy.pop();
+    }
+    w.io(q);
+  }
+  w.end();
+  eventSystem_.saveState(w);
+}
+
+void Bios::loadState(state::Reader &r) {
+  r.begin("BIOS");
+  heap_.loadState(r);
+  fileIo_.loadState(r);
+  r.io(cardChangeAcked_);
+  r.io(cardStatus_);
+  r.io(cardFiles_);
+  r.io(cardSearch_);
+  r.io(cardSearchSlot_);
+  r.io(cardSearchNext_);
+  r.io(padBuf1Addr_);
+  r.io(padBuf1Size_);
+  r.io(padBuf2Addr_);
+  r.io(padBuf2Size_);
+  r.io(padActive_);
+  r.io(cdIntPending_);
+  r.io(cdExceptionPending_);
+  r.io(vblankExceptionPending_);
+  r.io(lastIntrTickFrame_);
+  uint32_t customBuf = 0;
+  bool customRegistered = false;
+  r.io(customBuf);
+  std::atomic<bool> reg{false};
+  r.io(reg);
+  customRegistered = reg.load(std::memory_order_relaxed);
+  r.io(nativeIrq_);
+  r.io(hookEntryBuf_);
+  std::vector<uint8_t> q;
+  r.io(q);
+  if (r.ok()) {
+    for (const CardFile &f : cardFiles_)
+      if (f.slot < 0 || f.slot > 1)
+        r.fail("BIOS: bad card file slot");
+    if (cardSearchSlot_ < 0 || cardSearchSlot_ > 1)
+      r.fail("BIOS: bad card search slot");
+  }
+  if (r.ok()) {
+    installCustomException(customRegistered ? customBuf : 0);
+    {
+      std::lock_guard<std::mutex> lk(cdEventQueueMtx_);
+      std::queue<uint8_t> fresh;
+      for (uint8_t c : q)
+        fresh.push(c);
+      cdEventQueue_ = std::move(fresh);
+      cdEventQueueDepth_.store(cdEventQueue_.size(), std::memory_order_release);
+    }
+    draining_ = false;
+    inNativeIrq_ = false;
+    idleWaiting_ = false; // a load unwinds out of idleWait's pump
+  }
+  r.end();
+  eventSystem_.loadState(r);
+}
+
 void Bios::setNativeIrq(bool on) {
   nativeIrq_ = on;
   // The BIOS hands control to the EXE with interrupts enabled at the CPU

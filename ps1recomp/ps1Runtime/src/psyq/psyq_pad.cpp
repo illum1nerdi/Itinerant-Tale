@@ -4,6 +4,7 @@
 #include "runtime/input/input.h"
 #include "runtime/memory.h"
 #include "runtime/psyq/psyq_registry.h"
+#include "runtime/psyq/psyq_state.h"
 
 #include <cstdint>
 
@@ -169,6 +170,18 @@ void hle_libetc_PadRead(recomp_context *ctx) {
 // Test-only state hooks
 
 void psyq_pad_reset_for_tests() { g_state = PadModuleState{}; }
+
+void psyq_pad_save_state(state::Writer &w) {
+  w.io(g_state.buf1Addr);
+  w.io(g_state.buf2Addr);
+  w.io(g_state.active);
+}
+
+void psyq_pad_load_state(state::Reader &r) {
+  r.io(g_state.buf1Addr);
+  r.io(g_state.buf2Addr);
+  r.io(g_state.active);
+}
 
 void psyq_pad_refresh_direct_buffers(recomp_context *ctx) {
   auto *input = inputOf(ctx);

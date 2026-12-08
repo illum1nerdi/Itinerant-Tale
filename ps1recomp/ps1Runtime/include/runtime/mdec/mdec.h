@@ -7,6 +7,7 @@
 #include <atomic>
 #include <cstdint>
 #include <vector>
+#include "runtime/state_io.h"
 
 namespace ps1::mdec {
 
@@ -46,7 +47,14 @@ public:
   // psx-spx standard MDEC(3) scale table (the default until one is uploaded)
   static const uint16_t STANDARD_SCALE_TABLE[64];
 
+  // Save states (section "MDEC"): command state, tables, FIFOs. Not the
+  // decode counter (a statistic).
+  void saveState(state::Writer &w) const;
+  void loadState(state::Reader &r);
+
 private:
+  template <class Ar> void stateIo(Ar &a);
+
   // Command state
   enum class State : uint8_t { Idle, ReceivingData, Decoding };
   State state_ = State::Idle;

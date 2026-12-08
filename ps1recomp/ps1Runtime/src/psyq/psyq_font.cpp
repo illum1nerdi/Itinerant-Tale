@@ -2,6 +2,7 @@
 #include "runtime/memory.h"
 #include "runtime/psyq/psyq_hle.h"
 #include "runtime/psyq/psyq_registry.h"
+#include "runtime/psyq/psyq_state.h"
 
 #include <array>
 #include <cstdint>
@@ -274,6 +275,42 @@ void psyq_font_reset_for_tests() {
   for (auto &s : g_slots) s = FntSlot{};
   g_systemDefault = 0;
   g_nextSlot = 0;
+}
+
+void psyq_font_save_state(state::Writer &w) {
+  for (const FntSlot &s : g_slots) {
+    w.io(s.used);
+    w.io(s.x);
+    w.io(s.y);
+    w.io(s.w);
+    w.io(s.h);
+    w.io(s.isbg);
+    w.io(s.capacity);
+    w.io(s.buffer);
+  }
+  w.io(g_systemDefault);
+  w.io(g_nextSlot);
+}
+
+void psyq_font_load_state(state::Reader &r) {
+  for (FntSlot &s : g_slots) {
+    r.io(s.used);
+    r.io(s.x);
+    r.io(s.y);
+    r.io(s.w);
+    r.io(s.h);
+    r.io(s.isbg);
+    r.io(s.capacity);
+    r.io(s.buffer);
+  }
+  r.io(g_systemDefault);
+  r.io(g_nextSlot);
+  if (r.ok() && (g_systemDefault < 0 || g_systemDefault >= kMaxSlots || g_nextSlot < 0 ||
+                 g_nextSlot > kMaxSlots)) {
+    g_systemDefault = 0;
+    g_nextSlot = 0;
+    r.fail("PSYQ: bad font slot state");
+  }
 }
 
 const char *psyq_font_slot_buffer(int id) {

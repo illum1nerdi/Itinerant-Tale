@@ -8,6 +8,7 @@
 #include <atomic>
 #include <cstdint>
 #include <mutex>
+#include <string>
 #include <vector>
 
 namespace ps1::gpu {
@@ -22,6 +23,17 @@ enum class OsdBanner : int {
   ReportBusy,   // "BUG REPORT BUSY": the previous one is still being written
   Brightness,   // "BRIGHTNESS +0.3" (Osd::showValue: the number shown, in tenths)
   Gamma,        // "GAMMA 1.2"
+  // Save states (runtime/save_state.h): the slot is valueTenths(), the
+  // detail text (a date) Osd::detail().
+  StateSaved,       // "STATE 3 SAVED"
+  StateLoaded,      // "STATE 3 LOADED"
+  StateSlot,        // "STATE SLOT 3" (+ when it was saved)
+  StateEmpty,       // "STATE SLOT 3 EMPTY"
+  StateFailed,      // "STATE 3 NOT SAVED"
+  StateBad,         // "STATE 3 IS DAMAGED"
+  StateMismatch,    // "STATE 3 IS FROM ANOTHER BUILD"
+  StateNeedsInterp, // "SAVE STATES NEED THE INTERPRETER"
+  StateWaiting,     // "SAVING STATE 3..."
 };
 
 /// A small picture for the bottom-right corner (the title screen's
@@ -60,6 +72,31 @@ struct Osd {
     showBanner(banner, ms);
   }
   int valueTenths() const { return valueTenths_.load(std::memory_order_relaxed); }
+  /// A save-state banner for `slot`, with an optional detail (the date) and
+  /// thumbnail (RGB888, drawn under the banner while it shows).
+  void showState(OsdBanner banner, int slot, uint32_t ms, std::string detail = {},
+                 std::vector<uint8_t> thumbRgb = {}, int thumbW = 0, int thumbH = 0) {
+    {
+      std::lock_guard<std::mutex> lock(hintMu_);
+      detail_ = std::move(detail);
+      thumb_ = std::move(thumbRgb);
+      thumbW_ = thumbW;
+      thumbH_ = thumbH;
+    }
+    showValue(banner, slot, ms);
+  }
+  std::string detail() const {
+    std::lock_guard<std::mutex> lock(hintMu_);
+    return detail_;
+  }
+  /// The state banner's thumbnail (a copy; empty for none).
+  bool thumb(std::vector<uint8_t> &rgb, int &w, int &h) const {
+    std::lock_guard<std::mutex> lock(hintMu_);
+    rgb = thumb_;
+    w = thumbW_;
+    h = thumbH_;
+    return !rgb.empty() && rgb.size() >= static_cast<size_t>(w) * h * 3;
+  }
   /// The banner on show now, or None once its time is up.
   OsdBanner banner() const;
 
@@ -69,6 +106,9 @@ private:
   std::atomic<int64_t> bannerUntilMs_{0};
   mutable std::mutex hintMu_;
   OsdPicture hint_;
+  std::string detail_;
+  std::vector<uint8_t> thumb_;
+  int thumbW_ = 0, thumbH_ = 0;
   std::atomic<bool> hintOn_{false};
 };
 

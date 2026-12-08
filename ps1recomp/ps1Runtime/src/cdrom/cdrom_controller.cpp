@@ -1020,4 +1020,88 @@ void CdromController::cmdGetID() {
   secondaryData_ = {0x02, 0x00, 0x20, 0x00, 0x53, 0x43, 0x45, 0x49};
 }
 
+// Save states
+
+template <class Ar> void CdromController::stateIo(Ar &a) {
+  a.io(state_);
+  a.io(indexReg_);
+  a.io(paramFifo_);
+  a.io(responseFifo_);
+  a.io(interruptFlag_);
+  a.io(interruptEnable_);
+  a.io(setLocMinutes_);
+  a.io(setLocSeconds_);
+  a.io(setLocSector_);
+  a.io(currentLba_);
+  a.io(seekTarget_);
+  a.io(mode_);
+  a.io(sectorBuffer_);
+  a.io(sectorSize_);
+  a.io(sectorReady_);
+  a.io(streaming_);
+  a.io(sectorsTaken_);
+  a.io(deliverHint_);
+  a.io(fifoBuffer_);
+  a.io(fifoSize_);
+  a.io(fifoOff_);
+  a.io(fifoPos_);
+  a.io(fifoLoaded_);
+  a.io(fifoLba_);
+  a.io(holdCycles_);
+  a.io(cyclesUntilResponse_);
+  a.io(realCyclesPerSector_);
+  a.io(readCycleCounter_);
+  a.io(waitingForAck_);
+  a.io(xaFilterFile_);
+  a.io(xaFilterChannel_);
+  a.io(xaDecoder_);
+  xaResampler_.stateIo(a);
+  a.io(muted_);
+  a.io(adpcmMuted_);
+  a.io(atvPending_);
+  a.io(atv_);
+  a.io(takenSeen_);
+  a.io(cyclesSinceTake_);
+  a.io(overrunSinceTake_);
+  a.io(xaAheadLba_);
+  a.io(passCycles_);
+  a.io(motorOn_);
+  a.io(shellOpen_);
+  a.io(pendingCommand_);
+  a.io(commandPending_);
+  a.io(hasSecondaryResponse_);
+  a.io(secondaryResponseDelay_);
+  a.io(secondaryInterrupt_);
+  a.io(secondaryData_);
+}
+
+void CdromController::saveState(state::Writer &w) const {
+  std::lock_guard<std::recursive_mutex> lk(mtx_);
+  w.begin("CDRM");
+  const_cast<CdromController *>(this)->stateIo(w);
+  w.end();
+}
+
+void CdromController::loadState(state::Reader &r) {
+  std::lock_guard<std::recursive_mutex> lk(mtx_);
+  r.begin("CDRM");
+  if (!r.ok())
+    return;
+  stateIo(r);
+  r.end();
+  if (!r.ok())
+    return;
+  if (static_cast<uint8_t>(state_) > static_cast<uint8_t>(CdromState::SpinUp))
+    state_ = CdromState::Idle;
+  indexReg_ &= 3;
+  sectorSize_ = std::min<uint32_t>(sectorSize_, static_cast<uint32_t>(sectorBuffer_.size()));
+  fifoSize_ = std::min<uint32_t>(fifoSize_, static_cast<uint32_t>(fifoBuffer_.size()));
+  fifoPos_ = std::min(fifoPos_, fifoSize_);
+  fifoOff_ = std::min<uint32_t>(fifoOff_, static_cast<uint32_t>(fifoBuffer_.size()));
+  if (realCyclesPerSector_ == 0)
+    realCyclesPerSector_ = 33868800 / 75;
+  inDeliver_ = false;
+  applySectorPeriod(); // the host's fast-load setting decides the delivery period
+}
+
 } // namespace ps1::cdrom

@@ -35,6 +35,7 @@
 
 #include "runtime/cdrom/virtual_fs.h"
 #include "runtime/cdrom/xa_adpcm.h"
+#include "runtime/state_io.h"
 
 namespace ps1::cdrom {
 
@@ -254,7 +255,16 @@ public:
     responseFifo_.clear();
   }
 
+  /// Save-state section "CDRM": the drive's state machine, FIFOs, interrupts,
+  /// pending command/responses, sector buffers, file position and the XA
+  /// decoder. The disc, callbacks, speed/fast-load settings and statistics
+  /// are not saved. Loading raises no interrupt callback.
+  void saveState(state::Writer &w) const;
+  void loadState(state::Reader &r);
+
 private:
+  template <class Ar> void stateIo(Ar &a);
+
   // Serialises the render thread's `tick` against the game thread's register
   // and sector access.  Recursive: the interrupt callback re-enters through
   // `Bios::queueCdromEvent` when it fires on the game thread.

@@ -1447,4 +1447,102 @@ void SPU::generateSamples(int16_t *outputBuffer, uint32_t numSamples) {
   }
 }
 
+// Save states
+
+template <class Ar> void SPU::stateIo(Ar &a) {
+  for (auto &v : voices_)
+    a.io(v);
+  a.block(soundRam_, sizeof(soundRam_));
+  a.io(spuCtrl_);
+  a.io(spuStat_);
+  a.io(mainVolL_);
+  a.io(mainVolR_);
+  a.io(mainSweepL_);
+  a.io(mainSweepR_);
+  a.io(mainSweepCounterL_);
+  a.io(mainSweepCounterR_);
+  a.io(irqAddr_);
+  a.io(irqPending_);
+  a.io(noiseOn_);
+  a.io(pitchModOn_);
+  a.io(reverbOn_);
+  a.io(endxFlags_);
+  a.io(transferAddr_);
+  a.io(transferCtrl_);
+  a.io(reverb_);
+  a.io(noiseLevel_);
+  a.io(noiseTimer_);
+  a.io(noiseStep_);
+  a.io(cdVolL_);
+  a.io(cdVolR_);
+  a.io(xaPlaying_);
+  a.io(xaFramesSincePush_);
+  a.io(xaBuffer_);
+  a.io(cdDaBuffer_);
+  a.io(xaReadPos_);
+  a.io(cdDaReadPos_);
+  a.io(pending_);
+  a.io(voiceRegShadow_);
+  a.io(sampleClock_);
+  a.io(lastKeyOnClock_);
+  a.io(deferredKeyOffMask_);
+  a.io(keyOffDueClock_);
+  a.io(keyOnPendingMask_);
+  a.io(queuedCount_);
+  a.io(queuedLatest_);
+  a.io(reverbBufferAddr_);
+  a.io(reverbOddTick_);
+  a.io(reverbInL_);
+  a.io(reverbInR_);
+  a.io(reverbOutHistL_);
+  a.io(reverbOutHistR_);
+  a.io(reverbRingPos_);
+}
+
+void SPU::saveState(state::Writer &w) const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  w.begin("SPU ");
+  // The queued writes' times are this run's clock (re-stamped on load):
+  // written as 0, so the same state always gives the same bytes.
+  auto *self = const_cast<SPU *>(this);
+  std::vector<int64_t> times;
+  times.reserve(self->pending_.size());
+  for (auto &pw : self->pending_) {
+    times.push_back(pw.timeNs);
+    pw.timeNs = 0;
+  }
+  self->stateIo(w);
+  size_t i = 0;
+  for (auto &pw : self->pending_)
+    pw.timeNs = times[i++];
+  w.end();
+}
+
+void SPU::loadState(state::Reader &r) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  r.begin("SPU ");
+  if (!r.ok())
+    return;
+  stateIo(r);
+  r.end();
+  if (!r.ok())
+    return;
+  // Sanitize what indexes tables, and re-stamp the queued writes: their
+  // saved times belong to another run's clock.
+  for (auto &v : voices_) {
+    if (static_cast<uint8_t>(v.adsrPhase) > static_cast<uint8_t>(AdsrPhase::Off))
+      v.adsrPhase = AdsrPhase::Off;
+    v.currentAddr &= (SOUND_RAM_SIZE - 1);
+    if (v.decodedIndex > ADPCM_SAMPLES_PER_BLOCK)
+      v.decodedIndex = ADPCM_SAMPLES_PER_BLOCK;
+  }
+  reverbRingPos_ &= 63;
+  const int64_t now = steadyNowNs();
+  for (auto &pw : pending_)
+    pw.timeNs = now;
+  lastMixTimeNs_ = 0;
+  xaReadPos_ = std::min<uint32_t>(xaReadPos_, static_cast<uint32_t>(xaBuffer_.size()));
+  cdDaReadPos_ = std::min<uint32_t>(cdDaReadPos_, static_cast<uint32_t>(cdDaBuffer_.size()));
+}
+
 } // namespace ps1::spu

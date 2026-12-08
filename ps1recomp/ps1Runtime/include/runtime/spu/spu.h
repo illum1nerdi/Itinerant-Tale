@@ -9,6 +9,8 @@
 #include <mutex>
 #include <vector>
 
+#include "runtime/state_io.h"
+
 namespace ps1::spu {
 
 // Constants
@@ -190,6 +192,13 @@ public:
   bool hasIrq() const { return irqPending_; }
   void clearIrq() { irqPending_ = false; }
 
+  /// Save-state section "SPU ": sound RAM, registers, voices, reverb, noise,
+  /// the XA/CD-DA queues and the queued register writes (re-stamped with the
+  /// load time). Takes the mixer mutex. Statistics, the host-timing settings
+  /// and the trace hook are not saved.
+  void saveState(state::Writer &w) const;
+  void loadState(state::Reader &r);
+
   // Thread safety for audio callback
   std::mutex &getMutex() { return mutex_; }
 
@@ -222,6 +231,8 @@ public:
   VoiceDebugState debugVoiceState(uint32_t voiceIdx) const;
 
 private:
+  template <class Ar> void stateIo(Ar &a);
+
   // Voices
   Voice voices_[NUM_VOICES];
 

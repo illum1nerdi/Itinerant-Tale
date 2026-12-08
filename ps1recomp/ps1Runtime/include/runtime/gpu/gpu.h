@@ -23,6 +23,7 @@
 #include <memory>
 #include <mutex>
 #include <vector>
+#include "runtime/state_io.h"
 
 namespace ps1::gpu {
 
@@ -319,7 +320,16 @@ public:
   // Helper methods
   Color16 applyBlend(Color16 fg, Color16 bg);
 
+  // Save states (section "GPU "): VRAM, GPUSTAT/GPUREAD, the GP0 queue and
+  // partial command, draw/display environment, VRAM transfer. Game thread, at
+  // a VBlank boundary. Host settings and the display-only shadow buffers are
+  // not saved: loading invalidates them and refreshes the display snapshot.
+  void saveState(state::Writer &w) const;
+  void loadState(state::Reader &r);
+
 private:
+  template <class Ar> void stateIo(Ar &a);
+
   // VRAM buffer (live -- game thread writes here)
   std::vector<Color16> vram_;
 

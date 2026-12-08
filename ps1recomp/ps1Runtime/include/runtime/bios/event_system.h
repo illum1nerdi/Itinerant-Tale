@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <mutex>
 #include <vector>
+#include "runtime/state_io.h"
 
 struct recomp_context;
 
@@ -109,6 +110,14 @@ public:
   };
   static constexpr std::size_t kMaxCallbackStats = 12;
   const CallbackStat *callbackStats() const { return cbStats_; }
+
+  /// Save states ("EVNT"): the event table, the triggered bits and the
+  /// pending-callback queue. Loading restores raw values and dispatches
+  /// nothing; the queued callbacks run at the next drain, as they would have.
+  /// Absolute due times (steady clock) do not survive a process, so they load
+  /// as 0 ("unknown").
+  void saveState(state::Writer &w) const;
+  void loadState(state::Reader &r);
 
 private:
   recomp_context &ctx_;

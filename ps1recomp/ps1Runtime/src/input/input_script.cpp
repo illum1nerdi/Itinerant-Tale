@@ -32,6 +32,10 @@ uint16_t pseudoOrPad(const std::string &name) {
     return InputScript::kDebugMenu;
   if (name == "settings")
     return InputScript::kSettings;
+  if (name == "state_save")
+    return InputScript::kStateSave;
+  if (name == "state_load")
+    return InputScript::kStateLoad;
   return padButtonFromName(name);
 }
 

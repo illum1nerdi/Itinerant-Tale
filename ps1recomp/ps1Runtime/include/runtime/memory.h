@@ -27,6 +27,7 @@
 #include "runtime/input/input.h"
 #include "runtime/mdec/mdec.h"
 #include "runtime/spu/spu.h"
+#include "runtime/state_io.h"
 #include "runtime/timers/timers.h"
 #include <atomic>
 #include <cstdint>
@@ -500,6 +501,25 @@ public:
   void setMDEC(mdec::MDEC *mdec) { mdec_ = mdec; }
   void setTimers(Timers *timers) { timers_ = timers; }
   void setInterruptController(InterruptController *irq) { irqCtrl_ = irq; }
+
+  /// Save states ("MEMR"): this class has no hardware/control registers of its
+  /// own (memory control, RAM size and cache control reads are constants and
+  /// writes are ignored), so the section is just a layout version. Main RAM
+  /// and the scratchpad are saved by the caller as raw blocks; the BIOS ROM,
+  /// watchpoints and write logs are configuration.
+  void saveState(state::Writer &w) const {
+    w.begin("MEMR");
+    w.io(uint32_t{1});
+    w.end();
+  }
+  void loadState(state::Reader &r) {
+    r.begin("MEMR");
+    uint32_t version = 0;
+    r.io(version);
+    if (r.ok() && version != 1)
+      r.fail("MEMR: unknown version");
+    r.end();
+  }
 
   // Write Watchpoint
   // Register a single-address watchpoint: fires cb(newValue) whenever

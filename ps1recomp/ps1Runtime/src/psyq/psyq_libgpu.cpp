@@ -292,6 +292,13 @@ void hle_libgpu_GetVideoMode(recomp_context *ctx) {
 
 int getVideoMode() { return g_videoMode; }
 
+void psyq_libgpu_save_state(state::Writer &w) { w.io(g_videoMode); }
+
+void psyq_libgpu_load_state(state::Reader &r) {
+  r.io(g_videoMode);
+  g_videoMode &= 1;
+}
+
 // Group 1.A -- libgs scene-graph stubs
 //
 // libgs is a higher-level wrapper around libgpu; neither Rayman nor Crash

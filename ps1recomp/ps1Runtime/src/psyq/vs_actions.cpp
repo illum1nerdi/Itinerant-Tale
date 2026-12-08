@@ -27,6 +27,7 @@
 #include "runtime/debug/vs_items.h"
 #include "runtime/memory.h"
 #include "runtime/psyq/psyq_registry.h"
+#include "runtime/state_io.h"
 #include "runtime/psyq/psyq_state.h"
 #include "runtime/psyq/vs_guest.h"
 
@@ -335,4 +336,16 @@ void vs_actions_request(const std::string &action) {
 void psyq_register_actions() {
   if (const char *e = std::getenv("PS1_DEBUG_ACTIONS"); e && *e)
     queueList(e, g_queue);
+}
+
+// Save states: queued debug actions belonged to the replaced game state.
+void vs_actions_cancel() {
+  using namespace ps1::psyq;
+  {
+    std::lock_guard<std::mutex> lk(g_requestMu);
+    g_requests.clear();
+    g_hasRequest.store(false, std::memory_order_release);
+  }
+  g_queue.clear();
+  g_idle = 0;
 }

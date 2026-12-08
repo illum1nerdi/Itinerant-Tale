@@ -43,6 +43,7 @@
 #include "runtime/input/input.h"
 #include "runtime/memory.h"
 #include "runtime/psyq/psyq_registry.h"
+#include "runtime/state_io.h"
 #include "runtime/psyq/psyq_state.h"
 #include "runtime/psyq/vs_guest.h"
 
@@ -730,4 +731,23 @@ void psyq_register_forestmap() {
   psyq_register_entry_hook("vs_forest_map_spread", &hook_map_spread);
   psyq_register_entry_hook("vs_forest_map_labels", &hook_map_labels);
   psyq_register_entry_hook("vs_forest_minimap", &hook_minimap);
+}
+
+// Save states (runtime/save_state.h): the exits taken and where Ashley was.
+template <class Ar> static void forestStateIo(Ar &a) {
+  using namespace ps1::psyq;
+  a.begin("FRST");
+  a.io(g_taken);
+  a.io(g_id);
+  a.io(g_idKnown);
+  a.io(g_pending);
+  a.io(g_pendingFrom);
+  a.io(g_room);
+  a.io(g_roomSeenAt);
+  a.end();
+}
+void vs_forest_save_state(ps1::state::Writer &w) { forestStateIo(w); }
+void vs_forest_load_state(ps1::state::Reader &r) {
+  forestStateIo(r);
+  ps1::psyq::g_mapLogged = false;
 }

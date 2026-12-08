@@ -110,15 +110,7 @@ void Bios::handleB0(uint32_t index) {
       ctx_.r[V0] = 1;
       break;
     }
-    if (buf == 0) {
-      customExceptionCallback_ = nullptr;
-      customExceptionRegistered_.store(false, std::memory_order_release);
-    } else {
-      customExceptionCallback_ = [this, buf]() {
-        hle_longjmp_emulator(ctx_, *ctx_.mem, buf);
-      };
-      customExceptionRegistered_.store(true, std::memory_order_release);
-    }
+    installCustomException(buf);
     break;
   }
   case 0x20: // UnDeliverEvent

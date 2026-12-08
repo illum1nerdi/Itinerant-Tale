@@ -57,6 +57,11 @@ public:
   /// The `debug` pseudo-button: open the debug menu (debug mode only; its
   /// steps come from PS1_DEBUG_MENU_SCRIPT).
   static constexpr uint16_t kDebugMenu = 0xFFFB;
+  /// `state_save` / `state_load`: save to / load from the current save-state
+  /// slot (runtime/save_state.h), as F5 / F7 do. A load moves the VBlank
+  /// counter back to the state's: later `+N` steps count from the load.
+  static constexpr uint16_t kStateSave = 0xFFFA;
+  static constexpr uint16_t kStateLoad = 0xFFF9;
 
   struct Step {
     enum Kind : uint8_t { Press, Wait, Until } kind = Press;

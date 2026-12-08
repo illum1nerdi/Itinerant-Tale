@@ -116,6 +116,9 @@ add_executable(ps1Runtime_tests
     runtime/test_mdec.cpp
     runtime/test_timers.cpp
     runtime/test_save_state.cpp
+    runtime/test_state_gpu.cpp
+    runtime/test_state_audio_cd.cpp
+    runtime/test_state_system.cpp
     runtime/test_config.cpp
     runtime/test_settings.cpp
     runtime/test_menu.cpp

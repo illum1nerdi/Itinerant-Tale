@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <functional>
+#include "runtime/state_io.h"
 
 namespace ps1 {
 
@@ -43,6 +44,20 @@ public:
   // For COP0: returns whether IP2 should be set in COP0_CAUSE
   bool shouldSignalCPU() const { return hasPendingInterrupt(); }
 
+  /// Save states ("IRQC"): I_STAT and I_MASK, restored raw (no side effects).
+  void saveState(state::Writer &w) const {
+    w.begin("IRQC");
+    w.io(iStat_);
+    w.io(iMask_);
+    w.end();
+  }
+  void loadState(state::Reader &r) {
+    r.begin("IRQC");
+    r.io(iStat_);
+    r.io(iMask_);
+    r.end();
+  }
+
 private:
   uint32_t iStat_ = 0; // 0x1F801070 -- Interrupt Status (R/W: write 0 to ack)
   uint32_t iMask_ = 0; // 0x1F801074 -- Interrupt Mask
@@ -69,6 +84,16 @@ public:
   // Configuration
   void setTimerIndex(uint8_t idx) { timerIndex_ = idx; }
   uint8_t clockSource() const { return (mode_ >> 8) & 3; } // mode bits 8-9
+
+  /// Visits the counter state (used by Timers::saveState/loadState).
+  template <class Ar> void stateIo(Ar &a) {
+    a.io(counter_);
+    a.io(target_);
+    a.io(mode_);
+    a.io(reachedTarget_);
+    a.io(reachedOverflow_);
+    a.io(irqFired_);
+  }
 
 private:
   uint8_t timerIndex_ = 0; // 0, 1, or 2
@@ -121,7 +146,28 @@ public:
   uint32_t tick(uint32_t sysCycles, bool isHblank = false,
                 bool isDotclock = false);
 
+  /// Save states ("TMRS"): the three counters (mid-count), the lines already
+  /// ticked this frame and the IRQ bits waiting for endFrame. The line clock
+  /// is wiring, not state.
+  void saveState(state::Writer &w) const {
+    w.begin("TMRS");
+    const_cast<Timers *>(this)->stateIo(w);
+    w.end();
+  }
+  void loadState(state::Reader &r) {
+    r.begin("TMRS");
+    stateIo(r);
+    r.end();
+  }
+
 private:
+  template <class Ar> void stateIo(Ar &a) {
+    for (Timer &t : timers_)
+      t.stateIo(a);
+    a.io(linesDone_);
+    a.io(pendingIrq_);
+  }
+
   void catchUp();
   void tickLineTo(uint32_t line, uint32_t cyclesPerLine);
 

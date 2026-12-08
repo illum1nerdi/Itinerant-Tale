@@ -11,6 +11,7 @@
 #include "runtime/gpu/gpu.h"
 #include "runtime/memory.h"
 #include "runtime/psyq/psyq_registry.h"
+#include "runtime/state_io.h"
 #include "runtime/psyq/psyq_state.h"
 #include "runtime/psyq/vs_guest.h"
 
@@ -101,4 +102,16 @@ void vs_widescreen_frame(recomp_context *ctx) {
   }
   // Every frame: the VBlank's menu poll may have set it in between.
   gpu->setPillarbox(cur || vs_fullscreen_menu(rd8(ctx, kMenuState)));
+}
+
+// Save states (runtime/save_state.h): whether a cinematic is on (4:3).
+void vs_widescreen_save_state(ps1::state::Writer &w) {
+  w.begin("WIDE");
+  w.io(g_cutscene);
+  w.end();
+}
+void vs_widescreen_load_state(ps1::state::Reader &r) {
+  r.begin("WIDE");
+  r.io(g_cutscene);
+  r.end();
 }

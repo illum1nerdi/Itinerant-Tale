@@ -10,6 +10,7 @@
 #include <fstream>
 #include <string>
 #include <vector>
+#include "runtime/state_io.h"
 
 namespace ps1::input {
 
@@ -96,6 +97,19 @@ public:
   /// Write pending changes to the backing file, if any. False if that failed.
   bool flush();
 
+  /// Save-state hooks (called by InputController). Only the FLAG byte is
+  /// stored: the image, backing file and presence belong to the player's real
+  /// card and are never rolled back. An SIO command in flight is not stored;
+  /// loading leaves the card idle, as after the host aborted the transfer.
+  void saveProtocol(state::Writer &w) const { w.io(flag_); }
+  void loadProtocol(state::Reader &r) {
+    r.io(flag_);
+    cmd_ = Cmd::None;
+    step_ = 0;
+    lastIn_ = 0;
+    checksum_ = 0;
+  }
+
 private:
   // The card answers a fixed script per command, so the state is just "which
   // command" plus "how many bytes into it".  See psx-spx,
@@ -157,6 +171,44 @@ public:
   // Check for pending IRQ (controller ACK)
   bool hasInterrupt() const { return irqPending_; }
   void clearInterrupt() { irqPending_ = false; }
+
+  /// Save states ("INPT"): SIO registers, the pad transfer state machine and
+  /// the memory cards' protocol state (FLAG byte). Not stored: button/stick
+  /// state (live host input), pad types, card images. A memory-card transfer
+  /// in flight is dropped on load (SIO goes back to idle).
+  void saveState(state::Writer &w) const {
+    w.begin("INPT");
+    w.io(joyData_);
+    w.io(joyStat_);
+    w.io(joyMode_);
+    w.io(joyCtrl_);
+    w.io(joyBaud_);
+    w.io(sioState_);
+    w.io(selectedPort_);
+    w.io(irqPending_);
+    for (const MemoryCard &c : memCards_)
+      c.saveProtocol(w);
+    w.end();
+  }
+  void loadState(state::Reader &r) {
+    r.begin("INPT");
+    r.io(joyData_);
+    r.io(joyStat_);
+    r.io(joyMode_);
+    r.io(joyCtrl_);
+    r.io(joyBaud_);
+    r.io(sioState_);
+    r.io(selectedPort_);
+    r.io(irqPending_);
+    for (MemoryCard &c : memCards_)
+      c.loadProtocol(r);
+    if (!r.ok() || sioState_ > SioState::MemCardTransfer)
+      r.fail("INPT: bad SIO state");
+    if (sioState_ == SioState::MemCardTransfer)
+      sioState_ = SioState::Idle; // the card side was reset above
+    selectedPort_ &= 1;
+    r.end();
+  }
 
 private:
   // Port state

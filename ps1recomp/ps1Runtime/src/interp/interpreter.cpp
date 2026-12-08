@@ -279,6 +279,11 @@ struct Interpreter::Impl {
   size_t retiredBytes = 0;
   std::deque<FlagOps> flagOps;
   int depth = 0;
+  // Save states: the depth whose backward-branch yield is in progress (0:
+  // none) and where execution continues after it (atSafePoint).
+  int yieldDepth = 0;
+  uint32_t yieldPc = 0;
+  uint8_t yieldVia = 0;
   bool flushPending = false;
   size_t liveBlocks = 0;
 
@@ -1601,6 +1606,22 @@ void Interpreter::Impl::run(uint32_t pc, Via via) {
             throw SandboxAbort{kAbIdle};
         } else {
         ZoneGuard z(kZYield);
+        // Where this yield returns to, for a save state taken inside it.
+        struct YieldMark {
+          Impl &I;
+          int prevDepth;
+          uint32_t prevPc;
+          uint8_t prevVia;
+          ~YieldMark() {
+            I.yieldDepth = prevDepth;
+            I.yieldPc = prevPc;
+            I.yieldVia = prevVia;
+          }
+        } mark{*this, yieldDepth, yieldPc, yieldVia};
+        yieldDepth = depth;
+        yieldPc = t ? b->target : b->next;
+        yieldVia = static_cast<uint8_t>(t ? (b->backward ? Via::BranchBack : Via::BranchFwd)
+                                          : Via::Fall);
         switch (b->yield) {
         case kYieldDrain: ctx->bios->drainPendingCallbacks(); break;
         case kYieldIdle:
@@ -1839,6 +1860,41 @@ void Interpreter::call(recomp_context *ctx, uint32_t addr) {
   if (I.ctx != ctx || I.mem != ctx->mem)
     I.attach(ctx);
   I.callGuest(addr);
+}
+
+bool Interpreter::atSafePoint() const {
+  const Impl &I = *p_;
+  return I.depth == 1 && I.yieldDepth == 1 && !I.sandbox && !I.diff.busy;
+}
+uint32_t Interpreter::resumePc() const { return p_->yieldPc; }
+uint8_t Interpreter::resumeVia() const { return p_->yieldVia; }
+int Interpreter::depth() const { return p_->depth; }
+
+void Interpreter::resume(recomp_context *ctx, uint32_t pc, uint8_t via) {
+  Impl &I = *p_;
+  if (I.ctx != ctx || I.mem != ctx->mem)
+    I.attach(ctx);
+  // Whatever was cached came from the RAM before the load.
+  if (I.depth == 0)
+    I.flushNow();
+  else
+    I.requestFlush();
+  // The outermost call's frame as callGuest sets it up, except $ra: the
+  // loaded one is the game's own (its stack frames hold the sentinel).
+  struct Frame {
+    Impl &I;
+    ~Frame() { --I.depth; }
+  } frame{I};
+  ZoneGuard zone(kZGuest);
+  ++I.depth;
+  I.taken = false;
+  I.jtarget = 0;
+  I.ldVal = 0;
+  I.retPc = kReturnSentinel;
+  I.retSp = 0;
+  I.retInPlace = false;
+  I.yieldDepth = 0;
+  I.run(pc, via <= static_cast<uint8_t>(Via::BranchBack) ? static_cast<Via>(via) : Via::Jump);
 }
 
 void Interpreter::noteExternalWrite(uint32_t phys, uint32_t len) {

@@ -25,6 +25,7 @@
 #include "runtime/psyq/vs_savelist.h"
 
 #include "runtime/psyq/psyq_registry.h"
+#include "runtime/state_io.h"
 #include "runtime/psyq/psyq_state.h"
 #include "runtime/psyq/vs_guest.h"
 
@@ -321,3 +322,15 @@ void psyq_register_savelist() {
   psyq_register_entry_hook("vs_savelist_int_ti", &hook_int_ti);
   psyq_register_entry_hook("vs_savelist_exists_ti", &hook_exists_ti);
 }
+
+// Save states (runtime/save_state.h).
+template <class Ar> static void savelistStateIo(Ar &a) {
+  using namespace ps1::psyq;
+  a.begin("SLST");
+  a.io(g_mounted);
+  a.io(g_inList);
+  a.io(g_lastPoll);
+  a.end();
+}
+void vs_savelist_save_state(ps1::state::Writer &w) { savelistStateIo(w); }
+void vs_savelist_load_state(ps1::state::Reader &r) { savelistStateIo(r); }

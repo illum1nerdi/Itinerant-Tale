@@ -79,6 +79,17 @@ public:
                                      SDL_CONTROLLER_BUTTON_LEFTSTICK};
   bool debugMenuChordHeld(uint32_t downMask) const;
 
+  /// Save states (runtime/save_state.h): `[controller] state_save`,
+  /// `state_load`, `state_slot` (next slot), chords like bug_report's.
+  /// The keyboard's are fixed: F5 save, F7 load, F6 / Shift+F6 slot.
+  std::vector<int> stateSaveChord = {SDL_CONTROLLER_BUTTON_BACK,
+                                     SDL_CONTROLLER_BUTTON_RIGHTSHOULDER};
+  std::vector<int> stateLoadChord = {SDL_CONTROLLER_BUTTON_BACK,
+                                     SDL_CONTROLLER_BUTTON_LEFTSHOULDER};
+  std::vector<int> stateSlotChord = {SDL_CONTROLLER_BUTTON_BACK,
+                                     SDL_CONTROLLER_BUTTON_DPAD_RIGHT};
+  static bool chordDown(const std::vector<int> &chord, uint32_t downMask);
+
   /// Opens the game's map screen (runtime/input/menu_hold.h): `[keyboard]
   /// map` (SDLK_UNKNOWN: none), `[controller] map` (-1: none).
   SDL_Keycode mapKey = SDLK_m;

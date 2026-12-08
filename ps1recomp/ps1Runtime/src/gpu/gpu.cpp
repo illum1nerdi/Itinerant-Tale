@@ -668,6 +668,90 @@ void GPU::loadVram(const uint8_t *data) {
   resetHiResTags();
 }
 
+template <class Ar> void GPU::stateIo(Ar &a) {
+  a.block(vram_.data(), vram_.size() * sizeof(Color16));
+  a.io(gpuStat_);
+  a.io(gpuRead_);
+  a.io(commandQueue_);
+  a.io(expectedCommandWords_);
+  a.io(isCommandExecuting_);
+  a.io(polyline_);
+  a.io(explicitDisplayOff_);
+  a.io(polyIndex_);
+  a.io(polyPrevV_);
+  a.io(polyPrevC_);
+  a.io(polyCurC_);
+  a.io(drawOffsetX_);
+  a.io(drawOffsetY_);
+  a.io(drawAreaX1_);
+  a.io(drawAreaY1_);
+  a.io(drawAreaX2_);
+  a.io(drawAreaY2_);
+  a.io(ditherEnable_);
+  a.io(blendMode_);
+  a.io(currentTexpage_);
+  a.io(displayModeSet_);
+  a.io(displayAreaSet_);
+  a.io(displayVRAMXStart_);
+  a.io(displayVRAMYStart_);
+  a.io(displayX1_);
+  a.io(displayX2_);
+  a.io(displayY1_);
+  a.io(displayY2_);
+  a.io(texWindowMaskX_);
+  a.io(texWindowMaskY_);
+  a.io(texWindowOffsetX_);
+  a.io(texWindowOffsetY_);
+  a.io(vramTransfer_);
+  a.io(maskCheck_);
+  a.io(maskSet_);
+}
+
+void GPU::saveState(state::Writer &w) const {
+  w.begin("GPU ");
+  const_cast<GPU *>(this)->stateIo(w);
+  w.end();
+}
+
+void GPU::loadState(state::Reader &r) {
+  r.begin("GPU ");
+  if (!r.ok())
+    return;
+  stateIo(r);
+  r.end();
+  if (!r.ok())
+    return;
+  // Derived, display-only state: drop it so the display falls back to the 1x
+  // VRAM until the game draws again.
+  polyLog_.clear();
+  gp0Addr_ = cmdAddr_ = 0;
+  hrRetag_ = false;
+  primClass_ = 1;
+  notDrawn();
+  for (WideSlot &ws : wide_) {
+    ws.key.store(0, std::memory_order_relaxed);
+    ws.n3d.store(0, std::memory_order_relaxed);
+    ws.ncopy.store(0, std::memory_order_relaxed);
+    ws.p43.store(false, std::memory_order_relaxed);
+    ws.used = 0;
+    ws.shown = false;
+    ws.cleared = false;
+  }
+  std::fill(packetTags_.begin(), packetTags_.end(), PacketTag{});
+  curSlot_ = -2;
+  if (tagOverlay_)
+    std::fill(cls_.begin(), cls_.end(), uint8_t{0});
+  if (trueColor_)
+    applyTrueColor(true);
+  resetHiResTags();
+  {
+    std::lock_guard<std::mutex> lock(displayMutex_);
+    displayHi_.reset();
+    displayRgb_.clear();
+  }
+  snapshotDisplayBuffer();
+}
+
 void GPU::writeVramWords(int x, int y, int w, int h, const uint16_t *words) {
   if (recording() && w > 0 && h > 0) {
     const int32_t rect[4] = {x, y, w, h};

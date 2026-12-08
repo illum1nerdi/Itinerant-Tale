@@ -21,6 +21,7 @@
 #include "runtime/cpu_context.h"
 #include "runtime/memory.h"
 #include "runtime/psyq/psyq_registry.h"
+#include "runtime/state_io.h"
 
 #include <fmt/format.h>
 
@@ -218,4 +219,18 @@ void psyq_register_confirm_swap() {
   psyq_register_entry_hook("vs_pad_read", &hook_pad_read);
   psyq_register_entry_hook("vs_open_menu", &hook_open_menu);
   psyq_register_entry_hook("vs_manual_sprite", &hook_manual_sprite);
+}
+
+// Save states (runtime/save_state.h): battle mode as the hook last saw it;
+// a pending map request belongs to the session, not the state.
+void vs_confirm_save_state(ps1::state::Writer &w) {
+  w.begin("CONF");
+  w.io(g_inBattle);
+  w.end();
+}
+void vs_confirm_load_state(ps1::state::Reader &r) {
+  r.begin("CONF");
+  r.io(g_inBattle);
+  r.end();
+  g_mapRequestAt.store(0, std::memory_order_relaxed);
 }

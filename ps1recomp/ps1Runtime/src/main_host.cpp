@@ -62,6 +62,7 @@
 #include <runtime/debug/log_ring.h>
 #include <runtime/debug/cheats.h>
 #include <runtime/gpu/osd.h>
+#include <runtime/save_state.h>
 #include <runtime/gpu/host_screen.h>
 #include <runtime/cdrom/game_files.h>
 #include <runtime/ui/first_boot.h>
@@ -473,6 +474,68 @@ static ps1::debug::Cheats g_cheats;
 // waits, 2 let go (as g_settingsPause).
 static std::atomic<bool> g_debugMenuRequest{false};
 static std::atomic<int> g_debugPause{0};
+// Save states (runtime/save_state.h, docs/notes/save-states.md): F5 / F7 and
+// the pad chords ask (any thread); the game thread saves at the end of a
+// VBlank's work when the interpreter is at a safe point, and loads by
+// unwinding to the thread's top (StateLoadRestart) and resuming there.
+static std::atomic<int> g_stateSlot{1};
+static std::atomic<int> g_stateSaveRequest{-1}; // slot; -1 none
+static std::atomic<int> g_stateLoadRequest{-1};
+static std::atomic<bool> g_stateWriting{false};
+static std::string g_stateDir = "savestates";
+static std::string g_stateGame;     // the disc's serial (or the config's name)
+static std::string g_cpuMetadata;   // the interpreter's metadata (a load on recomp)
+static bool g_stateResyncFrame = false, g_stateResyncCd = false; // game thread
+// VBlanks a load moved the counter back by, summed: test scripts and the
+// filmstrip run on the counter plus this, so they never go back in time.
+static std::atomic<uint32_t> g_stateVblankShift{0};
+struct StateLoadRestart {
+  std::vector<uint8_t> body;
+  int slot = -1;
+  std::string path;
+  uint32_t vblank = 0; // the VSync counter the state was taken at
+};
+// A slot's banner: its date and thumbnail, or "empty".
+static void showStateSlot(ps1::gpu::OsdBanner banner, int slot, uint32_t ms) {
+  ps1::savestate::Info info;
+  std::string err;
+  const std::string path = ps1::savestate::slotPath(g_stateDir, g_stateGame, slot);
+  if (ps1::savestate::readInfo(path, info, err) != ps1::savestate::Problem::None) {
+    ps1::gpu::osd().showState(banner == ps1::gpu::OsdBanner::StateSlot
+                                  ? ps1::gpu::OsdBanner::StateEmpty
+                                  : banner,
+                              slot, ms);
+    return;
+  }
+  char when[32] = {};
+  const std::time_t t = static_cast<std::time_t>(info.time);
+  std::tm local{};
+#if defined(_WIN32)
+  localtime_s(&local, &t);
+#else
+  localtime_r(&t, &local);
+#endif
+  std::strftime(when, sizeof when, "%m-%d %H:%M", &local);
+  ps1::gpu::osd().showState(banner, slot, ms, when, std::move(info.thumb),
+                            ps1::savestate::kThumbW, ps1::savestate::kThumbH);
+}
+static void requestStateSave(const char *why) {
+  const int slot = g_stateSlot.load(std::memory_order_relaxed);
+  g_stateSaveRequest.store(slot, std::memory_order_release);
+  fmt::print("[state] save to slot {} requested ({})\n", slot, why);
+}
+static void requestStateLoad(const char *why) {
+  const int slot = g_stateSlot.load(std::memory_order_relaxed);
+  g_stateLoadRequest.store(slot, std::memory_order_release);
+  fmt::print("[state] load from slot {} requested ({})\n", slot, why);
+}
+static void stepStateSlot(int delta) {
+  const int n = ps1::savestate::kSlots;
+  const int slot = ((g_stateSlot.load(std::memory_order_relaxed) + delta) % n + n) % n;
+  g_stateSlot.store(slot, std::memory_order_relaxed);
+  showStateSlot(ps1::gpu::OsdBanner::StateSlot, slot, 2500);
+  fmt::print("[state] slot {}\n", slot);
+}
 static double g_ffSpeed = 4.0;
 static std::atomic<bool> g_fastForwardHeld{false};
 static std::atomic<bool> g_fastForwardScript{false}; // PS1_INPUT_SCRIPT `ff`
@@ -1040,8 +1103,10 @@ static void warnReservedKeys() {
   static constexpr Reserved kReserved[] = {
       {SDLK_ESCAPE, "quit"},          {SDLK_F1, "settings (title screen)"},
       {SDLK_F3, "screen filter"},     {SDLK_F4, "scanline strength"},
-      {SDLK_F5, "CRT curvature"},     {SDLK_F6, "video signal"},
-      {SDLK_F7, "scaling"},           {SDLK_F8, "brightness"},
+      {SDLK_F5, "save state; Ctrl: CRT curvature"},
+      {SDLK_F6, "state slot; Ctrl: video signal"},
+      {SDLK_F7, "load state; Ctrl: scaling"},
+      {SDLK_F8, "brightness"},
       {SDLK_F10, "gamma"},
       {SDLK_F11, "full screen"},
   };
@@ -2925,6 +2990,14 @@ int main(int argc, char *argv[]) {
     std::error_code ec;
     std::filesystem::create_directories(cardDir, ec);
     g_cardDir = cardDir; // the Settings menu looks for Modern chest halves there
+    // Save states: savestates/ beside the memory-card folder, or
+    // PS1_STATE_DIR (test runs keep theirs apart).
+    if (const char *e = std::getenv("PS1_STATE_DIR"); e && *e)
+      g_stateDir = e;
+    else
+      g_stateDir = (std::filesystem::absolute(cardDir, ec).parent_path() / "savestates").string();
+    if (const char *e = std::getenv("PS1_STATE_SLOT"); e && *e)
+      g_stateSlot.store(std::clamp(std::atoi(e), 0, ps1::savestate::kSlots - 1));
     // Bug reports go beside the memory-card folder (bug_reports/), or where
     // PS1_BUG_REPORT_DIR says.
     // last_played.log goes there too (PS1_LOG_DIR overrides).
@@ -3567,6 +3640,8 @@ int main(int argc, char *argv[]) {
       return ps1::cdrom::identify(*fs.image());
     }();
     const bool known = id.filesystem && db->knowsSerial(id.serial);
+    if (known)
+      g_stateGame = id.serial; // save states name and check the game by it
     if (!id.filesystem || id.serial.empty())
       fmt::print(stderr,
                  "[disc] ERROR: {} is not a PlayStation game disc (no {}); {} "
@@ -3800,6 +3875,7 @@ int main(int argc, char *argv[]) {
     be = ps1::cpu::Backend::Interp;
 #endif
     ps1::cpu::setBackend(be);
+    g_cpuMetadata = metadata; // a save state loaded on recomp switches over
     if (be == ps1::cpu::Backend::Interp) {
       std::string err;
       if (!ps1::interp::Interpreter::instance().loadMetadata(metadata, err))
@@ -4092,6 +4168,161 @@ int main(int argc, char *argv[]) {
     return count;
   };
 
+  // Save states (runtime/save_state.h): the devices, and the host's own
+  // state (the game hooks) as the last section.
+  ps1::savestate::Machine stateMachine;
+  stateMachine.ctx = &ctx;
+  stateMachine.mem = &memory;
+  stateMachine.gpu = &gpu;
+  stateMachine.spu = &spu;
+  stateMachine.dma = &dma;
+  stateMachine.cdrom = &cdromCtrl;
+  stateMachine.timers = &timers;
+  stateMachine.irq = &irqCtrl;
+  stateMachine.input = &input;
+  stateMachine.mdec = &mdec;
+  stateMachine.bios = &bios;
+  stateMachine.saveHost = [](ps1::state::Writer &w) {
+    vs_chest_save_state(w);
+    vs_forest_save_state(w);
+    vs_savelist_save_state(w);
+    vs_confirm_save_state(w);
+    vs_widescreen_save_state(w);
+  };
+  stateMachine.loadHost = [](ps1::state::Reader &r) {
+    vs_chest_load_state(r);
+    vs_forest_load_state(r);
+    vs_savelist_load_state(r);
+    vs_confirm_load_state(r);
+    vs_widescreen_load_state(r);
+    vs_warp_cancel();
+    vs_actions_cancel();
+  };
+  // At the end of a VBlank's work (vblankTick, game thread): a save waits
+  // for the interpreter's next safe point (a few yields at most); a load
+  // unwinds the game thread to its top, which applies it and resumes.
+  auto handleStateRequests = [&](uint32_t vblank) {
+    static uint32_t saveWaited = 0;
+    // Inside the differential test's recompiled run (PS1_DIFF): nothing may
+    // happen to the machine there, and its catch(...) would swallow a load.
+    if (bios.yieldsSuspended())
+      return;
+    // Test runs: PS1_STATE_SAVE_AT=<vblank> / PS1_STATE_LOAD_AT=<vblank>
+    // save to / load from the current slot (PS1_STATE_SLOT) at that VBlank.
+    {
+      static const uint32_t saveAt = std::getenv("PS1_STATE_SAVE_AT")
+                                         ? std::strtoul(std::getenv("PS1_STATE_SAVE_AT"), nullptr, 10)
+                                         : 0;
+      static const uint32_t loadAt = std::getenv("PS1_STATE_LOAD_AT")
+                                         ? std::strtoul(std::getenv("PS1_STATE_LOAD_AT"), nullptr, 10)
+                                         : 0;
+      static bool saved = false, loaded = false;
+      if (saveAt && !saved && vblank >= saveAt) {
+        saved = true;
+        requestStateSave("PS1_STATE_SAVE_AT");
+      }
+      // After the save is on disk (loading needs the file).
+      if (loadAt && !loaded && vblank >= loadAt &&
+          g_stateSaveRequest.load(std::memory_order_relaxed) < 0 &&
+          !g_stateWriting.load(std::memory_order_acquire)) {
+        loaded = true;
+        requestStateLoad("PS1_STATE_LOAD_AT");
+      }
+    }
+    if (const int slot = g_stateSaveRequest.load(std::memory_order_acquire); slot >= 0) {
+      if (ps1::cpu::backend() != ps1::cpu::Backend::Interp) {
+        g_stateSaveRequest.store(-1, std::memory_order_relaxed);
+        ps1::gpu::osd().showState(ps1::gpu::OsdBanner::StateNeedsInterp, slot, 3000);
+        fmt::print("[state] can't save on the recompiled CPU (PS1_CPU=interp)\n");
+      } else if (g_stateWriting.load(std::memory_order_acquire)) {
+        // The last one is still being written: wait for it.
+      } else if (ps1::interp::Interpreter::instance().atSafePoint()) {
+        g_stateSaveRequest.store(-1, std::memory_order_relaxed);
+        saveWaited = 0;
+        const auto t0 = std::chrono::steady_clock::now();
+        auto &in = ps1::interp::Interpreter::instance();
+        auto body = std::make_shared<std::vector<uint8_t>>(
+            ps1::savestate::capture(stateMachine, in.resumePc(), in.resumeVia()));
+        auto info = std::make_shared<ps1::savestate::Info>();
+        info->game = g_stateGame;
+        info->build = ps1::savestate::currentBuild();
+        info->cpu = 1;
+        info->vblank = vblank;
+        info->time = static_cast<int64_t>(std::time(nullptr));
+        {
+          static std::vector<ps1::gpu::Color16> shotVram;
+          std::vector<uint8_t> rgb;
+          uint32_t w = 0, h = 0;
+          ps1::gpu::DisplayState ds;
+          ps1::gpu::composeDisplaySnapshot(gpu, shotVram, ds, rgb, w, h);
+          info->thumb = ps1::savestate::makeThumb(rgb, w, h);
+        }
+        const std::string path = ps1::savestate::slotPath(g_stateDir, g_stateGame, slot);
+        fmt::print("[state] vsync={} slot {}: captured {} KB at pc 0x{:08X} in {:.1f} ms\n",
+                   vblank, slot, body->size() / 1024, in.resumePc(),
+                   std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0)
+                       .count());
+        // Compressing and writing happen off the game thread.
+        g_stateWriting.store(true, std::memory_order_release);
+        std::thread([body, info, path, slot] {
+          std::string err;
+          const bool ok = ps1::savestate::writeFile(path, *info, *body, err);
+          if (ok) {
+            fmt::print("[state] saved {}\n", path);
+            showStateSlot(ps1::gpu::OsdBanner::StateSaved, slot, 2000);
+          } else {
+            fmt::print(stderr, "[state] {}: {}\n", path, err);
+            ps1::gpu::osd().showState(ps1::gpu::OsdBanner::StateFailed, slot, 3000);
+          }
+          g_stateWriting.store(false, std::memory_order_release);
+        }).detach();
+      } else if (++saveWaited > 600) {
+        // Ten seconds without one (the game sat in an HLE wait or an
+        // interrupt handler at every VBlank): give up rather than surprise.
+        g_stateSaveRequest.store(-1, std::memory_order_relaxed);
+        saveWaited = 0;
+        ps1::gpu::osd().showState(ps1::gpu::OsdBanner::StateFailed, slot, 3000);
+        fmt::print(stderr, "[state] no safe point in 600 VBlanks: not saved\n");
+      }
+    }
+    // PS1_STATE_LOAD=<file>: a state to load at the first VBlank (test runs).
+    static std::string loadFile = [] {
+      const char *e = std::getenv("PS1_STATE_LOAD");
+      return std::string(e ? e : "");
+    }();
+    // A load waits for a save still being written (or still waiting).
+    if (g_stateWriting.load(std::memory_order_acquire) ||
+        g_stateSaveRequest.load(std::memory_order_acquire) >= 0)
+      return;
+    const int slot = g_stateLoadRequest.exchange(-1, std::memory_order_acq_rel);
+    if (slot < 0 && loadFile.empty())
+      return;
+    const std::string path =
+        slot >= 0 ? ps1::savestate::slotPath(g_stateDir, g_stateGame, slot) : loadFile;
+    loadFile.clear();
+    ps1::savestate::Info info;
+    StateLoadRestart req;
+    std::string err;
+    const auto problem = ps1::savestate::readFile(path, g_stateGame,
+                                                  ps1::savestate::currentBuild(), info,
+                                                  req.body, err);
+    if (problem != ps1::savestate::Problem::None) {
+      using P = ps1::savestate::Problem;
+      const auto banner = problem == P::Missing                                  ? ps1::gpu::OsdBanner::StateEmpty
+                          : problem == P::OtherBuild || problem == P::OtherGame ? ps1::gpu::OsdBanner::StateMismatch
+                                                                                 : ps1::gpu::OsdBanner::StateBad;
+      ps1::gpu::osd().showState(banner, std::max(slot, 0), 3000);
+      fmt::print(stderr, "[state] can't load {}: {}\n", path, err);
+      return;
+    }
+    fmt::print("[state] vsync={} loading {} (saved at vsync {}, {})\n", vblank, path,
+               info.vblank, info.cpu ? "interp" : "recomp");
+    req.slot = slot;
+    req.path = path;
+    req.vblank = info.vblank;
+    throw req; // to the game thread's top (gameThread below)
+  };
+
   auto vblankTick = [&](bool waiting) {
     using namespace std::chrono;
     int64_t endStartNs = 0, endPeriodNs = 0; // the ending frame in wall time (not in lockstep)
@@ -4117,8 +4348,10 @@ int main(int argc, char *argv[]) {
                                      0.0, 1.0);
       const uint64_t t = g_hwTicks.load(std::memory_order_relaxed) * CYCLES_PER_FRAME +
                          static_cast<uint64_t>(frac * CYCLES_PER_FRAME);
-      if (!cdStarted) {
+      if (!cdStarted || g_stateResyncCd) {
+        // A loaded state starts the drive's clock afresh, like the session.
         cdStarted = true;
+        g_stateResyncCd = false;
         cdLast = t;
       }
       // Half a guest millisecond at least per slice (as before, in wall time
@@ -4164,6 +4397,13 @@ int main(int argc, char *argv[]) {
     } else {
       static auto next = steady_clock::now();
       auto now = steady_clock::now();
+      if (g_stateResyncFrame) {
+        // A loaded state resumes at the start of a frame: the next VBlank is
+        // a whole frame away (the load itself took host time).
+        g_stateResyncFrame = false;
+        frameStart = now;
+        next = now + microseconds(framePeriodUs.load(std::memory_order_relaxed));
+      }
       if (now < next) {
         cdSlice();
         auto frameFrac = [&] {
@@ -4580,7 +4820,8 @@ int main(int argc, char *argv[]) {
       }
       if (!inputScript.empty()) {
         const auto events = inputScript.step(
-            newCount, [&memory](uint32_t addr) { return memory.read8(addr); },
+            newCount + g_stateVblankShift.load(std::memory_order_relaxed),
+            [&memory](uint32_t addr) { return memory.read8(addr); },
             [](const std::string &line) { fmt::print(stderr, "{}\n", line); });
         for (const auto &e : events) {
           if (e.button == ps1::input::InputScript::kFastForward) {
@@ -4597,6 +4838,12 @@ int main(int argc, char *argv[]) {
               fmt::print(stderr, "[script] vsync={} debug menu\n", newCount);
               requestDebugMenu("script");
             }
+          } else if (e.button == ps1::input::InputScript::kStateSave) {
+            if (e.down)
+              requestStateSave("script");
+          } else if (e.button == ps1::input::InputScript::kStateLoad) {
+            if (e.down)
+              requestStateLoad("script");
           } else if (e.button == ps1::input::InputScript::kMap) {
             g_mapScriptDown.store(e.down, std::memory_order_relaxed);
             if (e.down)
@@ -4944,6 +5191,9 @@ int main(int argc, char *argv[]) {
       // host hitch.
       if (g_debug && g_debugMenuRequest.exchange(false, std::memory_order_acq_rel))
         pauseGameForDebugMenu(cdromCtrl.virtualFs());
+      // Save states: saved here, between VBlanks' work; a load throws to
+      // the game thread's top and resumes from there.
+      handleStateRequests(newCount);
       // The app went to the background: hold here, the same way, until it
       // is back (or the host quits). Nothing else waits on this thread.
       while (g_appBackground.load(std::memory_order_acquire) &&
@@ -5105,16 +5355,133 @@ int main(int argc, char *argv[]) {
       g_gameStackHi.store(hi, std::memory_order_release);
     }
 #endif
-    try {
-      ctx.pc = entryPoint;
-      ps1_guest_call(memory.ramPtr(), &ctx, entryPoint);
-    } catch (const ps1::CpuException &e) {
-      fmt::print("[Game] CPU Exception {} at PC=0x{:08X}\n",
-                 static_cast<uint32_t>(e.cause), ctx.pc);
-    } catch (const std::exception &e) {
-      fmt::print("[Game] Exception: {}\n", e.what());
-    } catch (...) {
-      fmt::print("[Game] Unknown exception\n");
+    // A save state's load (handleStateRequests) throws StateLoadRestart from
+    // the VBlank pump: everything the game thread was doing (guest frames of
+    // either CPU, HLE calls, interrupt handlers) unwinds to here, the state
+    // goes into the devices and the interpreter resumes the outermost guest
+    // call where the state was taken (docs/notes/save-states.md).
+    bool resumed = false;
+    uint32_t resumePc = 0;
+    uint8_t resumeVia = 0;
+    for (;;) {
+      try {
+        if (!resumed) {
+          ctx.pc = entryPoint;
+          ps1_guest_call(memory.ramPtr(), &ctx, entryPoint);
+        } else {
+          ps1::interp::Interpreter::instance().resume(&ctx, resumePc, resumeVia);
+        }
+        break;
+      } catch (StateLoadRestart &s) {
+        // Nothing in here may escape: this handler runs outside the try.
+        bool loadOk = false;
+        try {
+        const auto t0 = std::chrono::steady_clock::now();
+        if (ps1::cpu::backend() != ps1::cpu::Backend::Interp) {
+          // The recompiled CPU can't resume mid-function: the interpreter
+          // takes over for the rest of the session.
+          std::string err;
+          if (!ps1::interp::Interpreter::instance().loadMetadata(g_cpuMetadata, err))
+            fmt::print(stderr, "[cpu] interpreter metadata {}: {} -- running without hooks\n",
+                       g_cpuMetadata, err);
+          ps1::cpu::setBackend(ps1::cpu::Backend::Interp);
+          fmt::print("[cpu] executor: interp (a save state was loaded)\n");
+        }
+        std::string err;
+        // Test scripts and shots keep a clock that never goes back: moved
+        // on before the counter goes back (the filmstrip reads it from the
+        // main thread).
+        g_stateVblankShift.fetch_add(
+            ps1::psyq::psyq_state().vsyncCounter.load(std::memory_order_relaxed) - s.vblank,
+            std::memory_order_relaxed);
+        // The audio callback mixes the SPU on its own thread: hold it while
+        // the state goes in (and is checked), so the SPU takes it whole.
+        struct AudioHold {
+          SDL_AudioDeviceID dev;
+          explicit AudioHold(SDL_AudioDeviceID d) : dev(d) {
+            if (dev > 0)
+              SDL_LockAudioDevice(dev);
+          }
+          ~AudioHold() {
+            if (dev > 0)
+              SDL_UnlockAudioDevice(dev);
+          }
+        } audioHold(audioDevice);
+        if (!ps1::savestate::apply(stateMachine, s.body, resumePc, resumeVia, err)) {
+          // Same build and every section checked before the throw: a device
+          // that disagrees with itself. The machine is half loaded: stop.
+          fmt::print(stderr, "[state] {}: {} -- the game can't continue\n", s.path, err);
+          ps1::gpu::osd().showState(ps1::gpu::OsdBanner::StateBad, std::max(s.slot, 0), 10000);
+          break;
+        }
+        // PS1_STATE_VERIFY=1: capture again at once; the bytes must be the
+        // file's (every device took exactly what it saved).
+        if (const char *v = std::getenv("PS1_STATE_VERIFY"); v && *v == '1') {
+          const auto again = ps1::savestate::capture(stateMachine, resumePc, resumeVia);
+          size_t diffAt = again.size() == s.body.size() ? again.size() : 0;
+          for (size_t i = 0; i < again.size() && i < s.body.size(); ++i)
+            if (again[i] != s.body[i]) {
+              diffAt = i;
+              break;
+            }
+          if (diffAt == again.size() && again.size() == s.body.size())
+            fmt::print("[state] verify: re-captured state is identical ({} bytes)\n",
+                       again.size());
+          else {
+            // Name the top-level section (and the offset in it).
+            std::string where = "?";
+            for (size_t at = 0; at + 8 <= s.body.size();) {
+              uint32_t len = 0;
+              std::memcpy(&len, s.body.data() + at + 4, 4);
+              if (diffAt < at + 8 + len) {
+                where = fmt::format("{} +{}",
+                                    std::string(reinterpret_cast<const char *>(s.body.data() + at), 4),
+                                    diffAt - at - 8);
+                break;
+              }
+              at += 8 + len;
+            }
+            std::string bytes;
+            for (size_t i = diffAt; i < diffAt + 8 && i < again.size() && i < s.body.size(); ++i)
+              bytes += fmt::format(" {:02X}/{:02X}", s.body[i], again[i]);
+            fmt::print(stderr,
+                       "[state] verify: re-captured state differs at byte {} of {} ({}): "
+                       "saved/now{}\n",
+                       diffAt, again.size(), where, bytes);
+          }
+        }
+        // What the VBlank's work did after the point the state was taken.
+        gpu.onVBlank();
+        input.latchFrame();
+        bios.updatePadBuffers();
+        g_stateResyncFrame = true;
+        g_stateResyncCd = true;
+        resumed = true;
+        fmt::print("[state] loaded {}: resuming at 0x{:08X} (vsync {}) in {:.1f} ms\n", s.path,
+                   resumePc,
+                   ps1::psyq::psyq_state().vsyncCounter.load(std::memory_order_relaxed),
+                   std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0)
+                       .count());
+        if (s.slot >= 0)
+          showStateSlot(ps1::gpu::OsdBanner::StateLoaded, s.slot, 2000);
+        loadOk = true;
+        } catch (const std::exception &e) {
+          fmt::print(stderr, "[state] {}: {} -- the game can't continue\n",
+                     s.path, e.what());
+        }
+        if (!loadOk)
+          break;
+      } catch (const ps1::CpuException &e) {
+        fmt::print("[Game] CPU Exception {} at PC=0x{:08X}\n",
+                   static_cast<uint32_t>(e.cause), ctx.pc);
+        break;
+      } catch (const std::exception &e) {
+        fmt::print("[Game] Exception: {}\n", e.what());
+        break;
+      } catch (...) {
+        fmt::print("[Game] Unknown exception\n");
+        break;
+      }
     }
     gameFinished.store(true, std::memory_order_release);
     gameThreadDone.store(true, std::memory_order_release);
@@ -5435,8 +5802,22 @@ int main(int argc, char *argv[]) {
             if (applyWindowMode(g_hostWindow, next))
               fmt::print("[display] {}\n", ps1::gpu::windowModeName(next));
           }
+        } else if ((event.key.keysym.sym == SDLK_F5 || event.key.keysym.sym == SDLK_F6 ||
+                    event.key.keysym.sym == SDLK_F7) &&
+                   !(event.key.keysym.mod & KMOD_CTRL)) {
+          // Save states (runtime/save_state.h): F5 save, F7 load, F6 next
+          // slot (Shift+F6 previous). The display toggles that were here
+          // moved to Ctrl+F5/F6/F7.
+          if (!event.key.repeat) {
+            if (event.key.keysym.sym == SDLK_F5)
+              requestStateSave("F5");
+            else if (event.key.keysym.sym == SDLK_F7)
+              requestStateLoad("F7");
+            else
+              stepStateSlot((event.key.keysym.mod & KMOD_SHIFT) ? -1 : 1);
+          }
         } else if (event.key.keysym.sym == SDLK_F7 && !event.key.repeat) {
-          // Scaling: integer <-> fit.
+          // Scaling (Ctrl+F7): integer <-> fit.
           auto &fs = ps1::gpu::filterSettings();
           fs.setScaling(ps1::gpu::cycleScaling(fs.currentScaling(),
                                                (event.key.keysym.mod & KMOD_SHIFT) ? -1 : 1));
@@ -5476,7 +5857,7 @@ int main(int argc, char *argv[]) {
           fs.scanlineStrength.store(step * 0.25f, std::memory_order_relaxed);
           fmt::print("[display] scanline strength {:.2f}\n", step * 0.25f);
         } else if (event.key.keysym.sym == SDLK_F5) {
-          // CRT curvature in tenths, 0 (flat) to 1 (Shift+F5 lowers it);
+          // CRT curvature (Ctrl+F5) in tenths, 0 (flat) to 1 (Ctrl+Shift+F5 lowers it);
           // held, it keeps stepping, like a slider.
           auto &fs = ps1::gpu::filterSettings();
           const float c = ps1::gpu::stepTenths(fs.crtCurvature.load(std::memory_order_relaxed),
@@ -5485,7 +5866,7 @@ int main(int argc, char *argv[]) {
           fmt::print("[display] CRT curvature {:.1f}{}\n", c,
                      fs.current() == ps1::gpu::ScreenFilter::Crt ? "" : " (shows with the CRT filter)");
         } else if (event.key.keysym.sym == SDLK_F6 && !event.key.repeat) {
-          // Video signal: F6 towards rf, Shift+F6 back towards rgb.
+          // Video signal: Ctrl+F6 towards rf, Ctrl+Shift+F6 back towards rgb.
           auto &fs = ps1::gpu::filterSettings();
           fs.setSignal(ps1::gpu::cycleVideoSignal(fs.currentSignal(),
                                                   (event.key.keysym.mod & KMOD_SHIFT) ? -1 : 1));
@@ -5574,6 +5955,22 @@ int main(int argc, char *argv[]) {
           if (debugChord && !debugChordHeld)
             requestDebugMenu("controller");
           debugChordHeld = debugChord;
+          // Save states: each chord acts once when it closes.
+          {
+            static bool saveHeld = false, loadHeld = false, slotHeld = false;
+            const bool s = ps1::input::Bindings::chordDown(g_bindings.stateSaveChord, padDownMask);
+            const bool l = ps1::input::Bindings::chordDown(g_bindings.stateLoadChord, padDownMask);
+            const bool n = ps1::input::Bindings::chordDown(g_bindings.stateSlotChord, padDownMask);
+            if (s && !saveHeld)
+              requestStateSave("controller");
+            if (l && !loadHeld)
+              requestStateLoad("controller");
+            if (n && !slotHeld)
+              stepStateSlot(1);
+            saveHeld = s;
+            loadHeld = l;
+            slotHeld = n;
+          }
         }
         break;
       case SDL_CONTROLLERAXISMOTION:
@@ -5802,8 +6199,10 @@ int main(int argc, char *argv[]) {
     // change, and when" without re-running per question -- which is the only
     // way to see whether a scripted button press had any effect.
     if (shotEvery != 0) {
+      // Named on the script's clock: a loaded state doesn't overwrite shots.
       const uint32_t vblanks =
-          ps1::psyq::psyq_state().vsyncCounter.load(std::memory_order_acquire);
+          ps1::psyq::psyq_state().vsyncCounter.load(std::memory_order_acquire) +
+          g_stateVblankShift.load(std::memory_order_relaxed);
       const uint32_t bucket = vblanks / shotEvery;
       if (bucket != lastShotBucket && vblanks >= shotFrom) {
         lastShotBucket = bucket;
