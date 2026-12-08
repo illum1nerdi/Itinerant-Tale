@@ -748,6 +748,9 @@ private:
   std::array<WideSlot, kWideSlots> wide_;
   uint32_t wideClock_ = 0;
   int curSlot_ = -2; // the draw area's slot: -1 none, -2 not looked up yet
+  int wholeSlot_ = -1; // the slot of the last whole-buffer draw area (currentSlot)
+  // The last window (draw area smaller than a buffer) drawn into; empty: none.
+  int winX1_ = 1, winY1_ = 1, winX2_ = 0, winY2_ = 0;
   void configureWide();
   int currentSlot();
   RasterTarget wideTarget(int slot) const;

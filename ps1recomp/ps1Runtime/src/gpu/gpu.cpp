@@ -157,6 +157,9 @@ void GPU::reset() {
   }
   std::fill(packetTags_.begin(), packetTags_.end(), PacketTag{});
   curSlot_ = -2;
+  wholeSlot_ = -1;
+  winX1_ = winY1_ = 1;
+  winX2_ = winY2_ = 0;
   if (tagOverlay_)
     std::fill(cls_.begin(), cls_.end(), uint8_t{0});
   if (trueColor_)
@@ -889,6 +892,9 @@ void GPU::loadState(state::Reader &r) {
   }
   std::fill(packetTags_.begin(), packetTags_.end(), PacketTag{});
   curSlot_ = -2;
+  wholeSlot_ = -1;
+  winX1_ = winY1_ = 1;
+  winX2_ = winY2_ = 0;
   if (tagOverlay_)
     std::fill(cls_.begin(), cls_.end(), uint8_t{0});
   if (trueColor_)
@@ -3422,16 +3428,33 @@ int GPU::currentSlot() {
   if (curSlot_ != -2)
     return curSlot_;
   curSlot_ = -1;
+  // Slots can overlap (a stale buffer origin, e.g. (512,16) from a load
+  // screen, covers the right half of the field's (320,0) buffer). A draw
+  // area inside several picks, in order: the slot whose origin it starts
+  // at (a whole buffer), the slot the last whole-buffer draw area went to
+  // (a window in the frame being drawn: the minimap), the one shown last.
+  int rank = -1;
   for (int i = 0; i < kWideSlots; ++i) {
     const uint32_t k = wide_[i].key.load(std::memory_order_relaxed);
     if (!k)
       continue;
     const int ax = static_cast<int>(k & 0x3FF), ay = static_cast<int>((k >> 16) & 0x1FF);
-    if (drawAreaX1_ >= ax && drawAreaX1_ < ax + 320 && drawAreaY1_ >= ay &&
-        drawAreaY1_ < ay + kWideRows) {
+    if (!(drawAreaX1_ >= ax && drawAreaX1_ < ax + 320 && drawAreaY1_ >= ay &&
+          drawAreaY1_ < ay + kWideRows))
+      continue;
+    const int r = (drawAreaX1_ == ax && drawAreaY1_ == ay) ? 2 : i == wholeSlot_ ? 1 : 0;
+    if (r > rank || (r == rank && wide_[i].used > wide_[curSlot_].used)) {
+      rank = r;
       curSlot_ = i;
-      break;
     }
+  }
+  if (curSlot_ >= 0 && !partialArea(curSlot_)) {
+    wholeSlot_ = curSlot_;
+  } else if (curSlot_ >= 0) {
+    winX1_ = drawAreaX1_;
+    winY1_ = drawAreaY1_;
+    winX2_ = drawAreaX2_;
+    winY2_ = drawAreaY2_;
   }
   // A whole 320-wide buffer drawn before the display has shown it (the
   // first frame into each buffer): its slot starts now, so that frame is
@@ -3440,6 +3463,7 @@ int GPU::currentSlot() {
       drawAreaY2_ - drawAreaY1_ < kWideRows && drawAreaX1_ % 64 == 0) {
     curSlot_ = allocSlot(0x80000000u | (static_cast<uint32_t>(drawAreaY1_) << 16) |
                          static_cast<uint32_t>(drawAreaX1_));
+    wholeSlot_ = curSlot_;
   }
   return curSlot_;
 }
@@ -3579,6 +3603,8 @@ int GPU::allocSlot(uint32_t key) {
   w.shown = false;
   w.cleared = false;
   w.used = 0;
+  if (wholeSlot_ == found)
+    wholeSlot_ = -1;
   std::fill(w.pix.begin(), w.pix.end(), Color16{0});
   w.key.store(key, std::memory_order_relaxed);
   curSlot_ = -2;
@@ -3650,7 +3676,13 @@ void GPU::wideRect(const Vertex &v, int w, int h, bool textured, bool blend, boo
   if (textured && wideFramebufferRect(s, v, w, h, blend, raw, cR, cG, cB, uBase, vBase))
     return;
   const RasterTarget t = wideTarget(s);
-  primSprite_ = true;
+  // Text skips the bottom corners (hudShift), but a tiny flat rectangle
+  // inside the last window (a draw area smaller than the screen) is that
+  // window's own: Ashley's "+" marker (two 1x3 / 3x1 GP0 60 rectangles
+  // drawn after the minimap's draw area is reset to the screen) moves with
+  // the minimap.
+  primSprite_ = textured || w > 4 || h > 4 || v.x < winX1_ || v.x + w - 1 > winX2_ ||
+                v.y < winY1_ || v.y + h - 1 > winY2_;
   primX0_ = v.x;
   primY0_ = v.y;
   primX1_ = v.x + w - 1;
