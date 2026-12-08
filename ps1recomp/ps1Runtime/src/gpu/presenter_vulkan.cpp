@@ -217,6 +217,9 @@ struct VulkanState {
   bool histLive = false;    // the last frame went through the history
   bool histPending = false; // a new picture not yet drawn into the history
   Viewport histVp{0, 0, 0, 0}; // where the picture was in it
+  // The size/format the last history creation failed at (not retried until it changes).
+  uint32_t histFailW = 0, histFailH = 0;
+  VkFormat histFailFormat = VK_FORMAT_UNDEFINED;
   std::vector<VkImageView> swapViews;      // one per swapchain image
   std::vector<VkFramebuffer> framebuffers; // one per swapchain image
 
@@ -686,6 +689,8 @@ void destroyHistory(VulkanState &v) {
 bool ensureHistory(VulkanState &v, uint32_t w, uint32_t h) {
   if (v.hist[0] && v.histW == w && v.histH == h && v.histFormat == v.passFormat)
     return v.histFb[0] && v.histFb[1];
+  if (v.histFailW == w && v.histFailH == h && v.histFailFormat == v.passFormat)
+    return false;
   v.vkDeviceWaitIdle(v.device);
   destroyHistory(v);
   if (!v.renderPass || !glowReady(v))
@@ -698,8 +703,12 @@ bool ensureHistory(VulkanState &v, uint32_t w, uint32_t h) {
         !(v.histView[i] = createView(v, v.hist[i], v.passFormat)) ||
         !(v.histFb[i] = createFramebuffer(v, v.renderPass, v.histView[i], w, h))) {
       destroyHistory(v);
+      v.histFailW = w;
+      v.histFailH = h;
+      v.histFailFormat = v.passFormat;
       return false;
     }
+  v.histFailW = v.histFailH = 0;
   for (int c = 0; c < 2; ++c) {
     writeAux(v, v.auxWrite[c], v.glowView, v.histView[c], v.dummyView);
     writeAux(v, v.auxShow[c], v.glowView, v.histView[c], v.histView[1 - c]);
@@ -748,8 +757,9 @@ void recordClearToRead(VulkanState &v, VkImage img) {
   const VkImageSubresourceRange whole{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
   v.vkCmdClearColorImage(v.cmd, img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &whole);
   barrier(v, img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-          VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT, T,
-          VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+          VK_ACCESS_TRANSFER_WRITE_BIT,
+          VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, T,
+          VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT);
 }
 
 // At the start of a command buffer: the images set 1 points at, out of

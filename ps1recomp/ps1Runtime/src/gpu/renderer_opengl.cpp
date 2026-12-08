@@ -680,6 +680,10 @@ void RendererOpenGL::drawPicture(const Source &srcIn, int fbW, int fbH,
   const Viewport &vp = layout.vp;
   std::copy(std::begin(layout.crop), std::end(layout.crop), crop);
   const bool havePicture = vp.w > 0 && vp.h > 0 && src.w > 0 && src.h > 0;
+  // The history first: a size change makes it again (histLive_ false), so the
+  // checks below see the picture as moved even with the viewport unchanged.
+  const bool histReady =
+      glow && havePicture && glowMode == Glow::Live && ensureHistory(fbW, fbH);
   // Live, a refresh that only shows the history again (a held picture)
   // needs no glow pass.
   const bool histMoved = !histLive_ || vp.x != histVp_.x || vp.y != histVp_.y ||
@@ -701,7 +705,7 @@ void RendererOpenGL::drawPicture(const Source &srcIn, int fbW, int fbH,
     glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_INT, 0);
   };
   int stage = 0;
-  if (glow && havePicture && glowMode == Glow::Live && ensureHistory(fbW, fbH)) {
+  if (histReady) {
     // Live: a history from before the glow was off, or with the picture
     // elsewhere, starts black; a new picture goes into the other history
     // with this one decayed; the newest history is drawn.
