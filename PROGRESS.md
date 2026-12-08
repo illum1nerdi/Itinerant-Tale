@@ -38,7 +38,9 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 - **Dual-screen layout (asked 2026-12-05).** Which elements should move to the bottom screen by default? My proposal: the area map and HP/MP/RISK always; menus (equipment, inventory, workshop) open on the bottom screen while the game keeps running on top; the Chain/Defense gauges and target info stay on the top screen, because you watch them during combat timing. Not blocking: this needs the Android build, the hardware renderer and the HUD/UI work first.
 
 ## Handoff, 2026-12-08: in-flight worktree branches (for the next loop session)
-These agents were started from session 71ce67eb and report only to it.
+**All four were stopped mid-task at the user's request** (token budget).
+- None had committed. Their unfinished work is saved as one local `wip:` commit on each branch: unreviewed, unpushed, and not yet compiled or tested.
+- Treat each as a starting point. Review it, finish it with one sonnet agent at a time, and verify it before merging.
 - If that session has ended, check each branch, merge it (`--no-ff`), run the unit tests plus `regress.py --build` and `--cpu interp`, then log and push. Or delete the branch if it has no commits beyond main.
 - `worktree-agent-a008c6e314ba9985a`: phosphor glow / afterglow, overscan toggle, Motion page live preview. Contact sheet `C:\tmp\crt2.png`.
 - `worktree-agent-a238d91364939e5b7`: character (SHP) model replacement, plus the 16:9 weapon swing. Contact sheet `C:\tmp\modelpack2.png`.
