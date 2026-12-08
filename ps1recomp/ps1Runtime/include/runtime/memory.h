@@ -482,7 +482,7 @@ public:
   /// (Expansion Region 1, unmapped on a retail console and never used by
   /// Vagrant Story): translated strings (src/psyq/vs_text.cpp). Process-wide,
   /// set once while the pack loads, before any game thread starts. `data`
-  /// must stay valid and unchanged for the process. `identity` hashes the
+  /// must stay valid for the process and its address never changes; the size may only grow, from the game thread (text auto-wrap appends into reserved capacity). `identity` hashes the
   /// pack's name and bytes; save states record it. Returns false (and
   /// installs nothing) if `size` is over HOST_TEXT_MAX.
   static bool setHostText(const uint8_t *data, uint32_t size, uint64_t identity) {
