@@ -37,6 +37,14 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - The CRT mask, glow and brightness boost (1.25, which slightly clips highlights) are fixed for now: should they be settings like curvature?
 - **Dual-screen layout (asked 2026-12-05).** Which elements should move to the bottom screen by default? My proposal: the area map and HP/MP/RISK always; menus (equipment, inventory, workshop) open on the bottom screen while the game keeps running on top; the Chain/Defense gauges and target info stay on the top screen, because you watch them during combat timing. Not blocking: this needs the Android build, the hardware renderer and the HUD/UI work first.
 
+## Merge, 2026-12-08 (36): save-state polish; Android touch layout
+- **FMV after load:** not stale (the frame matches the saved one).
+- **Save states:** the Select+L1/R1/Right chords are held back from the game; "PRESS AGAIN TO LOAD SLOT n" confirm (2 s; `PS1_STATE_CONFIRM=0` skips); the OSD moved to bottom centre.
+- **Android touch controls** shrink into the side bars at 16:9 (checked on the title only).
+- **Tests:** 1593 unit tests; regress 52/52 recomp and 52/52 interp (891 s, including fixture remakes).
+  - In the agent's run, map-hold-triangle failed once at -j6 on interp and passed alone: a flake to watch.
+- **Not live-tested:** the F7 confirm and chord masking.
+
 ## Merge, 2026-12-08 (35): save states
 - **Controls:** F5 save / F6 slot / F7 load, 10 slots; pad Select+R1 / Select+Right / Select+L1. The display toggles moved to Ctrl+F5-F7.
 - **Format:** compressed, with CRC + serial + build id checks. Design in `docs/notes/save-states.md`.
