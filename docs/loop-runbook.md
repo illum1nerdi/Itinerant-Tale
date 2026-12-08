@@ -1,0 +1,41 @@
+# Loop runbook (scheduled task)
+
+The autonomous loop runs as a local scheduled task (`itinerant-loop`, every 20 minutes). Each run is a **fresh session**. Nothing carries over in chat, so every piece of state lives in files:
+
+- `ROADMAP.md`: what's next.
+- `PROGRESS.md`: what happened. Its top section, **"Loop state"**, lists in-flight agent branches and the merge queue.
+- `.git/loop-reports/<branch>.md`: an agent's final report. The agent writes it as its last step. Its existence means "done, ready to review".
+- `.git/itinerant-loop.lock`: the lock (below).
+
+The `.git/` paths are never committed and are shared by every worktree.
+
+## One run
+
+1. **Lock.**
+   - If `.git/itinerant-loop.lock` exists and its timestamp is under 90 minutes old, another run (or an interactive session) is working. Exit at once with a one-line note.
+   - Otherwise write the current ISO time to it.
+   - Rewrite it whenever a step takes long (for example, before and after a regress).
+   - Delete it as the last thing you do, even after a failure.
+2. **Read** CLAUDE.md, the "Loop state" section of PROGRESS.md, and the first unchecked items of the current ROADMAP phase.
+3. **Merge finished work, one branch at a time.**
+   - For each branch with a report in `.git/loop-reports/`, read the report and look at its contact sheet: one or two images.
+   - Get a `reviewer` pass if the change is risky (CLAUDE.md lists what counts).
+   - Merge with `--no-ff`, then build. Run the unit tests and `python -I tools/regress.py -j 2`; interp is the default.
+   - If everything passes, add a PROGRESS entry, then commit and push following CLAUDE.md.
+   - Move the report to `.git/loop-reports/merged/`.
+   - If it fails, send the branch back: dispatch an implementer with the failure.
+4. **Dispatch new work.**
+   - Pick unchecked ROADMAP items that are independent of each other and of in-flight branches.
+   - Respect CLAUDE.md "Keep token use down": at most 8 agents in flight across all runs, counting the "Loop state" list, and at most 2 Opus.
+   - Use the `implementer` agent with `isolation: "worktree"` and a short prompt: task, done-when, contact-sheet path, the commit trailer.
+   - The prompt must end with: "As your last step, write your final report to `C:\GitHub_Repos\Itinerant-Tale\.git\loop-reports\<your branch>.md`."
+5. **Update "Loop state"** in PROGRESS.md with the in-flight branches, what each is doing, and when it was dispatched. Then commit and push.
+6. **End the run:** delete the lock and finish. Don't wait for agents; a later run merges them.
+
+## Rules that matter here
+
+- **Timing-sensitive measurements:** take them only when no other game copies are running (at most 1–2 on the machine).
+- **Test windows never take focus:** `PS1_NO_FOCUS` is on by default in smoke.py.
+- **Interpreter only:** the recompiled build is mothballed.
+- **Design questions:** genuine design questions for the user go under "Questions for the user" in PROGRESS.md; then move on.
+- **Keep the run's own context small:** read summaries, not logs, and one or two screenshots at most.

@@ -4,6 +4,12 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 
 ---
 
+## Loop state (read first; updated by every loop run, see docs/loop-runbook.md)
+- **Runner:** local scheduled task `itinerant-loop`, every 20 min, a fresh session per run. Lock: `.git/itinerant-loop.lock`; agent reports: `.git/loop-reports/`.
+- **Held by the interactive session (2026-12-08 ~11:00)** until its merge queue empties: character models (merged locally, regress running), then game text (`worktree-agent-a6d98523bfb917cc3`), then save-state tests (`worktree-agent-a1f87433033ad59b0`).
+- **In flight:** none besides the above.
+- **Next ROADMAP items:** Settings as a real title-menu entry (unblocked by the glow merge); recompiler archive (after the queue, plan in docs/notes/recomp-archive-plan.md); glow timing checks with the machine to itself.
+
 ## Questions for the user
 - **Disk cleanup (2026-12-08):** may the loop delete the merged agent worktrees in `.claude/worktrees/` (about 55, junctions removed first)? About 27 unmerged ones are listed separately for you to decide.
 - **Sound (2026-12-07):** please listen to `C:\tmp\sfx_compare\` (README.txt). Do the fight and Wine Cellar "after" clips fix the glitches and wrong effects you heard?
