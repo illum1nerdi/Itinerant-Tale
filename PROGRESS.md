@@ -37,6 +37,13 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - The CRT mask, glow and brightness boost (1.25, which slightly clips highlights) are fixed for now: should they be settings like curvature?
 - **Dual-screen layout (asked 2026-12-05).** Which elements should move to the bottom screen by default? My proposal: the area map and HP/MP/RISK always; menus (equipment, inventory, workshop) open on the bottom screen while the game keeps running on top; the Chain/Defense gauges and target info stay on the top screen, because you watch them during combat timing. Not blocking: this needs the Android build, the hardware renderer and the HUD/UI work first.
 
+## Merge, 2026-12-08 (39): 16:9 minimap cube
+- **Cause:** a leftover wide buffer at VRAM (512,16) overlapped the (320,0) game buffer, so `GPU::currentSlot()` sent every other minimap draw into it. It now prefers an exact corner match, then the buffer being drawn, then the last shown.
+- **Minimap "+" marker** now moves with the anchored minimap.
+- **Evidence:** `C:\tmp\minimap_ws.png`: cube in all 188 field shots, bbox 30x34 at 16:9/21:9/4:3. New "minimap cube anchored" check in map-field-button-16x9.
+- **Tests:** 1612 unit tests; regress 52/52 recomp and 52/52 interp.
+- **Left:** for at most one frame right after a save-state load, the overlapping-buffer choice can go to the displayed buffer.
+
 ## Merge, 2026-12-08 (38): geometry precision increment 2
 - **Two-point tags:** the tag table keeps both points per SXY word and the GPU picks the nearest depth, so near walls are precise. GTE divide overflow keeps the console position.
 - **Crack fix:** untagged vertices stay on their whole pixel while the rest stays sub-pixel. Cracks per frame (`PS1_PGXP_PROBE` + `tools/pgxp_holes.py`): fight 40.4 → 0.2, cellar 5.7 → 1.2.
