@@ -268,7 +268,8 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - **Booted:** BIN, CHD, ECM, CCD.
     - **MDS/MDF dropped (user, 2026-12-06):** no in-game check needed; the parser stays as it is, untested in game.
     - **Verified 2026-12-07:** CSO v1/v2, CDI v3.5 and PBP each boot to the Wine Cellar and verify as a good dump. The images came from our own converters (no DiscJuggler/popstation output tested). ZSO/LZ4 is refused with a message.
-    - **Still open:** the "corrupted image names the right files" check run end to end; NRG/ZIP/7z/m3u skipped (user); LibCrypt subchannel to the CD controller; ECM index built at start-up (blocks); errors shown in-game (First Boot menu), not just the log.
+    - **Done 2026-12-08:** the "corrupted image names the right files" check, end to end (`tools/test_disc_corruption.py`, skipped without a disc/ps1disc).
+    - **Still open:** NRG/ZIP/7z/m3u skipped (user); LibCrypt subchannel to the CD controller; ECM index built at start-up (blocks); errors shown in-game (First Boot menu), not just the log.
 - [ ] **Texture and model replacement, with dumpers (user request, 2026-12-05).** Let users supply HD textures and higher-quality 3D models.
   - **Texture increment 1 merged 2026-12-08:** runtime dump + packs + TIM/ZND disc dumper + procedural test pack (`docs/notes/texture-replacement.md`). Left: widescreen sprites, WEP/SHP/MPD textures, async PNG decode, models.
   - **Texture increment 2 merged 2026-12-08:** widescreen sprites, async pack loading, WEP/SHP/ZUD/MPD dumper, pack tools + author guide. Next: model replacement (glTF).
