@@ -407,6 +407,15 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - **Review:** three reviewer passes, with the fixes applied (shader compile errors fail the build; Vulkan 1.0 SPIR-V). The CRT warp credits Lottes (public domain), and the noise hash credits Wellons (public domain).
     - **On main:** 1350 tests, regress 5/5.
     - **Still open:** the settings-menu UI with live preview, and the user's questions in PROGRESS.
+- [ ] **Black frame insertion (user request, 2026-12-08).** Motion clarity like a CRT: show each game frame, then black for the rest of the refresh.
+  - Needs a display refresh that is a whole multiple of 60 Hz (120 → 1 lit + 1 black; 180 → 1+2; 240 → 1+3 or 2+2). The presenter must pace presents to the display (FIFO / swap interval 1), not "present when a new guest frame exists" as now.
+  - Settings → Video "Black frame insertion": Off (default) / On, plus a lit-to-black ratio at 240 Hz. Greyed out with a hint when the refresh isn't a multiple of 60, or with VRR active.
+  - Optional brightness boost to offset the dimming. A warning line for photosensitive players.
+  - *Done when:* at 120 Hz every other refresh is black with no frame drops or doubled lit frames over 10 minutes (measured with present timestamps), and Off is unchanged.
+- [ ] **Frame-rate cap setting (user request, 2026-12-08): 60 / 90 / 120 / 144 / 240.**
+  - **Today:** the presenter shows one picture per new guest frame (VBlank-driven, about 60 per second; VS itself draws 3D at 30 or less). It presents with no display pacing (Vulkan mailbox/immediate, GL swap interval 0). So output never goes above 60 distinct pictures per second, and a higher cap would only repeat frames.
+  - A cap above 60 becomes useful with frame generation (item below) or BFI. Add the setting with frame generation: the cap limits generated output, defaults to the display refresh, and is clamped to it.
+  - Pace presents to the display when capped (FIFO, or timed presents for 90/144 where a 60 Hz source doesn't divide evenly).
 - [ ] **Frame generation: FSR (user goal).** Generate in-between frames on the host, for example to show Vagrant Story's 30 fps 3D at 60 fps or more.
   - Needs the hardware renderer, plus motion vectors and depth from it. FSR needs Vulkan or D3D12, which the Vulkan-first renderer provides; frame generation is not offered on the OpenGL fallback.
   - **FSR 3 frame generation** (AMD FidelityFX SDK, MIT) works on any modern GPU.
