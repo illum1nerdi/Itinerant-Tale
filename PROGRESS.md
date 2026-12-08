@@ -8,7 +8,7 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 - **Runner (changed 2026-12-08 ~20:50 UTC, user decision):** the scheduled task `itinerant-loop` is **paused**. The loop runs again as a single `/loop` in one main session that reports progress in its own thread (the user found per-run sessions too hard to follow). The main session holds `.git/itinerant-loop.lock` while it merges the last workers; any old run session woken by an agent finishing must only file the report and stop. After those merges, testing pauses until the user restarts the loop.
 - **Handoff to the next main session (2026-12-08 ~21:40 UTC).** Start it with `/loop` (single thread). Merges 58 and 59 are done here.
   - **Merged by the /loop session:** input replay (merge 60). Model-replacement WEP/SHP depth branch `worktree-agent-a714c08521d533f30` held, not merged (report in `merged/*.held.md`).
-  - **Dispatched by the /loop session:** rect/sprite 11-bit vertices (implementer, `C:	mpect_sext.png`).
+  - **Dispatched by the /loop session:** rect/sprite 11-bit vertices (implementer, `C:\tmp\rect_sext.png`).
   - **Workers still running (dispatched by scheduled runs; each files its report when done):**
     - 16:9 state-load fallbacks (`C:\tmp\state16x9.png`);
     - SETTINGS as a title-menu entry (`C:\tmp	itle_settings.png`);
@@ -58,7 +58,7 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 
 ## Merge, 2026-12-08 (60): input replay in bug reports
 - **What:** a 5-minute RAM ring of per-VBlank pad words (`report_rings.h`, 18000 x 8 bytes, no allocation). Every F12 / L3+R3 / script / hang / crash report writes `inputs.txt`, a one-line `PS1_INPUT_SCRIPT`; summary.txt carries the replay command. Buttons only (no analog axes). 5 new unit tests.
-- **Evidence (main):** unit tests 1706 passed (fresh `build/tests` binary, 17:40 > merge 17:40:23). Full regress interp `-j 2`: 55/55 in 763 s; card fallbacks cutscene-16x9, map-field-button-16x9 (known; the 16:9 state-load worker is on it). Agent's A/B: replaying run A's inputs.txt reaches the same final zone/room/control state. `C:	mp\input_replay.png` (local).
+- **Evidence (main):** unit tests 1706 passed (fresh `build/tests` binary, 17:40 > merge 17:40:23). Full regress interp `-j 2`: 55/55 in 763 s; card fallbacks cutscene-16x9, map-field-button-16x9 (known; the 16:9 state-load worker is on it). Agent's A/B: replaying run A's inputs.txt reaches the same final zone/room/control state. `C:\tmp\input_replay.png` (local).
 - **Cleanup:** 21 merged worktrees removed (86 -> 140 GB free). The Git Bash junction check quoted wrong and found none, so `git worktree remove --force` ran with the junctions in place; git did not follow them (ISO 4.8 GB, external, game_assets checked afterwards; `extracted/` is a filtered extraction, last changed 08:58). New `tools/prune_worktree.ps1` removes every reparse point and checks before deleting; runbook step 2 uses it.
 - **Left:** replay from a mid-game save state; analog axes.
 
