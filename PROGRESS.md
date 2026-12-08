@@ -37,6 +37,24 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - The CRT mask, glow and brightness boost (1.25, which slightly clips highlights) are fixed for now: should they be settings like curvature?
 - **Dual-screen layout (asked 2026-12-05).** Which elements should move to the bottom screen by default? My proposal: the area map and HP/MP/RISK always; menus (equipment, inventory, workshop) open on the bottom screen while the game keeps running on top; the Chain/Defense gauges and target info stay on the top screen, because you watch them during combat timing. Not blocking: this needs the Android build, the hardware renderer and the HUD/UI work first.
 
+## Merge, 2026-12-08 (42): model replacement increment 1 (weapons)
+- `tools/dump_models.py`: WEP → skinned glTF (joints `bone<N>`) into ignored `game_assets/model_dump/`; all 418 WEPs reload identically (106 texture keys).
+- Runtime `model_replace.{h,cpp}` (cgltf v1.14, MIT, in THIRD_PARTY.md):
+  - WEP found in RAM from a projected vertex.
+  - Per-bone GTE matrices captured, so the model is skinned per bone (blade bone about 15.5° off the grip).
+  - Drawn at the weapon's OT position in the N× shadow and wide buffers; 1x VRAM unchanged.
+- Original procedural lathed sword in test-checker replaces the Wine Cellar weapon (95860e76b39dec9f).
+- **Evidence:** `C:\tmp\modelpack.png`, viewed.
+  - 4:3 3x: held and follows the hand through a swing.
+  - 16:9: held, but no swing in the captured frames.
+  - No pack: original blade unchanged.
+- **Tests:** 1627 unit tests; regress 52/52 recomp and 52/52 interp. Note: the merge was pushed together with a ROADMAP commit before these suites finished; they passed afterwards.
+- **Left:**
+  - a 16:9 swing check;
+  - non-ASCII pack paths;
+  - normals under non-uniform scale;
+  - characters (SHP) and rooms (MPD).
+
 ## Merge, 2026-12-08 (41): texture replacement increment 2
 - **Widescreen sprites** use replacements: every ready pack hit drawn (Wine Cellar 616797/616797, fight 1008336/1008336).
 - **Async loading:** pack index/decode on workers; entering the Wine Cellar with a 737-key 4x pack went from 116 ms worst frame to 41 ms (normal 30 fps rhythm), with 0.5 ms of pack work on the game thread. `PS1_TEXTURE_PACK_SYNC=1` restores the old path.
