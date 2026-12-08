@@ -1,0 +1,58 @@
+# Making a texture pack
+
+A texture pack replaces the game's textures with your own pictures at a higher resolution. The game's own VRAM never changes, so a pack can't break the game: it only changes what the window shows at an internal resolution of 2x or more, and in widescreen. How it works inside: [notes/texture-replacement.md](notes/texture-replacement.md).
+
+**Never share or commit the game's textures.** Dumps are pictures of Square Enix's art taken from your own disc. They stay on your machine (`game_assets/` and `texture_packs/` are ignored by git). A pack you publish should hold only your own paintings, never the dumped pictures or traces of them.
+
+## 1. Find out what to replace
+
+Every texture has a **key**, a name made from the texture's contents: `<tex>_<clut>` (16 + 8 hex digits). The same texture has the same key in every run, room and VRAM position.
+
+- **Runtime dump:** run the game with `PS1_TEXTURE_DUMP=1` (or the debug menu's Actions page, "Dump textures") and play through what you want to cover. Each texture the game draws is written once to `game_assets/texture_dump/<key>.png`, as the game shows it (colours and transparency included). The folder fills up over many runs.
+- **Disc dump:** `python -I tools/dump_textures.py "ISO/<your disc>.cue"` writes every texture it can read from the disc to `game_assets/texture_disc_dump/`, with an `index.tsv` saying where each came from:
+  - **rooms:** each zone's texture pages, through each colour table its rooms' polygons use (exact `<tex>_<clut>` keys, the same the runtime dumps);
+  - **characters, weapons, shields:** the textures in `OBJ/*.SHP`, `OBJ/*.WEP` and each enemy bundle `MAP/*.ZUD`, as `<tex>.png` (see "any CLUT" below), drawn with the file's first palette;
+  - plain TIM images (`BG/*.TIM` and others).
+- **Index:** `python -I tools/texture_pack.py index game_assets/texture_dump game_assets/texture_disc_dump` writes `game_assets/texture_dump/textures.tsv`: one row per key, with its size and what it is (zone and room, character or weapon file) wherever the disc dump knows it. Keys seen only at run time (menus, effects, text) say so.
+
+## 2. Paint
+
+- **Size:** a whole multiple of the original, 1x to 8x, the same in both directions. A 128x128 texture can be 256x256, 512x512 or 1024x1024, never 300x300 or 256x512. Use the same factor across a set of textures that sit side by side, or the seams will show.
+- **Layout:** keep the layout of the original. A texture is a sheet: the game draws small parts of it on different polygons. Your picture is cut up the same way, so each part must stay where it was. A part is never sampled outside its own rectangle, so bleeding from neighbours is not a problem.
+- **Transparency** (the alpha channel):
+  - below 64: a hole (nothing is drawn);
+  - 64 to 191: semi-transparent (blended where the game blends that polygon);
+  - 192 and up: solid.
+
+  Keep the holes where the original has them: the game's geometry expects them (a fence, a cut-out leaf). Edges stay hard at your resolution, so paint clean cut-outs.
+- **Colour:** the game still tints the result by the polygon's lighting, exactly as it tints the original. Paint at the original's brightness.
+- **Any CLUT:** `<tex>.png` (no `_<clut>`) replaces the texture under every palette. Use it for characters and weapons (their palette is built at run time: a weapon's material, a character's poison flash) and for textures with animated palettes (each palette state is its own exact key). An exact `<tex>_<clut>.png` wins over a `<tex>.png`.
+
+## 3. Put it together
+
+A pack is a folder of `<key>.png` files; subfolders are fine (sort by zone, by character...). Put it in `texture_packs/<name>/` next to the game (or in `assets/texture_packs/`), then choose it in **Settings > Video > Texture pack**. Switching is live.
+
+Check it before you share it:
+
+```
+python -I tools/texture_pack.py validate texture_packs/<name> --dump game_assets/texture_dump --dump game_assets/texture_disc_dump
+```
+
+This lists errors (a name that is not a key, a size that is not a whole multiple, a key no dump has seen) and warnings (a picture with no solid pixel, holes moved, semi-transparent pixels where the original has none). Fix the errors; look at each warning.
+
+## 4. What to expect
+
+- Packs show at **internal resolution 2x and up** (Settings > Video), and in **widescreen** (polygons and sprites). At 1x and 4:3 the window shows the original.
+- **Loading:** pictures are decoded on worker threads. The game asks for a room's pictures while the room loads; if one is not ready when it is first drawn, the original shows for a frame or two instead of the game waiting. Very large pictures (8x of a 256x256 page is 2048x2048) take longest.
+- **Memory:** every decoded picture stays in memory until you change packs (RGBA: a 1024x1024 picture is 4 MB).
+- **Not replaced:** effects that draw the screen back into itself (the map fade, the glow, the menu crossfade): they sample pictures the game drew, not textures it loaded.
+
+## Environment variables (testing)
+
+| Variable | What it does |
+|---|---|
+| `PS1_TEXTURE_PACK=<name or folder>` | choose a pack (`none` for none) |
+| `PS1_TEXTURE_PACKS_DIR=<folder>` | another folder to look for packs in (first) |
+| `PS1_TEXTURE_DUMP=1`, `PS1_TEXTURE_DUMP_DIR=<folder>` | dump textures as they are drawn |
+| `PS1_TEXTURE_PACK_SYNC=1` | decode on the game thread at first use (comparisons only: it hitches) |
+| `PS1_FRAME_TIMES=1` | log each VBlank's game-thread time and the part spent on pack work |
