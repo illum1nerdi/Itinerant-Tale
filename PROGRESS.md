@@ -9,6 +9,7 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 - **In flight (dispatched 2026-12-08 ~16:35 by the scheduled loop, 2 Sonnet implementers, worktree branches named in their reports):**
   1. 16:9 state-load fallbacks: make `cutscene-16x9` and `map-field-button-16x9` pass from the cached state (`--strict-state`); look at `map-field-no-trails` `no_state`. Contact sheet `C:\tmp\state16x9.png`.
   2. Settings as a real title-menu entry (title half only; in-game bar later). Native-look condition applies. Contact sheet `C:\tmp\title_settings.png`.
+- **Cleanup backlog:** about 90 old agent worktrees in `.claude/worktrees/` (79 GB free on C: on 2026-12-08). Remove the merged ones a few per run, junction-safe (runbook step 2), including today's six merged agents. Also remove the stopped models agent's worktree and delete its branch `worktree-agent-a238d91364939e5b7`: it holds a never-pushed commit with a dump-derived .gltf.
 - **Next ROADMAP items:** Settings in-game main-menu bar (after the title half merges); recompiler archive (after the queue, plan in docs/notes/recomp-archive-plan.md); glow timing checks with the machine to itself.
 
 ## Questions for the user
