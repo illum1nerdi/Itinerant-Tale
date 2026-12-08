@@ -71,7 +71,7 @@ The user wants the loop to be cheap. Measured 2026-12-08: parallel Opus worktree
 - **Keep agent tasks small:** one increment, roughly an hour of work. If an item is big, split it in ROADMAP first. A smaller task means a shorter history and fewer tokens per request.
 - **The main session:**
   - Start a fresh session when the history gets long, roughly once a day of loop time. Leave a handoff note in PROGRESS for any in-flight branches.
-  - While only waiting on agents, schedule wakeups 30-60 min apart.
+  - While only waiting on agents, schedule wakeups 15-30 min apart (user decision, 2026-12-08).
   - Agents notify on completion; never poll.
 - **Screenshots:** read them sparingly, one or two per run, not the whole filmstrip.
 - **Worktree hygiene:** after merging an agent branch, remove its worktree. Each holds junctions to `ISO`, `extracted`, `external` and `game_assets`.
