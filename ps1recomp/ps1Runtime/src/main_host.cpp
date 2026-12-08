@@ -3395,6 +3395,12 @@ int main(int argc, char *argv[]) {
   ps1::Memory memory;
   ps1::gpu::GPU gpu;
   g_gpu = &gpu;
+  // The title menu's own SETTINGS entry paints its label into VRAM (vs_title.cpp).
+  vs_title_set_vram_access(
+      [] { return reinterpret_cast<const uint16_t *>(g_gpu->getVRAM()); },
+      [](int x, int y, int w, int h, const uint16_t *words) {
+        g_gpu->writeVramWords(x, y, w, h, words);
+      });
   gpu.setDither(ps1::gpu::filterSettings().currentDither());
   gpu.setTrueColor(ps1::gpu::filterSettings().trueColor.load(std::memory_order_relaxed));
   gpu.setHiResDither(ps1::gpu::filterSettings().hiResDither.load(std::memory_order_relaxed));
@@ -6766,7 +6772,7 @@ int main(int argc, char *argv[]) {
     // The title screen's "Settings" hint, while the wheel waits for input.
     {
       static int hintIcons = -2;
-      const bool want = vs_title_menu_active() &&
+      const bool want = vs_title_menu_active() && !vs_title_settings_entry_active() &&
                         g_settingsPause.load(std::memory_order_acquire) == 0;
       const int iconsNow = g_promptIcons.load(std::memory_order_relaxed);
       if (want && (!ps1::gpu::osd().hintShown() || iconsNow != hintIcons)) {

@@ -48,6 +48,11 @@ void psyq_entry_hook(const char *name, recomp_context *ctx);
 /// From inside an entry hook: the translated function gets `value` as its
 /// argument a<index> (0..3) instead of the caller's.
 void psyq_entry_hook_set_arg(int index, uint32_t value);
+/// From inside an entry hook: the translated function runs with $r<index>
+/// (1..31) set to `value` (a callee-saved register keeps it for the caller,
+/// whose function restores it on return). Use sparingly: it changes the
+/// game's own variables (vs_title.cpp's menu selection).
+void psyq_entry_hook_set_reg(int index, uint32_t value);
 /// Diagnostic entry hooks (src/psyq/psyq_diag.cpp), inert unless enabled.
 void psyq_register_diag();
 /// Vagrant Story instant storage chest hooks (src/psyq/vs_chest.cpp).
@@ -119,6 +124,21 @@ void vs_title_settings_request(uint32_t forVblanks);
 /// Called on the game thread from the wheel's frame when a request is due;
 /// it returns once the menu is closed (the game is paused meanwhile).
 void vs_title_set_pause_handler(void (*handler)());
+/// The title menu's own SETTINGS entry (a fifth wheel row, art built in RAM
+/// from the disc's own title labels) is up: the "Settings" hint isn't shown.
+bool vs_title_settings_entry_active();
+/// VRAM access for the entry's art (game thread): `read` is the live 1024x512
+/// 16-bit VRAM, `write` uploads a rectangle (GPU::writeVramWords).
+void vs_title_set_vram_access(const uint16_t *(*read)(),
+                              void (*write)(int x, int y, int w, int h, const uint16_t *words));
+/// Entry hook on VSync (BOOT 0x8001F6C4): the wheel loop's VSync(-1) after the
+/// pad read runs the fifth entry (vs_title.cpp).
+/// The SETTINGS label composed from the source labels' 4-bit texel images
+/// (each 128x32, row-major, one texel per byte: NewGame, Continue, Sound).
+/// False when they are not the game's art (so the entry stays off).
+/// Pure; unit-tested without any game data (test_vs_title.cpp).
+bool vs_title_compose_settings(const uint8_t *newGame, const uint8_t *cont, const uint8_t *sound,
+                               uint8_t out[128 * 32]);
 
 // Save states (runtime/save_state.h): the game hooks' own state, in the
 // state's HOST section; the warp and action queues are dropped on a load.

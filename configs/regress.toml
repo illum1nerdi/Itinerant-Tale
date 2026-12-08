@@ -811,6 +811,22 @@ expect = ['\[settings\] Settings menu opened', '\[settings\] game\.list_paging =
           '\[settings\] Settings menu closed(?! \()', 'wait:0x800F51C0=0x3F/3000 met']
 forbid = ['\[settings\] Settings menu closed \(window closed\)']
 
+# SETTINGS as a fifth entry of the title's own wheel (src/psyq/vs_title.cpp):
+# its label is composed in RAM from the title's own pictures. From NEW GAME,
+# Up wraps to SETTINGS; Start opens the Settings menu (walked as above);
+# Back returns to the title; Down wraps to NEW GAME, and Start begins it (the
+# BATTLE menu state 0x800F51C0 reads 0x3F once the opening has loaded).
+[[checkpoint]]
+name = "settings-title-entry"
+seconds = 30
+shots = 0
+input = "wait:0x800EFDF8=1/3000,+200:up,+200:start,+500:down,+200:start,wait:0x800F51C0=0x3F/3000"
+env = ["PS1_SETTINGS_SCRIPT=r1,r1,down,down,down,down,right,back"]
+expect = ['\[title\] SETTINGS entry built', '\[title\] SETTINGS entry selected',
+          '\[settings\] Settings menu opened', '\[settings\] Settings menu closed(?! \()',
+          'wait:0x800F51C0=0x3F/3000 met']
+forbid = ['\[settings\] Settings menu closed \(window closed\)', 'SETTINGS entry off']
+
 # A fresh run with the settings.toml that one saved: list paging stays off.
 [[checkpoint]]
 name = "settings-title-reload"

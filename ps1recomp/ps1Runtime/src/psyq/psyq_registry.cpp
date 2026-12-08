@@ -56,6 +56,9 @@ namespace {
 // Arguments an entry hook replaces (a0..a3), applied after the restore.
 thread_local uint32_t g_args[4];
 thread_local uint32_t g_argMask = 0;
+// Other registers an entry hook replaces on purpose (psyq_entry_hook_set_reg).
+thread_local uint32_t g_regs[32];
+thread_local uint32_t g_regMask = 0;
 } // namespace
 void psyq_register_arg_hook(const char *name, PsyqHleFn fn) {
   hookRegistry()[name] = fn;
@@ -90,6 +93,10 @@ void psyq_entry_hook(const char *name, recomp_context *ctx) {
   uint32_t outerArgs[4];
   std::copy(g_args, g_args + 4, outerArgs);
   g_argMask = 0;
+  const uint32_t outerRegMask = g_regMask;
+  uint32_t outerRegs[32];
+  std::copy(g_regs, g_regs + 32, outerRegs);
+  g_regMask = 0;
   it->second(ctx);
   const bool args = argHooks().count(it->first) != 0;
   for (int i = 1; i < 32; ++i)
@@ -98,8 +105,20 @@ void psyq_entry_hook(const char *name, recomp_context *ctx) {
   for (int i = 0; i < 4; ++i)
     if (g_argMask & (1u << i))
       ctx->r[4 + i] = g_args[i];
+  for (int i = 1; i < 32; ++i)
+    if (g_regMask & (1u << i))
+      ctx->r[i] = g_regs[i];
+  g_regMask = outerRegMask;
+  std::copy(outerRegs, outerRegs + 32, g_regs);
   g_argMask = outerMask;
   std::copy(outerArgs, outerArgs + 4, g_args);
+}
+
+void psyq_entry_hook_set_reg(int index, uint32_t value) {
+  if (index < 1 || index > 31)
+    return;
+  g_regs[index] = value;
+  g_regMask |= 1u << index;
 }
 
 void psyq_entry_hook_set_arg(int index, uint32_t value) {
