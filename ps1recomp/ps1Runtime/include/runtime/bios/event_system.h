@@ -22,6 +22,8 @@ struct Event {
   // driver's critical section) and queued again by EnableEvent. CloseEvent
   // discards them.
   uint8_t heldTicks = 0;
+  // When each held tick was due (PendingCallback::dueNs), oldest first.
+  int64_t heldDueNs[8] = {};
 };
 
 struct PendingCallback {
@@ -36,6 +38,9 @@ struct PendingCallback {
   // latched waits for EnableEvent (Event::heldTicks); one whose event was
   // closed is dropped. -1 for everything else.
   int rcntEvent = -1;
+  // Root-counter ticks: the steady-clock time (ns) the tick was due, 0 if
+  // unknown. The handler's SPU writes are stamped with it (spu::setWriteTime).
+  int64_t dueNs = 0;
 };
 
 class EventSystem {
@@ -53,7 +58,7 @@ public:
   uint32_t disableEvent(uint32_t eventId);
 
   // Internal Emulator Functions (e.g. called by simulated hardware)
-  void triggerEvent(uint32_t classId, uint32_t specId);
+  void triggerEvent(uint32_t classId, uint32_t specId, int64_t dueNs = 0);
   void tick(); // Evaluate events
 
   // Process callbacks queued by triggerEvent / queueCallback.

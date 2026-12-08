@@ -639,6 +639,42 @@ static void recordAudio(const uint8_t *data, int len) {
   std::fflush(f);
 }
 
+// `PS1_SPU_TRACE=<path>`: every SPU register write the game makes, and its
+// reads of the registers the hardware updates (envelope level, repeat
+// address, ENDX, SPUSTAT), one line each: "<tick> W|R <offset> <value>" in
+// hex, offset from 1F801C00h. `PS1_SPU_TRACE_TICK=<addr>` names a u16 in
+// guest RAM to stamp each line with (VS: the sound driver's tick counter
+// 0x8002F54C), so the stream lines up with a reference emulator's
+// (tools/sfx_compare.py). A data capture like PS1_WAV, not a log: it goes
+// straight to its file (opt-in, never on by default), flushed every few
+// thousand lines, so a killed run keeps nearly all of it.
+static std::FILE *g_spuTraceFile = nullptr;
+static uint32_t g_spuTraceTickAddr = 0;
+static void spuTrace(char kind, uint32_t offset, uint16_t value, uint64_t sample) {
+  static std::atomic<uint32_t> lines{0};
+  if (kind == 'K') { // mixer thread: the sample at which a key-on/off was heard
+    fmt::print(g_spuTraceFile, "{:X} K {:03X} {:04X}\n", sample, offset, value);
+    return;
+  }
+  uint32_t tick = 0;
+  if (g_spuTraceTickAddr && ps1::detail::g_emuptr_ram)
+    std::memcpy(&tick, ps1::emuptr_translate(g_spuTraceTickAddr), 2);
+  fmt::print(g_spuTraceFile, "{:04X} {} {:03X} {:04X}\n", tick, kind, offset, value);
+  if (++lines % 4096 == 0)
+    std::fflush(g_spuTraceFile);
+}
+static void setupSpuTrace(ps1::spu::SPU &spu) {
+  const char *path = std::getenv("PS1_SPU_TRACE");
+  if (!path || !*path)
+    return;
+  g_spuTraceFile = std::fopen(path, "w");
+  if (!g_spuTraceFile)
+    return;
+  if (const char *t = std::getenv("PS1_SPU_TRACE_TICK"))
+    g_spuTraceTickAddr = static_cast<uint32_t>(std::strtoul(t, nullptr, 0));
+  spu.setAccessTrace(&spuTrace);
+}
+
 // Output volume, 0..256 (256 = the SPU's own level): [audio] volume (0..1)
 // in controls.toml or settings.toml, default 0.5 (the faithful level was too
 // loud for the user, 2026-12-06); PS1_VOLUME (0..1) overrides. The menus
@@ -3252,6 +3288,7 @@ int main(int argc, char *argv[]) {
 
   // SDL2 Audio
   g_spu = &spu;
+  setupSpuTrace(spu);
   // The SDL callback mixes ~23 ms at a time: place each register write at its
   // moment within that window, so key-ons keep their spacing.
   spu.setRealtimeScheduling(true);
@@ -4021,7 +4058,10 @@ int main(int argc, char *argv[]) {
   // speed, so the sound driver keeps real time), fixed
   // per frame like framePeriodUs, so `due` never runs backwards.
   double rcScale = 1.0, nextRcScale = 1.0;
-  auto rootCounterEvents = [&bios, &rcScale](double frameFrac, bool frameEnd) {
+  // `startNs`/`periodNs` (steady clock) place the frame in wall time, so each
+  // tick carries the time it was due (0: unknown, as in lockstep).
+  auto rootCounterEvents = [&bios, &rcScale](double frameFrac, bool frameEnd, int64_t startNs,
+                                              int64_t periodNs) {
     static uint64_t delivered[3] = {};
     static double owedAtStart[3] = {};
     int count = 0;
@@ -4037,7 +4077,12 @@ int main(int argc, char *argv[]) {
       const double perFrame = std::min(clock / c.target / 60.0, 64.0) * rcScale;
       const double due = owedAtStart[n] + perFrame * std::clamp(frameFrac, 0.0, 1.0);
       while (static_cast<double>(delivered[n]) + 1.0 <= due) {
-        bios.triggerRootCounterEvent(n);
+        const double dueFrac =
+            std::clamp((static_cast<double>(delivered[n]) + 1.0 - owedAtStart[n]) / perFrame, 0.0,
+                       1.0);
+        bios.triggerRootCounterEvent(
+            n, startNs ? startNs + static_cast<int64_t>(dueFrac * static_cast<double>(periodNs))
+                       : 0);
         ++delivered[n];
         ++count;
       }
@@ -4049,6 +4094,7 @@ int main(int argc, char *argv[]) {
 
   auto vblankTick = [&](bool waiting) {
     using namespace std::chrono;
+    int64_t endStartNs = 0, endPeriodNs = 0; // the ending frame in wall time (not in lockstep)
     // The CD drive runs on guest time, in slices between VBlanks: whole
     // VBlanks so far (g_hwTicks) plus the current frame's progress, the same
     // clock the scanline counter reads. It waits for the game to acknowledge
@@ -4124,7 +4170,10 @@ int main(int argc, char *argv[]) {
           return static_cast<double>((steady_clock::now() - frameStart).count()) /
                  static_cast<double>((next - frameStart).count());
         };
-        if (rootCounterEvents(frameFrac(), false))
+        const int64_t startNs =
+            duration_cast<nanoseconds>(frameStart.time_since_epoch()).count();
+        const int64_t periodNs = duration_cast<nanoseconds>(next - frameStart).count();
+        if (rootCounterEvents(frameFrac(), false, startNs, periodNs))
           return; // let the game thread run the handlers
         // A guest idle loop (Bios::idleWait) has nothing to do until the
         // next tick, so sleep until it rather than spin -- in short steps,
@@ -4163,7 +4212,7 @@ int main(int argc, char *argv[]) {
           else
             std::this_thread::sleep_until(std::min(next, now + microseconds(1000)));
           cdSlice();
-          if (rootCounterEvents(frameFrac(), false))
+          if (rootCounterEvents(frameFrac(), false, startNs, periodNs))
             return;
         }
       }
@@ -4176,6 +4225,9 @@ int main(int argc, char *argv[]) {
       nextRcScale = loadTurboActive() ? g_baseSpeed / frameSpeed : 1.0;
       const auto period = microseconds(static_cast<int64_t>(16667 / frameSpeed));
       framePeriodUs.store(period.count(), std::memory_order_relaxed);
+      // The frame that ends now, for the rest of its root-counter ticks.
+      endStartNs = duration_cast<nanoseconds>(frameStart.time_since_epoch()).count();
+      endPeriodNs = duration_cast<nanoseconds>(next - frameStart).count();
       next += period;
       // Resync after six frames of backlog, at any speed (100 ms at 1x).
       if (now - next > 6 * period) {
@@ -4192,7 +4244,7 @@ int main(int argc, char *argv[]) {
     // Hardware tick, paced by the wall clock rather than by presentation.
     g_hwTicks.fetch_add(1, std::memory_order_relaxed);
     // The rest of the frame's root-counter ticks (all of them in lockstep).
-    rootCounterEvents(1.0, true);
+    rootCounterEvents(1.0, true, endStartNs, endPeriodNs);
     // The frame that starts now: its period was set above at currentSpeed().
     rcScale = std::min(nextRcScale, 1.0);
     if (!step)

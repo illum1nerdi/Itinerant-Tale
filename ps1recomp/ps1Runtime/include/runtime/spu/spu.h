@@ -52,7 +52,18 @@ struct Voice {
   // ADPCM decode state
   int16_t prevSample1 = 0;   // s(n-1)
   int16_t prevSample2 = 0;   // s(n-2)
-  uint32_t currentAddr = 0;  // byte address in SPU RAM
+  uint32_t currentAddr = 0;  // byte address in SPU RAM of the block playing
+  // The block at currentAddr has been read (its samples are in
+  // decodedSamples); its flags take effect when its last sample is passed.
+  bool hasBlock = false;
+  uint8_t blockFlags = 0;
+  // Still in the first block after key-on: a repeat-address write here
+  // doesn't stop loop-start flags from setting it (psx-spx; SwanStation).
+  bool firstBlock = false;
+  // The game wrote the repeat address while the voice played: loop-start
+  // flags no longer overwrite it until the next key-on (VS steers its
+  // streamed cutscene voices this way).
+  bool ignoreLoopAddress = false;
   uint32_t pitchCounter = 0; // 4.12 fixed-point accumulator
 
   // Decoded sample buffer (28 samples from current ADPCM block)
@@ -76,6 +87,13 @@ struct ReverbConfig {
   int16_t volumeLeft = 0;
   int16_t volumeRight = 0;
 };
+
+/// Stamp the game thread's SPU register writes with this steady-clock time
+/// (ns) instead of the time they are made; 0 goes back to the current time.
+/// Set around each sound-driver tick (a root-counter event handler) to the
+/// time the tick was due: ticks often run two at a time, and stamped by
+/// when they ran a note one tick long collapsed to nothing in the mixer.
+void setWriteTime(int64_t ns);
 
 // SPU Class
 class SPU {
@@ -110,6 +128,15 @@ public:
   // Register I/O -- called by Memory I/O routing
   void writeRegister(uint32_t addr, uint16_t val);
   uint16_t readRegister(uint32_t addr) const;
+
+  /// Debug trace of the game's register accesses (`PS1_SPU_TRACE`): called on
+  /// the game thread for every register write ('W') and for reads of the
+  /// registers the hardware updates itself ('R': 0x0C, 0x0E, ENDX, SPUSTAT);
+  /// and on the mixer thread when a key-on or key-off reaches the voices
+  /// ('K': `sample` is the mixer's sample clock then). `offset` is relative
+  /// to 1F801C00h.
+  using AccessTrace = void (*)(char kind, uint32_t offset, uint16_t value, uint64_t sample);
+  void setAccessTrace(AccessTrace fn) { trace_ = fn; }
 
   // Tick: generate samples for the audio callback
   // outputBuffer is interleaved stereo S16 (left, right, left, right...)
@@ -245,6 +272,7 @@ private:
 
   // Thread safety
   mutable std::mutex mutex_;
+  AccessTrace trace_ = nullptr;
 
   // Register writes that change what the mixer plays (voice registers,
   // KON/KOFF, PMON/NON/EON) are queued with the time they were made and
@@ -258,6 +286,7 @@ private:
     uint16_t value;
   };
   std::vector<PendingWrite> pending_;
+  static constexpr int64_t kReplayDelayNs = 12'000'000; // see generateSamples
   bool realtime_ = false;
   int64_t lastMixTimeNs_ = 0;
   uint16_t voiceRegShadow_[0xC0] = {}; // what the game last wrote (readback)
@@ -277,6 +306,7 @@ private:
   uint16_t queuedCount_[48] = {};
   uint16_t queuedLatest_[48] = {};
   void applyRegister(uint32_t offset, uint16_t val);
+  uint16_t readRegisterLocked(uint32_t addr) const;
   void applyPending(size_t count);
   void replayWrite(const PendingWrite &w);
 
@@ -294,7 +324,10 @@ private:
                     int16_t prevVoiceOutput);
   int16_t decodeAdpcmSample(Voice &v);
   void advanceAdpcmBlock(Voice &v);
-  void tickAdsr(Voice &v);
+  static void tickAdsr(Voice &v);
+  // ENVX (the envelope level, 0x0C) as the game would read it now: the
+  // mixer's state walked forward through the queued writes (readRegister).
+  uint16_t projectedEnvelope(uint32_t voiceIdx) const;
   void keyOnVoice(uint32_t idx);
   void keyOffVoice(uint32_t idx);
   void tickNoiseGenerator();

@@ -335,7 +335,10 @@ public:
 
   /// Root counter n reached its target (BIOS DeliverEvent(0xF2000000+n, 2)):
   /// queues the handler of an EvMdINTR event for the game thread.
-  void triggerRootCounterEvent(int n) { eventSystem_.triggerEvent(0xF2000000u + n, 2); }
+  // `dueNs`: when the tick was due (steady clock), 0 if unknown.
+  void triggerRootCounterEvent(int n, int64_t dueNs = 0) {
+    eventSystem_.triggerEvent(0xF2000000u + n, 2, dueNs);
+  }
 
   /// Re-entrancy guard for `drainPendingCallbacks`.
   ///
