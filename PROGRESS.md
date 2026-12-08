@@ -6,9 +6,8 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 
 ## Loop state (read first; updated by every loop run, see docs/loop-runbook.md)
 - **Runner:** local scheduled task `itinerant-loop`, every 20 min, a fresh session per run. Lock: `.git/itinerant-loop.lock`; agent reports: `.git/loop-reports/`.
-- **Held by the interactive session (2026-12-08 ~11:00)** until its merge queue empties: save-state tests (`worktree-agent-a1f87433033ad59b0`).
-- **In flight:** none besides the above.
-- **Next ROADMAP items:** Settings as a real title-menu entry (unblocked by the glow merge); recompiler archive (after the queue, plan in docs/notes/recomp-archive-plan.md); glow timing checks with the machine to itself.
+- **In flight:** none (2026-12-08 ~11:40: the interactive session merged glow, international, icons, models, text and save-state tests, and released the lock).
+- **Next ROADMAP items:** investigate the two 16:9 card fallbacks and the minimap `no_state` (state-load gaps); Settings as a real title-menu entry (unblocked by the glow merge); recompiler archive (after the queue, plan in docs/notes/recomp-archive-plan.md); glow timing checks with the machine to itself.
 
 ## Questions for the user
 - **Disk cleanup (2026-12-08):** may the loop delete the merged agent worktrees in `.claude/worktrees/` (about 55, junctions removed first)? About 27 unmerged ones are listed separately for you to decide.
@@ -44,6 +43,11 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - The CRT mask, glow and brightness boost (1.25, which slightly clips highlights) are fixed for now: should they be settings like curvature?
 - **Dual-screen layout (asked 2026-12-05).** Which elements should move to the bottom screen by default? My proposal: the area map and HP/MP/RISK always; menus (equipment, inventory, workshop) open on the bottom screen while the game keeps running on top; the Chain/Defense gauges and target info stay on the top screen, because you watch them during combat timing. Not blocking: this needs the Android build, the hardware renderer and the HUD/UI work first.
 
+## Merge, 2026-12-08 (50): regress starts from_save checkpoints from a cached save state
+- **What:** `tools/regress.py` makes one state per fixture (card load, then save) and caches it in `game_assets/test_fixtures/states/`, keyed by exe+card+script hash. `from_save` checkpoints load it at VBlank 1 (`PS1_STATE_LOAD`), before any logo, title or card screen. Card path kept for warp/`load`/`from_card`/`no_state` checkpoints and `--no-state`. A checkpoint that fails from the state and passes from the card is reported as "PASS (card fallback)"; `--strict-state` fails it.
+- **Evidence:** per checkpoint 9.7 → 3.0 s (first-fight-menu), 12.0 → 5.1 s (every-submenu), 10.5 → 4.4 s (map-field-button). Early-load proof run `runs/20261208-102258-proof`: state loaded at VBlank 1, first lit frame is the field with the ring menu. Full regress on main after merge: 52/52 (-j 2, 552 s, including first-time state creation).
+- **Follow-up:** two checkpoints passed only from the card: `cutscene-16x9` and `map-field-button-16x9` (16:9 setup may not survive a state load). Three are marked `no_state` (l2-shortcut-panel, map-field-no-trails, debug-actions-reload); the minimap one may mean a state misses host-side map state.
+
 ## Merge, 2026-12-08 (49): game text dumper, rebuilder and translation packs (increment 1)
 - **What:** `tools/dump_text.py` dumps the user's disc to `game_assets/text_dump/` (5804 strings, 202 blocks, byte-identical reimport). `PS1_TEXT_PACK` swaps strings in speech balloons and menu rows, served from a host-text region (disc and RAM untouched). `tools/make_test_text_pack.py` builds a procedural pseudo-localised pack into ignored `game_assets/`. Docs: `docs/notes/text-packs.md`.
 - **Reviewer fixes:** the region installs at pack load; entries past the 8 MB cap are dropped; the string scan covers RAM and scratchpad only; save states record the pack identity and warn on a mismatch.
@@ -72,7 +76,7 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 - **Not yet checked (needs the machine to itself):** the afterglow trail in motion, the under-0.5 ms at 4K figure (`PS1_GLOW_BENCH`), GL/GLES smoke, the 8 px at 1x overscan figure.
 - **Also today:** the recompiled build is mothballed (interp-only testing, archive plan in `docs/notes/recomp-archive-plan.md`); test windows never take focus (`PS1_NO_FOCUS`, 92ea0e5).
 
-## Handoff, 2026-12-08: in-flight worktree branches (for the next loop session)
+## Handoff, 2026-12-08: in-flight worktree branches (DONE: all four merged 2026-12-08, entries 45-49; kept for the history)
 **All four were stopped mid-task at the user's request** (token budget).
 - None had committed. Their unfinished work is saved as one local `wip:` commit on each branch: unreviewed, unpushed, and not yet compiled or tested.
 - Treat each as a starting point. Review it, finish it with one sonnet agent at a time, and verify it before merging.
