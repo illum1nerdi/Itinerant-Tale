@@ -50,7 +50,7 @@ TEST(Rumble, StateHonoursTheSettings) {
   s.configure(false, 100);
   EXPECT_FALSE(s.levels(10).any());
   s.configure(true, 100);
-  s.clear();
+  s.setMotors(0x40, 0, 10);
   EXPECT_FALSE(s.levels(10).any()) << "the game switched vibration off";
 }
 

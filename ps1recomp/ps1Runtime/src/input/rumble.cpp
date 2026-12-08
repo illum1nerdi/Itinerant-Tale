@@ -1,6 +1,14 @@
 #include "runtime/input/rumble.h"
 
+#include <chrono>
+
 namespace ps1::input {
+
+uint64_t rumbleNowMs() {
+  return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                   std::chrono::steady_clock::now().time_since_epoch())
+                                   .count());
+}
 
 RumbleLevels decodeRumble(uint8_t small, uint8_t large, bool enabled, int strengthPercent) {
   RumbleLevels out;

@@ -1105,9 +1105,19 @@ static void configureRumble(ps1::input::RumbleState &r) {
 // alignment table 00 01 FF FF FF FF at 0x8004A51C. Called each VBlank, which
 // is the refresh the timeout in RumbleState counts on. A pad that is not a
 // DualShock (the record's mode byte 0) gets 40 00, which decodes to off.
-static void pumpGameRumble(ps1::Memory &mem, ps1::input::InputController &input) {
-  constexpr uint32_t kActuators = 0x80050198;
-  input.rumble().setMotors(mem.read8(kActuators), mem.read8(kActuators + 1), SDL_GetTicks64());
+// `actuators` is the game TOML's [input] rumble_actuator_addr (0 = none).
+static void pumpGameRumble(ps1::Memory &mem, ps1::input::InputController &input,
+                           uint32_t actuators) {
+  using ps1::input::PadType;
+  if (!actuators)
+    return; // the game's TOML names no actuator pair: the SIO path alone
+  // The emulated pad is reported as plain (nothing sets another type), yet
+  // the game still drives its actuator record, so only "no pad" gates the
+  // pump; the SIO path keeps its stricter analog/DualShock check.
+  if (input.getPadType(0) == PadType::None)
+    return;
+  input.rumble().setMotors(mem.read8(actuators), mem.read8(actuators + 1),
+                           ps1::input::rumbleNowMs());
 }
 
 // Once per host loop: the motor levels go to every open pad when they change
@@ -1117,7 +1127,7 @@ static void serviceRumble(const ps1::input::RumbleState &r,
                           const std::vector<SDL_GameController *> &pads) {
   static ps1::input::RumbleLevels last{};
   static uint64_t lastSend = 0;
-  const uint64_t now = SDL_GetTicks64();
+  const uint64_t now = ps1::input::rumbleNowMs();
   const auto lv = r.levels(now);
   const bool changed = !(lv == last);
   if (changed)
@@ -3668,6 +3678,9 @@ int main(int argc, char *argv[]) {
   // the game is in its first-person view; the right stick then drives the
   // d-pad instead of the camera shoulders (host_bindings.h).
   uint32_t firstPersonFlag = 0;
+  // `[input] rumble_actuator_addr = "0x..."`: the guest pair of bytes (small
+  // motor, large motor) the game's libpad would send with each pad poll.
+  uint32_t rumbleActuators = 0;
   // `[prompt_icons]`: where the game keeps its button icons in VRAM; our own
   // (assets/icons) are painted over them (runtime/gpu/icon_swap.h).
   ps1::gpu::IconSwap iconSwap;
@@ -3740,6 +3753,11 @@ int main(int argc, char *argv[]) {
               std::stoul(toml::find<std::string>(in, "first_person_flag"), nullptr, 16));
           fmt::print("[Config] first-person flag at 0x{:08X}: right stick = d-pad there\n",
                      firstPersonFlag);
+        }
+        if (in.contains("rumble_actuator_addr")) {
+          rumbleActuators = static_cast<uint32_t>(
+              std::stoul(toml::find<std::string>(in, "rumble_actuator_addr"), nullptr, 16));
+          fmt::print("[Config] rumble actuators at 0x{:08X}\n", rumbleActuators);
         }
       }
       if (cfg.contains("runtime")) {
@@ -4346,6 +4364,8 @@ int main(int argc, char *argv[]) {
       }
       if (firstPersonFlag)
         firstPersonFlag = ps1::release::addr("input.first_person_flag", firstPersonFlag);
+      if (rumbleActuators)
+        rumbleActuators = ps1::release::addr("input.rumble_actuator_addr", rumbleActuators);
     }
   }
 
@@ -5936,7 +5956,7 @@ int main(int argc, char *argv[]) {
       gpu.onVBlank();
       input.latchFrame();
       bios.updatePadBuffers();
-      pumpGameRumble(memory, input);
+      pumpGameRumble(memory, input, rumbleActuators);
     }
   };
   bios.setVBlankPump(vblankTick);

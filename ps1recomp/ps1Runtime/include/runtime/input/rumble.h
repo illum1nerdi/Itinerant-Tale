@@ -18,6 +18,9 @@
 namespace ps1::input {
 
 /// What the host motors should do, in SDL's range (0-65535).
+/// The one clock for setMotors()/levels(): steady_clock milliseconds.
+uint64_t rumbleNowMs();
+
 struct RumbleLevels {
   uint16_t low = 0;  ///< Low-frequency (heavy) motor: the large actuator.
   uint16_t high = 0; ///< High-frequency (light) motor: the small actuator.
@@ -40,9 +43,6 @@ public:
 
   /// The game thread: the bytes of one poll, `nowMs` a monotonic clock.
   void setMotors(uint8_t small, uint8_t large, uint64_t nowMs);
-  /// The game stopped vibration (the vibration flag is off, or the pad was
-  /// not mapped): motors off now.
-  void clear() { packed_.store(0, std::memory_order_relaxed); }
 
   /// The player's settings: settings.toml [controller] rumble / rumble_strength.
   void configure(bool enabled, int strengthPercent) {
@@ -64,7 +64,7 @@ public:
 private:
   uint32_t packed() const { return static_cast<uint32_t>(packed_.load(std::memory_order_relaxed)); }
   // bits 0-7 large, 8-15 small; both zero when idle.
-  std::atomic<uint64_t> packed_{0};
+  std::atomic<uint32_t> packed_{0};
   std::atomic<uint64_t> stampMs_{0};
   std::atomic<bool> enabled_{true};
   std::atomic<int> strength_{100};
