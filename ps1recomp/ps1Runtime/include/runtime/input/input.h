@@ -10,6 +10,7 @@
 #include <fstream>
 #include <string>
 #include <vector>
+#include "runtime/input/rumble.h"
 #include "runtime/state_io.h"
 
 namespace ps1::input {
@@ -165,6 +166,11 @@ public:
   void writeRegister16(uint32_t addr, uint16_t val);
   uint16_t readRegister16(uint32_t addr) const;
 
+  /// The motor bytes the game sent with its last pad poll (port 1), for the
+  /// host to turn into controller rumble (runtime/input/rumble.h).
+  RumbleState &rumble() { return rumble_; }
+  const RumbleState &rumble() const { return rumble_; }
+
   // Memory card access
   MemoryCard &getMemoryCard(int slot) { return memCards_[slot]; }
 
@@ -249,6 +255,8 @@ private:
   SioState sioState_ = SioState::Idle;
   uint8_t selectedPort_ = 0;
   bool irqPending_ = false;
+  RumbleState rumble_;
+  uint8_t pendingSmall_ = 0; // the small motor byte of the poll in flight
 
   // Memory cards (2 slots)
   MemoryCard memCards_[2];

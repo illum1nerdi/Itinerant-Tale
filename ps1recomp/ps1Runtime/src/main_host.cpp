@@ -81,6 +81,7 @@
 #include <runtime/mdec/mdec.h>
 #include <runtime/memory.h>
 #include <runtime/config.h>
+#include <runtime/input/rumble.h>
 #include <runtime/settings.h>
 #include <runtime/metrics.h>
 #include <runtime/spu/spu.h>
@@ -1083,6 +1084,53 @@ static bool memcardDirFor(const std::string &configPath, std::filesystem::path &
 // parsers, so a key the menus wrote wins over controls.toml; the command line
 // and PS1_* variables are applied after it and still win.
 static ps1::SettingsFile g_settings;
+// Rumble: the game's DualShock motor bytes (runtime/input/rumble.h) go to the
+// open pads. settings.toml [controller] rumble (bool) and rumble_strength
+// (0-100); PS1_RUMBLE=0|1 and PS1_RUMBLE_STRENGTH override them.
+static void configureRumble(ps1::input::RumbleState &r) {
+  bool on = g_settings.getBool("controller", "rumble", true);
+  int pct = static_cast<int>(g_settings.getNumber("controller", "rumble_strength", 100));
+  if (const char *e = std::getenv("PS1_RUMBLE"); e && *e)
+    on = std::string(e) != "0";
+  if (const char *e = std::getenv("PS1_RUMBLE_STRENGTH"); e && *e)
+    pct = std::atoi(e);
+  r.configure(on, pct);
+  fmt::print("[rumble] {} at {}%\n", r.enabled() ? "on" : "off", r.strength());
+}
+
+// libpad never runs its SIO exchange here (docs/notes/input.md), so the
+// actuator bytes it would send are read where the game keeps them: port 1's
+// record at 0x80050190 (stride 11) holds the pair at +8 (small motor) and +9
+// (large motor); PadSetAct(port, record+8, 2) registered it with the
+// alignment table 00 01 FF FF FF FF at 0x8004A51C. Called each VBlank, which
+// is the refresh the timeout in RumbleState counts on. A pad that is not a
+// DualShock (the record's mode byte 0) gets 40 00, which decodes to off.
+static void pumpGameRumble(ps1::Memory &mem, ps1::input::InputController &input) {
+  constexpr uint32_t kActuators = 0x80050198;
+  input.rumble().setMotors(mem.read8(kActuators), mem.read8(kActuators + 1), SDL_GetTicks64());
+}
+
+// Once per host loop: the motor levels go to every open pad when they change
+// or every 60 ms (each call runs the motors for 150 ms, so a stopped game
+// stops them). A change is logged, pad or no pad.
+static void serviceRumble(const ps1::input::RumbleState &r,
+                          const std::vector<SDL_GameController *> &pads) {
+  static ps1::input::RumbleLevels last{};
+  static uint64_t lastSend = 0;
+  const uint64_t now = SDL_GetTicks64();
+  const auto lv = r.levels(now);
+  const bool changed = !(lv == last);
+  if (changed)
+    fmt::print("[rumble] t={}ms small={:02X} large={:02X} -> low={} high={}\n", now, r.small(),
+               r.large(), lv.low, lv.high);
+  if (!changed && !(lv.any() && now - lastSend >= 60))
+    return;
+  last = lv;
+  lastSend = now;
+  for (SDL_GameController *pad : pads)
+    SDL_GameControllerRumble(pad, lv.low, lv.high, 150);
+}
+
 static void loadSettingsFile(const std::string &configPath) {
   std::filesystem::path cardDir;
   if (!memcardDirFor(configPath, cardDir))
@@ -3483,6 +3531,7 @@ int main(int argc, char *argv[]) {
   ps1::InterruptController irqCtrl;
   ps1::Timers timers;
   ps1::input::InputController input;
+  configureRumble(input.rumble());
   ps1::mdec::MDEC mdec;
   ps1::cdrom::CdromController cdromCtrl;
   ps1::cdrom::VirtualFs fs;
@@ -5887,6 +5936,7 @@ int main(int argc, char *argv[]) {
       gpu.onVBlank();
       input.latchFrame();
       bios.updatePadBuffers();
+      pumpGameRumble(memory, input);
     }
   };
   bios.setVBlankPump(vblankTick);
@@ -6426,6 +6476,7 @@ int main(int argc, char *argv[]) {
     }
     // 1. Poll SDL2 Events.  Wait at most 1 ms for one, so a key press reaches
     // the pad within a millisecond instead of after the next presented frame.
+    serviceRumble(input.rumble(), gamepads);
     SDL_Event event;
     if (!renderer.paced())
       SDL_WaitEventTimeout(nullptr, 1);

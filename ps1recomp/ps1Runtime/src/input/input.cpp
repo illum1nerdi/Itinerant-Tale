@@ -1,5 +1,6 @@
 #include "runtime/input/input.h"
 #include "runtime/metrics.h"
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <memory>
@@ -15,6 +16,12 @@ int sioTraceLeft = 400;
 } // namespace
 
 namespace ps1::input {
+
+static uint64_t nowMs() {
+  return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                   std::chrono::steady_clock::now().time_since_epoch())
+                                   .count());
+}
 
 // Memory Card
 
@@ -515,6 +522,16 @@ uint8_t InputController::processSioTransfer(uint8_t dataIn) {
     return 0xFF;
 
   case SioState::SelectDevice:
+    {
+      // Each distinct pad command, once: shows whether a game configures a
+      // DualShock (43h config, 44h mode, 4Dh motor map) before it polls.
+      static bool seen[256] = {};
+      if (!seen[dataIn]) {
+        seen[dataIn] = true;
+        fmt::print("[pad] port {} first command {:02X} (pad type {:02X})\n", selectedPort_ + 1,
+                   dataIn, static_cast<unsigned>(port.padType));
+      }
+    }
     if (dataIn == 0x42) { // Read pad
       sioState_ = SioState::TransferId;
       return static_cast<uint8_t>(port.padType);
@@ -527,10 +544,15 @@ uint8_t InputController::processSioTransfer(uint8_t dataIn) {
     return 0x5A; // Always 0x5A
 
   case SioState::TransferPadLo:
+    pendingSmall_ = dataIn; // the 4th poll byte: the small motor
     sioState_ = SioState::TransferPadHi;
     return buttonState(selectedPort_) & 0xFF;
 
   case SioState::TransferPadHi:
+    // The 5th poll byte: the large motor. Only a DualShock has motors.
+    if (selectedPort_ == 0 &&
+        (port.padType == PadType::Analog || port.padType == PadType::DualShock))
+      rumble_.setMotors(pendingSmall_, dataIn, nowMs());
     if (port.padType == PadType::Analog || port.padType == PadType::DualShock) {
       sioState_ = SioState::TransferAnalogRX;
     } else {
