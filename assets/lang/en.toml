@@ -340,6 +340,10 @@ state_confirm = "PRESS AGAIN TO LOAD SLOT {slot}"
 [title]
 settings_hint = "Settings"
 
+[notice]
+dump_title = "WARNING"
+dump_dismiss = "Press any key or button to dismiss."
+
 # --- Labels the port adds to the game's own screens (the game's upper-case font) ---
 [chest]
 expanded = "CHEST: EXPANDED"

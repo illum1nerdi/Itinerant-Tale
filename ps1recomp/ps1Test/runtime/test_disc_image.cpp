@@ -1427,3 +1427,76 @@ TEST_F(DiscImageTest, BackgroundVerifierReportsAMissingImageWithoutThrowing) {
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
   EXPECT_TRUE(v.done());
 }
+
+// --- the bad-dump notice ------------------------------------------------------
+
+namespace {
+std::optional<BackgroundVerifier::Outcome> waitOutcome(BackgroundVerifier &v) {
+  for (int i = 0; i < 1000; ++i) {
+    if (auto o = v.takeOutcome())
+      return o;
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  return std::nullopt;
+}
+} // namespace
+
+TEST_F(DiscImageTest, NoticeDismissalIsRememberedPerImageKey) {
+  const auto file = dir / "notice.txt";
+  EXPECT_FALSE(noticeDismissed(file, "a|1|2"));
+  dismissNotice(file, "a|1|2");
+  dismissNotice(file, "a|1|2"); // twice: one line
+  EXPECT_TRUE(noticeDismissed(file, "a|1|2"));
+  EXPECT_FALSE(noticeDismissed(file, "a|1|3")); // the image changed: asks again
+  dismissNotice(file, "a|1|3");
+  EXPECT_TRUE(noticeDismissed(file, "a|1|2"));
+  EXPECT_TRUE(noticeDismissed(file, "a|1|3"));
+  std::ifstream in(file);
+  int lines = 0;
+  for (std::string l; std::getline(in, l);)
+    ++lines;
+  EXPECT_EQ(lines, 2);
+}
+
+TEST_F(DiscImageTest, OnlyABadDumpNeedsANotice) {
+  EXPECT_TRUE(verdictNeedsNotice(Verdict::BadDump));
+  EXPECT_FALSE(verdictNeedsNotice(Verdict::Good));
+  EXPECT_FALSE(verdictNeedsNotice(Verdict::UnknownRelease));
+  EXPECT_FALSE(verdictNeedsNotice(Verdict::WrongDisc));
+}
+
+TEST_F(DiscImageTest, BackgroundVerifierHandsOutItsOutcomeOnce) {
+  auto bad = disc;
+  bad[kXaLba + 1][500] ^= 0xFF;
+  write("bad.bin", bytesOf(bad));
+  const auto badCue = write("bad.cue", "FILE \"bad.bin\" BINARY\n  TRACK 01 MODE2/2352\n"
+                                       "    INDEX 01 00:00:00\n");
+  write("good.bin", bytesOf(disc));
+  const auto goodCue = write("good.cue", "FILE \"good.bin\" BINARY\n  TRACK 01 MODE2/2352\n"
+                                         "    INDEX 01 00:00:00\n");
+  const auto cache = dir / "cache2.txt";
+  {
+    BackgroundVerifier v;
+    EXPECT_FALSE(v.takeOutcome()); // nothing before it starts
+    v.start(badCue, dbFor(disc), cache);
+    const auto o = waitOutcome(v);
+    ASSERT_TRUE(o);
+    EXPECT_EQ(o->verdict, Verdict::BadDump);
+    EXPECT_FALSE(o->key.empty());
+    EXPECT_FALSE(v.takeOutcome()); // once
+  }
+  {
+    BackgroundVerifier v; // the second time it comes from the cache
+    v.start(badCue, dbFor(disc), cache);
+    const auto o = waitOutcome(v);
+    ASSERT_TRUE(o);
+    EXPECT_EQ(o->verdict, Verdict::BadDump);
+  }
+  {
+    BackgroundVerifier v;
+    v.start(goodCue, dbFor(disc), cache);
+    const auto o = waitOutcome(v);
+    ASSERT_TRUE(o);
+    EXPECT_EQ(o->verdict, Verdict::Good);
+  }
+}

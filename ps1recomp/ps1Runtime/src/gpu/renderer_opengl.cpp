@@ -468,7 +468,7 @@ RendererOpenGL::Source RendererOpenGL::uploadSnapshot() {
     return src;
   }
   if (hostPic || trueColor || (ds.modeSet && (ds.stat & (1u << 21))) || ff ||
-      banner != OsdBanner::None || osd().hintShown()) {
+      banner != OsdBanner::None || osd().hintShown() || osd().noticeShown()) {
     uint32_t cw = 0, ch = 0;
     if (hostPic) {
       cw = hostW;

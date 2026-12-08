@@ -331,6 +331,10 @@ state_confirm = "PREMI ANCORA PER CARICARE {slot}"
 [title]
 settings_hint = "Impostazioni"
 
+[notice]
+dump_title = "ATTENZIONE"
+dump_dismiss = "Premi un tasto o un pulsante per chiudere."
+
 # --- Labels the port adds to the game's own screens (upper case, no accents) ---
 [chest]
 expanded = "BAULE: ESTESO"

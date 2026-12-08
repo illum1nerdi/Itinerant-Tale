@@ -331,6 +331,10 @@ state_confirm = "ERNEUT DRUECKEN: PLATZ {slot} LADEN"
 [title]
 settings_hint = "Einstellungen"
 
+[notice]
+dump_title = "ACHTUNG"
+dump_dismiss = "Zum Schliessen eine Taste oder einen Knopf druecken."
+
 # --- Labels the port adds to the game's own screens (upper case, no umlauts) ---
 [chest]
 expanded = "TRUHE: ERWEITERT"

@@ -331,6 +331,10 @@ state_confirm = "REAPPUYEZ POUR CHARGER {slot}"
 [title]
 settings_hint = "Réglages"
 
+[notice]
+dump_title = "ATTENTION"
+dump_dismiss = "Appuyez sur une touche ou un bouton pour fermer."
+
 # --- Labels the port adds to the game's own screens (upper case, no accents) ---
 [chest]
 expanded = "COFFRE : ETENDU"
