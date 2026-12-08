@@ -1,0 +1,313 @@
+#!/usr/bin/env python3
+"""Dump the weapon models on the user's Vagrant Story disc to glTF 2.0.
+
+    python -I tools/dump_models.py "ISO/Vagrant Story (USA).cue"
+    python -I tools/dump_models.py DISC.bin --files 10.WEP --out game_assets/model_dump
+    python -I tools/dump_models.py DISC.bin --verify          # parse + reload check only
+
+Reads the disc with tools/extract_disc.py's reader and writes, to an ignored
+folder (default game_assets/model_dump/; never commit it), for every weapon
+(OBJ/*.WEP, and the blade and shield WEPs inside each MAP/*.ZUD):
+
+  <key>.gltf  the mesh (one node, one mesh, a primitive per face kind)
+  <key>.bin   its buffer
+  <key>.png   its texture, drawn through the file's first material palette
+  index.tsv   disc file, byte offset, key, vertices, triangles, what it is
+
+<key> is the weapon texture's runtime key (the same `<tex>` name
+tools/dump_textures.py and the runtime's texture dump use), which is also the
+key the runtime matches a model pack entry by: a pack's
+`models/<key>.gltf` replaces that weapon (docs/texture-packs.md).
+
+Space: glTF's (metres, +Y up, +Z towards the viewer). One game unit is 1 cm,
+and the game's model axes map as glTF (x, y, z) = 0.01 * (X, -Y, -Z) (a
+half turn about X, so the handedness is kept). The origin is the weapon's
+root bone (where the hand holds it); the blade runs along +X.
+
+WEP layout (measured on the disc: every WEP's face list parses to exactly
+the texture section's start): "H01\\0", bones u8, groups u8, triangles u16,
+quads u16, faces-with-another-mode u16, then at 0x10 a 0x30-byte pad and the
+offsets (from 0x10) of the texture section, groups, vertices and faces; the
+bones (16 bytes: length s32, parent s8, group s8, ...) start at 0x50. A group
+is {bone s16, end vertex u16}; a vertex {x, y, z, pad} s16 in its bone's
+space; a bone's origin is its parent's plus (-parent length, 0, 0). A face
+is {kind (0x24 triangle, 0x2C quad), size, flags, 0, vertex*4 u16 x 3|4,
+u8 UV pairs}; flags bit 0 is drawn from both sides.
+
+--verify parses every weapon, writes the glTF to memory, reloads it and
+checks vertex and triangle counts and the bounding box against the source.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import struct
+import sys
+import tempfile
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import extract_disc  # noqa: E402
+import dump_textures as dt  # noqa: E402
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SCALE = 0.01  # metres per game unit
+
+
+class Wep:
+    """A parsed weapon: bones [(length, parent, group)], groups [(bone, end)],
+    vertices [(x, y, z, bone)] in bone space, faces [(verts, uvs, flags)]."""
+
+    def __init__(self, d: bytes, base: int = 0):
+        if d[base:base + 4] != b"H01\0":
+            raise ValueError("not a WEP (no H01 magic)")
+        nb, ng = d[base + 4], d[base + 5]
+        ntri, nquad, nother = struct.unpack_from("<3H", d, base + 6)
+        tex, grp, vtx, fac = (base + 0x10 + v for v in struct.unpack_from("<4I", d, base + 0x40))
+        self.bones = []
+        for i in range(nb):
+            length, parent, group = struct.unpack_from("<ibb", d, base + 0x50 + 16 * i)
+            self.bones.append((length, parent, group))
+        if base + 0x50 + 16 * nb != grp:
+            raise ValueError("bones do not end at the groups")
+        self.groups = [struct.unpack_from("<hH", d, grp + 4 * i) for i in range(ng)]
+        if grp + 4 * ng != vtx:
+            raise ValueError("groups do not end at the vertices")
+        self.verts = []
+        start = 0
+        for bone, end in self.groups:
+            for i in range(start, end):
+                x, y, z, _ = struct.unpack_from("<4h", d, vtx + 8 * i)
+                self.verts.append((x, y, z, bone))
+            start = end
+        if vtx + 8 * len(self.verts) != fac:
+            raise ValueError("vertices do not end at the faces")
+        self.faces = []
+        p = fac
+        while p < tex:
+            kind, size, flags = d[p], d[p + 1], d[p + 2]
+            n = 3 if kind == 0x24 else 4 if kind == 0x2C else 0
+            if not n or size != (16 if n == 3 else 20):
+                raise ValueError(f"face kind {kind:#x} size {size} at {p - base:#x}")
+            vi = [v // 4 for v in struct.unpack_from(f"<{n}H", d, p + 4)]
+            uv = [(d[p + 4 + 2 * n + 2 * k], d[p + 5 + 2 * n + 2 * k]) for k in range(n)]
+            if any(v >= len(self.verts) for v in vi):
+                raise ValueError("face vertex out of range")
+            self.faces.append((vi, uv, flags))
+            p += size
+        if p != tex:
+            raise ValueError("faces do not end at the texture section")
+        if len(self.faces) != ntri + nquad + nother:
+            # (the header counts every face; kept as a check)
+            raise ValueError("face count differs from the header's")
+        self.texture = dt.wep_upload(d, base, "weapon")
+        if not self.texture:
+            raise ValueError("no texture section")
+
+    def origin(self, b: int):
+        """Bone b's origin in model space: its parent's plus (-parent length, 0, 0)."""
+        x = 0
+        seen = 0
+        while 0 <= b < len(self.bones) and seen < 64:
+            parent = self.bones[b][1]
+            if not (0 <= parent < len(self.bones)):
+                break
+            x -= self.bones[parent][0]
+            b = parent
+            seen += 1
+        return (x, 0, 0)
+
+    def model_verts(self):
+        """Vertices in model (root bone) space, game axes."""
+        out = []
+        for x, y, z, b in self.verts:
+            ox, oy, oz = self.origin(b)
+            out.append((x + ox, y + oy, z + oz))
+        return out
+
+
+def gltf_of(w: Wep, key: str):
+    """(gltf dict, bin bytes): one mesh, a primitive per side mode, with
+    positions, UVs and normals; faces wound counter-clockwise from outside
+    (the game's are clockwise in its right-handed axes)."""
+    mv = w.model_verts()
+    tw, th = w.texture.w * 2, w.texture.h  # 8-bit texels
+    groups = {}
+    for vi, uv, flags in w.faces:
+        tris = [(0, 2, 1)] if len(vi) == 3 else [(0, 2, 1), (1, 2, 3)]
+        g = groups.setdefault(bool(flags & 1), [])
+        for t in tris:
+            g.append([(vi[k], uv[k]) for k in t])
+    blob = bytearray()
+    accessors, views, prims = [], [], []
+
+    def add(data: bytes, target, comp, count, typ, mn=None, mx=None):
+        while len(blob) % 4:
+            blob.append(0)
+        views.append({"buffer": 0, "byteOffset": len(blob), "byteLength": len(data),
+                      **({"target": target} if target else {})})
+        blob.extend(data)
+        a = {"bufferView": len(views) - 1, "componentType": comp, "count": count, "type": typ}
+        if mn is not None:
+            a["min"], a["max"] = mn, mx
+        accessors.append(a)
+        return len(accessors) - 1
+
+    for two_sided, tris in sorted(groups.items()):
+        # Unshared vertices: each corner its own UV and the face's normal.
+        pos, uvs, nrm = [], [], []
+        for tri in tris:
+            ps = [mv[v] for v, _ in tri]
+            g = [(x * SCALE, -y * SCALE, -z * SCALE) for x, y, z in ps]
+            ax, ay, az = (g[1][i] - g[0][i] for i in range(3))
+            bx, by, bz = (g[2][i] - g[0][i] for i in range(3))
+            n = (ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx)
+            ln = (n[0] ** 2 + n[1] ** 2 + n[2] ** 2) ** 0.5 or 1.0
+            n = tuple(c / ln for c in n)
+            for (v, (u, vv)), p in zip(tri, g):
+                pos.append(p)
+                uvs.append((u / tw, vv / th))
+                nrm.append(n)
+        cnt = len(pos)
+        mn = [min(p[i] for p in pos) for i in range(3)]
+        mx = [max(p[i] for p in pos) for i in range(3)]
+        ia = add(struct.pack(f"<{3 * cnt}f", *[c for p in pos for c in p]), 34962, 5126, cnt,
+                 "VEC3", mn, mx)
+        ina = add(struct.pack(f"<{3 * cnt}f", *[c for p in nrm for c in p]), 34962, 5126, cnt,
+                  "VEC3")
+        iuv = add(struct.pack(f"<{2 * cnt}f", *[c for p in uvs for c in p]), 34962, 5126, cnt,
+                  "VEC2")
+        prims.append({"attributes": {"POSITION": ia, "NORMAL": ina, "TEXCOORD_0": iuv},
+                      "material": 1 if two_sided else 0, "mode": 4})
+    mat = lambda name, ds: {  # noqa: E731
+        "name": name, "doubleSided": ds,
+        "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}, "metallicFactor": 0.0,
+                                 "roughnessFactor": 1.0},
+        "alphaMode": "MASK", "alphaCutoff": 0.5}
+    g = {
+        "asset": {"version": "2.0", "generator": "Itinerant-Tale tools/dump_models.py"},
+        "scene": 0,
+        "scenes": [{"nodes": [0]}],
+        "nodes": [{"name": f"weapon_{key}", "mesh": 0}],
+        "meshes": [{"name": key, "primitives": prims}],
+        "materials": [mat("one_sided", False), mat("two_sided", True)],
+        "textures": [{"source": 0, "sampler": 0}],
+        "samplers": [{"magFilter": 9728, "minFilter": 9728, "wrapS": 33071, "wrapT": 33071}],
+        "images": [{"uri": f"{key}.png"}],
+        "buffers": [{"uri": f"{key}.bin", "byteLength": len(blob)}],
+        "bufferViews": views,
+        "accessors": accessors,
+        "extras": {"vagrant_story": {"kind": "weapon", "texture_key": key,
+                                     "units_per_metre": round(1 / SCALE),
+                                     "axes": "glTF (x,y,z) = 0.01 * game (X,-Y,-Z)"}},
+    }
+    return g, bytes(blob)
+
+
+def reload_check(g: dict, blob: bytes, w: Wep) -> str:
+    """Reads the glTF back (as a loader would) and compares it with the source:
+    triangle count, every corner's position, and the bounding box. '' if equal."""
+    tris = sum(1 if len(vi) == 3 else 2 for vi, _, _ in w.faces)
+    got, pts = 0, []
+    for prim in g["meshes"][0]["primitives"]:
+        a = g["accessors"][prim["attributes"]["POSITION"]]
+        v = g["bufferViews"][a["bufferView"]]
+        vals = struct.unpack_from(f"<{3 * a['count']}f", blob, v["byteOffset"])
+        got += a["count"] // 3
+        pts += [vals[i:i + 3] for i in range(0, len(vals), 3)]
+    if got != tris:
+        return f"triangles {got} != {tris}"
+    used = sorted({v for vi, _, _ in w.faces for v in vi})
+    mv = w.model_verts()
+    src = [(mv[i][0] * SCALE, -mv[i][1] * SCALE, -mv[i][2] * SCALE) for i in used]
+    for k in range(3):
+        if abs(min(p[k] for p in pts) - min(p[k] for p in src)) > 1e-6 or \
+                abs(max(p[k] for p in pts) - max(p[k] for p in src)) > 1e-6:
+            return f"bounds differ on axis {k}"
+    keyset = {tuple(round(c, 5) for c in p) for p in src}
+    if {tuple(round(c, 5) for c in p) for p in pts} != keyset:
+        return "corner positions differ"
+    return ""
+
+
+def weapons(f, listing, names):
+    """(path, offset, bytes) of every weapon in the chosen files."""
+    for path, lba, size in listing:
+        up = path.upper()
+        if not (up.endswith(".WEP") or up.endswith(".ZUD")):
+            continue
+        if names and not any(up.endswith(n.upper()) for n in names):
+            continue
+        d = extract_disc.read_user(f, lba, (size + 2047) // 2048)[:size]
+        if up.endswith(".WEP"):
+            yield path, 0, d
+        elif len(d) >= 32:
+            for k in (4, 6):  # ZudHeader: blade, shield
+                off = dt.u32(d, k * 4)
+                if off and off + 0x50 <= len(d) and d[off:off + 4] == b"H01\0":
+                    yield path, off, d
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("image", help="the disc image (any format the runtime reads)")
+    ap.add_argument("--out", default=os.path.join(REPO, "game_assets", "model_dump"))
+    ap.add_argument("--files", default="", help="comma list of disc file name endings, e.g. 10.WEP")
+    ap.add_argument("--verify", action="store_true", help="parse and reload-check only; write nothing")
+    args = ap.parse_args(argv)
+    names = [n for n in args.files.split(",") if n]
+    tmp = tempfile.mkdtemp(prefix="dump_models_")
+    n_ok = n_bad = 0
+    seen = {}
+    rows = []
+    try:
+        image = extract_disc.raw_bin(args.image, tmp)
+        with open(image, "rb") as f:
+            listing = extract_disc.list_files(f)
+            if not args.verify:
+                os.makedirs(args.out, exist_ok=True)
+            for path, off, d in weapons(f, listing, names):
+                try:
+                    w = Wep(d, off)
+                except ValueError as e:
+                    print(f"{path}@{off:#x}: {e}", file=sys.stderr)
+                    n_bad += 1
+                    continue
+                key = f"{w.texture.tex:016x}"
+                g, blob = gltf_of(w, key)
+                err = reload_check(g, blob, w)
+                if err:
+                    print(f"{path}@{off:#x} {key}: reload: {err}", file=sys.stderr)
+                    n_bad += 1
+                    continue
+                n_ok += 1
+                geo = (tuple(w.model_verts()), tuple((tuple(v), tuple(u)) for v, u, _ in w.faces))
+                if key in seen and seen[key] != geo:
+                    print(f"note: {key} ({path}) shares its texture with a different mesh", file=sys.stderr)
+                seen.setdefault(key, geo)
+                tris = sum(1 if len(vi) == 3 else 2 for vi, _, _ in w.faces)
+                rows.append((path, off, key, len(w.verts), tris, dt.describe(path)))
+                if args.verify:
+                    continue
+                with open(os.path.join(args.out, f"{key}.bin"), "wb") as o:
+                    o.write(blob)
+                with open(os.path.join(args.out, f"{key}.gltf"), "w") as o:
+                    json.dump(g, o, indent=1)
+                name, pw, ph, rgba, _, _ = dt.upload_pictures(w.texture)[0]
+                with open(os.path.join(args.out, f"{key}.png"), "wb") as o:
+                    o.write(dt.png(pw, ph, rgba))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    if not args.verify:
+        with open(os.path.join(args.out, "index.tsv"), "w") as o:
+            o.write("file\toffset\tkey\tvertices\ttriangles\twhat\n")
+            for r in rows:
+                o.write("\t".join(str(c) for c in r) + "\n")
+    print(f"weapons: {n_ok} parsed and reloaded identically, {n_bad} failed, {len(seen)} distinct keys"
+          + ("" if args.verify else f"; written to {args.out}"))
+    return 1 if n_bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
