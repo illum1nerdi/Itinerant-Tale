@@ -38,6 +38,12 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - The CRT mask, glow and brightness boost (1.25, which slightly clips highlights) are fixed for now: should they be settings like curvature?
 - **Dual-screen layout (asked 2026-12-05).** Which elements should move to the bottom screen by default? My proposal: the area map and HP/MP/RISK always; menus (equipment, inventory, workshop) open on the bottom screen while the game keeps running on top; the Chain/Defense gauges and target info stay on the top screen, because you watch them during combat timing. Not blocking: this needs the Android build, the hardware renderer and the HUD/UI work first.
 
+## Merge, 2026-12-08 (45): phosphor glow/afterglow, overscan toggle, Motion live preview
+- **Branch:** WIP ad2940a finished by an implementer (797ab94); reviewer: no blockers, 3 fixes applied (24e5b90: failed history not retried per frame, GL history before the glow-pass skip, clear barrier covers the render-pass write). Glow default 0.3 kept (ROADMAP asks for "a light value").
+- **Evidence:** unit tests 1651 passed; regress interp 52/52 (-j 2, 503 s; interp is now the default CPU). Contact sheet `C:	mp\crt2.png` (local): glow off / default / overscan on in the Wine Cellar; overscan crops uniformly, no stretch.
+- **Not yet checked (needs the machine to itself):** the afterglow trail in motion, the under-0.5 ms at 4K figure (`PS1_GLOW_BENCH`), GL/GLES smoke, the 8 px at 1x overscan figure.
+- **Also today:** the recompiled build is mothballed (interp-only testing, archive plan in `docs/notes/recomp-archive-plan.md`); test windows never take focus (`PS1_NO_FOCUS`, 92ea0e5).
+
 ## Handoff, 2026-12-08: in-flight worktree branches (for the next loop session)
 **All four were stopped mid-task at the user's request** (token budget).
 - None had committed. Their unfinished work is saved as one local `wip:` commit on each branch: unreviewed, unpushed, and not yet compiled or tested.
