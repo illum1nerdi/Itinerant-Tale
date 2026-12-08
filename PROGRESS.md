@@ -5,7 +5,7 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 ---
 
 ## Questions for the user
-- **Sound (2026-12-07):** please listen to `C:	mp\sfx_compare\` (README.txt). Do the fight and Wine Cellar "after" clips fix the glitches and wrong effects you heard?
+- **Sound (2026-12-07):** please listen to `C:\tmp\sfx_compare\` (README.txt). Do the fight and Wine Cellar "after" clips fix the glitches and wrong effects you heard?
 - *Answered (releases):* a cached interpreter on every platform; no game code ships. Fast forward is capped at 8x.
 - **International releases (2026-12-07; design `docs/notes/international.md`):**
   1. Bring up EU English first, or Japanese first?
