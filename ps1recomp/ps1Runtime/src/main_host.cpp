@@ -59,6 +59,7 @@
 #include <runtime/input/input_script.h>
 #include <runtime/debug/bug_report.h>
 #include <runtime/input/menu_hold.h>
+#include <runtime/input/state_chord.h>
 #include <runtime/debug/log_level.h>
 #include <runtime/debug/log_ring.h>
 #include <runtime/debug/cheats.h>
@@ -488,6 +489,7 @@ static std::atomic<bool> g_stateWriting{false};
 // Pad buttons (PS1 bits) of a closed save-state chord, held back from the game
 // until the chord's buttons are all let go (the pad filter applies it).
 static std::atomic<uint16_t> g_stateChordMask{0};
+static std::atomic<uint16_t> g_statePulseMask{0}; // a lead Select tap, given late
 static std::string g_stateDir = "savestates";
 static std::string g_stateGame;     // the disc's serial (or the config's name)
 static std::string g_cpuMetadata;   // the interpreter's metadata (a load on recomp)
@@ -6070,7 +6072,8 @@ int main(int argc, char *argv[]) {
       if (port != 0)
         return buttons;
       buttons = static_cast<uint16_t>(
-          buttons & ~g_stateChordMask.load(std::memory_order_relaxed));
+          (buttons & ~g_stateChordMask.load(std::memory_order_relaxed)) |
+          g_statePulseMask.load(std::memory_order_relaxed));
       const uint8_t *ram = memory.ramPtr();
       const bool mapDown = g_mapKeyDown.load(std::memory_order_relaxed) ||
                            g_mapPadDown.load(std::memory_order_relaxed) ||
@@ -6503,6 +6506,28 @@ int main(int argc, char *argv[]) {
   // buttons down on any pad, one bit each.
   uint32_t padDownMask = 0;
   bool reportChordHeld = false;
+  ps1::input::StateChordGate stateGate(g_bindings.stateSaveChord, g_bindings.stateLoadChord,
+                                       g_bindings.stateSlotChord);
+  auto stateGateFam = ps1::input::PadFamily::Generic;
+  uint32_t padDownMaskForGate = 0;
+  auto stateGateStep = [&](uint64_t nowMs) {
+    const auto o = stateGate.update(padDownMaskForGate, nowMs);
+    if (o.save)
+      requestStateSave("controller");
+    if (o.load)
+      requestStateLoad("controller");
+    if (o.slot)
+      stepStateSlot(1);
+    auto toPs1 = [&](uint32_t sdl) {
+      uint16_t m = 0;
+      for (int b = 0; b < 32; ++b)
+        if ((sdl >> b) & 1u)
+          m = static_cast<uint16_t>(m | g_bindings.pad(static_cast<uint8_t>(b), stateGateFam));
+      return m;
+    };
+    g_stateChordMask.store(toPs1(o.hidden), std::memory_order_relaxed);
+    g_statePulseMask.store(toPs1(o.pulse), std::memory_order_relaxed);
+  };
   bool debugChordHeld = false; // the debug menu's pad chord
   while (running) {
     // Hang watchdog: the guest's VBlank counter has not moved for 20 s (and
@@ -6777,6 +6802,7 @@ int main(int argc, char *argv[]) {
           const uint32_t bit = 1u << event.cbutton.button;
           padDownMask = event.type == SDL_CONTROLLERBUTTONDOWN ? padDownMask | bit
                                                                : padDownMask & ~bit;
+          padDownMaskForGate = padDownMask;
           const bool chord = g_bindings.bugReportChordHeld(padDownMask);
           if (chord && !reportChordHeld) {
             g_bugReportRequest.store(kReportPad, std::memory_order_relaxed);
@@ -6791,44 +6817,11 @@ int main(int argc, char *argv[]) {
           if (debugChord && !debugChordHeld)
             requestDebugMenu("controller");
           debugChordHeld = debugChord;
-          // Save states: each chord acts once when it closes.
-          {
-            static bool saveHeld = false, loadHeld = false, slotHeld = false;
-            const bool s = ps1::input::Bindings::chordDown(g_bindings.stateSaveChord, padDownMask);
-            const bool l = ps1::input::Bindings::chordDown(g_bindings.stateLoadChord, padDownMask);
-            const bool n = ps1::input::Bindings::chordDown(g_bindings.stateSlotChord, padDownMask);
-            if (s && !saveHeld)
-              requestStateSave("controller");
-            if (l && !loadHeld)
-              requestStateLoad("controller");
-            if (n && !slotHeld)
-              stepStateSlot(1);
-            saveHeld = s;
-            loadHeld = l;
-            slotHeld = n;
-            // A closed chord's buttons don't reach the game, until they are
-            // all up again. Select alone and other combos still do.
-            static uint16_t chordMask = 0;
-            static uint32_t chordSdl = 0;
-            if (s || l || n) {
-              const auto fam = padFamilyOf(event.cbutton.which);
-              for (const auto *c : {&g_bindings.stateSaveChord, &g_bindings.stateLoadChord,
-                                    &g_bindings.stateSlotChord}) {
-                if (!ps1::input::Bindings::chordDown(*c, padDownMask))
-                  continue;
-                for (int b : *c) {
-                  chordMask = static_cast<uint16_t>(
-                      chordMask | g_bindings.pad(static_cast<uint8_t>(b), fam));
-                  if (b >= 0 && b < 32)
-                    chordSdl |= 1u << b;
-                }
-              }
-            } else if (chordMask && !(padDownMask & chordSdl)) {
-              chordMask = 0;
-              chordSdl = 0;
-            }
-            g_stateChordMask.store(chordMask, std::memory_order_relaxed);
-          }
+          // Save states: each chord acts once when it closes; its buttons
+          // (and a lead Select, until it is clear it is no chord) are hidden
+          // from the game (runtime/input/state_chord.h).
+          stateGateFam = padFamilyOf(event.cbutton.which);
+          stateGateStep(SDL_GetTicks64());
         }
         break;
       case SDL_CONTROLLERAXISMOTION:
@@ -6864,6 +6857,7 @@ int main(int argc, char *argv[]) {
         r3.cancel();
         g_mapPadDown.store(false, std::memory_order_relaxed);
         padDownMask = 0;
+        padDownMaskForGate = 0;
         reportChordHeld = debugChordHeld = false;
         held.releaseSource(ps1::input::HeldButtons::PadButtons, padSink);
         held.releaseSource(ps1::input::HeldButtons::Stick, padSink);
@@ -6883,6 +6877,7 @@ int main(int argc, char *argv[]) {
     // Apply the shared R3 button: fast forward while held, a pulse to the
     // game after a tap.
     r3.update(SDL_GetTicks64());
+    stateGateStep(SDL_GetTicks64());
     if (r3.holding() != ffByPad) {
       ffByPad = r3.holding();
       g_fastForwardHeld.store(ffByKey || ffByPad || ffByTouch, std::memory_order_relaxed);
@@ -6947,7 +6942,7 @@ int main(int argc, char *argv[]) {
       held.releaseSource(ps1::input::HeldButtons::Touch, padSink);
       g_mapKeyDown.store(false, std::memory_order_relaxed);
       g_mapPadDown.store(false, std::memory_order_relaxed);
-      padDownMask = 0;
+      padDownMask = padDownMaskForGate = 0;
       reportChordHeld = debugChordHeld = false;
       r3.cancel();
       ffByKey = ffByPad = ffByTouch = false;
