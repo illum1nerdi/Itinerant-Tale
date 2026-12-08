@@ -1598,6 +1598,17 @@ static const ps1::ui::IconAtlas &menuIconAtlas(const char *tag) {
 // picture, through the filter, as <shotsEnv dir>/<name>.png at 640x480) and
 // quit; one step every few frames. A scripted menu never switches the window
 // to full screen, and needs PS1_SETTINGS (a scratch settings file).
+// Black frame insertion / Classic Framerate in the host menus (defined
+// after PacedPresenting): before a menu frame, true when it is paced (the
+// refresh was waited for and planned); `hostV` is the menu's 60 Hz clock,
+// standing in for the guest's VBlank (the game is paused): paced, it
+// advances by the 60 Hz slots the display went through, so it stays locked
+// to the refreshes.
+static bool menuPaceBefore(ps1::gpu::Presenter &r, uint32_t &hostV);
+static void menuPaceAfter(ps1::gpu::Presenter &r, uint32_t hostV);
+// The open host menu's 60 Hz clock (the Motion page's preview moves by it).
+static uint32_t g_menuClock = 0;
+
 static bool runHostMenu(ps1::gpu::Presenter &renderer,
                         std::vector<SDL_GameController *> &gamepads, HostMenu &menu) {
   using ps1::ui::Action;
@@ -1655,6 +1666,7 @@ static bool runHostMenu(ps1::gpu::Presenter &renderer,
   ps1::ui::Canvas canvas;
   size_t scriptPos = 0;
   int frame = 0, shotNo = 0;
+  uint32_t hostV = 0; // the menu's 60 Hz clock
   bool live = true;
   while (live && !menu.finished()) {
     if (g_shutdown_requested) { // SIGTERM (a timed run ending): as a closed window
@@ -1885,12 +1897,24 @@ static bool runHostMenu(ps1::gpu::Presenter &renderer,
       icons.back = "key_esc";
     }
 
+    // Paced (black frame insertion, Classic Framerate: they apply live from
+    // the Settings menu), once per display refresh with the menu's own
+    // 60 Hz clock as the picture clock; otherwise about 60 frames a second,
+    // one clock tick each. Drawn after the wait, by the clock of the
+    // refresh it is shown at.
+    const bool pacedNow = menuPaceBefore(renderer, hostV);
+    if (!pacedNow)
+      ++hostV;
+    g_menuClock = hostV;
     ps1::ui::drawView(canvas, menu.view(icons, atlas, family), atlas, family);
     ps1::gpu::hostScreen().show(canvas.rgb, static_cast<uint32_t>(canvas.w),
                                 static_cast<uint32_t>(canvas.h));
     renderer.renderFrame();
+    if (pacedNow)
+      menuPaceAfter(renderer, hostV);
     ++frame;
-    SDL_Delay(16);
+    if (!pacedNow)
+      SDL_Delay(16);
   }
   ps1::gpu::hostScreen().hide();
   return menu.finished();
@@ -2211,7 +2235,10 @@ public:
   }
 
   // Paced: wait for the refresh, then plan it.
-  void beforeRender(ps1::gpu::Presenter &r, ps1::gpu::GPU &gpu) {
+  // `hostV`: a host menu's own 60 Hz clock in place of the guest's VBlank
+  // (the game is paused; nothing to wait for), advanced here by the 60 Hz
+  // slots this refresh moves into.
+  void beforeRender(ps1::gpu::Presenter &r, ps1::gpu::GPU &gpu, uint32_t *hostV = nullptr) {
     namespace g = ps1::gpu;
     int64_t t = r.awaitRefresh();
     if (t == 0) {
@@ -2229,7 +2256,12 @@ public:
       pendingPhoton_ = false;
       noteLatency(t - pendingVBlankNs_);
     }
-    uint32_t v = ps1::psyq::psyq_state().vsyncCounter.load(std::memory_order_acquire);
+    if (hostV) {
+      const uint64_t k = static_cast<uint64_t>(std::max(cadence_.k(), 1));
+      *hostV += started_ ? static_cast<uint32_t>((plan_.refresh + el) / k - plan_.refresh / k)
+                         : 1u;
+    }
+    uint32_t v = hostV ? *hostV : ps1::psyq::psyq_state().vsyncCounter.load(std::memory_order_acquire);
     // A 60 Hz period starts: its guest VBlank is locked to come just before
     // (the pump), but a wake-up can come early behind a compositor. Not in
     // yet: wait for it, up to 4 ms, rather than show the last period's
@@ -2237,7 +2269,7 @@ public:
     const uint64_t nextRefresh = started_ ? plan_.refresh + el : 0;
     if (started_ && nextRefresh % static_cast<uint64_t>(std::max(cadence_.k(), 1)) == 0 &&
         v == slotV_ && g::pacingShared().lock.load(std::memory_order_relaxed) &&
-        !fastForwardActive()) {
+        !fastForwardActive() && !hostV) {
       const int64_t until = g::steadyNowNs() + 4'000'000;
       while (v == slotV_ && g::steadyNowNs() < until) {
         std::this_thread::yield();
@@ -2436,6 +2468,19 @@ private:
 // --- Settings menu (runtime/ui/settings_menu.h) ----------------------------
 
 static ps1::gpu::GPU *g_gpu = nullptr; // for the colour settings (set in main)
+static PacedPresenting *g_paced = nullptr; // main's, once it exists (host menus)
+
+static bool menuPaceBefore(ps1::gpu::Presenter &r, uint32_t &hostV) {
+  if (!g_paced || !g_gpu || !g_paced->update(r, false))
+    return false;
+  g_paced->beforeRender(r, *g_gpu, &hostV);
+  return true;
+}
+
+static void menuPaceAfter(ps1::gpu::Presenter &r, uint32_t hostV) {
+  if (g_paced)
+    g_paced->afterRender(r, hostV);
+}
 
 // The settings the Settings menu shows, as the runtime has them now.
 static ps1::ui::PortSettings currentPortSettings() {
@@ -2447,6 +2492,8 @@ static ps1::ui::PortSettings currentPortSettings() {
   s.scanlineStrength = fs.scanlineStrength.load(std::memory_order_relaxed);
   s.signal = fs.currentSignal();
   s.crtCurvature = fs.crtCurvature.load(std::memory_order_relaxed);
+  s.crtGlow = fs.crtGlow.load(std::memory_order_relaxed);
+  s.overscan = fs.overscan.load(std::memory_order_relaxed);
   s.brightness = fs.brightness.load(std::memory_order_relaxed);
   s.gamma = fs.gamma.load(std::memory_order_relaxed);
   s.dithering = fs.currentDitherStyle();
@@ -2544,6 +2591,14 @@ static void applyPortSettings(const ps1::ui::PortSettings &s, const ps1::ui::Por
   if (s.crtCurvature != was.crtCurvature) {
     fs.crtCurvature.store(s.crtCurvature, std::memory_order_relaxed);
     put("display", "crt_curvature", num(s.crtCurvature));
+  }
+  if (s.crtGlow != was.crtGlow) {
+    fs.crtGlow.store(s.crtGlow, std::memory_order_relaxed);
+    put("display", "crt_glow", num(s.crtGlow));
+  }
+  if (s.overscan != was.overscan) {
+    fs.overscan.store(s.overscan, std::memory_order_relaxed);
+    put("display", "overscan", std::string(s.overscan ? "on" : "off"));
   }
   if (s.brightness != was.brightness) {
     fs.brightness.store(s.brightness, std::memory_order_relaxed);
@@ -2791,7 +2846,10 @@ static bool runSettingsMenu(ps1::gpu::Presenter &renderer,
     }
   };
   menu.view = [&](const ps1::ui::FirstBootIcons &icons, const ps1::ui::IconAtlas &,
-                  const std::string &) { return sm.view(icons); };
+                  const std::string &) {
+    sm.setClock(g_menuClock);
+    return sm.view(icons);
+  };
   const bool done = runHostMenu(renderer, gamepads, menu) && sm.finished();
   fmt::print("[settings] Settings menu closed{}\n", done ? "" : " (window closed)");
   return done;
@@ -3197,6 +3255,15 @@ int main(int argc, char *argv[]) {
     };
     unitEnv("PS1_SCANLINES", fs.scanlineStrength);
     unitEnv("PS1_CRT_CURVATURE", fs.crtCurvature);
+    unitEnv("PS1_CRT_GLOW", fs.crtGlow);
+    // PS1_OVERSCAN=on/off overrides controls.toml.
+    if (const char *e = std::getenv("PS1_OVERSCAN")) {
+      bool on = false;
+      if (ps1::gpu::parseOnOff(e, on))
+        fs.overscan.store(on, std::memory_order_relaxed);
+      else
+        fmt::print(stderr, "[display] PS1_OVERSCAN: expected on or off, got '{}'\n", e);
+    }
     // PS1_BRIGHTNESS (-1..1) and PS1_GAMMA (0.5..2) override controls.toml.
     auto rangeEnv = [](const char *name, std::atomic<float> &out, float lo, float hi) {
       const char *e = std::getenv(name);
@@ -6106,6 +6173,10 @@ int main(int argc, char *argv[]) {
   ps1::input::InputController &padSink = step ? hostShadow : input;
   uint32_t presentedVBlank = 0;
   PacedPresenting paced; // black frame insertion / Classic Framerate
+  g_paced = &paced;
+  struct PacedReset { // the menus stop using it when it goes
+    ~PacedReset() { g_paced = nullptr; }
+  } pacedReset;
   // `PS1_PACING_LOG=<file>`: one line per presented frame -- host ms, guest
   // VBlank, display start X.  The X flips when the game shows a new frame, so
   // uneven gaps between flips are stutter the frame-cost numbers can't show.

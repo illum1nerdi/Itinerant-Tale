@@ -176,6 +176,10 @@ struct View {
   int previewW = 0;
   /// Draws a live preview in the rect it is given.
   std::function<void(Canvas &, int x, int y, int w, int h)> preview;
+  /// The preview goes under the rows, as wide as they are, down to the
+  /// footnote (for pages whose rows need the whole width); `previewW` only
+  /// has to be non-zero then.
+  bool previewBelow = false;
   /// Small print at the bottom of the body window ("* ...").
   std::string footnote;
   std::vector<Prompt> prompts;

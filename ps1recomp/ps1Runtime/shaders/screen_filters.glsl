@@ -16,6 +16,12 @@
 //                     applied by adjustColor() to the final colour
 //   uRes       float  texels per PS1 pixel: 1, or the internal resolution N
 //                     (the source then holds N x N texels per PS1 pixel)
+//   uCrop      vec4   the part of the picture that shows (overscan): x, y,
+//                     w, h in the picture's 0..1 coordinates; (0,0,1,1) for
+//                     all of it (an exact identity)
+//   uGlow      float  CRT phosphor glow, 0 (off) .. 1
+//   vec3 glowFetch(vec2 uv)  the glow pass's output (glowPixel) at picture
+//                            coordinate uv, bilinear, gamma-encoded
 //   vec3 srcFetch(ivec2 p)   one PS1 pixel, clamped to the picture (at N > 1
 //                            the bilinear sample at the pixel's centre)
 //   vec3 srcLinear(vec2 p)   bilinear sample; p in PS1 pixels (centres at
@@ -27,8 +33,10 @@
 // size or the look; only the sharp and smooth reconstructions sample the
 // finer grid.
 //
-// and calls screenFilter(uv, fragCoord), with uv = (0,0) at the picture's top
-// left and (1,1) at its bottom right. The video-signal emulation is a
+// and calls screenFilter(uv, fragCoord), with uv = (0,0) at the visible
+// part's top left and (1,1) at its bottom right (the whole picture without
+// an overscan crop; uOutSize is then the whole picture's size, as if it were
+// all on screen). The video-signal emulation is a
 // separate pass before it, at PS1 resolution: signalPixel(p) for each PS1
 // pixel p, into an image the filter pass then reads as its source. Written for this project; the CRT mode
 // follows the published outline of Timothy Lottes' CRT technique (Gaussian
@@ -46,6 +54,9 @@ vec3 adjustColor(vec3 c) {
 }
 
 // ---- shared helpers --------------------------------------------------------
+
+// The visible part's uv -> the picture's (overscan).
+vec2 cropUv(vec2 uv) { return uCrop.xy + uv * uCrop.zw; }
 
 // Sharp bilinear: each PS1 pixel stays a flat block and only the ~1 window
 // pixel where two blocks meet is blended. Even block widths at non-integer
@@ -95,6 +106,7 @@ const float kCrtBloom = 0.12;     // how much bloom is added
 const vec2 kCrtWarp = vec2(1.0 / 32.0, 1.0 / 24.0); // barrel curve at uCurvature 1
 const float kCrtMaskDark = 0.55;  // shadow mask: the other phosphors' level
 const float kCrtMaskLight = 1.45; // and the lit phosphor's
+const float kCrtGlow = 0.9;       // phosphor glow at uGlow 1 (linear light)
 
 vec2 crtWarp(vec2 uv, float curve) {
   vec2 c = uv * 2.0 - 1.0;
@@ -177,12 +189,18 @@ vec3 crt(vec2 uv, vec2 fragCoord) {
   vec2 w = crtWarp(uv, curve);
   if (w.x < 0.0 || w.y < 0.0 || w.x > 1.0 || w.y > 1.0)
     return vec3(0.0);
-  vec2 p = vec2(w.x * uSrcSize.x, w.y * beamLines());
+  // The tube face shows the visible part (overscan) of the picture.
+  vec2 pu = cropUv(w);
+  vec2 p = vec2(pu.x * uSrcSize.x, pu.y * beamLines());
   vec3 c = kCrtGain * crtBeam(p) + kCrtBloom * crtBloom(p);
   // The mask needs about three window pixels per PS1 pixel to read as
   // phosphors; below that it only adds colour fringes, so fade it out.
   float maskAmt = clamp(uOutSize.x / uSrcSize.x - 1.5, 0.0, 1.0);
   c *= mix(vec3(1.0), crtMask(fragCoord), maskAmt);
+  // Phosphor glow: the light of bright phosphors scattered in the glass,
+  // over the mask (the glow pass's wide blur of the bright parts).
+  if (uGlow > 0.0)
+    c += uGlow * kCrtGlow * toLinear(glowFetch(pu));
   // Soften the edges of the curved tube face (up to 3 window pixels at full
   // curvature; none when flat).
   if (curve > 0.0) {
@@ -375,15 +393,45 @@ vec3 signalPixel(ivec2 p) {
   return clamp(kYiqToRgb * o, 0.0, 1.0);
 }
 
+// ---- phosphor glow ---------------------------------------------------------
+//
+// The glow pass, at PS1 resolution like the signal pass: for each PS1 pixel
+// a Gaussian (sigma about 1.8 pixels of a 320-wide, 240-line picture) over
+// the bright parts of the picture in linear light (a soft knee keeps dark
+// and mid tones out), stored gamma-encoded. The CRT filter adds it, scaled
+// by uGlow, on top of the tube's light.
+vec3 glowBright(vec3 c) {
+  vec3 l = toLinear(c);
+  return l * smoothstep(0.08, 0.6, max(l.r, max(l.g, l.b)));
+}
+
+vec3 glowPixel(ivec2 p) {
+  // Kernel steps in source pixels: wider pictures and 480-line ones have
+  // smaller pixels, so the glow keeps its size on the screen.
+  float sx = max(1.0, floor(uSrcSize.x / 320.0 + 0.5));
+  float sy = uSrcSize.y > 300.0 ? 2.0 : 1.0;
+  vec3 sum = vec3(0.0);
+  float wsum = 0.0;
+  for (int dy = -4; dy <= 4; ++dy)
+    for (int dx = -4; dx <= 4; ++dx) {
+      float w = exp(-0.154 * float(dx * dx + dy * dy)); // sigma 1.8
+      sum += w * glowBright(srcFetch(p + ivec2(int(float(dx) * sx), int(float(dy) * sy))));
+      wsum += w;
+    }
+  return toGamma(sum / wsum);
+}
+
 // ---- entry -----------------------------------------------------------------
 
 vec3 screenFilter(vec2 uv, vec2 fragCoord) {
+  // The CRT warps the visible part (the tube face) and crops inside.
+  if (uMode == 3)
+    return crt(uv, fragCoord);
+  uv = cropUv(uv);
   if (uMode == 1)
     return srcLinear(uv * uSrcSize);
   if (uMode == 2)
     return scanlines(uv);
-  if (uMode == 3)
-    return crt(uv, fragCoord);
   if (uMode == 4)
     return lcd(uv);
   return sharpBilinear(uv);

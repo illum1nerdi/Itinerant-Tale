@@ -235,3 +235,60 @@ TEST(DisplayLayout, WindowSizeStepsDownToFitTheArea) {
   // Never below 1x.
   EXPECT_EQ(chooseWindowSize(2.0, 1.5, 100, 100).w, 320);
 }
+
+// Overscan off is exactly layoutPicture(), with the whole picture showing.
+TEST(Overscan, OffIsTheLayoutAsBefore) {
+  for (Scaling s : {Scaling::Integer, Scaling::Fit})
+    for (int boxW : {320, 428})
+      for (auto [ow, oh] : {std::pair{1920, 1080}, {2560, 1440}, {800, 600}, {3840, 2160}}) {
+        const PictureLayout L = layoutPictureOverscan(ow, oh, 320, 224, false, s, boxW, false);
+        const Viewport vp = layoutPicture(ow, oh, 320, 224, false, s, boxW);
+        expectRect(L.vp, vp.x, vp.y, vp.w, vp.h);
+        expectRect(L.full, vp.x, vp.y, vp.w, vp.h);
+        EXPECT_EQ(L.crop[0], 0.0f);
+        EXPECT_EQ(L.crop[1], 0.0f);
+        EXPECT_EQ(L.crop[2], 1.0f);
+        EXPECT_EQ(L.crop[3], 1.0f);
+      }
+}
+
+// On at 4:3: 8 columns and 4 lines off each side; the 304x216 left is a
+// whole multiple (5x at 1080p, filling the height), never stretched.
+TEST(Overscan, CropsAndFillsUniformly) {
+  const PictureLayout L =
+      layoutPictureOverscan(1920, 1080, 320, 224, false, Scaling::Integer, 320, true);
+  expectRect(L.vp, 200, 0, 1520, 1080);
+  expectRect(L.full, 160, -20, 1600, 1120);
+  EXPECT_FLOAT_EQ(L.crop[0], 8.0f / 320);
+  EXPECT_FLOAT_EQ(L.crop[1], 4.0f / 224);
+  EXPECT_FLOAT_EQ(L.crop[2], 304.0f / 320);
+  EXPECT_FLOAT_EQ(L.crop[3], 216.0f / 224);
+  // The same scale on both axes.
+  EXPECT_EQ(L.vp.w * 216, L.vp.h * 304);
+  // Fit: the largest scale that fits (here the same 5x).
+  const PictureLayout F =
+      layoutPictureOverscan(1920, 1080, 320, 224, false, Scaling::Fit, 320, true);
+  expectRect(F.vp, 200, 0, 1520, 1080);
+  // The 512x448 interlaced title has the same logical size: the same layout.
+  const PictureLayout T =
+      layoutPictureOverscan(1920, 1080, 512, 448, true, Scaling::Integer, 320, true);
+  expectRect(T.vp, 200, 0, 1520, 1080);
+}
+
+// Widescreen: a wide picture keeps its sides, a 4:3 one (cutscenes, menus)
+// loses them, at the same scale.
+TEST(Overscan, WidescreenCropsOnlyTopAndBottomOfTheWidePicture) {
+  EXPECT_EQ(overscanCrop(428, 428).l, 0);
+  EXPECT_EQ(overscanCrop(428, 428).t, kOverscanLines);
+  EXPECT_EQ(overscanCrop(320, 428).l, kOverscanSide);
+  EXPECT_EQ(overscanCrop(320, 320).r, kOverscanSide);
+  const PictureLayout wide =
+      layoutPictureOverscan(2560, 1440, 428, 224, false, Scaling::Integer, 428, true);
+  const PictureLayout narrow =
+      layoutPictureOverscan(2560, 1440, 320, 224, false, Scaling::Integer, 428, true);
+  EXPECT_EQ(wide.vp.h, narrow.vp.h);
+  EXPECT_EQ(wide.vp.w, 428 * wide.vp.h / 216);
+  EXPECT_EQ(narrow.vp.w, 304 * narrow.vp.h / 216);
+  EXPECT_EQ(wide.crop[0], 0.0f);
+  EXPECT_EQ(wide.crop[2], 1.0f);
+}

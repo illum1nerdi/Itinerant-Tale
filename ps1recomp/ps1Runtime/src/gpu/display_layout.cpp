@@ -156,6 +156,54 @@ Viewport layoutPicture(int outW, int outH, int srcW, int srcH, bool interlaced, 
   }
 }
 
+Overscan overscanCrop(int logicalW, int boxW) {
+  Overscan o;
+  o.t = o.b = kOverscanLines;
+  // A wide picture fills the wide box: only top and bottom go.
+  if (!(boxW > 320 && logicalW > 320))
+    o.l = o.r = kOverscanSide;
+  return o;
+}
+
+PictureLayout layoutPictureOverscan(int outW, int outH, int srcW, int srcH, bool interlaced,
+                                    Scaling s, int boxW, bool overscan) {
+  PictureLayout L;
+  if (!overscan) {
+    L.vp = L.full = layoutPicture(outW, outH, srcW, srcH, interlaced, s, boxW);
+    return L;
+  }
+  L.vp = L.full = {0, 0, 0, 0};
+  if (outW <= 0 || outH <= 0 || srcW <= 0 || srcH <= 0)
+    return L;
+  const PictureSize p = logicalPictureSize(srcW, srcH, interlaced);
+  const Overscan o = overscanCrop(p.w, boxW);
+  const int vw = p.w - o.l - o.r, vh = p.h - o.t - o.b;
+  if (vw <= 0 || vh <= 0 || p.w <= 0 || p.h <= 0)
+    return L;
+  // The envelope the scale is chosen for: the box's visible width (a wide
+  // box keeps its sides) and at least 216 lines (224 less the crop), so a
+  // 4:3 and a wide picture, or 224 and 216 lines, share one scale.
+  const int boxVisW = boxW > 320 ? boxW : 320 - o.l - o.r;
+  const int ew = std::max(boxVisW, vw);
+  const int eh = std::max(224 - o.t - o.b, vh);
+  double f = std::min(static_cast<double>(outW) / ew, static_cast<double>(outH) / eh);
+  if (s != Scaling::Fit && f >= 1.0)
+    f = std::floor(f);
+  const int w = std::clamp(static_cast<int>(vw * f), 1, outW);
+  const int h = std::clamp(static_cast<int>(vh * f), 1, outH);
+  L.vp = centred(outW, outH, w, h);
+  // The whole picture at that scale, placed so its visible part is vp.
+  const double sx = static_cast<double>(w) / vw, sy = static_cast<double>(h) / vh;
+  L.full = {L.vp.x - static_cast<int>(std::lround(o.l * sx)),
+            L.vp.y - static_cast<int>(std::lround(o.t * sy)),
+            static_cast<int>(std::lround(p.w * sx)), static_cast<int>(std::lround(p.h * sy))};
+  L.crop[0] = static_cast<float>(o.l) / p.w;
+  L.crop[1] = static_cast<float>(o.t) / p.h;
+  L.crop[2] = static_cast<float>(vw) / p.w;
+  L.crop[3] = static_cast<float>(vh) / p.h;
+  return L;
+}
+
 WindowSize chooseWindowSize(double userScale, double dpiScale, int areaW, int areaH) {
   userScale = std::max(0.25, userScale);
   dpiScale = std::max(1.0, dpiScale);

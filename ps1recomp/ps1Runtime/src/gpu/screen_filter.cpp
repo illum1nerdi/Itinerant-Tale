@@ -263,7 +263,16 @@ int applyDisplayToml(std::string_view text, FilterSettings &s, std::vector<std::
         continue;
       }
       (b ? s.brightness : s.gamma).store(static_cast<float>(d), std::memory_order_relaxed);
-    } else if (name == "scanline_strength" || name == "crt_curvature") {
+    } else if (name == "overscan") {
+      bool on = false;
+      if (v.is_boolean())
+        on = v.as_boolean();
+      else if (!v.is_string() || !parseOnOff(v.as_string(), on)) {
+        errors.push_back(fmt::format("{}: expected \"on\" or \"off\"", where));
+        continue;
+      }
+      s.overscan.store(on, std::memory_order_relaxed);
+    } else if (name == "scanline_strength" || name == "crt_curvature" || name == "crt_glow") {
       const double d = v.is_floating() ? v.as_floating()
                        : v.is_integer() ? static_cast<double>(v.as_integer())
                                         : -1.0;
@@ -271,7 +280,9 @@ int applyDisplayToml(std::string_view text, FilterSettings &s, std::vector<std::
         errors.push_back(fmt::format("{}: expected a number from 0 to 1", where));
         continue;
       }
-      (name == "crt_curvature" ? s.crtCurvature : s.scanlineStrength)
+      (name == "crt_curvature" ? s.crtCurvature
+       : name == "crt_glow"    ? s.crtGlow
+                               : s.scanlineStrength)
           .store(static_cast<float>(d), std::memory_order_relaxed);
     } else if (name == "texture_pack") {
       // A pack folder's name (runtime/gpu/texture_replace.h); main_host
@@ -289,6 +300,13 @@ int applyDisplayToml(std::string_view text, FilterSettings &s, std::vector<std::
   if (haveStyle)
     s.setDitherStyle(style);
   return applied;
+}
+
+float crtAfterglowDecay(float glow) {
+  const float g = clampUnit(glow);
+  // In linear light a pixel keeps 0.35 x the glow amount of its light per
+  // picture (a short trail); the presenters keep gamma-encoded colour.
+  return g > 0.0f ? std::pow(0.35f * g, 1.0f / 2.2f) : 0.0f;
 }
 
 float clampUnit(float v) { return v > 0.0f ? (v < 1.0f ? v : 1.0f) : 0.0f; }
@@ -327,6 +345,8 @@ std::string FilterShot::name() const {
   std::string n = screenFilterName(filter);
   if (crtCurvature >= 0.0f)
     n += fmt::format("-c{:g}", crtCurvature);
+  if (crtGlow >= 0.0f)
+    n += fmt::format("-g{:g}", crtGlow);
   if (signal >= 0)
     n += fmt::format("+{}", videoSignalName(static_cast<VideoSignal>(signal)));
   return n;
@@ -337,6 +357,8 @@ FilterParams FilterShot::params(const FilterParams &base) const {
   p.filter = filter;
   if (crtCurvature >= 0.0f)
     p.crtCurvature = crtCurvature;
+  if (crtGlow >= 0.0f)
+    p.crtGlow = crtGlow;
   if (signal >= 0)
     p.signal = static_cast<VideoSignal>(signal);
   return p;
@@ -390,27 +412,39 @@ std::vector<FilterShot> parseScreenFilterList(std::string_view list,
     start = end + 1;
     if (item.empty())
       continue;
-    // "crt@0.5": a curvature of its own (CRT only).
-    float curvature = -1.0f;
+    // "crt@0.5": a curvature of its own (CRT only); "crt@0.5:1" a phosphor
+    // glow too.
+    float curvature = -1.0f, glow = -1.0f;
     if (const size_t at = item.find('@'); at != std::string_view::npos) {
-      const std::string num(item.substr(at + 1));
+      std::string num(item.substr(at + 1)), glowNum;
+      if (const size_t colon = num.find(':'); colon != std::string::npos) {
+        glowNum = num.substr(colon + 1);
+        num = num.substr(0, colon);
+      }
       char *stop = nullptr;
       const float c = std::strtof(num.c_str(), &stop);
+      bool ok = !num.empty() && *stop == '\0' && c >= 0.0f && c <= 1.0f;
+      float g = -1.0f;
+      if (ok && !glowNum.empty()) {
+        g = std::strtof(glowNum.c_str(), &stop);
+        ok = *stop == '\0' && g >= 0.0f && g <= 1.0f;
+      }
       item = item.substr(0, at);
       ScreenFilter f;
-      if (num.empty() || *stop != '\0' || !(c >= 0.0f && c <= 1.0f) ||
-          !parseScreenFilter(item, f) || f != ScreenFilter::Crt) {
-        errors.push_back(fmt::format("bad screen filter shot \"{}@{}\" (crt@<0..1>)", item, num));
+      if (!ok || !parseScreenFilter(item, f) || f != ScreenFilter::Crt) {
+        errors.push_back(fmt::format("bad screen filter shot \"{}@{}{}{}\" (crt@<0..1>[:<0..1>])",
+                                     item, num, glowNum.empty() ? "" : ":", glowNum));
         continue;
       }
       curvature = c;
+      glow = g;
     }
     ScreenFilter f;
     if (lower(item) == "all" && curvature < 0.0f) {
       for (int i = 0; i < static_cast<int>(ScreenFilter::Count); ++i)
         out.push_back({static_cast<ScreenFilter>(i)});
     } else if (parseScreenFilter(item, f)) {
-      out.push_back({f, curvature});
+      out.push_back({f, curvature, -1, glow});
     } else {
       errors.push_back(fmt::format("unknown screen filter \"{}\"", item));
     }
@@ -420,7 +454,7 @@ std::vector<FilterShot> parseScreenFilterList(std::string_view list,
   for (const FilterShot &s : out)
     if (std::none_of(unique.begin(), unique.end(), [&](const FilterShot &u) {
           return u.filter == s.filter && u.crtCurvature == s.crtCurvature &&
-                 u.signal == s.signal;
+                 u.crtGlow == s.crtGlow && u.signal == s.signal;
         }))
       unique.push_back(s);
   return unique;

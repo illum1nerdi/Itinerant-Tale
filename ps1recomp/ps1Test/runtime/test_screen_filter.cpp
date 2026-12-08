@@ -150,7 +150,7 @@ TEST(ScreenFilter, TheExampleFileLoadsCleanly) {
   std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
   FilterSettings s;
   std::vector<std::string> errors;
-  EXPECT_EQ(applyDisplayToml(text, s, errors), 8);
+  EXPECT_EQ(applyDisplayToml(text, s, errors), 10);
   EXPECT_TRUE(errors.empty()) << errors.front();
   EXPECT_EQ(s.current(), ScreenFilter::None);
   EXPECT_FLOAT_EQ(s.crtCurvature.load(), 0.0f);
@@ -335,4 +335,48 @@ TEST(ScreenFilter, BrightnessGammaTomlAndSteps) {
   EXPECT_FLOAT_EQ(stepTenthsIn(1.0f, 1, -1.0f, 1.0f), 1.0f);
   EXPECT_FLOAT_EQ(stepTenthsIn(0.5f, -1, 0.5f, 2.0f), 0.5f);
   EXPECT_FLOAT_EQ(stepTenthsIn(1.0f, 1, 0.5f, 2.0f), 1.1f);
+}
+
+// Phosphor glow and overscan: settings, shots, the afterglow's decay.
+TEST(ScreenFilter, GlowAndOverscanSettings) {
+  FilterSettings s;
+  EXPECT_FLOAT_EQ(s.crtGlow.load(), kCrtGlowDefault);
+  EXPECT_FALSE(s.overscan.load());
+  std::vector<std::string> errors;
+  EXPECT_EQ(applyDisplayToml("[display]\ncrt_glow = 0.7\noverscan = \"on\"\n", s, errors), 2);
+  EXPECT_TRUE(errors.empty());
+  EXPECT_FLOAT_EQ(s.crtGlow.load(), 0.7f);
+  EXPECT_TRUE(s.overscan.load());
+  EXPECT_FLOAT_EQ(s.params().crtGlow, 0.7f);
+  EXPECT_TRUE(s.params().overscan);
+  EXPECT_EQ(applyDisplayToml("[display]\ncrt_glow = 2\noverscan = \"maybe\"\n", s, errors), 0);
+  EXPECT_EQ(errors.size(), 2u);
+  EXPECT_FLOAT_EQ(s.crtGlow.load(), 0.7f);
+  EXPECT_TRUE(s.overscan.load());
+}
+
+TEST(ScreenFilter, AfterglowDecay) {
+  EXPECT_EQ(crtAfterglowDecay(0.0f), 0.0f);
+  EXPECT_EQ(crtAfterglowDecay(-1.0f), 0.0f);
+  float last = 0.0f;
+  for (int t = 1; t <= 10; ++t) {
+    const float d = crtAfterglowDecay(t / 10.0f);
+    EXPECT_GT(d, last);
+    EXPECT_LT(d, 1.0f);
+    last = d;
+  }
+}
+
+TEST(ScreenFilter, ShotListCrtGlow) {
+  std::vector<std::string> errors;
+  const auto shots = parseScreenFilterList("crt@0:0,crt@0:0.3,crt@0.5:1,crt@0", errors);
+  EXPECT_TRUE(errors.empty());
+  ASSERT_EQ(shots.size(), 4u);
+  EXPECT_EQ(shots[0].name(), "crt-c0-g0");
+  EXPECT_EQ(shots[2].name(), "crt-c0.5-g1");
+  EXPECT_EQ(shots[3].name(), "crt-c0");
+  EXPECT_FLOAT_EQ(shots[1].params(FilterParams{}).crtGlow, 0.3f);
+  EXPECT_FLOAT_EQ(shots[3].params(FilterParams{}).crtGlow, 0.0f); // the base's
+  parseScreenFilterList("crt@0:2,lcd@0:1", errors);
+  EXPECT_EQ(errors.size(), 2u);
 }

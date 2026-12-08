@@ -13,6 +13,8 @@
 #include <SDL2/SDL_vulkan.h>
 
 #include <algorithm>
+#include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -107,7 +109,12 @@ namespace ps1::gpu {
   X(vkCmdPushConstants)                                                                            \
   X(vkCmdSetViewport)                                                                              \
   X(vkCmdSetScissor)                                                                               \
-  X(vkCmdDraw)
+  X(vkCmdDraw)                                                                                      \
+  X(vkCreateQueryPool)                                                                             \
+  X(vkDestroyQueryPool)                                                                            \
+  X(vkCmdResetQueryPool)                                                                           \
+  X(vkCmdWriteTimestamp)                                                                           \
+  X(vkGetQueryPoolResults)
 
 struct VulkanState {
   PFN_vkGetInstanceProcAddr getInstanceProcAddr = nullptr;
@@ -179,6 +186,37 @@ struct VulkanState {
   VkPipeline sigPipeline = VK_NULL_HANDLE;
   VkFramebuffer sigFb = VK_NULL_HANDLE;
   VkDescriptorSet descSetSig = VK_NULL_HANDLE;
+  // Phosphor glow (screen_filter.h crtGlow): the glow pass renders into
+  // glowImg at PS1 resolution (through the signal pass's render pass and
+  // pipeline); the afterglow keeps two history images the swapchain's size
+  // and format, ping-ponged: the filter pass draws the new picture with the
+  // old history into the other one, which then goes on screen. Descriptor
+  // set 1 of the pipeline layout holds them (present.frag); unused bindings
+  // get a 1x1 black image. All optional: without them the glow is off.
+  VkDescriptorSetLayout auxLayout = VK_NULL_HANDLE;
+  VkDescriptorPool auxPool = VK_NULL_HANDLE;
+  VkImage dummyImg = VK_NULL_HANDLE, glowImg = VK_NULL_HANDLE;
+  VkDeviceMemory dummyMem = VK_NULL_HANDLE, glowMem = VK_NULL_HANDLE;
+  VkImageView dummyView = VK_NULL_HANDLE, glowView = VK_NULL_HANDLE;
+  VkFramebuffer glowFb = VK_NULL_HANDLE;
+  // Set 1: idle {black x3}; glow {glow, black, black}; write[c] {glow,
+  // hist[c], black} (the filter into hist[1-c]); show[c] {glow, hist[c],
+  // hist[1-c]} (hist[c] on screen).
+  VkDescriptorSet auxIdle = VK_NULL_HANDLE, auxGlow = VK_NULL_HANDLE;
+  VkDescriptorSet auxWrite[2] = {}, auxShow[2] = {};
+  bool auxFresh = true; // dummyImg and glowImg not yet in SHADER_READ_ONLY
+  VkImage hist[2] = {};
+  VkDeviceMemory histMem[2] = {};
+  VkImageView histView[2] = {};
+  VkFramebuffer histFb[2] = {};
+  uint32_t histW = 0, histH = 0;
+  VkFormat histFormat = VK_FORMAT_UNDEFINED;
+  int histCur = 0;          // the history holding the newest picture
+  bool histClear = true;    // both to be cleared to black before use
+  bool histHasPrev = false; // hist[1-histCur] holds the picture before
+  bool histLive = false;    // the last frame went through the history
+  bool histPending = false; // a new picture not yet drawn into the history
+  Viewport histVp{0, 0, 0, 0}; // where the picture was in it
   std::vector<VkImageView> swapViews;      // one per swapchain image
   std::vector<VkFramebuffer> framebuffers; // one per swapchain image
 
@@ -214,8 +252,13 @@ struct FilterPush {
   // refreshes per 60 Hz (< 2: off), light gain, previous picture's row
   // offset in the source (0: the same picture).
   float beamPhase, beamFrames, beamGain, prevOff;
+  // Phosphor glow, 0..1; the afterglow's decay (0: no history read); stage
+  // 4: the second history holds the previous picture.
+  float glow, afterglow, histPrev;
+  float crop[4]; // the visible part (overscan), 0..1 (a vec4: offset 96)
 };
-static_assert(sizeof(FilterPush) == 84);
+static_assert(sizeof(FilterPush) == 112);
+static_assert(offsetof(FilterPush, crop) == 96);
 
 // Black frame insertion for one refresh's filter pass.
 struct BeamParams {
@@ -322,6 +365,22 @@ VkShaderModule createModule(VulkanState &v, const uint32_t *code, size_t bytes) 
   return m;
 }
 
+// Points descriptor set 1 `set`'s three bindings at these views.
+void writeAux(VulkanState &v, VkDescriptorSet set, VkImageView glow, VkImageView a,
+              VkImageView b) {
+  VkDescriptorImageInfo ii[3] = {
+      {v.sampler, glow, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+      {v.sampler, a, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+      {v.sampler, b, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
+  VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+  w.dstSet = set;
+  w.dstBinding = 0;
+  w.descriptorCount = 3;
+  w.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+  w.pImageInfo = ii;
+  v.vkUpdateDescriptorSets(v.device, 1, &w, 0, nullptr);
+}
+
 // The format-independent half of the filter pass: the source image's view,
 // a linear sampler, the descriptor set and the pipeline layout.
 bool initFilterResources(VulkanState &v) {
@@ -370,10 +429,50 @@ bool initFilterResources(VulkanState &v) {
   w.pImageInfo = &ii;
   v.vkUpdateDescriptorSets(v.device, 1, &w, 0, nullptr);
 
+  // Set 1: the phosphor glow's images (glow, two histories).
+  VkDescriptorSetLayoutBinding aux[3]{};
+  for (uint32_t i = 0; i < 3; ++i) {
+    aux[i].binding = i;
+    aux[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    aux[i].descriptorCount = 1;
+    aux[i].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+  }
+  VkDescriptorSetLayoutCreateInfo alci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+  alci.bindingCount = 3;
+  alci.pBindings = aux;
+  if (v.vkCreateDescriptorSetLayout(v.device, &alci, nullptr, &v.auxLayout) != VK_SUCCESS)
+    return false;
+  // Six sets: idle, glow, write[2], show[2].
+  VkDescriptorPoolSize aps{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 18};
+  VkDescriptorPoolCreateInfo apci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+  apci.maxSets = 6;
+  apci.poolSizeCount = 1;
+  apci.pPoolSizes = &aps;
+  if (v.vkCreateDescriptorPool(v.device, &apci, nullptr, &v.auxPool) != VK_SUCCESS)
+    return false;
+  VkDescriptorSet *sets[] = {&v.auxIdle, &v.auxGlow, &v.auxWrite[0], &v.auxWrite[1],
+                             &v.auxShow[0], &v.auxShow[1]};
+  for (VkDescriptorSet *s : sets) {
+    VkDescriptorSetAllocateInfo aai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+    aai.descriptorPool = v.auxPool;
+    aai.descriptorSetCount = 1;
+    aai.pSetLayouts = &v.auxLayout;
+    if (v.vkAllocateDescriptorSets(v.device, &aai, s) != VK_SUCCESS)
+      return false;
+  }
+  // The 1x1 black image every unused binding points at.
+  if (!createImage(v, 1, 1, v.dummyImg, v.dummyMem,
+                   VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT) ||
+      !(v.dummyView = createView(v, v.dummyImg, kImageFormat)))
+    return false;
+  for (VkDescriptorSet *s : sets)
+    writeAux(v, *s, v.dummyView, v.dummyView, v.dummyView);
+
   VkPushConstantRange range{VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(FilterPush)};
   VkPipelineLayoutCreateInfo plci{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
-  plci.setLayoutCount = 1;
-  plci.pSetLayouts = &v.setLayout;
+  const VkDescriptorSetLayout layouts[] = {v.setLayout, v.auxLayout};
+  plci.setLayoutCount = 2;
+  plci.pSetLayouts = layouts;
   plci.pushConstantRangeCount = 1;
   plci.pPushConstantRanges = &range;
   return v.vkCreatePipelineLayout(v.device, &plci, nullptr, &v.pipeLayout) == VK_SUCCESS;
@@ -544,6 +643,131 @@ bool initSignalResources(VulkanState &v) {
 }
 
 bool signalReady(const VulkanState &v) { return v.sigPipeline && v.sigFb && v.descSetSig; }
+
+// The glow pass's target (PS1 resolution, drawn like the signal pass).
+bool initGlowResources(VulkanState &v) {
+  if (!signalReady(v) || !v.auxPool || !v.dummyView)
+    return false;
+  if (!createImage(v, kSrcW, kSrcH, v.glowImg, v.glowMem,
+                   VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+                       VK_IMAGE_USAGE_TRANSFER_DST_BIT) ||
+      !(v.glowView = createView(v, v.glowImg, kImageFormat)) ||
+      !(v.glowFb = createFramebuffer(v, v.sigPass, v.glowView, kSrcW, kSrcH)))
+    return false;
+  writeAux(v, v.auxGlow, v.glowView, v.dummyView, v.dummyView);
+  return true;
+}
+
+bool glowReady(const VulkanState &v) { return v.glowFb != VK_NULL_HANDLE; }
+
+void destroyHistory(VulkanState &v) {
+  for (int i = 0; i < 2; ++i) {
+    if (v.histFb[i])
+      v.vkDestroyFramebuffer(v.device, v.histFb[i], nullptr);
+    if (v.histView[i])
+      v.vkDestroyImageView(v.device, v.histView[i], nullptr);
+    if (v.hist[i])
+      v.vkDestroyImage(v.device, v.hist[i], nullptr);
+    if (v.histMem[i])
+      v.vkFreeMemory(v.device, v.histMem[i], nullptr);
+    v.histFb[i] = VK_NULL_HANDLE;
+    v.histView[i] = VK_NULL_HANDLE;
+    v.hist[i] = VK_NULL_HANDLE;
+    v.histMem[i] = VK_NULL_HANDLE;
+  }
+  v.histW = v.histH = 0;
+  v.histFormat = VK_FORMAT_UNDEFINED;
+  v.histLive = false;
+}
+
+// The two afterglow histories, `w` x `h` of the filter pass's format (so its
+// render pass and pipeline draw into them). Made again on a size change
+// (after the device is idle: the old ones may be in use).
+bool ensureHistory(VulkanState &v, uint32_t w, uint32_t h) {
+  if (v.hist[0] && v.histW == w && v.histH == h && v.histFormat == v.passFormat)
+    return v.histFb[0] && v.histFb[1];
+  v.vkDeviceWaitIdle(v.device);
+  destroyHistory(v);
+  if (!v.renderPass || !glowReady(v))
+    return false;
+  for (int i = 0; i < 2; ++i)
+    if (!createImage(v, w, h, v.hist[i], v.histMem[i],
+                     VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+                         VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                     v.passFormat) ||
+        !(v.histView[i] = createView(v, v.hist[i], v.passFormat)) ||
+        !(v.histFb[i] = createFramebuffer(v, v.renderPass, v.histView[i], w, h))) {
+      destroyHistory(v);
+      return false;
+    }
+  for (int c = 0; c < 2; ++c) {
+    writeAux(v, v.auxWrite[c], v.glowView, v.histView[c], v.dummyView);
+    writeAux(v, v.auxShow[c], v.glowView, v.histView[c], v.histView[1 - c]);
+  }
+  v.histW = w;
+  v.histH = h;
+  v.histFormat = v.passFormat;
+  v.histClear = true;
+  return true;
+}
+
+void destroyGlowResources(VulkanState &v) {
+  destroyHistory(v);
+  if (v.glowFb)
+    v.vkDestroyFramebuffer(v.device, v.glowFb, nullptr);
+  if (v.glowView)
+    v.vkDestroyImageView(v.device, v.glowView, nullptr);
+  if (v.glowImg)
+    v.vkDestroyImage(v.device, v.glowImg, nullptr);
+  if (v.glowMem)
+    v.vkFreeMemory(v.device, v.glowMem, nullptr);
+  if (v.dummyView)
+    v.vkDestroyImageView(v.device, v.dummyView, nullptr);
+  if (v.dummyImg)
+    v.vkDestroyImage(v.device, v.dummyImg, nullptr);
+  if (v.dummyMem)
+    v.vkFreeMemory(v.device, v.dummyMem, nullptr);
+  if (v.auxPool)
+    v.vkDestroyDescriptorPool(v.device, v.auxPool, nullptr); // frees the sets
+  if (v.auxLayout)
+    v.vkDestroyDescriptorSetLayout(v.device, v.auxLayout, nullptr);
+  v.glowFb = VK_NULL_HANDLE;
+  v.glowView = v.dummyView = VK_NULL_HANDLE;
+  v.glowImg = v.dummyImg = VK_NULL_HANDLE;
+  v.glowMem = v.dummyMem = VK_NULL_HANDLE;
+  v.auxPool = VK_NULL_HANDLE;
+  v.auxLayout = VK_NULL_HANDLE;
+}
+
+// Clears `img` to black and leaves it SHADER_READ_ONLY (recorded in v.cmd).
+void recordClearToRead(VulkanState &v, VkImage img) {
+  constexpr VkPipelineStageFlags T = VK_PIPELINE_STAGE_TRANSFER_BIT;
+  barrier(v, img, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0,
+          VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, T);
+  const VkClearColorValue black{{0.0f, 0.0f, 0.0f, 1.0f}};
+  const VkImageSubresourceRange whole{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+  v.vkCmdClearColorImage(v.cmd, img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &whole);
+  barrier(v, img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+          VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT, T,
+          VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+}
+
+// At the start of a command buffer: the images set 1 points at, out of
+// their first (UNDEFINED) layout, and fresh histories black.
+void recordAuxInit(VulkanState &v) {
+  if (v.auxFresh && v.dummyImg) {
+    recordClearToRead(v, v.dummyImg);
+    if (v.glowImg)
+      recordClearToRead(v, v.glowImg);
+    v.auxFresh = false;
+  }
+  if (v.histClear && v.hist[0]) {
+    recordClearToRead(v, v.hist[0]);
+    recordClearToRead(v, v.hist[1]);
+    v.histClear = false;
+    v.histHasPrev = false;
+  }
+}
 
 void destroySignalResources(VulkanState &v) {
   if (v.sigFb)
@@ -832,6 +1056,8 @@ bool PresenterVulkan::init(const std::string &windowTitle) {
     fmt::print(stderr, "[Vulkan] screen-filter resources failed; filters unavailable\n");
   else if (!initSignalResources(v))
     fmt::print(stderr, "[Vulkan] video-signal pass unavailable; signals show as rgb\n");
+  else if (!initGlowResources(v))
+    fmt::print(stderr, "[Vulkan] phosphor glow pass unavailable; glow off\n");
   if (!createSwapchain())
     return false; // createSwapchain set failure_
   failure_.clear();
@@ -1118,8 +1344,11 @@ void PresenterVulkan::recordUpload(uint32_t w, uint32_t h, bool forShader) {
 // 320 pixel), for 640 at odd and 256 at non-multiple-of-4 scales, nor
 // vertically for a 448/480-line picture at an odd multiple (k/2 lines per
 // line): those blend their seams.
+//
+// With an overscan crop (`crop`: the visible part, 0..1) only that part of
+// the prescale is blitted (whole texels at an integer scale).
 static void recordBlit(VulkanState &v, VkImage dst, const Viewport &vp, uint32_t w,
-                       uint32_t h) {
+                       uint32_t h, const float *crop = nullptr) {
   constexpr VkPipelineStageFlags T = VK_PIPELINE_STAGE_TRANSFER_BIT;
   constexpr VkImageLayout DST = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
   constexpr VkImageLayout SRC = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
@@ -1145,6 +1374,11 @@ static void recordBlit(VulkanState &v, VkImage dst, const Viewport &vp, uint32_t
   VkImageBlit down{};
   down.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
   down.srcOffsets[1] = {static_cast<int32_t>(v.preW), static_cast<int32_t>(v.preH), 1};
+  if (crop) {
+    auto at = [](float f, uint32_t n) { return static_cast<int32_t>(std::lround(f * n)); };
+    down.srcOffsets[0] = {at(crop[0], v.preW), at(crop[1], v.preH), 0};
+    down.srcOffsets[1] = {at(crop[0] + crop[2], v.preW), at(crop[1] + crop[3], v.preH), 1};
+  }
   down.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
   down.dstOffsets[0] = {vp.x, vp.y, 0};
   down.dstOffsets[1] = {vp.x + vp.w, vp.y + vp.h, 1};
@@ -1175,6 +1409,7 @@ static FilterPush makePush(const FilterParams &filter, uint32_t w, uint32_t h, c
   push.gain = brightnessGain(filter.brightness);
   push.invGamma = gammaExponent(filter.gamma);
   push.beamGain = 0.7f;
+  push.crop[2] = push.crop[3] = 1.0f;
   return push;
 }
 
@@ -1203,8 +1438,9 @@ static void recordSignal(VulkanState &v, const FilterParams &filter, uint32_t w,
   rbi.pClearValues = &clear;
   v.vkCmdBeginRenderPass(v.cmd, &rbi, VK_SUBPASS_CONTENTS_INLINE);
   v.vkCmdBindPipeline(v.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, v.sigPipeline);
-  v.vkCmdBindDescriptorSets(v.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, v.pipeLayout, 0, 1,
-                            &v.descSet, 0, nullptr);
+  const VkDescriptorSet sets[] = {v.descSet, v.auxIdle};
+  v.vkCmdBindDescriptorSets(v.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, v.pipeLayout, 0, 2, sets, 0,
+                            nullptr);
   const Viewport vp{0, 0, static_cast<int>(w), static_cast<int>(h)};
   const VkViewport viewport{0.0f, 0.0f, static_cast<float>(w), static_cast<float>(h), 0.0f, 1.0f};
   v.vkCmdSetViewport(v.cmd, 0, 1, &viewport);
@@ -1220,16 +1456,75 @@ static void recordSignal(VulkanState &v, const FilterParams &filter, uint32_t w,
           VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
 }
 
+// The phosphor glow is on (CRT filter, glow above 0) and can be drawn.
+static bool wantsGlow(const VulkanState &v, const FilterParams &filter) {
+  return filter.filter == ScreenFilter::Crt && clampUnit(filter.crtGlow) > 0.0f && glowReady(v);
+}
+
+// The glow pass: the picture (the signal pass's output with a signal)
+// through glowPixel() into glowImg at PS1 resolution, left SHADER_READ_ONLY.
+static void recordGlow(VulkanState &v, const FilterParams &filter, uint32_t w, uint32_t h,
+                       uint32_t res, bool sig) {
+  barrier(v, v.glowImg, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+          VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_ACCESS_SHADER_READ_BIT,
+          VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+          VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT);
+  VkClearValue clear{};
+  clear.color = {{0.0f, 0.0f, 0.0f, 1.0f}};
+  VkRenderPassBeginInfo rbi{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+  rbi.renderPass = v.sigPass;
+  rbi.framebuffer = v.glowFb;
+  rbi.renderArea = {{0, 0}, {w, h}};
+  rbi.clearValueCount = 1;
+  rbi.pClearValues = &clear;
+  v.vkCmdBeginRenderPass(v.cmd, &rbi, VK_SUBPASS_CONTENTS_INLINE);
+  v.vkCmdBindPipeline(v.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, v.sigPipeline);
+  const VkDescriptorSet sets[] = {sig ? v.descSetSig : v.descSet, v.auxIdle};
+  v.vkCmdBindDescriptorSets(v.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, v.pipeLayout, 0, 2, sets, 0,
+                            nullptr);
+  const Viewport vp{0, 0, static_cast<int>(w), static_cast<int>(h)};
+  const VkViewport viewport{0.0f, 0.0f, static_cast<float>(w), static_cast<float>(h), 0.0f, 1.0f};
+  v.vkCmdSetViewport(v.cmd, 0, 1, &viewport);
+  const VkRect2D scissor{{0, 0}, {w, h}};
+  v.vkCmdSetScissor(v.cmd, 0, 1, &scissor);
+  const FilterPush push =
+      sig ? makePush(filter, w, h, vp, 2) : makePush(filter, w, h, vp, 2, res, v.srcW, v.srcH);
+  v.vkCmdPushConstants(v.cmd, v.pipeLayout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof push, &push);
+  v.vkCmdDraw(v.cmd, 3, 1, 0, 0);
+  v.vkCmdEndRenderPass(v.cmd);
+  barrier(v, v.glowImg, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+          VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+          VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+          VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+}
+
+// How one filter pass uses the phosphor glow (recordFilter).
+struct GlowPass {
+  int32_t stage = 0;                     // 0 screen, 3 into a history, 4 a history on screen
+  VkDescriptorSet aux = VK_NULL_HANDLE;  // set 1 (null: idle, or glow when glowing)
+  float afterglow = 0.0f;                // the history's decay (0: none read)
+  float histPrev = 0.0f;                 // stage 4: the previous history is valid
+  bool prepared = false;                 // the signal and glow passes already ran
+};
+
 // A screen filter: clear `fb` (`ext`) to black and draw the picture through
-// the shader into the viewport (left in COLOR_ATTACHMENT_OPTIMAL). With a
-// video signal, the signal pass runs first and the filter reads its output.
+// the shader into the layout's viewport (left in COLOR_ATTACHMENT_OPTIMAL).
+// With a video signal, the signal pass runs first and the filter reads its
+// output; with the phosphor glow, the glow pass too (unless `g.prepared`).
 // `w` x `h`: the logical size; the source holds `res` texels per pixel.
-static void recordFilter(VulkanState &v, VkFramebuffer fb, VkExtent2D ext, const Viewport &vp,
-                         const FilterParams &filter, uint32_t w, uint32_t h, uint32_t res,
-                         const BeamParams &beam = BeamParams{}) {
+static void recordFilter(VulkanState &v, VkFramebuffer fb, VkExtent2D ext,
+                         const PictureLayout &layout, const FilterParams &filter, uint32_t w,
+                         uint32_t h, uint32_t res, const BeamParams &beam = BeamParams{},
+                         const GlowPass &g = GlowPass{}) {
+  const Viewport &vp = layout.vp;
   const bool sig = wantsSignal(v, filter);
-  if (sig)
-    recordSignal(v, filter, w, h, res);
+  const bool glow = wantsGlow(v, filter);
+  if (!g.prepared) {
+    if (sig)
+      recordSignal(v, filter, w, h, res);
+    if (glow)
+      recordGlow(v, filter, w, h, res, sig);
+  }
   VkClearValue clear{};
   clear.color = {{0.0f, 0.0f, 0.0f, 1.0f}};
   VkRenderPassBeginInfo rbi{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
@@ -1240,21 +1535,31 @@ static void recordFilter(VulkanState &v, VkFramebuffer fb, VkExtent2D ext, const
   rbi.pClearValues = &clear;
   v.vkCmdBeginRenderPass(v.cmd, &rbi, VK_SUBPASS_CONTENTS_INLINE);
   v.vkCmdBindPipeline(v.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, v.pipeline);
-  v.vkCmdBindDescriptorSets(v.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, v.pipeLayout, 0, 1,
-                            sig ? &v.descSetSig : &v.descSet, 0, nullptr);
+  const VkDescriptorSet sets[] = {sig ? v.descSetSig : v.descSet,
+                                  g.aux ? g.aux : glow ? v.auxGlow : v.auxIdle};
+  v.vkCmdBindDescriptorSets(v.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, v.pipeLayout, 0, 2, sets, 0,
+                            nullptr);
   const VkViewport viewport{static_cast<float>(vp.x), static_cast<float>(vp.y),
                             static_cast<float>(vp.w), static_cast<float>(vp.h), 0.0f, 1.0f};
   v.vkCmdSetViewport(v.cmd, 0, 1, &viewport);
   const VkRect2D scissor{{vp.x, vp.y}, {static_cast<uint32_t>(vp.w), static_cast<uint32_t>(vp.h)}};
   v.vkCmdSetScissor(v.cmd, 0, 1, &scissor);
   // The signal pass's output is at PS1 resolution, in its own image.
-  FilterPush push =
-      sig ? makePush(filter, w, h, vp, 0) : makePush(filter, w, h, vp, 0, res, v.srcW, v.srcH);
+  FilterPush push = sig ? makePush(filter, w, h, vp, g.stage)
+                        : makePush(filter, w, h, vp, g.stage, res, v.srcW, v.srcH);
+  // The whole picture's size (larger than the viewport with an overscan
+  // crop), and the part that shows.
+  push.outW = static_cast<float>(layout.full.w);
+  push.outH = static_cast<float>(layout.full.h);
+  std::copy(std::begin(layout.crop), std::end(layout.crop), push.crop);
   push.gain *= beam.boost;
   push.beamPhase = beam.phase;
   push.beamFrames = beam.frames;
   push.beamGain = beam.gain;
   push.prevOff = sig ? 0.0f : beam.prevOff; // the signal pass ran on this picture only
+  push.glow = glow ? clampUnit(filter.crtGlow) : 0.0f;
+  push.afterglow = g.afterglow;
+  push.histPrev = g.histPrev;
   v.vkCmdPushConstants(v.cmd, v.pipeLayout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof push, &push);
   v.vkCmdDraw(v.cmd, 3, 1, 0, 0);
   v.vkCmdEndRenderPass(v.cmd);
@@ -1286,9 +1591,96 @@ bool PresenterVulkan::capture(const std::vector<FilterParams> &filters, uint32_t
     return false;
   const bool lines480 = !hostPic && displayLines480(ds);
   bool any = false;
-  for (size_t i = 0; i < filters.size(); ++i)
-    any = captureOne(filters[i], outW, outH, w, h, scale, lines480, images[i]) || any;
+  for (size_t i = 0; i < filters.size(); ++i) {
+    FilterParams f = filters[i];
+    f.overscan = f.overscan && !hostPic; // overscan crops the game, never a host menu
+    any = captureOne(f, outW, outH, w, h, scale, lines480, images[i]) || any;
+  }
   return any;
+}
+
+// PS1_GLOW_BENCH=<n>: the GPU time of the CRT filter at the shot's size,
+// without and with the phosphor glow (glow pass, filter into a history, the
+// history onto the target), n times each, timed with timestamp queries and
+// printed. The source is staged already. The live history is made again at
+// the shot's size (a measurement run, not a play session).
+void PresenterVulkan::benchGlow(const FilterParams &filter, const PictureLayout &layout,
+                                uint32_t outW, uint32_t outH, uint32_t w, uint32_t h,
+                                uint32_t scale) {
+  static const int n = [] {
+    const char *e = std::getenv("PS1_GLOW_BENCH");
+    return e ? std::clamp(std::atoi(e), 0, 1000) : 0;
+  }();
+  VulkanState &v = *vk_;
+  if (n <= 0 || v.props.limits.timestampPeriod <= 0.0f || !ensureHistory(v, outW, outH))
+    return;
+  VkQueryPoolCreateInfo qci{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+  qci.queryType = VK_QUERY_TYPE_TIMESTAMP;
+  qci.queryCount = 4;
+  VkQueryPool qp = VK_NULL_HANDLE;
+  if (v.vkCreateQueryPool(v.device, &qci, nullptr, &qp) != VK_SUCCESS)
+    return;
+  FilterParams off = filter;
+  off.crtGlow = 0.0f;
+  const uint32_t lw = w / scale, lh = h / scale;
+  v.vkResetCommandBuffer(v.cmd, 0);
+  VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+  bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+  v.vkBeginCommandBuffer(v.cmd, &bi);
+  v.vkCmdResetQueryPool(v.cmd, qp, 0, 4);
+  recordAuxInit(v);
+  recordUpload(w, h, true);
+  constexpr VkPipelineStageFlagBits B = VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT;
+  const VkExtent2D ext{outW, outH};
+  v.vkCmdWriteTimestamp(v.cmd, B, qp, 0);
+  for (int i = 0; i < n; ++i)
+    recordFilter(v, v.capFb, ext, layout, off, lw, lh, scale);
+  v.vkCmdWriteTimestamp(v.cmd, B, qp, 1);
+  const float decay = crtAfterglowDecay(filter.crtGlow);
+  for (int i = 0; i < n; ++i) {
+    const int c = v.histCur;
+    GlowPass g;
+    g.stage = 3;
+    g.aux = v.auxWrite[c];
+    g.afterglow = decay;
+    // The last run's show pass read this history: done before it is drawn.
+    if (i > 0)
+      barrier(v, v.hist[1 - c], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+              VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_ACCESS_SHADER_READ_BIT,
+              VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+              VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT);
+    recordFilter(v, v.histFb[1 - c], ext, layout, filter, lw, lh, scale, BeamParams{}, g);
+    barrier(v, v.hist[1 - c], VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+            VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+            VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+    v.histCur = 1 - c;
+    GlowPass show;
+    show.stage = 4;
+    show.aux = v.auxShow[v.histCur];
+    show.prepared = true;
+    recordFilter(v, v.capFb, ext, layout, filter, lw, lh, scale, BeamParams{}, show);
+  }
+  v.vkCmdWriteTimestamp(v.cmd, B, qp, 2);
+  v.vkEndCommandBuffer(v.cmd);
+  VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+  si.commandBufferCount = 1;
+  si.pCommandBuffers = &v.cmd;
+  if (v.vkQueueSubmit(v.queue, 1, &si, v.inFlight) == VK_SUCCESS) {
+    v.vkWaitForFences(v.device, 1, &v.inFlight, VK_TRUE, UINT64_MAX);
+    v.vkResetFences(v.device, 1, &v.inFlight);
+    uint64_t t[3] = {};
+    if (v.vkGetQueryPoolResults(v.device, qp, 0, 3, sizeof t, t, sizeof(uint64_t),
+                                VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT) == VK_SUCCESS) {
+      const double ns = v.props.limits.timestampPeriod;
+      const double base = (t[1] - t[0]) * ns / 1e6 / n, glow = (t[2] - t[1]) * ns / 1e6 / n;
+      fmt::print("[glow] bench {}x{} (picture {}x{}), {} runs: crt {:.3f} ms, crt + glow "
+                 "{:.3f} ms, glow adds {:.3f} ms\n",
+                 outW, outH, layout.vp.w, layout.vp.h, n, base, glow, glow - base);
+    }
+  }
+  v.histLive = false; // the bench's pictures are not the window's
+  v.vkDestroyQueryPool(v.device, qp, nullptr);
 }
 
 // One filter of capture(): capRgb_ (w x h) through `filter` into `out`.
@@ -1317,19 +1709,23 @@ bool PresenterVulkan::captureOne(const FilterParams &filter, uint32_t outW, uint
   if (!ensureCapture(v, outW, outH, format) || (shaded && !v.capFb))
     return false;
   // Laid out by the logical size: the internal resolution never changes it.
-  const Viewport vp = layoutPicture(static_cast<int>(outW), static_cast<int>(outH),
-                                    static_cast<int>(w / scale), static_cast<int>(h / scale),
-                                    lines480, filter.scaling, wideWidth());
+  const PictureLayout layout = layoutPictureOverscan(
+      static_cast<int>(outW), static_cast<int>(outH), static_cast<int>(w / scale),
+      static_cast<int>(h / scale), lines480, filter.scaling, wideWidth(), filter.overscan);
+  const Viewport &vp = layout.vp;
   if (vp.w <= 0 || vp.h <= 0)
     return false;
-  if (!shaded && !preparePrescale(vp, w, h))
+  if (!shaded && !preparePrescale(layout.full, w, h))
     return false;
   fillStaging(capRgb_, w, h);
+  if (shaded && wantsGlow(v, filter))
+    benchGlow(filter, layout, outW, outH, w, h, scale); // PS1_GLOW_BENCH only
 
   v.vkResetCommandBuffer(v.cmd, 0);
   VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
   bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
   v.vkBeginCommandBuffer(v.cmd, &bi);
+  recordAuxInit(v);
   recordUpload(w, h, shaded);
   constexpr VkPipelineStageFlags T = VK_PIPELINE_STAGE_TRANSFER_BIT;
   if (shaded) {
@@ -1339,12 +1735,23 @@ bool PresenterVulkan::captureOne(const FilterParams &filter, uint32_t outW, uint
       beam.phase = static_cast<float>(phase);
       beam.frames = static_cast<float>(frames);
     }
-    recordFilter(v, v.capFb, {outW, outH}, vp, filter, w / scale, h / scale, scale, beam);
+    // The afterglow: the live history, when the shot is the window's size
+    // and the picture sits where it did (PS1_SHOT_WINDOW): the history
+    // before the newest picture, so the shot merges this picture with it
+    // as the window did.
+    GlowPass g;
+    if (wantsGlow(v, filter) && v.histLive && v.histHasPrev && v.histW == outW &&
+        v.histH == outH && v.histVp.x == vp.x && v.histVp.y == vp.y && v.histVp.w == vp.w &&
+        v.histVp.h == vp.h) {
+      g.aux = v.auxWrite[1 - v.histCur];
+      g.afterglow = crtAfterglowDecay(filter.crtGlow);
+    }
+    recordFilter(v, v.capFb, {outW, outH}, layout, filter, w / scale, h / scale, scale, beam, g);
     barrier(v, v.capImg, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
             VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
             VK_ACCESS_TRANSFER_READ_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, T);
   } else {
-    recordBlit(v, v.capImg, vp, w, h);
+    recordBlit(v, v.capImg, vp, w, h, filter.overscan ? layout.crop : nullptr);
     barrier(v, v.capImg, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
             VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_ACCESS_TRANSFER_WRITE_BIT,
             VK_ACCESS_TRANSFER_READ_BIT, T, T);
@@ -1491,7 +1898,9 @@ void PresenterVulkan::renderFrame() {
   // presenter's thread), `scale` texels per PS1 pixel.
   uint32_t scale = 1;
   bool hostPic = false;
+  bool fresh = false; // a newly composed picture (the afterglow advances)
   if (!paced_ || plan.newPicture || !havePic_) {
+    fresh = true;
     if (paced_ && havePic_) { // the beam simulation's previous picture
       std::swap(prevRgb_, rgb_);
       prevW_ = picW_;
@@ -1537,12 +1946,17 @@ void PresenterVulkan::renderFrame() {
   // The subcarrier phase flips every emulated VBlank (field), so dot crawl
   // follows the game's frame rate, not the host's.
   filter.frame = ps1::psyq::psyq_state().vsyncCounter.load(std::memory_order_relaxed);
+  // Overscan crops the game's picture, never a host menu's.
+  filter.overscan = filter.overscan && !hostPic;
   // Laid out every frame: follows the game's display mode and the window.
-  const Viewport vp =
-      noPicture ? Viewport{}
-                : layoutPicture(static_cast<int>(v.extent.width), static_cast<int>(v.extent.height),
-                                static_cast<int>(w / scale), static_cast<int>(h / scale),
-                                !hostPic && displayLines480(ds), filter.scaling, wideWidth());
+  const PictureLayout layout =
+      noPicture ? PictureLayout{}
+                : layoutPictureOverscan(static_cast<int>(v.extent.width),
+                                        static_cast<int>(v.extent.height),
+                                        static_cast<int>(w / scale), static_cast<int>(h / scale),
+                                        !hostPic && displayLines480(ds), filter.scaling,
+                                        wideWidth(), filter.overscan);
+  const Viewport &vp = layout.vp;
   if ((vp.w <= 0 || vp.h <= 0) && !paced_)
     return;
   bool black = paced_ && (!plan.lit || noPicture || vp.w <= 0 || vp.h <= 0);
@@ -1555,7 +1969,7 @@ void PresenterVulkan::renderFrame() {
       filtersReady();
   BeamParams beam;
   uint32_t rows = h;
-  if (!black && !shaded && !preparePrescale(vp, w, h)) {
+  if (!black && !shaded && !preparePrescale(layout.full, w, h)) {
     if (!paced_)
       return;
     black = true;
@@ -1585,6 +1999,27 @@ void PresenterVulkan::renderFrame() {
     }
   }
 
+  // Phosphor glow with its afterglow: the filter draws each new picture
+  // into a history image (with the last one, decayed), and every lit
+  // refresh shows the newest history. A black refresh leaves the history
+  // alone, so the afterglow advances per picture, never per refresh.
+  bool glowLive = false, glowWrite = false;
+  // A new picture that lands on a black refresh is drawn into the history
+  // at the next lit one.
+  if (fresh)
+    v.histPending = true;
+  if (shaded && !black && wantsGlow(v, filter) &&
+      ensureHistory(v, v.extent.width, v.extent.height)) {
+    glowLive = true;
+    // A history from before the glow was off, or with the picture elsewhere
+    // (a mode switch, a resize), starts black.
+    if (!v.histLive || vp.x != v.histVp.x || vp.y != v.histVp.y || vp.w != v.histVp.w ||
+        vp.h != v.histVp.h)
+      v.histClear = true;
+    glowWrite = v.histPending || v.histClear;
+  }
+  const bool histWasCleared = v.histClear;
+
   uint32_t idx = 0;
   if (acquired_) {
     idx = acquiredIdx_;
@@ -1598,6 +2033,7 @@ void PresenterVulkan::renderFrame() {
   VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
   bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
   v.vkBeginCommandBuffer(v.cmd, &bi);
+  recordAuxInit(v);
   if (black) {
     // Black frame insertion: the whole image black.
     constexpr VkPipelineStageFlags T = VK_PIPELINE_STAGE_TRANSFER_BIT;
@@ -1611,14 +2047,45 @@ void PresenterVulkan::renderFrame() {
             VK_ACCESS_TRANSFER_WRITE_BIT, 0, T, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT);
   } else {
     recordUpload(w, rows, shaded);
-    if (shaded) {
-      recordFilter(v, v.framebuffers[idx], v.extent, vp, filter, w / scale, h / scale, scale,
+    if (glowLive) {
+      if (glowWrite) {
+        const int c = v.histCur;
+        GlowPass g;
+        g.stage = 3;
+        g.aux = v.auxWrite[c];
+        g.afterglow = crtAfterglowDecay(filter.crtGlow);
+        recordFilter(v, v.histFb[1 - c], v.extent, layout, filter, w / scale, h / scale, scale,
+                     BeamParams{}, g);
+        barrier(v, v.hist[1 - c], VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+                VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+        v.histCur = 1 - c;
+        v.histHasPrev = !histWasCleared; // the other one now holds the picture before
+        v.histPending = false;
+      }
+      GlowPass s;
+      s.stage = 4;
+      s.aux = v.auxShow[v.histCur];
+      s.histPrev = v.histHasPrev && !(paced_ && plan.beamPrevSame) ? 1.0f : 0.0f;
+      s.prepared = true;
+      recordFilter(v, v.framebuffers[idx], v.extent, layout, filter, w / scale, h / scale, scale,
+                   beam, s);
+      v.histLive = true;
+      v.histVp = vp;
+      barrier(v, swapImg, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+              VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, 0,
+              VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT);
+    } else if (shaded) {
+      v.histLive = false;
+      recordFilter(v, v.framebuffers[idx], v.extent, layout, filter, w / scale, h / scale, scale,
                    beam);
       barrier(v, swapImg, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
               VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, 0,
               VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT);
     } else {
-      recordBlit(v, swapImg, vp, w, h);
+      v.histLive = false;
+      recordBlit(v, swapImg, vp, w, h, filter.overscan ? layout.crop : nullptr);
       barrier(v, swapImg, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
               VK_ACCESS_TRANSFER_WRITE_BIT, 0, VK_PIPELINE_STAGE_TRANSFER_BIT,
               VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT);
@@ -1671,6 +2138,7 @@ void PresenterVulkan::destroy() {
       v.vkDeviceWaitIdle(v.device);
       destroySwapchain();
       destroyCapture(v);
+      destroyGlowResources(v);
       destroySignalResources(v);
       destroyRenderPass(v);
       if (v.pipeLayout)

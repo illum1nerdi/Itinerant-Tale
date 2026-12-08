@@ -745,3 +745,64 @@ TEST(DebugMenu, InfoPageShowsTheHostsLinesAndBackCloses) {
   EXPECT_TRUE(m.finished());
   EXPECT_FALSE(m.takeWarp());
 }
+
+// Phosphor glow: right after the curvature, a CRT-only number row (default
+// light); Overscan: an Off/On row after the aspect ratio.
+TEST(SettingsMenu, GlowAndOverscan) {
+  PortSettings s;
+  SettingsMenu m(s, SettingsContext{});
+  const auto its = m.items();
+  const auto at = [&](Item it) {
+    return static_cast<int>(std::find(its.begin(), its.end(), it) - its.begin());
+  };
+  ASSERT_LT(at(Item::Glow), static_cast<int>(its.size()));
+  EXPECT_EQ(at(Item::Glow), at(Item::Curvature) + 1);
+  EXPECT_EQ(at(Item::Overscan), at(Item::Aspect) + 1);
+  EXPECT_FLOAT_EQ(m.values().crtGlow, ps1::gpu::kCrtGlowDefault);
+  EXPECT_FALSE(m.values().overscan);
+  // Not the CRT: the glow row is dimmed and skipped.
+  const View v = m.view(FirstBootIcons{});
+  EXPECT_FALSE(v.rows[at(Item::Glow)].enabled);
+  EXPECT_TRUE(v.rows[at(Item::Overscan)].enabled);
+  // The CRT: it steps in tenths, live.
+  s.filter = ScreenFilter::Crt;
+  SettingsMenu c(s, SettingsContext{});
+  while (c.items()[c.cursor()] != Item::Glow)
+    c.handle(Action::Down);
+  c.handle(Action::Right);
+  EXPECT_FLOAT_EQ(c.values().crtGlow, 0.4f);
+  for (int i = 0; i < 6; ++i)
+    c.handle(Action::Left);
+  EXPECT_FLOAT_EQ(c.values().crtGlow, 0.0f);
+  while (c.items()[c.cursor()] != Item::Overscan)
+    c.handle(Action::Down);
+  c.handle(Action::Right);
+  EXPECT_TRUE(c.values().overscan);
+  c.handle(Action::Left);
+  EXPECT_FALSE(c.values().overscan);
+}
+
+// The Motion page shows a moving preview under its rows (by the menu's
+// clock), and keeps the photosensitivity line while a flicker mode is on.
+TEST(SettingsMenu, MotionPagePreview) {
+  PortSettings s;
+  s.bfi = 1;
+  SettingsMenu m(s, SettingsContext{});
+  while (m.category() != SettingsMenu::Category::Motion)
+    m.handle(Action::NextPage);
+  m.setClock(10);
+  const View v = m.view(FirstBootIcons{});
+  EXPECT_TRUE(v.previewBelow);
+  ASSERT_TRUE(static_cast<bool>(v.preview));
+  const auto its = m.items();
+  EXPECT_NE(std::find(its.begin(), its.end(), Item::BfiWarning), its.end());
+  // It moves with the clock.
+  Canvas a, b;
+  v.preview(a, 20, 120, 260, 60);
+  m.setClock(20);
+  m.view(FirstBootIcons{}).preview(b, 20, 120, 260, 60);
+  EXPECT_NE(a.rgb, b.rgb);
+  // Drawn by the toolkit without overlapping the rows.
+  Canvas c;
+  drawView(c, v, IconAtlas{}, "keyboard");
+}

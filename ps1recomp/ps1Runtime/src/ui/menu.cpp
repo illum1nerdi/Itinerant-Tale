@@ -500,7 +500,8 @@ void drawView(Canvas &c, const View &v, const IconAtlas &icons, const std::strin
 
   // Rows, and the preview on their right.
   const int rowsX = textX + 8;
-  const int rowsW = textW - 8 - (v.previewW ? v.previewW + 8 : 0);
+  const bool side = v.previewW > 0 && !v.previewBelow;
+  const int rowsW = textW - 8 - (side ? v.previewW + 8 : 0);
   constexpr int kRowH = 13;
   const int rowsTop = y;
   for (size_t i = 0; i < v.rows.size(); ++i) {
@@ -522,7 +523,14 @@ void drawView(Canvas &c, const View &v, const IconAtlas &icons, const std::strin
       drawArrow(c, right - 16 - vw, ry + 2, -1, r.enabled && r.canLeft);
     }
   }
-  if (v.preview && v.previewW > 0) {
+  if (v.preview && v.previewW > 0 && v.previewBelow) {
+    // Under the rows, down to the footnote's first line.
+    const int py = rowsTop + static_cast<int>(v.rows.size()) * kRowH + 4;
+    const int noteLines =
+        v.footnote.empty() ? 0 : static_cast<int>(wrapText(v.footnote, textW).size());
+    const int bottom = kBodyY + kBodyH - 6 - noteLines * kLineH - 4;
+    v.preview(c, rowsX - 2, py, rowsW + 2, std::max(0, bottom - py));
+  } else if (v.preview && v.previewW > 0) {
     const int px = kBodyX + bodyW - 10 - v.previewW;
     const int ph = kBodyY + kBodyH - 8 - rowsTop - (v.footnote.empty() ? 0 : 24);
     v.preview(c, px, rowsTop, v.previewW, std::max(0, ph));

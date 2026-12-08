@@ -85,6 +85,7 @@ private:
     bool lines480 = false;
     int scale = 1;
     int texW = GPU::VRAM_WIDTH, texH = GPU::VRAM_HEIGHT;
+    bool host = false; // a host menu's picture (overscan never crops it)
   };
   Source uploadSnapshot();
   // Black frame insertion for the filter pass (frame_pacing.h).
@@ -93,8 +94,24 @@ private:
     bool prev = false;   // prevTex_ holds the previous period's picture
     float boost = 1.0f;  // brightness gain multiplier (Full frame boost)
   };
+  // How drawPicture uses the phosphor glow's afterglow history: a capture
+  // reads it (when it is the target's size), a live frame advances it
+  // (`fresh`: a new picture) and shows it.
+  enum class Glow { Capture, Live };
   void drawPicture(const Source &src, int fbW, int fbH, const FilterParams &filter,
-                   const Beam &beam);
+                   const Beam &beam, Glow glowMode = Glow::Capture, bool fresh = false);
+
+  // Phosphor glow (screen_filter.h crtGlow): the glow pass's output at PS1
+  // resolution, and the afterglow's two histories at the window's size,
+  // ping-ponged (presenter_vulkan.cpp has the same design).
+  bool ensureGlow();
+  bool ensureHistory(int w, int h);
+  void destroyGlow();
+  GLuint glowTex_ = 0, glowFbo_ = 0;
+  GLuint histTex_[2] = {0, 0}, histFbo_[2] = {0, 0};
+  int histW_ = 0, histH_ = 0, histCur_ = 0;
+  bool histClear_ = true, histHasPrev_ = false, histLive_ = false;
+  Viewport histVp_{0, 0, 0, 0};
 
   // Paced presentation: the swap interval to set, the last swap's time, the
   // picture on show (held between pictures) and the previous one (beam).

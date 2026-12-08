@@ -51,6 +51,31 @@ std::string tenths(float v, bool sign) {
   return fmt::format("{}{}.{}", sign ? (t < 0 ? "-" : "+") : (t < 0 ? "-" : ""), a / 10, a % 10);
 }
 
+// The Motion page's live preview: the First Boot preview scene with a
+// bright bar and a lantern crossing it at a steady 2 pixels per 60 Hz tick,
+// so black frame insertion (sharper motion, flicker) and Classic Framerate
+// (30 fps steps) show as they apply.
+void drawMotionPreview(Canvas &c, int x, int y, int w, int h, uint32_t tick) {
+  if (w <= 16 || h <= 16)
+    return;
+  drawPreviewScene(c, x, y, w, h);
+  const int ix = x + 2, iy = y + 2, iw = w - 4, ih = h - 4;
+  const int span = iw + 8;
+  const int bx = ix - 4 + static_cast<int>((tick * 2u) % static_cast<uint32_t>(span));
+  for (int yy = iy + 2; yy < iy + ih * 2 / 3; ++yy) // the bar: 3 px of white
+    for (int xx = bx; xx < bx + 3; ++xx)
+      if (xx >= ix && xx < ix + iw)
+        c.put(xx, yy, Rgb{250, 250, 240});
+  // The lantern, the other way along the ground.
+  const int lx = ix + iw - 1 - static_cast<int>((tick * 2u + span / 2) % static_cast<uint32_t>(span));
+  const int ly = iy + ih * 2 / 3 + 3;
+  for (int dy = -2; dy <= 2; ++dy)
+    for (int dx = -2; dx <= 2; ++dx)
+      if (std::abs(dx) + std::abs(dy) <= 2 && lx + dx >= ix && lx + dx < ix + iw &&
+          ly + dy < iy + ih)
+        c.put(lx + dx, ly + dy, Rgb{250, 200, 90});
+}
+
 // Steps a list index without wrapping (the arrows dim at the ends).
 template <typename T, size_t N> T step(const T (&arr)[N], T v, int dir) {
   const int i = std::clamp(indexOf(arr, v) + dir, 0, static_cast<int>(N) - 1);
@@ -88,8 +113,8 @@ std::vector<Item> SettingsMenu::items() const {
         Item::DisplayMode,
 #endif
         Item::Scaling,    Item::Filter, Item::Scanlines,  Item::Signal,
-        Item::Curvature,  Item::Brightness, Item::Gamma, Item::Dither,
-        Item::InternalRes, Item::Geometry, Item::Aspect, Item::TexturePack};
+        Item::Curvature,  Item::Glow, Item::Brightness, Item::Gamma, Item::Dither,
+        Item::InternalRes, Item::Geometry, Item::Aspect, Item::Overscan, Item::TexturePack};
     return v;
   }
   case Category::Motion: {
@@ -175,6 +200,13 @@ Row SettingsMenu::row(Item it) const {
     number("settings.label.curvature", tenths(v.crtCurvature, false), v.crtCurvature > 0.05f,
            v.crtCurvature < 0.95f);
     r.enabled = v.filter == ScreenFilter::Crt;
+    break;
+  case Item::Glow:
+    number("settings.label.glow", tenths(v.crtGlow, false), v.crtGlow > 0.05f, v.crtGlow < 0.95f);
+    r.enabled = v.filter == ScreenFilter::Crt;
+    break;
+  case Item::Overscan:
+    onOff("settings.label.overscan", !v.overscan, "common.off", "common.on");
     break;
   case Item::Brightness:
     number("common.brightness", tenths(v.brightness, true), v.brightness > gpu::kBrightnessMin + 0.05f,
@@ -339,6 +371,8 @@ void SettingsMenu::change(Item it, int d) {
   case Item::Scanlines: v.scanlineStrength = gpu::stepTenths(v.scanlineStrength, d); break;
   case Item::Signal: v.signal = step(kSignals, v.signal, d); break;
   case Item::Curvature: v.crtCurvature = gpu::stepTenths(v.crtCurvature, d); break;
+  case Item::Glow: v.crtGlow = gpu::stepTenths(v.crtGlow, d); break;
+  case Item::Overscan: v.overscan = right; break;
   case Item::Brightness:
     v.brightness = gpu::stepTenthsIn(v.brightness, d, gpu::kBrightnessMin, gpu::kBrightnessMax);
     break;
@@ -440,6 +474,8 @@ std::string SettingsMenu::help(Item it) const {
   case Item::Scanlines: return tr("settings.help.scanlines");
   case Item::Signal: return tr("settings.help.signal");
   case Item::Curvature: return tr("settings.help.curvature");
+  case Item::Glow: return tr("settings.help.glow");
+  case Item::Overscan: return tr("settings.help.overscan");
   case Item::Brightness: return tr("settings.help.brightness");
   case Item::Gamma: return tr("settings.help.gamma");
   case Item::Dither: return tr("settings.help.dither");
@@ -491,6 +527,15 @@ View SettingsMenu::view(const FirstBootIcons &icons) const {
   v.cursor = cursor_;
   if (cursor_ >= 0 && cursor_ < static_cast<int>(its.size()))
     v.footnote = help(its[cursor_]);
+  if (category_ == Category::Motion) {
+    // A moving picture under the rows (the rows need the whole width).
+    v.previewW = 1;
+    v.previewBelow = true;
+    const uint32_t tick = clock_;
+    v.preview = [tick](Canvas &c, int x, int y, int w, int h) {
+      drawMotionPreview(c, x, y, w, std::min(h, 72), tick);
+    };
+  }
   const bool picker = cursor_ >= 0 && cursor_ < static_cast<int>(v.rows.size()) &&
                       v.rows[cursor_].kind == Row::Kind::Picker;
   v.prompts.push_back({{icons.pageL, icons.pageR}, tr("prompt.category")});

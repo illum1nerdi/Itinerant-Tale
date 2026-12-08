@@ -155,6 +155,15 @@ scanline_strength = 0.5
 # shadow mask and glow stay either way. F5 / Shift+F5 step it in tenths;
 # PS1_CRT_CURVATURE overrides it.
 crt_curvature = 0
+# "crt" only: phosphor glow, from 0 (off) to 1: bright light blooms into the
+# glass around it and fades over a few pictures (a short trail behind bright
+# moving things). Default 0.3; PS1_CRT_GLOW overrides it.
+crt_glow = 0.3
+# Overscan: "on" hides the border a TV's frame covered (8 columns at each
+# side, 4 lines top and bottom of the 320-wide picture) and scales the rest
+# up to fill, never stretched; in widescreen only the top and bottom, and
+# the sides of 4:3 scenes. Default "off" (the whole picture); PS1_OVERSCAN.
+overscan = "off"
 # Brightness and gamma, applied last (after the filter and signal, to movies
 # too). Neutral (0 and 1) leaves the picture exactly as it is.
 #   brightness  -1 .. 1, default 0: a gain of 2^brightness (1 = twice as bright)

@@ -111,7 +111,22 @@ struct FilterParams {
   Scaling scaling = Scaling::Integer;
   float brightness = 0.0f; // -1..1, 0 neutral
   float gamma = 1.0f;      // 0.5..2, 1 neutral
+  /// CRT mode: phosphor glow / afterglow, 0 (off: the picture as before)
+  /// to 1. Bright pixels bloom into their neighbours, and a decaying
+  /// per-output-pixel history leaves a short trail behind bright moving
+  /// things (crtAfterglowDecay).
+  float crtGlow = 0.0f;
+  /// Crop the border a TV's overscan hid (overscanCrop, display_layout.h),
+  /// the rest scaled up uniformly to fill.
+  bool overscan = false;
 };
+
+/// The Phosphor glow setting's default: a light glow.
+constexpr float kCrtGlowDefault = 0.3f;
+/// The afterglow's per-picture decay, in the presenters' gamma-encoded
+/// colour (0 when the glow is off): the history at a pixel is multiplied by
+/// this each new picture, and the screen shows max(picture, history).
+float crtAfterglowDecay(float glow);
 
 struct FilterSettings {
   std::atomic<int> filter{static_cast<int>(ScreenFilter::None)};
@@ -120,6 +135,10 @@ struct FilterSettings {
   /// CRT mode: how curved the glass is, 0 (flat: the picture fills its
   /// rectangle) to 1 (a strong barrel curve with rounded corners).
   std::atomic<float> crtCurvature{0.0f};
+  /// CRT mode: phosphor glow / afterglow, 0 (off) to 1 (FilterParams).
+  std::atomic<float> crtGlow{kCrtGlowDefault};
+  /// Overscan crop (FilterParams::overscan); live.
+  std::atomic<bool> overscan{false};
   std::atomic<int> signal{static_cast<int>(VideoSignal::Rgb)};
   /// How the picture is scaled to the window (a Scaling).
   std::atomic<int> scaling{static_cast<int>(Scaling::Integer)};
@@ -192,7 +211,8 @@ struct FilterSettings {
     return {current(),       scanlineStrength.load(std::memory_order_relaxed),
             crtCurvature.load(std::memory_order_relaxed), currentSignal(), 0,
             currentScaling(), brightness.load(std::memory_order_relaxed),
-            gamma.load(std::memory_order_relaxed)};
+            gamma.load(std::memory_order_relaxed), crtGlow.load(std::memory_order_relaxed),
+            overscan.load(std::memory_order_relaxed)};
   }
 };
 
@@ -200,7 +220,7 @@ struct FilterSettings {
 FilterSettings &filterSettings();
 
 /// Applies controls.toml's [display] table (`filter`, `scanline_strength`,
-/// `crt_curvature`, `brightness`, `gamma`, `signal`, `mode`, `scaling`, `dithering`, `geometry`, `internal_resolution`, `aspect_ratio`, `black_frame_insertion`, `bfi_ratio`, `bfi_boost`,
+/// `crt_curvature`, `crt_glow`, `overscan`, `brightness`, `gamma`, `signal`, `mode`, `scaling`, `dithering`, `geometry`, `internal_resolution`, `aspect_ratio`, `black_frame_insertion`, `bfi_ratio`, `bfi_boost`,
 /// `classic_framerate`; the retired `true_color`
 /// and `dither` keys are accepted and ignored) to `s`. Bad entries are described in `errors` and
 /// skipped. Returns the number of entries applied.
@@ -212,7 +232,9 @@ struct FilterShot {
   ScreenFilter filter = ScreenFilter::None;
   float crtCurvature = -1.0f; // < 0: the current setting
   int signal = -1;            // a VideoSignal; < 0: the current setting
-  /// The file-name part: "crt", "crt-c0.5" with a curvature of its own,
+  float crtGlow = -1.0f; // CRT phosphor glow; < 0: the current setting
+  /// The file-name part: "crt", "crt-c0.5" with a curvature of its own
+  /// ("crt-c0.5-g0.3" with a glow too),
   /// and "+composite" etc. with a signal of its own.
   std::string name() const;
   /// `base` (the current settings) with this shot's filter and overrides.
@@ -220,7 +242,8 @@ struct FilterShot {
 };
 
 /// A list like "crt,lcd", "all" (every filter, none included) or
-/// "crt@0,crt@0.5,crt@1" (the CRT at those curvatures, 0..1). Unknown or bad
+/// "crt@0,crt@0.5,crt@1" (the CRT at those curvatures, 0..1; "crt@0.5:1" also
+/// at phosphor glow 1). Unknown or bad
 /// entries are described in `errors` and skipped.
 std::vector<FilterShot> parseScreenFilterList(std::string_view list,
                                               std::vector<std::string> &errors);

@@ -10,9 +10,9 @@
 // settings.toml. No SDL; unit-tested in test_menu.cpp.
 //
 // Categories (L1/R1, or Left/Right on the category row at the top):
-//   Video     display mode, scaling, filter, scanline strength, signal, CRT
-//             curvature, brightness, gamma, dithering, internal resolution,
-//             geometry, aspect ratio, texture pack
+//   Video     display mode, scaling, filter, scanline strength,
+//             signal, CRT curvature, phosphor glow, brightness, gamma, dithering, internal resolution,
+//             geometry, aspect ratio, overscan, texture pack
 //   Motion    Classic Framerate, black frame insertion (mode, 240 Hz ratio,
 //             brightness boost; a photosensitivity line while on)
 //   Audio     volume, sound while fast forwarding
@@ -41,6 +41,8 @@ struct PortSettings {
   float scanlineStrength = 0.5f;
   gpu::VideoSignal signal = gpu::VideoSignal::Rgb;
   float crtCurvature = 0.0f;
+  float crtGlow = gpu::kCrtGlowDefault; // CRT phosphor glow / afterglow, 0..1 (live)
+  bool overscan = false;                // crop the TV-hidden border (live)
   float brightness = 0.0f;
   float gamma = 1.0f;
   gpu::DitherStyle dithering = gpu::DitherStyle::Original;
@@ -96,7 +98,8 @@ public:
   /// Rows, by category; the order they are shown in.
   enum class Item {
     // Video
-    DisplayMode, Scaling, Filter, Scanlines, Signal, Curvature, Brightness, Gamma, Dither,
+    DisplayMode, Scaling, Overscan, Filter, Scanlines, Signal, Curvature, Glow, Brightness,
+    Gamma, Dither,
     InternalRes, Geometry, Aspect, TexturePack, ClassicFramerate, Bfi, BfiRatio, BfiBoost,
     BfiWarning, // a line, not a setting: shown while black frame insertion is on
     // Audio
@@ -127,6 +130,10 @@ public:
   bool takeToneRequest();
   /// Replaces the values (after the First Boot menu ran again).
   void reset(const PortSettings &v) { values_ = v; }
+  /// The host's 60 Hz clock (ticks since the menu opened): the Motion
+  /// page's preview moves by it, so black frame insertion and Classic
+  /// Framerate show on it as they apply.
+  void setClock(uint32_t ticks60) { clock_ = ticks60; }
 
   Category category() const { return category_; }
   int cursor() const { return cursor_; }
@@ -142,6 +149,7 @@ public:
   static std::string chestHalf2Note();
 
 private:
+  uint32_t clock_ = 0;
   Row row(Item it) const;
   void change(Item it, int dir);
   std::string help(Item it) const;

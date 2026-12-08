@@ -100,6 +100,40 @@ int integerScale(int outW, int outH, int srcW, int srcH, bool interlaced);
 Viewport layoutPicture(int outW, int outH, int srcW, int srcH, bool interlaced, Scaling s,
                        int boxW = 320);
 
+/// Overscan (the Video setting): the border a TV's bezel hid, in logical
+/// (320-wide, progressive) pixels per side. Vagrant Story's display range
+/// already shows only 224 of the 240 lines, its HUD starts 9 lines down and
+/// its status figure reaches the last line, so only 4 lines go top and
+/// bottom; at the sides 8 columns go (its menus bleed into them, the HUD
+/// starts at column 10). In widescreen a wide picture keeps its sides (the
+/// extra width is the port's, not the TV's); a 4:3 picture in widescreen
+/// (cutscenes, menus) loses them like at 4:3.
+struct Overscan {
+  int l = 0, t = 0, r = 0, b = 0;
+  bool none() const { return l == 0 && t == 0 && r == 0 && b == 0; }
+};
+constexpr int kOverscanSide = 8, kOverscanLines = 4;
+/// The crop for a picture of logical width `logicalW` shown in a box
+/// `boxW` wide (widescreen.h; 320 = 4:3).
+Overscan overscanCrop(int logicalW, int boxW);
+
+/// Where a picture goes, and which part of it shows.
+struct PictureLayout {
+  Viewport vp;   // the part that shows, in window pixels
+  Viewport full; // the whole picture at the same scale (larger than vp,
+                 // reaching past it by the crop; equal to vp without one)
+  /// The part that shows, in the picture's 0..1 coordinates: x, y, w, h.
+  float crop[4] = {0.0f, 0.0f, 1.0f, 1.0f};
+};
+
+/// layoutPicture(), with the overscan crop when `overscan` is on: the
+/// visible part (the logical picture less overscanCrop()) is scaled
+/// uniformly to fill: Integer takes the largest whole multiple of the
+/// visible envelope (at least the box's visible width by 216 lines), Fit
+/// the largest scale at which it fits. Off: exactly layoutPicture().
+PictureLayout layoutPictureOverscan(int outW, int outH, int srcW, int srcH, bool interlaced,
+                                    Scaling s, int boxW, bool overscan);
+
 /// The default windowed size, in real pixels, for a display whose desktop
 /// scale is `dpiScale` (1.0 = 100%, 1.5 = 150%, ...). `userScale` is
 /// PS1_WINDOW_SCALE times the presenters' 800x600 (default 2). `areaW` x

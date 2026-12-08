@@ -99,6 +99,13 @@ uniform float uRes;   // texels per PS1 pixel (the internal resolution)
 uniform vec4 uBeam;
 uniform sampler2D prevTex;
 uniform vec2 uPrevTexSize;
+uniform vec4 uCrop;      // the visible part (overscan): x, y, w, h in 0..1
+uniform float uGlow;     // CRT phosphor glow, 0..1
+uniform float uAfterglow; // the history's decay per picture (0: no history read)
+uniform float uHistPrev; // stage 4: histB holds the previous picture
+uniform sampler2D glowTex; // the glow pass's output (VRAM-sized texture)
+uniform sampler2D histA;   // afterglow history: the last picture / the one on show
+uniform sampler2D histB;   // the one before (stage 4)
 bool gPrev = false; // source reads come from prevTex
 
 // One PS1 pixel; at an internal resolution, the bilinear sample at its
@@ -122,14 +129,39 @@ vec3 srcLinear(vec2 p) {
     return texture(srcTex, (uOrigin + clamp(p * uRes, vec2(0.5), uSrcSize * uRes - 0.5)) /
                            uTexSize).rgb;
 }
+
+vec3 glowFetch(vec2 uv) {
+    return texture(glowTex, uv * uSrcSize / vec2(textureSize(glowTex, 0))).rgb;
+}
 )";
 
 static const char *FRAGMENT_SHADER_MAIN = R"(
+// The filter, and the afterglow: what the history at this pixel still glows
+// with, where that is brighter.
+vec3 filtered() {
+    vec3 c = screenFilter(TexCoord, gl_FragCoord.xy - uOutOrigin);
+    if (uAfterglow > 0.0)
+        c = max(c, uAfterglow * texelFetch(histA, ivec2(gl_FragCoord.xy), 0).rgb);
+    return c;
+}
+
 void main() {
     if (uStage == 1) // drawn with the viewport at (0,0), one fragment per PS1 pixel
         FragColor = vec4(signalPixel(ivec2(gl_FragCoord.xy)), 1.0);
-    else {
-        vec3 c = adjustColor(screenFilter(TexCoord, gl_FragCoord.xy - uOutOrigin));
+    else if (uStage == 2) // the glow pass, like the signal pass
+        FragColor = vec4(glowPixel(ivec2(gl_FragCoord.xy)), 1.0);
+    else if (uStage == 3) // into the afterglow history: no brightness, no BFI
+        FragColor = vec4(filtered(), 1.0);
+    else if (uStage == 4) { // the history on screen
+        ivec2 f = ivec2(gl_FragCoord.xy);
+        vec3 c = adjustColor(texelFetch(histA, f, 0).rgb);
+        if (uBeam.y > 1.5) {
+            vec3 prev = uHistPrev > 0.5 ? adjustColor(texelFetch(histB, f, 0).rgb) : c;
+            c = beamSimulate(c, prev, TexCoord.y, uBeam.x, uBeam.y, uBeam.z);
+        }
+        FragColor = vec4(c, 1.0);
+    } else {
+        vec3 c = adjustColor(filtered());
         if (uBeam.y > 1.5) {
             vec3 prev = c;
             if (uBeam.w > 0.5) {
@@ -444,6 +476,7 @@ RendererOpenGL::Source RendererOpenGL::uploadSnapshot() {
       src.w = static_cast<int>(cw);
       src.h = static_cast<int>(ch);
       src.lines480 = false;
+      src.host = true;
     } else if (trueColor) {
       displaySize(ds, cw, ch);
     } else {
@@ -461,12 +494,110 @@ RendererOpenGL::Source RendererOpenGL::uploadSnapshot() {
   return src;
 }
 
+// The glow pass's target (made on first use; false if it can't be).
+bool RendererOpenGL::ensureGlow() {
+  if (glowFbo_)
+    return true;
+  if (glowTex_) // tried and failed
+    return false;
+  glGenTextures(1, &glowTex_);
+  glBindTexture(GL_TEXTURE_2D, glowTex_);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, GPU::VRAM_WIDTH, GPU::VRAM_HEIGHT, 0, GL_RGBA,
+               GL_UNSIGNED_BYTE, nullptr);
+  GLuint fbo = 0;
+  glGenFramebuffers(1, &fbo);
+  glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+  glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, glowTex_, 0);
+  if (glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE) {
+    glowFbo_ = fbo;
+  } else {
+    fmt::print(stderr, "[OpenGL] phosphor glow framebuffer incomplete; glow off\n");
+    glDeleteFramebuffers(1, &fbo);
+  }
+  glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  return glowFbo_ != 0;
+}
+
+// The afterglow's two histories, `w` x `h` (made again on a size change,
+// cleared to black).
+bool RendererOpenGL::ensureHistory(int w, int h) {
+  if (histFbo_[0] && histW_ == w && histH_ == h)
+    return true;
+  for (int i = 0; i < 2; ++i) {
+    if (histFbo_[i])
+      glDeleteFramebuffers(1, &histFbo_[i]);
+    if (histTex_[i])
+      glDeleteTextures(1, &histTex_[i]);
+    histFbo_[i] = histTex_[i] = 0;
+  }
+  histW_ = histH_ = 0;
+  histLive_ = false;
+  if (w <= 0 || h <= 0 || w > 16384 || h > 16384)
+    return false;
+  bool ok = true;
+  for (int i = 0; i < 2; ++i) {
+    glGenTextures(1, &histTex_[i]);
+    glBindTexture(GL_TEXTURE_2D, histTex_[i]);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glGenFramebuffers(1, &histFbo_[i]);
+    glBindFramebuffer(GL_FRAMEBUFFER, histFbo_[i]);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, histTex_[i], 0);
+    ok = ok && glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+  }
+  glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  if (!ok) {
+    for (int i = 0; i < 2; ++i) {
+      glDeleteFramebuffers(1, &histFbo_[i]);
+      glDeleteTextures(1, &histTex_[i]);
+      histFbo_[i] = histTex_[i] = 0;
+    }
+    return false;
+  }
+  histW_ = w;
+  histH_ = h;
+  histClear_ = true;
+  return true;
+}
+
+void RendererOpenGL::destroyGlow() {
+  if (glowFbo_)
+    glDeleteFramebuffers(1, &glowFbo_);
+  if (glowTex_)
+    glDeleteTextures(1, &glowTex_);
+  glowFbo_ = glowTex_ = 0;
+  for (int i = 0; i < 2; ++i) {
+    if (histFbo_[i])
+      glDeleteFramebuffers(1, &histFbo_[i]);
+    if (histTex_[i])
+      glDeleteTextures(1, &histTex_[i]);
+    histFbo_[i] = histTex_[i] = 0;
+  }
+  histW_ = histH_ = 0;
+  histLive_ = false;
+}
+
 // Clears the bound framebuffer (`fbW` x `fbH`) to black and draws the
-// picture through `filter` into its rectangle (layoutPicture, by the
-// filter's scaling).
+// picture through `filter` into its rectangle (layoutPictureOverscan, by
+// the filter's scaling and overscan). With the CRT's phosphor glow, the glow
+// pass runs first; live, each new picture (`fresh`) goes into an afterglow
+// history first and the newest history is what is drawn (a capture reads
+// the live history instead, when it is the same size).
 void RendererOpenGL::drawPicture(const Source &srcIn, int fbW, int fbH,
-                                 const FilterParams &filter, const Beam &beam) {
+                                 const FilterParams &filter, const Beam &beam, Glow glowMode,
+                                 bool fresh) {
   Source src = srcIn;
+  const float decay = crtAfterglowDecay(filter.crtGlow);
+  float crop[4] = {0.0f, 0.0f, 1.0f, 1.0f};
+  float afterglow = 0.0f, histPrev = 0.0f;
+  GLuint histA = 0, histB = 0;
+  const bool glow =
+      filter.filter == ScreenFilter::Crt && clampUnit(filter.crtGlow) > 0.0f && ensureGlow();
   auto setUniforms = [&](const Source &s, float outW, float outH, float outX, float outY,
                          int stage) {
     glUseProgram(shaderProgram_);
@@ -491,18 +622,36 @@ void RendererOpenGL::drawPicture(const Source &srcIn, int fbW, int fbH,
                 static_cast<float>(filter.frame & 0xFFFF));
     glUniform1i(glGetUniformLocation(shaderProgram_, "uStage"), stage);
     glUniform2f(glGetUniformLocation(shaderProgram_, "uAdjust"),
-                brightnessGain(filter.brightness) * (stage == 0 ? beam.boost : 1.0f),
+                brightnessGain(filter.brightness) *
+                    (stage == 0 || stage == 4 ? beam.boost : 1.0f),
                 gammaExponent(filter.gamma));
     // The beam simulation runs in the filter pass only; its previous
     // picture only when the source is the game's own (not the signal pass).
     const bool prev = stage == 0 && beam.prev && s.tex != sigTex_;
     glUniform4f(glGetUniformLocation(shaderProgram_, "uBeam"), beam.phase,
-                stage == 0 ? beam.frames : 0.0f, beam.gain, prev ? 1.0f : 0.0f);
+                stage == 0 || stage == 4 ? beam.frames : 0.0f, beam.gain, prev ? 1.0f : 0.0f);
     glActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D, prevTex_);
     glUniform1i(glGetUniformLocation(shaderProgram_, "prevTex"), 1);
     glUniform2f(glGetUniformLocation(shaderProgram_, "uPrevTexSize"), static_cast<float>(kPrevW),
                 static_cast<float>(kPrevH));
+    glUniform4f(glGetUniformLocation(shaderProgram_, "uCrop"), crop[0], crop[1], crop[2],
+                crop[3]);
+    glUniform1f(glGetUniformLocation(shaderProgram_, "uGlow"),
+                glow && stage != 1 && stage != 2 ? clampUnit(filter.crtGlow) : 0.0f);
+    glUniform1f(glGetUniformLocation(shaderProgram_, "uAfterglow"),
+                stage == 0 || stage == 3 ? afterglow : 0.0f);
+    glUniform1f(glGetUniformLocation(shaderProgram_, "uHistPrev"), histPrev);
+    // Unused samplers get no texture (never read): never the target.
+    glActiveTexture(GL_TEXTURE2);
+    glBindTexture(GL_TEXTURE_2D, glow && stage != 2 ? glowTex_ : 0);
+    glUniform1i(glGetUniformLocation(shaderProgram_, "glowTex"), 2);
+    glActiveTexture(GL_TEXTURE3);
+    glBindTexture(GL_TEXTURE_2D, stage == 0 || stage >= 3 ? histA : 0);
+    glUniform1i(glGetUniformLocation(shaderProgram_, "histA"), 3);
+    glActiveTexture(GL_TEXTURE4);
+    glBindTexture(GL_TEXTURE_2D, stage == 4 ? histB : 0);
+    glUniform1i(glGetUniformLocation(shaderProgram_, "histB"), 4);
     glActiveTexture(GL_TEXTURE0);
   };
 
@@ -522,19 +671,87 @@ void RendererOpenGL::drawPicture(const Source &srcIn, int fbW, int fbH,
     src = {sigTex_, 0.0f, 0.0f, src.w, src.h, src.lines480};
   }
 
+  GLint target = 0;
+  glGetIntegerv(GL_FRAMEBUFFER_BINDING, &target);
+  // Overscan crops the game's picture, never a host menu's.
+  const PictureLayout layout =
+      layoutPictureOverscan(fbW, fbH, src.w, src.h, src.lines480, filter.scaling, wideWidth(),
+                            filter.overscan && !srcIn.host);
+  const Viewport &vp = layout.vp;
+  std::copy(std::begin(layout.crop), std::end(layout.crop), crop);
+  const bool havePicture = vp.w > 0 && vp.h > 0 && src.w > 0 && src.h > 0;
+  // Live, a refresh that only shows the history again (a held picture)
+  // needs no glow pass.
+  const bool histMoved = !histLive_ || vp.x != histVp_.x || vp.y != histVp_.y ||
+                         vp.w != histVp_.w || vp.h != histVp_.h;
+  // The glow pass, at PS1 resolution like the signal pass.
+  if (glow && havePicture && (glowMode != Glow::Live || fresh || histClear_ || histMoved)) {
+    glBindFramebuffer(GL_FRAMEBUFFER, glowFbo_);
+    glViewport(0, 0, src.w, src.h);
+    setUniforms(src, static_cast<float>(src.w), static_cast<float>(src.h), 0.0f, 0.0f, 2);
+    glBindVertexArray(vao_);
+    glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_INT, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(target));
+  }
+  auto drawFilter = [&](int stage) {
+    glViewport(vp.x, vp.y, vp.w, vp.h);
+    setUniforms(src, static_cast<float>(layout.full.w), static_cast<float>(layout.full.h),
+                static_cast<float>(vp.x), static_cast<float>(vp.y), stage);
+    glBindVertexArray(vao_);
+    glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_INT, 0);
+  };
+  int stage = 0;
+  if (glow && havePicture && glowMode == Glow::Live && ensureHistory(fbW, fbH)) {
+    // Live: a history from before the glow was off, or with the picture
+    // elsewhere, starts black; a new picture goes into the other history
+    // with this one decayed; the newest history is drawn.
+    if (histMoved)
+      histClear_ = true;
+    const bool cleared = histClear_;
+    if (histClear_) {
+      for (GLuint fbo : histFbo_) {
+        glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+        glViewport(0, 0, fbW, fbH);
+        glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+        glClear(GL_COLOR_BUFFER_BIT);
+      }
+      histClear_ = false;
+      histHasPrev_ = false;
+    }
+    if (fresh || cleared) {
+      const int c = histCur_;
+      glBindFramebuffer(GL_FRAMEBUFFER, histFbo_[1 - c]);
+      glViewport(0, 0, fbW, fbH);
+      glClear(GL_COLOR_BUFFER_BIT);
+      histA = histTex_[c];
+      afterglow = decay;
+      drawFilter(3);
+      histCur_ = 1 - c;
+      histHasPrev_ = !cleared;
+    }
+    histA = histTex_[histCur_];
+    histB = histTex_[1 - histCur_];
+    histPrev = histHasPrev_ && beam.prev ? 1.0f : 0.0f;
+    histLive_ = true;
+    histVp_ = vp;
+    stage = 4;
+  } else if (glow && havePicture && glowMode == Glow::Capture && !histMoved && histHasPrev_ &&
+             histW_ == fbW && histH_ == fbH) {
+    // A capture the window's size: the live afterglow too, from the history
+    // before the newest picture (merged with this one as the window did).
+    histA = histTex_[1 - histCur_];
+    afterglow = decay;
+  } else if (glowMode == Glow::Live) {
+    histLive_ = false;
+  }
+
+  glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(target));
   glViewport(0, 0, fbW, fbH);
   glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
   glClear(GL_COLOR_BUFFER_BIT);
-  const Viewport vp = layoutPicture(fbW, fbH, src.w, src.h, src.lines480, filter.scaling,
-                                    wideWidth());
-  if (vp.w <= 0 || vp.h <= 0 || src.w <= 0 || src.h <= 0)
+  if (!havePicture)
     return;
-  glViewport(vp.x, vp.y, vp.w, vp.h);
-  setUniforms(src, static_cast<float>(vp.w), static_cast<float>(vp.h), static_cast<float>(vp.x),
-              static_cast<float>(vp.y), 0);
-
-  glBindVertexArray(vao_);
-  glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_INT, 0);
+  drawFilter(stage);
 }
 
 void RendererOpenGL::renderFrame() {
@@ -556,6 +773,11 @@ void RendererOpenGL::renderFrame() {
     fmt::print("[RendererGL] GL context replaced: made its resources again\n");
     glContext_ = cur;
     prevTex_ = readFbo_ = prevFbo_ = 0;
+    glowTex_ = glowFbo_ = 0;
+    for (int i = 0; i < 2; ++i)
+      histTex_[i] = histFbo_[i] = 0;
+    histW_ = histH_ = 0;
+    histLive_ = false;
     havePic_ = false;
     SDL_GL_SetSwapInterval(paced_ ? 1 : 0);
   }
@@ -588,7 +810,9 @@ void RendererOpenGL::renderFrame() {
   // Paced, a held picture (Classic Framerate, the refreshes between two
   // pictures) is drawn from the textures as they are.
   Source src;
+  bool fresh = false; // a new picture (the afterglow advances)
   if (!paced_ || plan.newPicture || !havePic_) {
+    fresh = true;
     if (paced_ && havePic_ && plan.beam)
       copyToPrev(lastSrc_); // before the upload overwrites it
     src = uploadSnapshot();
@@ -613,7 +837,7 @@ void RendererOpenGL::renderFrame() {
       beam.boost = plan.gain;
     }
   }
-  drawPicture(src, w, h, params, beam);
+  drawPicture(src, w, h, params, beam, Glow::Live, fresh);
   swapPaced();
 }
 
@@ -792,6 +1016,7 @@ void RendererOpenGL::destroy() {
     glDeleteTextures(1, &sigTex_);
     sigTex_ = 0;
   }
+  destroyGlow();
   if (prevTex_) {
     glDeleteTextures(1, &prevTex_);
     glDeleteFramebuffers(1, &readFbo_);

@@ -13,6 +13,7 @@
 // built at compile time; runtime/gpu/screen_filter.h).
 
 #include "runtime/gpu/presenter.h"
+#include "runtime/gpu/display_layout.h"
 
 #include <SDL2/SDL.h>
 #include <cstdint>
@@ -52,6 +53,8 @@ private:
                   uint32_t scale,
                   bool lines480, std::vector<uint8_t> &out);
   bool preparePrescale(const Viewport &vp, uint32_t w, uint32_t h);
+  void benchGlow(const FilterParams &filter, const PictureLayout &layout, uint32_t outW,
+                 uint32_t outH, uint32_t w, uint32_t h, uint32_t scale);
   void fillStaging(const std::vector<uint8_t> &rgb, uint32_t w, uint32_t h);
   void recordUpload(uint32_t w, uint32_t h, bool forShader);
 
