@@ -3801,6 +3801,24 @@ int main(int argc, char *argv[]) {
     if (ps1::gpu::filterSettings().currentWindowMode() == ps1::gpu::WindowMode::Fullscreen &&
         !applyWindowMode(w, ps1::gpu::WindowMode::Fullscreen))
       ps1::gpu::filterSettings().setWindowMode(ps1::gpu::WindowMode::Windowed);
+    // PS1_NO_FOCUS=1 (the test tools' default): show the window without
+    // activating it, so test runs never take focus from the user's window.
+    if (const char *nf = std::getenv("PS1_NO_FOCUS"); nf && *nf && std::strcmp(nf, "0") != 0) {
+      SDL_SetHint(SDL_HINT_WINDOW_NO_ACTIVATION_WHEN_SHOWN, "1");
+#if defined(_WIN32)
+      // The hint alone isn't enough on Windows (seen 2026-12-08: the window
+      // still became the foreground one): WS_EX_NOACTIVATE keeps it from ever
+      // activating, by showing or by a click. Test windows take no real input.
+      SDL_SysWMinfo wm;
+      SDL_VERSION(&wm.version);
+      if (SDL_GetWindowWMInfo(w, &wm)) {
+        HWND hwnd = wm.info.win.window;
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE,
+                          GetWindowLongPtrW(hwnd, GWL_EXSTYLE) | WS_EX_NOACTIVATE);
+      }
+#endif
+      fmt::print("[display] no-focus: the window never takes focus (PS1_NO_FOCUS)\n");
+    }
     SDL_ShowWindow(w);
     int pw = 0, ph = 0;
     SDL_GetWindowSizeInPixels(w, &pw, &ph);
@@ -6267,6 +6285,8 @@ int main(int argc, char *argv[]) {
         running = false;
         break;
       case SDL_WINDOWEVENT:
+        if (event.window.event == SDL_WINDOWEVENT_FOCUS_GAINED)
+          fmt::print("[display] window gained focus\n");
         // Moved to a display with another desktop scale: pick the default
         // size again (windowed only; full screen always uses the real
         // resolution).

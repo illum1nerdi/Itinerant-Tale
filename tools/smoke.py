@@ -172,6 +172,9 @@ def main():
     # ...placed in the left third of the screen, out of the user's way
     # (user request); --env PS1_WINDOW_PLACE=center restores centring.
     env.setdefault("PS1_WINDOW_PLACE", "left-third")
+    # Never take focus from the user's active window (user request,
+    # 2026-12-08): the window shows without activating.
+    env.setdefault("PS1_NO_FOCUS", "1")
     # ...and never go full screen (the player default) on the desktop of
     # whoever runs them, whatever their shell exports; only an explicit
     # --env PS1_DISPLAY_MODE=fullscreen (applied below) can.
