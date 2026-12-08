@@ -36,6 +36,16 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - The CRT mask, glow and brightness boost (1.25, which slightly clips highlights) are fixed for now: should they be settings like curvature?
 - **Dual-screen layout (asked 2026-12-05).** Which elements should move to the bottom screen by default? My proposal: the area map and HP/MP/RISK always; menus (equipment, inventory, workshop) open on the bottom screen while the game keeps running on top; the Chain/Defense gauges and target info stay on the top screen, because you watch them during combat timing. Not blocking: this needs the Android build, the hardware renderer and the HUD/UI work first.
 
+## Merge, 2026-12-07 (32): regress hardening
+- **boot-to-new-game:** smoke.py crashed on a VRAM dump cut short at shutdown (no summary.txt, so the lit check failed). It now skips truncated dumps.
+- **modern-chest-save-screen:** `PS1_DEBUG_CHEST` opened the chest mid-load at a fixed VBlank. It now waits for 30 idle field frames (reproduced 3/10 at -j10, now 12/12 at -j12).
+- **State-keyed input:**
+  - fixture loads use `wait:0x800F196C=1` instead of a timed Circle;
+  - 18 menu walks press Down until the cursor `0x800F4E70` matches;
+  - 16:9 map checks get wider press gaps.
+- **regress.py:** each FAIL line states its first reason; retries report the first attempt's reason; fixtures are written atomically.
+- **Evidence:** after the merge, recomp 49/49 (149 s) and `--cpu interp` 49/49 (141 s). The agent's runs: recomp 49/49 ×3, interp ×2, -j12 ×1.
+
 ## Merge, 2026-12-07 (31): Android milestone 2
 - **`interp` APK flavour:** no game code (`tools/android.py check-no-game-code`: 4.2 MB .so, 0 recompiled symbols vs 4860 in the recomp flavour); defaults to the interpreter.
 - **Emulator speed (interp):** 1.00x normal; 4x FF holds steady (choices 2/3/4x, default 4x); max 14.8x field, 17x battle.
