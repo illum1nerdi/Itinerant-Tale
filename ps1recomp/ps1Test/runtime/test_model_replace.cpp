@@ -94,6 +94,49 @@ TEST(ModelRepWep, ParsesFileAndRamForms) {
   EXPECT_FALSE(modelrep::findWep(ram.data(), ram.size(), none, r));
 }
 
+// An SHP block: wepBlock's shape with one textured triangle (vertices 0, 2,
+// 3) at the faces, which end at the AKAO section (0x30).
+std::vector<uint8_t> shpBlock(int64_t ptrBase = -1, int faceV = 3) {
+  std::vector<uint8_t> b = wepBlock(ptrBase);
+  const uint32_t po = 0x40 + 3 * 16 + 2 * 4 + 4 * 8;
+  b[po] = 0x24;
+  b[po + 1] = 16;
+  put16(b, po + 4, 0);
+  put16(b, po + 6, 2 * 4);
+  put16(b, po + 8, faceV * 4);
+  return b;
+}
+
+TEST(ModelRepShp, KeyFollowsTheFacesAndBlockParsesInRam) {
+  const std::vector<uint8_t> a = shpBlock(), b = shpBlock(-1, 2);
+  modelrep::Shp sa, sb;
+  ASSERT_TRUE(modelrep::parseShpBlock(a.data(), a.size(), sa));
+  ASSERT_TRUE(modelrep::parseShpBlock(b.data(), b.size(), sb));
+  EXPECT_NE(sa.key, sb.key); // a face's vertex index is in the key
+  ASSERT_EQ(sa.parent.size(), 3u);
+  EXPECT_EQ(sa.parent[2], 1);
+  EXPECT_EQ(sa.parent[1], 0);
+  EXPECT_EQ(sa.parent[0], -1); // 47 is a mount id, not a bone
+  EXPECT_EQ(sa.boneHasVerts, (std::vector<uint8_t>{0, 1, 1}));
+
+  // Pointers (the game's form) give the same key; a wrong face kind fails.
+  const std::vector<uint8_t> inRam = shpBlock(0x4000);
+  modelrep::Shp sr;
+  ASSERT_TRUE(modelrep::parseShpBlock(inRam.data(), inRam.size(), sr, 0x4000));
+  EXPECT_EQ(sr.key, sa.key);
+  std::vector<uint8_t> bad = a;
+  bad[0x40 + 3 * 16 + 2 * 4 + 4 * 8] = 0x55;
+  EXPECT_FALSE(modelrep::parseShpBlock(bad.data(), bad.size(), sr));
+
+  std::vector<uint8_t> ram(0x10000, 0);
+  std::copy(inRam.begin(), inRam.end(), ram.begin() + 0x4000);
+  const int16_t want[3] = {52, 3, -4};
+  modelrep::Shp f;
+  ASSERT_TRUE(modelrep::findShp(ram.data(), ram.size(), want, f));
+  EXPECT_EQ(f.geo.addr, 0x4000u);
+  EXPECT_EQ(f.key, sa.key);
+}
+
 uint32_t cop2c[32];
 void gteState(int tz) {
   std::memset(cop2c, 0, sizeof cop2c);

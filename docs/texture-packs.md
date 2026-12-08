@@ -49,7 +49,7 @@ This lists errors (a name that is not a key, a size that is not a whole multiple
 
 ## 5. Weapon models (glTF)
 
-A pack can also replace a weapon's 3D model (characters and rooms are later increments). Design: [notes/model-replacement.md](notes/model-replacement.md).
+A pack can also replace a weapon or a character's 3D model (rooms are a later increment). Design: [notes/model-replacement.md](notes/model-replacement.md).
 
 1. **Dump the weapons:** `python -I tools/dump_models.py "<your disc image>"` writes every weapon (the `OBJ/*.WEP` files and the blades and shields inside each `MAP/*.ZUD`) to `game_assets/model_dump/` as `<key>.gltf` + `.bin` + `<key>.png`, with `index.tsv` saying which file each came from. `<key>` is the weapon texture's key, the same name the texture dump uses.
 2. **Model:** open the dump in Blender (or any glTF editor) and model your weapon over it. 1 game unit is 1 cm; the hand holds the weapon at the origin and the blade runs along +X. The dump is skinned to joints `bone0`, `bone1`, ... (the game's bones): the game poses each bone separately (the first sword's blade is turned about 15 degrees from its grip), so weight your blade to the blade's joint and your grip to the grip's. An unskinned mesh follows the first bone with geometry (the grip). Any poly count; your own textures (PNG), any size.

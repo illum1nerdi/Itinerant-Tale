@@ -127,18 +127,117 @@ class Wep:
         return out
 
 
-def gltf_of(w: Wep, key: str):
-    """(gltf dict, bin bytes): one mesh, a primitive per side mode, with
-    positions, UVs and normals; faces wound counter-clockwise from outside
-    (the game's are clockwise in its right-handed axes)."""
+def parse_face(d: bytes, p: int):
+    """One face record at `p`: (size, vertex indices, UVs, flags, colours or
+    None). Textured faces are {kind (0x24 triangle, 0x2C quad), size (16,
+    20), flags, 0, vertex*4 u16 x 3|4, u8 UV pairs}; the coloured ones (some
+    SHPs) are 24-byte triangles {v0 v1 v2, uv0, rgb+0x34, rgb+0x18,
+    rgb+flags, uv1 uv2} and 32-byte quads {v0..v3, rgb+0x3C, rgb+0x20,
+    rgb+flags, rgb+0, uv0..uv3}. None if it is neither."""
+    kind, size = d[p], d[p + 1]
+    if (kind, size) in ((0x24, 16), (0x2C, 20)):
+        n = 3 if kind == 0x24 else 4
+        vi = [v // 4 for v in struct.unpack_from(f"<{n}H", d, p + 4)]
+        uv = [(d[p + 4 + 2 * n + 2 * k], d[p + 5 + 2 * n + 2 * k]) for k in range(n)]
+        return size, vi, uv, d[p + 2], None
+    if p + 16 <= len(d) and d[p + 11] == 0x34 and d[p + 15] == 0x18:
+        vi = [v // 4 for v in struct.unpack_from("<3H", d, p)]
+        uv = [(d[p + 6], d[p + 7]), (d[p + 20], d[p + 21]), (d[p + 22], d[p + 23])]
+        col = [tuple(d[p + q:p + q + 3]) for q in (8, 12, 16)]
+        return 24, vi, uv, d[p + 19], col
+    if p + 16 <= len(d) and d[p + 11] == 0x3C and d[p + 15] == 0x20:
+        vi = [v // 4 for v in struct.unpack_from("<4H", d, p)]
+        uv = [(d[p + 24 + 2 * k], d[p + 25 + 2 * k]) for k in range(4)]
+        col = [tuple(d[p + q:p + q + 3]) for q in (8, 12, 16, 20)]
+        return 32, vi, uv, d[p + 19], col
+    return None
+
+
+SHP_SEED = 0x534850  # "SHP": the content key's hash seed (model_replace.cpp)
+
+
+class Shp:
+    """A parsed character model (OBJ/*.SHP, or the one in a MAP/*.ZUD).
+
+    Layout (measured on the disc: every SHP's face list parses to exactly
+    the next section): "H01\\0", bones u8, groups u8, triangles u16, quads
+    u16, other faces u16, then a 0xE8-byte header (texture overlays,
+    animation LBAs, ...) to 0xF4, the offsets (from 0xF8) of the effect
+    section (0xF4), and at 0x128 those of the AKAO section, groups,
+    vertices and faces; the bones (16 bytes: length s32, parent s8, group
+    s8, mount u8, body part u8, ...) start at 0x138. Groups, vertices and
+    bone origins as in a WEP. In RAM the game keeps the file from 0xF8 with
+    the offsets made pointers, so from 0xF8 it has a WEP block's shape.
+
+    `key` is the content key: the runtime hash (dump_textures.hash_words,
+    seed SHP_SEED) of the 16-bit words from the bones to the faces (bones,
+    groups and vertices), then each face's vertex fields (index * 4) in
+    order. (Not the UVs: the game rewrites them in RAM. Some SHPs share
+    their bones and vertices and differ in faces.)"""
+
+    def __init__(self, d: bytes, base: int = 0):
+        if d[base:base + 4] != b"H01\0" or base + 0x138 > len(d):
+            raise ValueError("not an SHP (no H01 magic)")
+        nb, ng = d[base + 4], d[base + 5]
+        counts = struct.unpack_from("<3H", d, base + 6)
+        akao, grp, vtx, fac = (base + 0xF8 + v for v in struct.unpack_from("<4I", d, base + 0x128))
+        if not (base + 0x138 + 16 * nb == grp and grp + 4 * ng == vtx and vtx < fac <= akao <= len(d)):
+            raise ValueError("sections out of order")
+        self.bones = []
+        for i in range(nb):
+            length, parent, group, mount, part = struct.unpack_from("<ibbBB", d, base + 0x138 + 16 * i)
+            self.bones.append((length, parent, group, mount, part))
+        self.groups = [struct.unpack_from("<hH", d, grp + 4 * i) for i in range(ng)]
+        self.verts = []
+        start = 0
+        for bone, end in self.groups:
+            if not (0 <= bone < nb) or end < start:
+                raise ValueError("bad group")
+            for i in range(start, end):
+                x, y, z, _ = struct.unpack_from("<4h", d, vtx + 8 * i)
+                self.verts.append((x, y, z, bone))
+            start = end
+        if vtx + 8 * len(self.verts) != fac:
+            raise ValueError("vertices do not end at the faces")
+        self.faces = []
+        p = fac
+        while p < akao and len(self.faces) < sum(counts):
+            f = parse_face(d, p)
+            if not f:
+                raise ValueError(f"unknown face at {p - base:#x}")
+            size, vi, uv, flags, col = f
+            if any(v >= len(self.verts) for v in vi):
+                raise ValueError("face vertex out of range")
+            self.faces.append((vi, uv, flags, col))
+            p += size
+        if p != akao or len(self.faces) != sum(counts):
+            raise ValueError("faces do not end at the AKAO section")
+        words = list(struct.unpack_from(f"<{(fac - base - 0x138) // 2}H", d, base + 0x138))
+        self.key = dt.hash_words(words + [v * 4 for f in self.faces for v in f[0]], SHP_SEED)
+        # Its texture (None: it uses another model's, as some enemies do).
+        self.texture = dt.shp_upload(d, base, "character")
+
+    origin = Wep.origin
+    model_verts = Wep.model_verts
+
+
+def gltf_of(w, key: str, kind: str = "weapon"):
+    """(gltf dict, bin bytes) of a Wep or Shp: one mesh, a primitive per
+    side mode (and, for an SHP's vertex-coloured faces, one with COLOR_0),
+    with positions, UVs and normals; faces wound counter-clockwise from
+    outside (the game's are clockwise in its right-handed axes)."""
     mv = w.model_verts()
-    tw, th = w.texture.w * 2, w.texture.h  # 8-bit texels
+    tex = w.texture
+    # The texture's size in texels (8-bit: 2 per VRAM word, 4-bit: 4).
+    tw, th = (tex.w * (2 if tex.depth else 4), tex.h) if tex else (256, 256)
     groups = {}
-    for vi, uv, flags in w.faces:
+    for f in w.faces:
+        vi, uv, flags = f[0], f[1], f[2]
+        col = f[3] if len(f) > 3 else None
         tris = [(0, 2, 1)] if len(vi) == 3 else [(0, 2, 1), (1, 2, 3)]
-        g = groups.setdefault(bool(flags & 1), [])
+        g = groups.setdefault((bool(flags & 1), col is not None), [])
         for t in tris:
-            g.append([(vi[k], uv[k]) for k in t])
+            g.append([(vi[k], uv[k], col[k] if col else None) for k in t])
     blob = bytearray()
     accessors, views, prims = [], [], []
 
@@ -154,18 +253,20 @@ def gltf_of(w: Wep, key: str):
         accessors.append(a)
         return len(accessors) - 1
 
-    for two_sided, tris in sorted(groups.items()):
+    for (two_sided, coloured), tris in sorted(groups.items()):
         # Unshared vertices: each corner its own UV and the face's normal.
-        pos, uvs, nrm, jnt = [], [], [], []
+        pos, uvs, nrm, jnt, cols = [], [], [], [], []
         for tri in tris:
-            ps = [mv[v] for v, _ in tri]
+            ps = [mv[v] for v, _, _ in tri]
             g = [(x * SCALE, -y * SCALE, -z * SCALE) for x, y, z in ps]
             ax, ay, az = (g[1][i] - g[0][i] for i in range(3))
             bx, by, bz = (g[2][i] - g[0][i] for i in range(3))
             n = (ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx)
             ln = (n[0] ** 2 + n[1] ** 2 + n[2] ** 2) ** 0.5 or 1.0
             n = tuple(c / ln for c in n)
-            for (v, (u, vv)), p in zip(tri, g):
+            for (v, (u, vv), c), p in zip(tri, g):
+                if c:  # (the GPU's colour: 128 is 1.0)
+                    cols.append(tuple(min(x / 128.0, 1.0) for x in c) + (1.0,))
                 pos.append(p)
                 uvs.append((u / tw, vv / th))
                 nrm.append(n)
@@ -184,9 +285,11 @@ def gltf_of(w: Wep, key: str):
                  cnt, "VEC4")
         iw = add(struct.pack(f"<{4 * cnt}f", *[c for _ in jnt for c in (1.0, 0.0, 0.0, 0.0)]), 34962,
                  5126, cnt, "VEC4")
-        prims.append({"attributes": {"POSITION": ia, "NORMAL": ina, "TEXCOORD_0": iuv,
-                                     "JOINTS_0": ij, "WEIGHTS_0": iw},
-                      "material": 1 if two_sided else 0, "mode": 4})
+        attrs = {"POSITION": ia, "NORMAL": ina, "TEXCOORD_0": iuv, "JOINTS_0": ij, "WEIGHTS_0": iw}
+        if coloured:
+            attrs["COLOR_0"] = add(struct.pack(f"<{4 * cnt}f", *[c for p in cols for c in p]), 34962,
+                                   5126, cnt, "VEC4")
+        prims.append({"attributes": attrs, "material": 1 if two_sided else 0, "mode": 4})
     # The skeleton: a joint per bone, "bone<N>", at its origin; the bind
     # pose is the model space (each inverse bind matrix undoes the origin).
     nb = len(w.bones)
@@ -196,6 +299,9 @@ def gltf_of(w: Wep, key: str):
         parent = w.bones[b][1]
         po = org[parent] if 0 <= parent < nb else (0.0, 0.0, 0.0)
         node = {"name": f"bone{b}", "translation": [org[b][i] - po[i] for i in range(3)]}
+        if len(w.bones[b]) > 3:  # an SHP bone: what it carries
+            node["extras"] = {"length": w.bones[b][0], "mount": w.bones[b][3],
+                              "body_part": w.bones[b][4]}
         kids = [1 + c for c in range(nb) if w.bones[c][1] == b and c != b]
         if kids:
             node["children"] = kids
@@ -207,35 +313,41 @@ def gltf_of(w: Wep, key: str):
     iibm = add(struct.pack(f"<{len(ibm)}f", *ibm), None, 5126, nb, "MAT4")
     mat = lambda name, ds: {  # noqa: E731
         "name": name, "doubleSided": ds,
-        "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}, "metallicFactor": 0.0,
-                                 "roughnessFactor": 1.0},
+        "pbrMetallicRoughness": {**({"baseColorTexture": {"index": 0}} if tex else {}),
+                                 "metallicFactor": 0.0, "roughnessFactor": 1.0},
         "alphaMode": "MASK", "alphaCutoff": 0.5}
+    if kind == "weapon":
+        extras = {"kind": "weapon", "texture_key": key}
+    else:
+        extras = {"kind": "character", "content_key": key,
+                  "texture_key": f"{tex.tex:016x}" if tex else None,
+                  "rest_pose": "the SHP's own: every bone along +X from its parent's end"}
     g = {
         "asset": {"version": "2.0", "generator": "Itinerant-Tale tools/dump_models.py"},
         "scene": 0,
         "scenes": [{"nodes": [0] + roots}],
-        "nodes": [{"name": f"weapon_{key}", "mesh": 0, "skin": 0}] + joints,
+        "nodes": [{"name": f"{kind}_{key}", "mesh": 0, "skin": 0}] + joints,
         "skins": [{"joints": [1 + b for b in range(nb)], "inverseBindMatrices": iibm,
                    "skeleton": roots[0] if roots else 1}],
         "meshes": [{"name": key, "primitives": prims}],
         "materials": [mat("one_sided", False), mat("two_sided", True)],
-        "textures": [{"source": 0, "sampler": 0}],
-        "samplers": [{"magFilter": 9728, "minFilter": 9728, "wrapS": 33071, "wrapT": 33071}],
-        "images": [{"uri": f"{key}.png"}],
         "buffers": [{"uri": f"{key}.bin", "byteLength": len(blob)}],
         "bufferViews": views,
         "accessors": accessors,
-        "extras": {"vagrant_story": {"kind": "weapon", "texture_key": key,
-                                     "units_per_metre": round(1 / SCALE),
+        "extras": {"vagrant_story": {**extras, "units_per_metre": round(1 / SCALE),
                                      "axes": "glTF (x,y,z) = 0.01 * game (X,-Y,-Z)"}},
     }
+    if tex:
+        g["textures"] = [{"source": 0, "sampler": 0}]
+        g["samplers"] = [{"magFilter": 9728, "minFilter": 9728, "wrapS": 33071, "wrapT": 33071}]
+        g["images"] = [{"uri": f"{key}.png"}]
     return g, bytes(blob)
 
 
-def reload_check(g: dict, blob: bytes, w: Wep) -> str:
+def reload_check(g: dict, blob: bytes, w) -> str:
     """Reads the glTF back (as a loader would) and compares it with the source:
     triangle count, every corner's position, and the bounding box. '' if equal."""
-    tris = sum(1 if len(vi) == 3 else 2 for vi, _, _ in w.faces)
+    tris = sum(1 if len(f[0]) == 3 else 2 for f in w.faces)
     got, pts = 0, []
     for prim in g["meshes"][0]["primitives"]:
         a = g["accessors"][prim["attributes"]["POSITION"]]
@@ -245,7 +357,7 @@ def reload_check(g: dict, blob: bytes, w: Wep) -> str:
         pts += [vals[i:i + 3] for i in range(0, len(vals), 3)]
     if got != tris:
         return f"triangles {got} != {tris}"
-    used = sorted({v for vi, _, _ in w.faces for v in vi})
+    used = sorted({v for f in w.faces for v in f[0]})
     mv = w.model_verts()
     src = [(mv[i][0] * SCALE, -mv[i][1] * SCALE, -mv[i][2] * SCALE) for i in used]
     for k in range(3):
@@ -258,22 +370,28 @@ def reload_check(g: dict, blob: bytes, w: Wep) -> str:
     return ""
 
 
-def weapons(f, listing, names):
-    """(path, offset, bytes) of every weapon in the chosen files."""
+def models(f, listing, names, kinds):
+    """(kind, path, offset, bytes) of every weapon and character in the
+    chosen files: OBJ/*.WEP, OBJ/*.SHP and each MAP/*.ZUD's model, blade
+    and shield."""
     for path, lba, size in listing:
         up = path.upper()
-        if not (up.endswith(".WEP") or up.endswith(".ZUD")):
+        if not up.endswith((".WEP", ".SHP", ".ZUD")):
             continue
         if names and not any(up.endswith(n.upper()) for n in names):
             continue
         d = extract_disc.read_user(f, lba, (size + 2047) // 2048)[:size]
         if up.endswith(".WEP"):
-            yield path, 0, d
+            if "weapon" in kinds:
+                yield "weapon", path, 0, d
+        elif up.endswith(".SHP"):
+            if "character" in kinds:
+                yield "character", path, 0, d
         elif len(d) >= 32:
-            for k in (4, 6):  # ZudHeader: blade, shield
+            for k, kind in ((2, "character"), (4, "weapon"), (6, "weapon")):  # ZudHeader
                 off = dt.u32(d, k * 4)
-                if off and off + 0x50 <= len(d) and d[off:off + 4] == b"H01\0":
-                    yield path, off, d
+                if kind in kinds and off and off + 0x50 <= len(d) and d[off:off + 4] == b"H01\0":
+                    yield kind, path, off, d
 
 
 def main(argv=None) -> int:
@@ -282,10 +400,13 @@ def main(argv=None) -> int:
     ap.add_argument("--out", default=os.path.join(REPO, "game_assets", "model_dump"))
     ap.add_argument("--files", default="", help="comma list of disc file name endings, e.g. 10.WEP")
     ap.add_argument("--verify", action="store_true", help="parse and reload-check only; write nothing")
+    ap.add_argument("--kinds", default="weapon,character", help="weapon, character or both (default)")
     args = ap.parse_args(argv)
     names = [n for n in args.files.split(",") if n]
+    kinds = set(args.kinds.split(","))
     tmp = tempfile.mkdtemp(prefix="dump_models_")
-    n_ok = n_bad = 0
+    n_ok = {"weapon": 0, "character": 0}
+    n_bad = 0
     seen = {}
     rows = []
     try:
@@ -294,36 +415,42 @@ def main(argv=None) -> int:
             listing = extract_disc.list_files(f)
             if not args.verify:
                 os.makedirs(args.out, exist_ok=True)
-            for path, off, d in weapons(f, listing, names):
+            for kind, path, off, d in models(f, listing, names, kinds):
                 try:
-                    w = Wep(d, off)
+                    w = Wep(d, off) if kind == "weapon" else Shp(d, off)
                 except ValueError as e:
                     print(f"{path}@{off:#x}: {e}", file=sys.stderr)
                     n_bad += 1
                     continue
-                key = f"{w.texture.tex:016x}"
-                g, blob = gltf_of(w, key)
+                # A weapon is named by its texture's key; a character by its
+                # content key (characters share textures).
+                key = f"{w.texture.tex if kind == 'weapon' else w.key:016x}"
+                g, blob = gltf_of(w, key, kind)
                 err = reload_check(g, blob, w)
                 if err:
                     print(f"{path}@{off:#x} {key}: reload: {err}", file=sys.stderr)
                     n_bad += 1
                     continue
-                n_ok += 1
-                geo = (tuple(w.model_verts()), tuple((tuple(v), tuple(u)) for v, u, _ in w.faces))
+                n_ok[kind] += 1
+                geo = (tuple(w.model_verts()), tuple((tuple(f[0]), tuple(f[1])) for f in w.faces))
                 if key in seen and seen[key] != geo:
-                    print(f"note: {key} ({path}) shares its texture with a different mesh", file=sys.stderr)
+                    print(f"note: {key} ({path}) has the key of a different mesh", file=sys.stderr)
+                first = key not in seen
                 seen.setdefault(key, geo)
-                tris = sum(1 if len(vi) == 3 else 2 for vi, _, _ in w.faces)
-                rows.append((path, off, key, len(w.verts), tris, dt.describe(path)))
-                if args.verify:
+                tris = sum(1 if len(f[0]) == 3 else 2 for f in w.faces)
+                what = dt.describe(path) if kind == "weapon" or path.upper().endswith(".SHP") \
+                    else f"character model in {dt.describe(path)}"
+                rows.append((path, off, key, len(w.verts), tris, what))
+                if args.verify or not first:
                     continue
                 with open(os.path.join(args.out, f"{key}.bin"), "wb") as o:
                     o.write(blob)
                 with open(os.path.join(args.out, f"{key}.gltf"), "w") as o:
                     json.dump(g, o, indent=1)
-                name, pw, ph, rgba, _, _ = dt.upload_pictures(w.texture)[0]
-                with open(os.path.join(args.out, f"{key}.png"), "wb") as o:
-                    o.write(dt.png(pw, ph, rgba))
+                if w.texture:
+                    name, pw, ph, rgba, _, _ = dt.upload_pictures(w.texture)[0]
+                    with open(os.path.join(args.out, f"{key}.png"), "wb") as o:
+                        o.write(dt.png(pw, ph, rgba))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     if not args.verify:
@@ -331,7 +458,8 @@ def main(argv=None) -> int:
             o.write("file\toffset\tkey\tvertices\ttriangles\twhat\n")
             for r in rows:
                 o.write("\t".join(str(c) for c in r) + "\n")
-    print(f"weapons: {n_ok} parsed and reloaded identically, {n_bad} failed, {len(seen)} distinct keys"
+    print(f"weapons: {n_ok['weapon']}, characters: {n_ok['character']} parsed and reloaded "
+          f"identically, {n_bad} failed, {len(seen)} distinct keys"
           + ("" if args.verify else f"; written to {args.out}"))
     return 1 if n_bad else 0
 

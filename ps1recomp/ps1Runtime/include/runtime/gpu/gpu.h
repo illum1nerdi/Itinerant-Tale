@@ -17,6 +17,7 @@
 #include "runtime/gpu/texture_replace.h"
 #include "runtime/gpu/model_replace.h"
 #include <unordered_map>
+#include <unordered_set>
 #include <string>
 #include <atomic>
 #include <cstdint>
@@ -696,11 +697,17 @@ private:
   // targets (true). False: not a replaced model's, or its transform is
   // unknown (the original draws).
   bool modelPoly(const HiResTri &tri);
+  // A polygon of a character (SHP) the pack replaces (model_replace.h):
+  // the same, for the SHP block in RAM whose vertices it projects.
+  bool charPoly(const HiResTri &tri);
   bool suppressModelPoly(const HiResTri &tri); // leave the original out of the display passes
   struct ModelInst {
     uint64_t key = 0;
+    uint32_t blk = 0; // a character's SHP block (RAM offset); 0: a weapon
+    uint64_t idLo = 0, idHi = 0; // a character's GTE states (gtecap ids)
     struct Bone {
       bool ok = false; // its own GTE state was found (else the anchor's)
+      bool hidden = false; // a character's bone with geometry not drawn
       double r[9] = {}, t[3] = {}; // model space -> camera: r * m + t
       uint64_t snap = 0;           // the GTE state (gtecap::Snap::id)
       bool claimed = false;        // unresolved: snap is its first polygon's
@@ -714,13 +721,42 @@ private:
     uint32_t retry = 0;                 // the VBlank to search RAM again
   };
   std::unordered_map<uint64_t, WepCache> wepCache_;
+  // Characters: the SHP blocks found in RAM (checked again each second).
+  struct ShpEntry {
+    std::shared_ptr<modelrep::Shp> shp;
+    std::unordered_map<uint64_t, int16_t> vmap; // input vector -> bone (-1: several)
+    std::vector<int> groupPos;                  // per bone: its group's place
+    uint32_t checked = 0;                       // the VBlank it was last checked
+    double acc[3] = {0, 0, 0};                  // its polygons' colour (this frame)
+    uint32_t accN = 0;
+    Color24 light{128, 128, 128};
+    // The last live frame (the GTE projected it): its polygons' screen
+    // words and instances, redrawn while the game is paused.
+    uint32_t liveVblank = ~0u;
+    std::unordered_set<uint32_t> words;
+    struct Last {
+      ModelInst inst;
+      modelrep::gtecap::Snap snap;
+      Color24 light;
+      int blend;
+    };
+    std::vector<Last> lastInsts;
+  };
+  std::vector<ShpEntry> shps_;
+  struct ShpSearch {
+    uint32_t next = 0, backoff = 0;
+  };
+  std::unordered_map<uint64_t, ShpSearch> shpSearch_; // per texture key
+  uint32_t shpSearchVblank_ = ~0u;                     // one RAM search per VBlank
   uint64_t modelInst_ = 0, modelPolys_ = 0, modelMiss_ = 0;
   bool hrMaterializeOnly_ = false; // rasterShadow: only make blocks current
+  // blend: -1 opaque, else the GPU's semi-transparency mode (a fading
+  // character's polygons).
   void drawModel(const modelrep::Model &m, const ModelInst &inst,
-                 const modelrep::gtecap::Snap &s, Color24 light);
+                 const modelrep::gtecap::Snap &s, Color24 light, int blend = -1);
   void rasterModel(const modelrep::Model &m, const ModelInst &inst,
                    const modelrep::gtecap::Snap &s, Color24 light, const RasterTarget &t,
-                   bool squeezed, double xOff, double yOff);
+                   bool squeezed, double xOff, double yOff, int blend);
   // A draw path is drawing texUse_.rep (counts the primitive once).
   void texRepDrawn() {
     if (!texUse_.drawn) {

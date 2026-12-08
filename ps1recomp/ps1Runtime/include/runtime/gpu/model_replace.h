@@ -51,6 +51,12 @@ struct Model {
   std::vector<texrep::RgbaImage> images;
   size_t triangles = 0;
   float lo[3] = {0, 0, 0}, hi[3] = {0, 0, 0}; // bounds (game space)
+  // Per game bone: the skin's inverse bind matrix in game space (model
+  // space -> the bone's own space: 3x3 row-major, then the translation),
+  // if a joint names the bone. Characters are posed with it (so a model
+  // can be bound in any pose); weapons use the game's bone origins.
+  std::vector<std::array<float, 12>> ibm;
+  std::vector<uint8_t> hasIbm;
 };
 
 /// glTF space (metres, +Y up) to the game's model space: game (X, Y, Z) =
@@ -83,12 +89,41 @@ bool parseWepBlock(const uint8_t *b, size_t len, Wep &out, int64_t ramAddr = -1)
 /// vertex `v` (a weapon polygon's GTE input); false if none does.
 bool findWep(const uint8_t *ram, size_t ramSize, const int16_t v[3], Wep &out);
 
+/// A character model (SHP) as the game holds it in RAM: the file from 0xF8
+/// (the effect and AKAO sections' offsets, then those of the groups,
+/// vertices and faces, made KSEG0 pointers; the bones at 0x40): a WEP
+/// block's shape, with the faces running to the AKAO section.
+struct Shp {
+  Wep geo;          // vertices, bones, origins (geo.addr: the block)
+  uint64_t key = 0; // content key (tools/dump_models.py Shp.key)
+  std::vector<uint8_t> boneHasVerts; // per bone
+  std::vector<int8_t> parent;        // per bone (-1: root)
+};
+/// The content key: hashWords (seed 0x534850) of the 16-bit words from the
+/// bones to the faces, then each face's vertex fields (index * 4).
+/// Parses the face records from `faces` to `end` (textured 0x24/0x2C
+/// faces, the 24/32-byte vertex-coloured ones); false if they don't parse
+/// to `end` exactly.
+bool shpKey(const uint8_t *bones, size_t facesOff, size_t endOff, uint64_t &key);
+/// Parses an SHP block (`b`, `len` bytes, the file from 0xF8; `ramAddr` as
+/// for parseWepBlock); checks the faces parse to the AKAO section.
+bool parseShpBlock(const uint8_t *b, size_t len, Shp &out, int64_t ramAddr = -1);
+/// Parses an SHP file (a test helper: the file's own offsets).
+bool parseShp(const uint8_t *d, size_t len, Shp &out);
+/// Finds in `ram` the SHP block whose vertex list holds `v`.
+bool findShp(const uint8_t *ram, size_t ramSize, const int16_t v[3], Shp &out);
+
 /// The GTE state a vertex was projected with.
 namespace gtecap {
 /// On while the pack has models (Controller sets it).
 extern bool g_on;
 struct Snap {
   uint64_t id = 0; // unique per state change (never reused)
+  uint32_t vblank = 0; // when it was made
+  // The first input vectors projected with it (a character's bone: its
+  // vertices tell which bone it is).
+  int16_t vec[4][3] = {};
+  uint8_t nvec = 0;
   int16_t r[9] = {}; // rotation, 4.12
   int32_t tr[3] = {};
   int32_t ofx = 0, ofy = 0; // 16.16
@@ -107,6 +142,8 @@ struct Hit {
 bool lookup(uint32_t word, Hit &out);
 /// The latest recent projection of the input vector `v`.
 bool lookupVector(const int16_t v[3], Hit &out);
+/// The state with this id, if it is still in the ring and recent.
+bool snapById(uint64_t id, Snap &out);
 void tick();
 void clear();
 } // namespace gtecap

@@ -55,3 +55,13 @@ Measured on the disc; every WEP's face list parses to exactly the texture sectio
 - Model loading runs on a pack worker; a model is ready a frame or two after its first polygon is drawn (the original shows meanwhile).
 - The WEP search scans 2 MB of RAM once per weapon (a few ms); a weapon loaded at another address keeps the cached geometry (same key, same file).
 - Lighting is an approximation (the polygon's colour and a view-facing shade), not the game's light matrix.
+
+## Characters (SHP), increment 2
+
+- **Key:** `shpKey` hashes (seed 0x534850) the 16-bit words from the bones to the faces, then each face's vertex fields; `tools/dump_models.py` computes the same from the file. Ashley (OBJ/00.SHP) is `df3a17818aa91039`. The pack file is `models/<key>.gltf`.
+- **In RAM:** the file from 0xF8 (`parseShpBlock`), found by a polygon's vertex (`findShp`, rechecked once a second, searches backed off per texture key).
+- **Posing:** each bone's GTE state is found by walking the states around the anchor polygon's (a state's first input vectors name its bone; one instance's bones come in group order). A bone with no state follows its parent. The glTF's inverse bind matrices (per `bone<N>` joint) bind the mesh in any pose. A bone with geometry the game does not draw is left out. A paused game (no GTE) redraws the last live frame's instances.
+- **Fading characters:** the polygon's semi-transparency mode is applied per pixel.
+- **Normals** go through R's cofactor matrix (right under the non-uniform battle-mode scale); this also applies to weapons.
+- **Test mannequin (not committed):** `python -I tools/make_test_model.py --mannequin` builds a procedural mannequin (a capsule per bone) for Ashley into the ignored `game_assets/texture_packs/test-mannequin/models/`; its skeleton (bone lengths, which bones carry vertices) is read from the user's own disc dump (made from `ISO/` if missing), so it is never shipped. Use it with `PS1_TEXTURE_PACKS_DIR=game_assets/texture_packs PS1_TEXTURE_PACK=test-mannequin`. The committed `test-checker` pack has only the procedural sword.
+- **Known limits:** a walk that stops early leaves some bones hidden for that frame; the paused redraw is keyed on screen words and is not gated on "no GTE this VBlank" (reviewer note, not fixed).

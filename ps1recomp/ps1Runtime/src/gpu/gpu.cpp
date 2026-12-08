@@ -3,6 +3,7 @@
 #include "runtime/gpu/screen_filter.h"
 #include "runtime/gpu/widescreen.h"
 #include "runtime/gpu/model_replace.h"
+#include <functional>
 #include "runtime/emuptr.h"
 #include <cmath>
 #include <runtime/platform_compat.h>
@@ -605,7 +606,8 @@ void GPU::shadowTriangle(const HiResTri &in) {
   // A vertex without data sits on its whole pixel (fraction one half, which
   // the raster's half-pixel shift puts exactly there), and the triangle then
   // maps its texture affinely (persp off).
-  if (in.textured && texUse_.tex && modelrep::gtecap::g_on && modelPoly(in))
+  if (in.textured && modelrep::gtecap::g_on &&
+      ((texUse_.tex && modelPoly(in)) || charPoly(in)))
     return; // a replaced model's polygon: the replacement draws instead
   HiResTri tri = in;
   if (tri.textured && texUse_.rep) {
@@ -716,9 +718,9 @@ bool GPU::modelPoly(const HiResTri &in) {
     // the first state seen for it, so its polygons don't draw the model again.
     bool known = false;
     for (const ModelInst &d : modelDrawn_)
-      known = known || (d.key == key && d.bones[bone].snap == h.snap.id);
+      known = known || (d.blk == 0 && d.key == key && d.bones[bone].snap == h.snap.id);
     for (ModelInst &d : modelDrawn_)
-      if (!known && d.key == key && !d.bones[bone].ok && !d.bones[bone].claimed) {
+      if (!known && d.blk == 0 && d.key == key && !d.bones[bone].ok && !d.bones[bone].claimed) {
         d.bones[bone].snap = h.snap.id;
         d.bones[bone].claimed = known = true;
       }
@@ -831,6 +833,337 @@ bool GPU::modelPoly(const HiResTri &in) {
   return false;
 }
 
+bool GPU::charPoly(const HiResTri &in) {
+  static const bool log = [] {
+    const char *e = std::getenv("PS1_MODEL_LOG");
+    return e && *e && *e != '0';
+  }();
+  const uint8_t *ram = ps1::detail::g_emuptr_ram;
+  if (!ram)
+    return false;
+  auto pack = [](const int16_t *v) {
+    return static_cast<uint64_t>(static_cast<uint16_t>(v[0])) |
+           static_cast<uint64_t>(static_cast<uint16_t>(v[1])) << 16 |
+           static_cast<uint64_t>(static_cast<uint16_t>(v[2])) << 32;
+  };
+  // Each vertex's projection: its input vector and GTE state.
+  modelrep::gtecap::Hit vh[3];
+  bool ok[3] = {};
+  uint32_t words[3];
+  int nh = 0;
+  for (int i = 0; i < 3; ++i) {
+    words[i] = (static_cast<uint32_t>(static_cast<uint16_t>(in.v[i].y - drawOffsetY_)) << 16) |
+               static_cast<uint16_t>(in.v[i].x - drawOffsetX_);
+    ok[i] = modelrep::gtecap::lookup(words[i], vh[i]);
+    nh += ok[i];
+  }
+  if (!nh) {
+    // Nothing projected it lately: a paused game (the target sphere, a
+    // menu) draws the same primitives again without the GTE. A polygon
+    // whose screen words are all a character's last live frame's redraws
+    // that frame's instances (once per ordering table).
+    for (ShpEntry &e : shps_) {
+      if (e.lastInsts.empty() || !e.words.count(words[0]) || !e.words.count(words[1]) ||
+          !e.words.count(words[2]))
+        continue;
+      const modelrep::Model *model = texrep::controller().findModel(e.shp->key);
+      if (!model)
+        return false;
+      if (std::none_of(modelDrawn_.begin(), modelDrawn_.end(),
+                       [&](const ModelInst &d) { return d.blk == e.shp->geo.addr; }))
+        for (const ShpEntry::Last &l : e.lastInsts) {
+          drawModel(*model, l.inst, l.snap, l.light, l.blend);
+          modelDrawn_.push_back(l.inst);
+        }
+      return suppressModelPoly(in);
+    }
+    return false;
+  }
+  // The SHP block whose vertex list holds them all (blocks are checked
+  // again once a second: the game loads others in their place).
+  ShpEntry *se = nullptr;
+  int anchorV = -1, anchorBone = -1;
+  for (size_t ei = 0; ei < shps_.size();) {
+    ShpEntry &e = shps_[ei];
+    if (vblanks_ - e.checked >= 60) {
+      e.checked = vblanks_;
+      modelrep::Shp now;
+      if (!modelrep::parseShpBlock(ram + e.shp->geo.addr, 0x200000 - e.shp->geo.addr, now,
+                                   e.shp->geo.addr) ||
+          now.key != e.shp->key) {
+        if (log)
+          fmt::print(stderr, "[modelrep] SHP {:016x} at RAM {:#x} is gone\n", e.shp->key,
+                     e.shp->geo.addr);
+        shps_.erase(shps_.begin() + static_cast<std::ptrdiff_t>(ei));
+        continue;
+      }
+    }
+    int found = 0, bad = 0, ab = -1, av = -1;
+    for (int i = 0; i < 3; ++i) {
+      if (!ok[i])
+        continue;
+      const auto it = e.vmap.find(pack(vh[i].v));
+      if (it == e.vmap.end()) {
+        ++bad;
+        continue;
+      }
+      ++found;
+      if (it->second >= 0 && ab < 0) {
+        ab = it->second;
+        av = i;
+      }
+    }
+    if (found && !bad) {
+      se = &e;
+      anchorBone = ab;
+      anchorV = av;
+      break;
+    }
+    ++ei;
+  }
+  if (!se) {
+    // Not a known block's: search RAM for one (at most once per VBlank;
+    // per texture key backing off up to half a minute: room polygons
+    // never find one).
+    if (shpSearchVblank_ == vblanks_)
+      return false;
+    ShpSearch &sr = shpSearch_[texUse_.tex];
+    if (vblanks_ < sr.next)
+      return false;
+    int vi = -1;
+    for (int i = 0; i < 3 && vi < 0; ++i)
+      if (ok[i] && (vh[i].v[0] || vh[i].v[1] || vh[i].v[2]))
+        vi = i;
+    if (vi < 0)
+      return false;
+    shpSearchVblank_ = vblanks_;
+    sr.backoff = std::min<uint32_t>(std::max<uint32_t>(sr.backoff * 2, 60), 1800);
+    sr.next = vblanks_ + sr.backoff;
+    auto shp = std::make_shared<modelrep::Shp>();
+    if (!modelrep::findShp(ram, 0x200000, vh[vi].v, *shp))
+      return false;
+    sr.backoff = 0;
+    sr.next = 0;
+    for (size_t ei = 0; ei < shps_.size(); ++ei)
+      if (shps_[ei].shp->geo.addr == shp->geo.addr) {
+        shps_.erase(shps_.begin() + static_cast<std::ptrdiff_t>(ei));
+        break;
+      }
+    ShpEntry e;
+    e.shp = shp;
+    e.checked = vblanks_;
+    const auto &g = shp->geo;
+    for (const auto &v : g.verts) {
+      const auto [it, fresh] = e.vmap.emplace(pack(v.data()), v[3]);
+      if (!fresh && it->second != v[3])
+        it->second = -1;
+    }
+    // Each bone's place in the vertex list's group order (the order the
+    // game poses them in, measured: a walk along the GTE states uses it to
+    // tell one instance from the next).
+    e.groupPos.assign(g.origin.size(), -1);
+    int pos = 0, last = -1;
+    for (const auto &v : g.verts)
+      if (v[3] != last) {
+        last = v[3];
+        if (e.groupPos[v[3]] < 0)
+          e.groupPos[v[3]] = pos++;
+      }
+    fmt::print(stderr, "[modelrep] SHP {:016x} at RAM {:#x} ({} vertices, {} bones){}\n", shp->key,
+               g.addr, g.verts.size(), g.origin.size(),
+               texrep::controller().hasModels() ? "" : "");
+    shps_.push_back(std::move(e));
+    return false; // (drawn from its next polygon)
+  }
+  const modelrep::Shp &shp = *se->shp;
+  const modelrep::Model *model = texrep::controller().findModel(shp.key);
+  if (!model)
+    return false;
+  // Its colour this frame (the next instance's light).
+  if (in.raw) {
+    se->acc[0] += 128, se->acc[1] += 128, se->acc[2] += 128;
+  } else {
+    se->acc[0] += (in.c[0].r + in.c[1].r + in.c[2].r) / 3.0;
+    se->acc[1] += (in.c[0].g + in.c[1].g + in.c[2].g) / 3.0;
+    se->acc[2] += (in.c[0].b + in.c[1].b + in.c[2].b) / 3.0;
+  }
+  ++se->accN;
+  // Its screen words (a paused frame's redraw finds them; see above).
+  if (se->liveVblank != vblanks_) {
+    se->liveVblank = vblanks_;
+    se->words.clear();
+    se->lastInsts.clear();
+  }
+  se->words.insert(words, words + 3);
+  // An instance drawn this ordering table already: one whose GTE states
+  // (the id range of its bones') hold one of this polygon's.
+  for (const ModelInst &d : modelDrawn_)
+    if (d.blk == shp.geo.addr && d.key == shp.key)
+      for (int i = 0; i < 3; ++i)
+        if (ok[i] && vh[i].snap.id >= d.idLo && vh[i].snap.id <= d.idHi)
+          return suppressModelPoly(in);
+  if (anchorBone < 0) {
+    ++modelMiss_;
+    return false;
+  }
+  const modelrep::gtecap::Snap &S = vh[anchorV].snap;
+  const int nb = static_cast<int>(shp.geo.origin.size());
+  std::vector<uint64_t> snapOf(nb, 0);
+  std::vector<modelrep::gtecap::Snap> snaps(nb);
+  snapOf[anchorBone] = S.id;
+  snaps[anchorBone] = S;
+  ModelInst inst;
+  inst.key = shp.key;
+  inst.blk = shp.geo.addr;
+  inst.idLo = inst.idHi = S.id;
+  // Walk the GTE states before and after the anchor's: each one's first
+  // vectors name its bone. One instance's bones come in group order, so a
+  // bone out of that order is the neighbouring instance's.
+  for (int dir = -1; dir <= 1; dir += 2) {
+    int prev = se->groupPos[anchorBone], misses = 0;
+    for (int d = 1; d <= nb * 4 + 16; ++d) {
+      modelrep::gtecap::Snap sn;
+      const uint64_t id = S.id + static_cast<uint64_t>(dir * d);
+      if (!modelrep::gtecap::snapById(id, sn))
+        break;
+      int b = -1;
+      if (sn.h == S.h && sn.ofx == S.ofx && sn.ofy == S.ofy)
+        for (int k = 0; k < sn.nvec && b < 0; ++k)
+          if (const auto it = se->vmap.find(pack(sn.vec[k])); it != se->vmap.end())
+            b = it->second;
+      if (b < 0) {
+        if (++misses > 12)
+          break;
+        continue;
+      }
+      misses = 0;
+      const int pos = se->groupPos[b];
+      if (snapOf[b] || (dir < 0 ? pos >= prev : pos <= prev))
+        break;
+      prev = pos;
+      snapOf[b] = id;
+      snaps[b] = sn;
+      inst.idLo = std::min(inst.idLo, id);
+      inst.idHi = std::max(inst.idHi, id);
+    }
+  }
+  // A walk that stopped early leaves bones for a later polygon to anchor a
+  // second instance: if this one's states touch an instance already drawn,
+  // it is that one's (widen its range) and nothing is drawn again.
+  for (ModelInst &d : modelDrawn_)
+    if (d.blk == shp.geo.addr && d.key == shp.key && inst.idLo <= d.idHi && inst.idHi >= d.idLo) {
+      d.idLo = std::min(d.idLo, inst.idLo);
+      d.idHi = std::max(d.idHi, inst.idHi);
+      return suppressModelPoly(in);
+    }
+  // Bones the walk missed (two bones with one state, say): their vertices'
+  // latest projection, if it is within this instance's states.
+  for (int b = 0; b < nb; ++b) {
+    if (snapOf[b] || !shp.boneHasVerts[b])
+      continue;
+    for (const auto &v : shp.geo.verts) {
+      if (v[3] != b)
+        continue;
+      modelrep::gtecap::Hit hv;
+      if (modelrep::gtecap::lookupVector(v.data(), hv) && hv.snap.id >= inst.idLo &&
+          hv.snap.id <= inst.idHi) {
+        snapOf[b] = hv.snap.id;
+        snaps[b] = hv.snap;
+        break;
+      }
+    }
+  }
+  // Each bone's own transform, bone space -> camera (G = R, TR); a bone
+  // without a state follows its nearest posed ancestor (its rest offset
+  // from it), else the anchor. Then the model's bind pose: G * IBM (or the
+  // SHP's rest pose, minus the origin, if the file names no such joint).
+  inst.bones.resize(nb);
+  std::vector<double> G(static_cast<size_t>(nb) * 12, 0.0);
+  std::vector<uint8_t> done(nb, 0);
+  auto own = [&](int b) {
+    for (int k = 0; k < 9; ++k)
+      G[b * 12 + k] = snaps[b].r[k] / 4096.0;
+    for (int k = 0; k < 3; ++k)
+      G[b * 12 + 9 + k] = snaps[b].tr[k];
+    done[b] = 1;
+  };
+  for (int b = 0; b < nb; ++b)
+    if (snapOf[b])
+      own(b);
+  std::function<void(int)> derive = [&](int b) {
+    if (done[b])
+      return;
+    int a = shp.parent[b];
+    if (a >= 0 && a != b) {
+      done[b] = 2; // (a guard against loops)
+      derive(a);
+    }
+    if (a < 0 || a == b)
+      a = anchorBone;
+    const auto &ob = shp.geo.origin[b], &oa = shp.geo.origin[a];
+    const double off[3] = {static_cast<double>(ob[0] - oa[0]), static_cast<double>(ob[1] - oa[1]),
+                           static_cast<double>(ob[2] - oa[2])};
+    for (int k = 0; k < 9; ++k)
+      G[b * 12 + k] = G[a * 12 + k];
+    for (int r = 0; r < 3; ++r)
+      G[b * 12 + 9 + r] = G[a * 12 + 9 + r] + G[a * 12 + r * 3] * off[0] +
+                          G[a * 12 + r * 3 + 1] * off[1] + G[a * 12 + r * 3 + 2] * off[2];
+    done[b] = 1;
+  };
+  int posed = 0;
+  for (int b = 0; b < nb; ++b) {
+    if (!done[b])
+      derive(b);
+    ModelInst::Bone &mb = inst.bones[b];
+    mb.ok = snapOf[b] != 0;
+    mb.snap = snapOf[b];
+    mb.hidden = !mb.ok && shp.boneHasVerts[b];
+    posed += mb.ok;
+    const double *g = &G[b * 12];
+    double L[9], t[3];
+    if (b < static_cast<int>(model->hasIbm.size()) && model->hasIbm[b]) {
+      const auto &ib = model->ibm[b];
+      for (int k = 0; k < 9; ++k)
+        L[k] = ib[k];
+      for (int k = 0; k < 3; ++k)
+        t[k] = ib[9 + k];
+    } else {
+      L[0] = L[4] = L[8] = 1;
+      L[1] = L[2] = L[3] = L[5] = L[6] = L[7] = 0;
+      for (int k = 0; k < 3; ++k)
+        t[k] = -shp.geo.origin[b][k];
+    }
+    for (int r = 0; r < 3; ++r) {
+      for (int c = 0; c < 3; ++c)
+        mb.r[r * 3 + c] =
+            g[r * 3] * L[c] + g[r * 3 + 1] * L[3 + c] + g[r * 3 + 2] * L[6 + c];
+      mb.t[r] = g[9 + r] + g[r * 3] * t[0] + g[r * 3 + 1] * t[1] + g[r * 3 + 2] * t[2];
+    }
+  }
+  inst.anchor = anchorBone;
+  if (se->accN > 1) { // last frame's colour (this polygon's on the first)
+    se->light = {static_cast<uint8_t>(std::clamp(se->acc[0] / se->accN, 0.0, 255.0)),
+                 static_cast<uint8_t>(std::clamp(se->acc[1] / se->accN, 0.0, 255.0)),
+                 static_cast<uint8_t>(std::clamp(se->acc[2] / se->accN, 0.0, 255.0))};
+  } else if (se->accN == 1) {
+    se->light = {static_cast<uint8_t>(se->acc[0]), static_cast<uint8_t>(se->acc[1]),
+                 static_cast<uint8_t>(se->acc[2])};
+  }
+  se->acc[0] = se->acc[1] = se->acc[2] = 0;
+  se->accN = 0;
+  drawModel(*model, inst, S, se->light, in.blend ? blendMode_ : -1);
+  se->lastInsts.push_back({inst, S, se->light, in.blend ? blendMode_ : -1});
+  ++modelInst_;
+  if (log && modelInst_ <= 60)
+    fmt::print(stderr,
+               "[modelrep] vblank {} character {:016x} at {:#x}: anchor bone {}, {}/{} bones posed, "
+               "states {}..{}, light {},{},{}{}\n",
+               vblanks_, shp.key, shp.geo.addr, anchorBone, posed, nb, inst.idLo, inst.idHi,
+               se->light.r, se->light.g, se->light.b, in.blend ? " (semi-transparent)" : "");
+  modelDrawn_.push_back(std::move(inst));
+  return suppressModelPoly(in);
+}
+
 bool GPU::suppressModelPoly(const HiResTri &in) {
   {
     // The original stays in 1x VRAM only. Its blocks in the N x shadow are
@@ -860,27 +1193,27 @@ bool GPU::suppressModelPoly(const HiResTri &in) {
 }
 
 void GPU::drawModel(const modelrep::Model &m, const ModelInst &inst,
-                    const modelrep::gtecap::Snap &s, Color24 light) {
+                    const modelrep::gtecap::Snap &s, Color24 light, int blend) {
   const int n = hrScale_;
   if (hiResActive()) // the VRAM-shaped shadow: squeezed X, as the GTE drew
     rasterModel(m, inst, s, light,
                 {hrVram_.data(), static_cast<size_t>(VRAM_WIDTH) * n,
                  static_cast<size_t>(VRAM_HEIGHT) * n, drawAreaX1_ * n, drawAreaY1_ * n,
                  drawAreaX2_ * n + n - 1, drawAreaY2_ * n + n - 1, true, 0, 0},
-                true, drawOffsetX_, drawOffsetY_);
+                true, drawOffsetX_, drawOffsetY_, blend);
   if (wideActive()) { // the wide buffer: the unsqueezed X
     const int sl = currentSlot();
     if (sl < 0)
       return;
     const RasterTarget t = wideTarget(sl);
     rasterModel(m, inst, s, light, t, false, drawOffsetX_ - t.dOffX + primShift(sl),
-                drawOffsetY_ - t.dOffY);
+                drawOffsetY_ - t.dOffY, blend);
   }
 }
 
 void GPU::rasterModel(const modelrep::Model &m, const ModelInst &inst,
                       const modelrep::gtecap::Snap &s, Color24 light, const RasterTarget &t,
-                      bool squeezed, double xOff, double yOff) {
+                      bool squeezed, double xOff, double yOff, int blend) {
   const int n = hrScale_;
   const double ofx = s.ofx / 65536.0, ofy = s.ofy / 65536.0, H = s.h;
   const double sq = squeezed && s.sqDen ? static_cast<double>(s.sqNum) / s.sqDen : 1.0;
@@ -908,6 +1241,7 @@ void GPU::rasterModel(const modelrep::Model &m, const ModelInst &inst,
       // The vertex's transform: its bones' blended (skinned), else the
       // anchor bone's.
       double R[9], T[3];
+      bool hidden = false;
       if (me.bones.empty()) {
         const ModelInst::Bone &mb = inst.bones[inst.anchor];
         std::copy_n(mb.r, 9, R);
@@ -915,6 +1249,7 @@ void GPU::rasterModel(const modelrep::Model &m, const ModelInst &inst,
       } else {
         std::fill_n(R, 9, 0.0);
         std::fill_n(T, 3, 0.0);
+        double wmax = 0;
         for (int k = 0; k < 4; ++k) {
           const double w = me.weights[i][k];
           if (w <= 0)
@@ -922,6 +1257,10 @@ void GPU::rasterModel(const modelrep::Model &m, const ModelInst &inst,
           const int b = me.bones[i][k];
           const ModelInst::Bone &mb =
               inst.bones[b < static_cast<int>(inst.bones.size()) ? b : inst.anchor];
+          if (w > wmax) { // (a body part the game doesn't draw: left out)
+            wmax = w;
+            hidden = mb.hidden;
+          }
           for (int j = 0; j < 9; ++j)
             R[j] += w * mb.r[j];
           for (int j = 0; j < 3; ++j)
@@ -932,7 +1271,7 @@ void GPU::rasterModel(const modelrep::Model &m, const ModelInst &inst,
       for (int r = 0; r < 3; ++r)
         c[r] = R[r * 3] * p[0] + R[r * 3 + 1] * p[1] + R[r * 3 + 2] * p[2] + T[r];
       PV &v = pv[i];
-      v.ok = c[2] >= 1.0;
+      v.ok = c[2] >= 1.0 && !hidden;
       if (!v.ok)
         continue;
       double sx = ofx + H * c[0] / c[2];
@@ -943,10 +1282,17 @@ void GPU::rasterModel(const modelrep::Model &m, const ModelInst &inst,
       v.iz = 1.0 / c[2];
       // Shading: the game's colour for the weapon, darker where the surface
       // turns away from the eye.
+      // (Normals go through R's cofactor matrix, its inverse transpose up
+      // to scale: right under the non-uniform scale battle mode gives.)
       const float *q = &me.nrm[i * 3];
+      const double C[9] = {R[4] * R[8] - R[5] * R[7], R[5] * R[6] - R[3] * R[8],
+                           R[3] * R[7] - R[4] * R[6], R[2] * R[7] - R[1] * R[8],
+                           R[0] * R[8] - R[2] * R[6], R[1] * R[6] - R[0] * R[7],
+                           R[1] * R[5] - R[2] * R[4], R[2] * R[3] - R[0] * R[5],
+                           R[0] * R[4] - R[1] * R[3]};
       double nc[3];
       for (int r = 0; r < 3; ++r)
-        nc[r] = R[r * 3] * q[0] + R[r * 3 + 1] * q[1] + R[r * 3 + 2] * q[2];
+        nc[r] = C[r * 3] * q[0] + C[r * 3 + 1] * q[1] + C[r * 3 + 2] * q[2];
       const double nl = std::sqrt(nc[0] * nc[0] + nc[1] * nc[1] + nc[2] * nc[2]);
       const double cl = std::sqrt(c[0] * c[0] + c[1] * c[1] + c[2] * c[2]);
       v.shade = nl > 0 ? static_cast<float>(
@@ -1051,7 +1397,22 @@ void GPU::rasterModel(const modelrep::Model &m, const ModelInst &inst,
           Color16 &dst = t.pix[rowIdx + static_cast<size_t>(sx)];
           if (maskCheck && (dst.raw & 0x8000))
             continue;
-          dst.raw = static_cast<uint16_t>((r >> 3) | ((g >> 3) << 5) | ((bl >> 3) << 10) | maskSet);
+          int r5 = r >> 3, g5 = g >> 3, b5 = bl >> 3;
+          if (blend >= 0) { // a fading model: the GPU's semi-transparency
+            const int br = dst.raw & 31, bg = (dst.raw >> 5) & 31, bb = (dst.raw >> 10) & 31;
+            auto mix = [&](int B, int F) {
+              switch (blend) {
+              case 0: return (B + F) >> 1;
+              case 1: return std::min(31, B + F);
+              case 2: return std::max(0, B - F);
+              default: return std::min(31, B + (F >> 2));
+              }
+            };
+            r5 = mix(br, r5);
+            g5 = mix(bg, g5);
+            b5 = mix(bb, b5);
+          }
+          dst.raw = static_cast<uint16_t>(r5 | (g5 << 5) | (b5 << 10) | maskSet);
         }
       }
     }

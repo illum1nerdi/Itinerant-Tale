@@ -106,7 +106,25 @@ bool loadModel(const std::string &path, Model &out, std::string &err) {
         int bone = static_cast<int>(j);
         if (jn && jn->name && std::strncmp(jn->name, "bone", 4) == 0)
           bone = std::atoi(jn->name + 4);
-        jointBone.push_back(static_cast<uint8_t>(std::clamp(bone, 0, 255)));
+        bone = std::clamp(bone, 0, 255);
+        jointBone.push_back(static_cast<uint8_t>(bone));
+        // Its inverse bind matrix (glTF: column-major, metres, +Y up) in
+        // game space: S L S and 100 S t, S = diag(1, -1, -1).
+        float ib[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+        if (node.skin->inverse_bind_matrices)
+          cgltf_accessor_read_float(node.skin->inverse_bind_matrices, j, ib, 16);
+        if (out.ibm.size() <= static_cast<size_t>(bone)) {
+          out.ibm.resize(bone + 1);
+          out.hasIbm.resize(bone + 1, 0);
+        }
+        static const float S[3] = {1, -1, -1};
+        std::array<float, 12> &g = out.ibm[bone];
+        for (int r = 0; r < 3; ++r) {
+          for (int c = 0; c < 3; ++c)
+            g[r * 3 + c] = S[r] * ib[c * 4 + r] * S[c];
+          g[9 + r] = S[r] * ib[12 + r] * kUnitsPerMetre;
+        }
+        out.hasIbm[bone] = 1;
       }
     }
     for (size_t pi = 0; pi < node.mesh->primitives_count; ++pi) {
@@ -287,6 +305,125 @@ bool parseWep(const uint8_t *d, size_t len, Wep &out) {
   return true;
 }
 
+namespace {
+// The block (a WEP or SHP block, same shape) whose vertex list holds the
+// record {v, 0}: `ok(blk)` checks and parses a candidate.
+template <class Ok>
+bool findBlock(const uint8_t *ram, size_t ramSize, const int16_t v[3], size_t window, Ok ok) {
+  if (!ram || ramSize < 0x100)
+    return false;
+  if (v[0] == 0 && v[1] == 0 && v[2] == 0)
+    return false;
+  size_t budget = size_t(1) << 22;
+  uint8_t rec[8] = {static_cast<uint8_t>(v[0]), static_cast<uint8_t>(v[0] >> 8),
+                    static_cast<uint8_t>(v[1]), static_cast<uint8_t>(v[1] >> 8),
+                    static_cast<uint8_t>(v[2]), static_cast<uint8_t>(v[2] >> 8), 0, 0};
+  const uint8_t *end = ram + ramSize - 8;
+  for (const uint8_t *p = ram; p < end; ++p) {
+    p = std::search(p, end, rec, rec + 8);
+    if (p >= end)
+      break;
+    if ((p - ram) & 3)
+      continue;
+    const size_t a = static_cast<size_t>(p - ram);
+    for (size_t blk = a; blk + window > a && blk >= 4; blk -= 4) {
+      if (blk + 0x40 > ramSize)
+        continue;
+      if (budget-- == 0)
+        return false;
+      const uint32_t vf = rd32(ram + blk + 0x38), pf = rd32(ram + blk + 0x3C);
+      const size_t va = (vf & 0xFF000000u) == 0x80000000u ? (vf & 0x1FFFFF) : blk + vf;
+      const size_t pa = (pf & 0xFF000000u) == 0x80000000u ? (pf & 0x1FFFFF) : blk + pf;
+      if (va > a || pa <= a || (a - va) % 8)
+        continue;
+      if (ok(blk))
+        return true;
+    }
+  }
+  return false;
+}
+} // namespace
+
+bool shpKey(const uint8_t *bones, size_t facesOff, size_t endOff, uint64_t &key) {
+  if (facesOff % 2 || endOff < facesOff)
+    return false;
+  std::vector<uint16_t> w(facesOff / 2);
+  for (size_t i = 0; i < w.size(); ++i)
+    w[i] = rd16(bones + 2 * i);
+  // The faces: textured {kind 0x24/0x2C, size 16/20, flags, 0, vertex*4
+  // u16 x 3|4, UVs}; vertex-coloured triangles (24 bytes, 0x34 at 11,
+  // 0x18 at 15) and quads (32 bytes, 0x3C at 11, 0x20 at 15), vertex
+  // fields first.
+  size_t p = facesOff;
+  while (p < endOff) {
+    const uint8_t *f = bones + p;
+    if (p + 16 > endOff)
+      return false;
+    int n = 0, at = 0, size = 0;
+    if (f[0] == 0x24 && f[1] == 16)
+      n = 3, at = 4, size = 16;
+    else if (f[0] == 0x2C && f[1] == 20)
+      n = 4, at = 4, size = 20;
+    else if (f[11] == 0x34 && f[15] == 0x18)
+      n = 3, at = 0, size = 24;
+    else if (f[11] == 0x3C && f[15] == 0x20)
+      n = 4, at = 0, size = 32;
+    else
+      return false;
+    if (p + size > endOff)
+      return false;
+    for (int k = 0; k < n; ++k)
+      w.push_back(rd16(f + at + 2 * k));
+    p += size;
+  }
+  key = texrep::hashWords(w.data(), w.size(), 0x534850);
+  return true;
+}
+
+bool parseShpBlock(const uint8_t *b, size_t len, Shp &out, int64_t ramAddr) {
+  out = {};
+  if (!parseWepBlock(b, len, out.geo, ramAddr))
+    return false;
+  auto field = [&](int k) -> int64_t {
+    const uint32_t f = rd32(b + k);
+    if (ramAddr >= 0 && (f & 0xFF000000u) == 0x80000000u)
+      return static_cast<int64_t>(f & 0x1FFFFF) - ramAddr;
+    return f;
+  };
+  const int64_t ao = field(0x30), po = field(0x3C);
+  if (po < 0x40 || ao < po || static_cast<size_t>(ao) > len || ao - po > 0x40000)
+    return false;
+  if (!shpKey(b + 0x40, static_cast<size_t>(po - 0x40), static_cast<size_t>(ao - 0x40), out.key))
+    return false;
+  const size_t nb = out.geo.origin.size();
+  out.boneHasVerts.assign(nb, 0);
+  for (const auto &v : out.geo.verts)
+    out.boneHasVerts[v[3]] = 1;
+  out.parent.resize(nb);
+  for (size_t i = 0; i < nb; ++i) {
+    const int p = static_cast<int8_t>(b[0x44 + 16 * i]);
+    out.parent[i] = static_cast<int8_t>(p >= 0 && static_cast<size_t>(p) < nb ? p : -1);
+  }
+  return true;
+}
+
+bool parseShp(const uint8_t *d, size_t len, Shp &out) {
+  if (len < 0x138 || std::memcmp(d, "H01\0", 4) != 0)
+    return false;
+  if (!parseShpBlock(d + 0xF8, len - 0xF8, out))
+    return false;
+  return out.geo.origin.size() == d[4];
+}
+
+bool findShp(const uint8_t *ram, size_t ramSize, const int16_t v[3], Shp &out) {
+  return findBlock(ram, ramSize, v, 0x10000, [&](size_t blk) {
+    if (!parseShpBlock(ram + blk, ramSize - blk, out, static_cast<int64_t>(blk)))
+      return false;
+    out.geo.addr = static_cast<uint32_t>(blk);
+    return true;
+  });
+}
+
 bool findWep(const uint8_t *ram, size_t ramSize, const int16_t v[3], Wep &out) {
   if (!ram || ramSize < 0x100)
     return false;
@@ -387,7 +524,14 @@ void record(uint32_t sxyWord, const uint32_t *c, int16_t vx, int16_t vy, int16_t
       last.h != s.h || last.sqNum != s.sqNum || last.sqDen != s.sqDen) {
     g_snapHead = (g_snapHead + 1) % kSnaps;
     s.id = g_nextId++;
+    s.vblank = g_vblank;
     g_snaps[g_snapHead] = s;
+  }
+  if (Snap &cur = g_snaps[g_snapHead]; cur.nvec < 4) {
+    cur.vec[cur.nvec][0] = vx;
+    cur.vec[cur.nvec][1] = vy;
+    cur.vec[cur.nvec][2] = vz;
+    ++cur.nvec;
   }
   Entry e;
   e.word = sxyWord;
@@ -416,6 +560,17 @@ bool lookupVector(const int16_t v[3], Hit &out) {
     return false;
   out.snap = g_snaps[e.snap];
   std::copy_n(e.v, 3, out.v);
+  return true;
+}
+
+bool snapById(uint64_t id, Snap &out) {
+  const Snap &head = g_snaps[g_snapHead];
+  if (id == 0 || id > head.id || head.id - id >= kSnaps)
+    return false;
+  const Snap &s = g_snaps[(g_snapHead + kSnaps - static_cast<size_t>(head.id - id)) % kSnaps];
+  if (s.id != id || g_vblank - s.vblank > 3)
+    return false;
+  out = s;
   return true;
 }
 
