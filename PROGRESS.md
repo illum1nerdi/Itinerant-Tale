@@ -12,7 +12,7 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 - **Next ROADMAP items:** Settings in-game main-menu bar (after the title half merges); recompiler archive (after the queue, plan in docs/notes/recomp-archive-plan.md); glow timing checks with the machine to itself.
 
 ## Questions for the user
-- **Disk cleanup (2026-12-08):** may the loop delete the merged agent worktrees in `.claude/worktrees/` (about 55, junctions removed first)? About 27 unmerged ones are listed separately for you to decide.
+- *Answered (disk, 2026-12-08):* prune merged and stale worktrees and old runs routinely, not urgently; check free space before dispatching (now in docs/loop-runbook.md step 2).
 - **Sound (2026-12-07):** please listen to `C:\tmp\sfx_compare\` (README.txt). Do the fight and Wine Cellar "after" clips fix the glitches and wrong effects you heard?
 - *Answered (releases):* a cached interpreter on every platform; no game code ships. Fast forward is capped at 8x.
 - **International releases (2026-12-07; design `docs/notes/international.md`):**

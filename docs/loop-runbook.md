@@ -16,21 +16,26 @@ The `.git/` paths are never committed and are shared by every worktree.
    - Otherwise write the current ISO time to it.
    - Rewrite it whenever a step takes long (for example, before and after a regress).
    - Delete it as the last thing you do, even after a failure.
-2. **Read** CLAUDE.md, the "Loop state" section of PROGRESS.md, and the first unchecked items of the current ROADMAP phase.
-3. **Merge finished work, one branch at a time.**
+2. **Disk check and garbage collection** (user request, 2026-12-08: storage is limited).
+   - Read free space on C: (`df -h /c` or `Get-PSDrive C`).
+   - **Every run, once something is merged:** remove that agent's worktree, junction-safe (CLAUDE.md "Worktree hygiene": `cmd /c rmdir` each junction first, then `git worktree remove`). Delete the branch if it's fully merged. Delete `runs/` directories older than 3 days.
+   - **Under 60 GB free:** also remove stale unmerged worktrees: agents not in "Loop state" and untouched for over 2 days. Keep their branches unless they're empty or marked superseded. Don't dispatch new agents until free space is back above 60 GB.
+   - **Under 30 GB free:** dispatch nothing. Note it under "Questions for the user" and only merge and clean.
+3. **Read** CLAUDE.md, the "Loop state" section of PROGRESS.md, and the first unchecked items of the current ROADMAP phase.
+4. **Merge finished work, one branch at a time.**
    - For each branch with a report in `.git/loop-reports/`, read the report and look at its contact sheet: one or two images.
    - Get a `reviewer` pass if the change is risky (CLAUDE.md lists what counts).
    - Merge with `--no-ff`, then build. Run the unit tests and `python -I tools/regress.py -j 2`; interp is the default.
    - If everything passes, add a PROGRESS entry, then commit and push following CLAUDE.md.
    - Move the report to `.git/loop-reports/merged/`.
    - If it fails, send the branch back: dispatch an implementer with the failure.
-4. **Dispatch new work.**
+5. **Dispatch new work.**
    - Pick unchecked ROADMAP items that are independent of each other and of in-flight branches.
    - Respect CLAUDE.md "Keep token use down": at most 8 agents in flight across all runs, counting the "Loop state" list, and at most 2 Opus.
    - Use the `implementer` agent with `isolation: "worktree"` and a short prompt: task, done-when, contact-sheet path, the commit trailer.
    - The prompt must end with: "As your last step, write your final report to `C:\GitHub_Repos\Itinerant-Tale\.git\loop-reports\<your branch>.md`."
-5. **Update "Loop state"** in PROGRESS.md with the in-flight branches, what each is doing, and when it was dispatched. Then commit and push.
-6. **End the run:** delete the lock and finish. Don't wait for agents; a later run merges them.
+6. **Update "Loop state"** in PROGRESS.md with the in-flight branches, what each is doing, and when it was dispatched. Then commit and push.
+7. **End the run:** delete the lock and finish. Don't wait for agents; a later run merges them.
 
 ## Rules that matter here
 
