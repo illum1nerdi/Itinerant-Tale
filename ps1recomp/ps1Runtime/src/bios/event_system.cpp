@@ -389,4 +389,61 @@ void EventSystem::drainPendingCallbacks() {
   }
 }
 
+void EventSystem::saveState(state::Writer &w) const {
+  w.begin("EVNT");
+  {
+    // Host-clock times (dueNs) don't survive a process and load as 0: saved
+    // as 0 too, so the same state always gives the same bytes.
+    std::lock_guard<std::mutex> lk(eventsMtx_);
+    auto events = events_;
+    for (Event &e : events)
+      for (int64_t &d : e.heldDueNs)
+        d = 0;
+    w.io(events);
+    w.io(triggeredBits_);
+    auto &self = const_cast<EventSystem &>(*this);
+    std::lock_guard<std::mutex> lk2(self.cbMtx_);
+    auto pending = pendingCallbacks_;
+    for (PendingCallback &p : pending)
+      p.dueNs = 0;
+    w.io(pending);
+  }
+  w.end();
+}
+
+void EventSystem::loadState(state::Reader &r) {
+  r.begin("EVNT");
+  std::vector<Event> events;
+  uint32_t bits = 0;
+  std::vector<PendingCallback> pending;
+  r.io(events);
+  r.io(bits);
+  r.io(pending);
+  if (r.ok() && events.size() > MAX_EVENTS)
+    r.fail("EVNT: too many events");
+  if (r.ok()) {
+    for (Event &e : events) {
+      e.enabled = e.enabled != 0;
+      e.triggered = e.triggered != 0;
+      e.pendingTrigger = e.pendingTrigger != 0;
+      if (e.heldTicks > 8)
+        e.heldTicks = 8;
+      for (int64_t &d : e.heldDueNs)
+        d = 0;
+    }
+    for (PendingCallback &p : pending) {
+      p.hasArg = p.hasArg != 0;
+      p.hasA1 = p.hasA1 != 0;
+      p.dueNs = 0;
+    }
+    std::lock_guard<std::mutex> lk(eventsMtx_);
+    std::lock_guard<std::mutex> lk2(cbMtx_);
+    events_ = std::move(events);
+    triggeredBits_.store(bits, std::memory_order_release);
+    pendingCallbacks_ = std::move(pending);
+    pendingCount_.store(pendingCallbacks_.size(), std::memory_order_release);
+  }
+  r.end();
+}
+
 } // namespace ps1::bios

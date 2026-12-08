@@ -39,6 +39,7 @@
 #include "runtime/input/input.h"
 #include "runtime/memory.h"
 #include "runtime/psyq/psyq_registry.h"
+#include "runtime/state_io.h"
 #include "runtime/psyq/psyq_state.h"
 #include "runtime/psyq/vs_guest.h"
 #include "runtime/psyq/vs_savelist.h"
@@ -1082,4 +1083,50 @@ void psyq_register_chest() {
   ps1::bios::cardfs::setRenameObserver(&onCardRename);
   if (const char *e = std::getenv("PS1_DEBUG_CHEST_FILL"))
     g_debugFill = std::atoi(e);
+}
+
+// Save states (runtime/save_state.h): the chest's extended half and the
+// transfer screen's session follow the game state they were made with.
+template <class Ar> static void chestStateIo(Ar &a) {
+  using namespace ps1::psyq;
+  a.begin("CHST");
+  a.io(g_saveTried);
+  a.io(g_findTried);
+  a.io(g_b.known);
+  a.io(g_b.id);
+  a.io(g_b.data);
+  a.io(g_pending);
+  a.io(g_pendingTries);
+  a.io(g_pendingFrom);
+  a.io(g_nextSync);
+  a.io(g_session);
+  a.io(g_page);
+  a.io(g_other);
+  a.io(g_tint);
+  a.io(g_savedCommand);
+  a.io(g_clampRows);
+  a.end();
+}
+void vs_chest_save_state(ps1::state::Writer &w) {
+  // Written as loading leaves them (see below), so a re-capture right after
+  // a load gives the same bytes.
+  using namespace ps1::psyq;
+  const bool known = g_b.known, pending = g_pending;
+  const auto tries = g_pendingTries;
+  g_b.known = false;
+  g_pending = false;
+  g_pendingTries = 0;
+  chestStateIo(w);
+  g_b.known = known;
+  g_pending = pending;
+  g_pendingTries = tries;
+}
+void vs_chest_load_state(ps1::state::Reader &r) {
+  chestStateIo(r);
+  // A state never writes a memory card: a packaged save waiting for its
+  // sidecar write is dropped, and the extended half is read from the card
+  // again rather than trusted from the state.
+  ps1::psyq::g_pending = false;
+  ps1::psyq::g_pendingTries = 0;
+  ps1::psyq::g_b.known = false;
 }

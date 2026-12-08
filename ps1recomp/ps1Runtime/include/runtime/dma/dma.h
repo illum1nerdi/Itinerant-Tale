@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cstring>
 #include <functional>
+#include "runtime/state_io.h"
 
 namespace ps1 {
 
@@ -81,7 +82,28 @@ public:
   // Channels whose transfer finished since the last call (bit n = channel n).
   uint8_t takeCompleted() { return completed_.exchange(0); }
 
+  /// Save states ("DMA "): channel registers, DPCR/DICR and the
+  /// completed-channel bits. Raw values; loading raises no interrupt and
+  /// fires no callback.
+  void saveState(state::Writer &w) const {
+    w.begin("DMA ");
+    const_cast<DMA *>(this)->stateIo(w);
+    w.end();
+  }
+  void loadState(state::Reader &r) {
+    r.begin("DMA ");
+    stateIo(r);
+    r.end();
+  }
+
 private:
+  template <class Ar> void stateIo(Ar &a) {
+    a.io(channels_);
+    a.io(dpcr_);
+    a.io(dicr_);
+    a.io(completed_);
+  }
+
   ChannelRegs channels_[NUM_CHANNELS];
   uint32_t dpcr_ = 0x07654321; // DMA Priority Control Register
   uint32_t dicr_ = 0;          // DMA Interrupt Control Register

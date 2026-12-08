@@ -117,6 +117,25 @@ void vs_title_settings_request(uint32_t forVblanks);
 /// it returns once the menu is closed (the game is paused meanwhile).
 void vs_title_set_pause_handler(void (*handler)());
 
+// Save states (runtime/save_state.h): the game hooks' own state, in the
+// state's HOST section; the warp and action queues are dropped on a load.
+namespace ps1::state {
+class Writer;
+class Reader;
+} // namespace ps1::state
+void vs_chest_save_state(ps1::state::Writer &w);
+void vs_chest_load_state(ps1::state::Reader &r);
+void vs_forest_save_state(ps1::state::Writer &w);
+void vs_forest_load_state(ps1::state::Reader &r);
+void vs_savelist_save_state(ps1::state::Writer &w);
+void vs_savelist_load_state(ps1::state::Reader &r);
+void vs_confirm_save_state(ps1::state::Writer &w);
+void vs_confirm_load_state(ps1::state::Reader &r);
+void vs_widescreen_save_state(ps1::state::Writer &w);
+void vs_widescreen_load_state(ps1::state::Reader &r);
+void vs_warp_cancel();
+void vs_actions_cancel();
+
 // Runtime flags for flagged code patches (configs/patches.txt, set
 // "flag:<name>"): the recompiler emits both the original and the patched
 // instruction and picks one with recomp_flag("<name>"). Flags come from

@@ -283,6 +283,16 @@ report_failed = "BUG REPORT FAILED"
 report_busy = "BUG REPORT BUSY"
 brightness = "BRIGHTNESS {value}"
 gamma = "GAMMA {value}"
+state_saved = "STATE {slot} SAVED"
+state_loaded = "STATE {slot} LOADED"
+state_slot = "STATE SLOT {slot}"
+state_slot_used = "STATE SLOT {slot}  {when}"
+state_empty = "STATE SLOT {slot} EMPTY"
+state_failed = "STATE {slot} NOT SAVED"
+state_bad = "STATE {slot} IS DAMAGED"
+state_mismatch = "STATE {slot} IS FROM ANOTHER BUILD"
+state_needs_interp = "SAVE STATES NEED THE INTERPRETER"
+state_waiting = "SAVING STATE {slot}..."
 
 # --- Title screen -----------------------------------------------------------
 [title]

@@ -27,6 +27,7 @@
 #include "runtime/gpu/vram_dump.h"
 #include "runtime/memory.h"
 #include "runtime/psyq/psyq_registry.h"
+#include "runtime/state_io.h"
 #include "runtime/psyq/psyq_state.h"
 #include "runtime/psyq/vs_guest.h"
 
@@ -388,4 +389,19 @@ void psyq_register_warp() {
     fmt::print(stderr, "[warp] PS1_WARP wants list or <zone>:<room>[:<x>:<z>][,...]: '{}'\n", e);
     g_queue.clear();
   }
+}
+
+// Save states: a warp in progress belonged to the game state that was
+// replaced; drop it (and any queued requests).
+void vs_warp_cancel() {
+  using namespace ps1::psyq;
+  {
+    std::lock_guard<std::mutex> lk(g_requestMu);
+    g_requests.clear();
+    g_hasRequest.store(false, std::memory_order_release);
+  }
+  g_queue.clear();
+  g_inFlight = false;
+  g_idle = 0;
+  g_shotPending = false;
 }

@@ -21,6 +21,7 @@
 #include "runtime/cdrom/virtual_fs.h"
 #include "runtime/cpu_context.h"
 #include "runtime/memory.h"
+#include "runtime/state_io.h"
 #include <atomic>
 #include <cstdint>
 #include <cstdlib>
@@ -264,6 +265,7 @@ public:
   // the recompiled path and then rolls RAM back: while it runs, the yield
   // points above must neither pump the clock nor deliver anything.
   void setYieldsSuspended(bool on) { yieldsSuspended_ = on; }
+  bool yieldsSuspended() const { return yieldsSuspended_; }
   // True only inside idleWait's pump: the host tick may sleep until due.
   bool idleWaiting() const { return idleWaiting_; }
 
@@ -373,6 +375,16 @@ public:
   // the queue's async semantics -- they're drained from drainPendingCallbacks
   // / hle_libcd_CdSync.
   void setGameThreadId(std::thread::id id) { gameThreadId_ = id; }
+
+  /// Save states: writes a "BIOS" section (heap anchors, open files, card
+  /// handles, pad buffers, pending CD/VBlank flags and the CD event queue,
+  /// native-IRQ and custom-exit registration) followed by the event system's
+  /// "EVNT" section. Not stored: wiring (function objects, pointers to other
+  /// subsystems, thread ids), stats, and `draining_` / `inNativeIrq_` (host
+  /// re-entrancy guards; both are false after a load). Call from the game
+  /// thread at a frame boundary. Loading dispatches nothing.
+  void saveState(state::Writer &w) const;
+  void loadState(state::Reader &r);
 
 private:
   recomp_context &ctx_;
@@ -523,6 +535,10 @@ private:
   // whether to flag a deferred dispatch -- std::function itself is not
   // safe to read concurrently with assignment.
   std::function<void()> customExceptionCallback_;
+  uint32_t customExceptionBuf_ = 0; // jmp_buf the callback longjmps to
+  /// SetCustomExitFromException(buf) outside native-IRQ mode: buf 0 removes
+  /// the hook, otherwise it longjmps to `buf`.
+  void installCustomException(uint32_t buf);
   std::atomic<bool> customExceptionRegistered_{false};
 
   // Native interrupt delivery state (see setNativeIrq).

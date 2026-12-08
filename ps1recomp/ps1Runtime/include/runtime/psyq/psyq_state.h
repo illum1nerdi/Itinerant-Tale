@@ -25,6 +25,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include "runtime/state_io.h"
 
 namespace ps1::psyq {
 
@@ -202,6 +203,23 @@ private:
 
 /// Access the process-wide PsyqState singleton.
 PsyqState &psyq_state();
+
+/// Save states: one "PSYQ" section holding the singleton's game-visible state
+/// (VSync counter, CD flags and read bookkeeping, callbacks, root counters,
+/// DrawSync slots) plus the module state of the pad, font and libgpu HLE.
+/// Not stored: the TOML-derived configuration (rcntTickAddr,
+/// rcntTicksPerVBlank, gpuEnvAddr, intrStackTop).
+void psyq_save_state(state::Writer &w);
+void psyq_load_state(state::Reader &r);
+
+// Module hooks used by psyq_save_state / psyq_load_state (one per HLE file
+// that keeps game-visible file-scope state). Raw sections-less fields.
+void psyq_pad_save_state(state::Writer &w);
+void psyq_pad_load_state(state::Reader &r);
+void psyq_font_save_state(state::Writer &w);
+void psyq_font_load_state(state::Reader &r);
+void psyq_libgpu_save_state(state::Writer &w);
+void psyq_libgpu_load_state(state::Reader &r);
 
 /// Point a callback's $sp at the interrupt stack, as PSY-Q's interrupt module
 /// does before it calls a handler.  No-op when the game TOML sets none.

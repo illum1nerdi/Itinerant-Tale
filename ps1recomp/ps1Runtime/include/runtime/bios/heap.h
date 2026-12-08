@@ -1,6 +1,7 @@
 #pragma once
 
 #include "runtime/memory.h"
+#include "runtime/state_io.h"
 #include <cstdint>
 
 namespace ps1::bios {
@@ -14,6 +15,19 @@ public:
   void initHeap(uint32_t address, uint32_t size);
   uint32_t malloc(uint32_t size);
   void free(uint32_t pointer);
+
+  /// Save states: only the allocator's anchors; the block headers live in
+  /// guest RAM, which is saved separately.
+  void saveState(state::Writer &w) const {
+    w.io(baseAddress_);
+    w.io(totalSize_);
+    w.io(firstBlock_);
+  }
+  void loadState(state::Reader &r) {
+    r.io(baseAddress_);
+    r.io(totalSize_);
+    r.io(firstBlock_);
+  }
 
 private:
   struct Block {

@@ -66,6 +66,18 @@ public:
   void push(int16_t l, int16_t r, std::vector<int16_t> &out);
   /// psx-spx's tables, index 0..6 = Table1..Table7, taps 1..29.
   static const int16_t kTables[7][29];
+  /// Save-state fields (the ring and its position).
+  template <class Ar> void stateIo(Ar &a) {
+    a.io(ring_);
+    a.io(pos_);
+    a.io(sixStep_);
+    if constexpr (Ar::kLoading) {
+      // pos_ is only ever used masked (& 31): kept as is, so a state
+      // re-saved after a load has the same bytes.
+      if (sixStep_ > 6)
+        sixStep_ = 6;
+    }
+  }
 
 private:
   int16_t ring_[2][32] = {};

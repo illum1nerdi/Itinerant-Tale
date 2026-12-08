@@ -88,6 +88,45 @@ void MDEC::reset() {
   outputPos_ = 0;
 }
 
+template <class Ar> void MDEC::stateIo(Ar &a) {
+  a.io(state_);
+  a.io(busy_);
+  a.io(currentCommand_);
+  a.io(outputDepth_);
+  a.io(outputSigned_);
+  a.io(outputBit15_);
+  a.io(remainingWords_);
+  a.io(idleWords_);
+  a.io(dmaInEnable_);
+  a.io(dmaOutEnable_);
+  a.io(lumaQuantTable_);
+  a.io(chromaQuantTable_);
+  a.io(scale_);
+  a.io(inputBuffer_);
+  a.io(outputBuffer_);
+  uint64_t pos = outputPos_;
+  a.io(pos);
+  outputPos_ = static_cast<size_t>(pos);
+}
+
+void MDEC::saveState(state::Writer &w) const {
+  w.begin("MDEC");
+  const_cast<MDEC *>(this)->stateIo(w);
+  w.end();
+}
+
+void MDEC::loadState(state::Reader &r) {
+  r.begin("MDEC");
+  if (!r.ok())
+    return;
+  stateIo(r);
+  if (r.ok() && (outputPos_ > outputBuffer_.size() || static_cast<uint8_t>(state_) > 2))
+    r.fail("MDEC state out of range");
+  r.end();
+  if (!r.ok())
+    reset();
+}
+
 void MDEC::setScaleTable(const uint16_t *table) {
   // psx-spx: "the hardware does actually use only the upper 13bit of those
   // 16bit values" (real_idct_core multiplies by scaletable/8).

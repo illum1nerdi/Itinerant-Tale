@@ -62,6 +62,22 @@ public:
   /// recompiled function that restores its $ra leaves it.
   void call(recomp_context *ctx, uint32_t addr);
 
+  /// Save states (runtime/save_state.h, docs/notes/save-states.md).
+  /// True while the game thread is inside the yield point of a backward
+  /// branch in the outermost guest call (depth 1: no interrupt, callback or
+  /// HLE function in progress). The guest's whole call stack is then in guest
+  /// RAM and execution continues at `resumePc()` once the yield returns, so a
+  /// snapshot of registers, memory and devices can be resumed exactly.
+  bool atSafePoint() const;
+  uint32_t resumePc() const;
+  uint8_t resumeVia() const; // how resumePc is entered (entry hooks fire or not)
+  /// Starts the game thread's outermost guest call at `pc` (a loaded state),
+  /// as if the yield point a state was taken at had just returned. Returns
+  /// when that outermost function returns to the entry's sentinel.
+  void resume(recomp_context *ctx, uint32_t pc, uint8_t via);
+  /// Guest calls in progress (0: none).
+  int depth() const;
+
   /// Guest RAM [phys, phys+len) changed behind the CPU's back.
   void noteExternalWrite(uint32_t phys, uint32_t len);
   /// Drops every cached block (at the next safe point if one is running).

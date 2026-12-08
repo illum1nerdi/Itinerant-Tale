@@ -212,6 +212,10 @@ bool Bindings::debugMenuChordHeld(uint32_t downMask) const {
   return chordHeld(debugMenuChord, downMask);
 }
 
+bool Bindings::chordDown(const std::vector<int> &chord, uint32_t downMask) {
+  return chordHeld(chord, downMask);
+}
+
 uint16_t Bindings::pad(uint8_t sdlButton, PadFamily family) const {
   if (nintendoSwap && family == PadFamily::Nintendo)
     sdlButton = nintendoSwapped(sdlButton);
@@ -305,7 +309,8 @@ int Bindings::applyToml(std::string_view text, std::vector<std::string> &errors)
         ++applied;
         continue;
       }
-      if (name == "bug_report" || name == "debug_menu") {
+      if (name == "bug_report" || name == "debug_menu" || name == "state_save" ||
+          name == "state_load" || name == "state_slot") {
         // "leftstick+rightstick": buttons held together; "none" unbinds.
         const std::string s = v.is_string() ? v.as_string() : std::string();
         std::vector<int> chord;
@@ -329,7 +334,11 @@ int Bindings::applyToml(std::string_view text, std::vector<std::string> &errors)
               where, s));
           continue;
         }
-        (name == "debug_menu" ? debugMenuChord : bugReportChord) = std::move(chord);
+        (name == "debug_menu"   ? debugMenuChord
+         : name == "state_save" ? stateSaveChord
+         : name == "state_load" ? stateLoadChord
+         : name == "state_slot" ? stateSlotChord
+                                : bugReportChord) = std::move(chord);
         ++applied;
         continue;
       }

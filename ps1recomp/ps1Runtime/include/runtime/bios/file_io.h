@@ -3,6 +3,7 @@
 #include "runtime/cdrom/virtual_fs.h"
 #include "runtime/memory.h"
 #include "runtime/overlay_manager.h"
+#include "runtime/state_io.h"
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -30,6 +31,32 @@ public:
 
   /// Set overlay manager for load-time overlay activation
   void setOverlayManager(OverlayManager *mgr) { overlayMgr_ = mgr; }
+
+  /// Save states: the open descriptors (path, cursor and the file bytes read
+  /// at open time).
+  void saveState(state::Writer &w) const {
+    w.io(static_cast<uint32_t>(fds_.size()));
+    for (const FileDescriptor &fd : fds_) {
+      w.io(fd.inUse);
+      w.io(fd.path);
+      w.io(fd.data);
+      w.io(fd.cursor);
+    }
+  }
+  void loadState(state::Reader &r) {
+    uint32_t n = 0;
+    r.io(n);
+    if (!r.ok() || n != fds_.size()) {
+      r.fail("BIOS: file descriptor table size mismatch");
+      return;
+    }
+    for (FileDescriptor &fd : fds_) {
+      r.io(fd.inUse);
+      r.io(fd.path);
+      r.io(fd.data);
+      r.io(fd.cursor);
+    }
+  }
 
 private:
   cdrom::VirtualFs &fs_;

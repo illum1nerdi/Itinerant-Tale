@@ -54,6 +54,29 @@ const char *osdBannerText(OsdBanner banner) {
     std::snprintf(num, sizeof num, "%d.%d", std::abs(t) / 10, std::abs(t) % 10);
     text = ui::tr("osd.gamma", {{"value", num}});
     break;
+  case OsdBanner::StateSaved:
+  case OsdBanner::StateLoaded:
+  case OsdBanner::StateSlot:
+  case OsdBanner::StateEmpty:
+  case OsdBanner::StateFailed:
+  case OsdBanner::StateBad:
+  case OsdBanner::StateMismatch:
+  case OsdBanner::StateWaiting: {
+    const std::string slot = std::to_string(t);
+    const std::string when = osd().detail();
+    const char *id = banner == OsdBanner::StateSaved    ? "osd.state_saved"
+                     : banner == OsdBanner::StateLoaded ? "osd.state_loaded"
+                     : banner == OsdBanner::StateSlot   ? (when.empty() ? "osd.state_slot"
+                                                                        : "osd.state_slot_used")
+                     : banner == OsdBanner::StateEmpty  ? "osd.state_empty"
+                     : banner == OsdBanner::StateFailed ? "osd.state_failed"
+                     : banner == OsdBanner::StateBad    ? "osd.state_bad"
+                     : banner == OsdBanner::StateMismatch ? "osd.state_mismatch"
+                                                          : "osd.state_waiting";
+    text = ui::tr(id, {{"slot", slot}, {"when", when}});
+    break;
+  }
+  case OsdBanner::StateNeedsInterp: text = ui::tr("osd.state_needs_interp"); break;
   default: return "";
   }
   return text.c_str();
@@ -97,6 +120,7 @@ constexpr Letter kFont[] = {
     {'+', {"     ", "  #  ", "  #  ", "#####", "  #  ", "  #  ", "     "}},
     {'-', {"     ", "     ", "     ", "#####", "     ", "     ", "     "}},
     {'.', {"     ", "     ", "     ", "     ", "     ", " ##  ", " ##  "}},
+    {':', {"     ", " ##  ", " ##  ", "     ", " ##  ", " ##  ", "     "}},
     {'0', {" ### ", "#   #", "#  ##", "# # #", "##  #", "#   #", " ### "}},
     {'1', {"  #  ", " ##  ", "  #  ", "  #  ", "  #  ", "  #  ", " ### "}},
     {'2', {" ### ", "#   #", "    #", "   # ", "  #  ", " #   ", "#####"}},
@@ -180,6 +204,30 @@ void drawOsd(std::vector<uint8_t> &rgb, uint32_t w, uint32_t h, bool fastForward
   const int sx = std::max(1, static_cast<int>((w + 160) / 320));
   const int sy = std::max(1, static_cast<int>((h + 120) / 240));
   drawBanner(rgb, w, h, sx, sy, banner);
+  // A save state's thumbnail under its banner, at half its size (80x60 at
+  // the 320x240 scale), in a light frame.
+  std::vector<uint8_t> thumb;
+  int tw = 0, th = 0;
+  if (banner >= OsdBanner::StateSaved && banner <= OsdBanner::StateWaiting &&
+      osd().thumb(thumb, tw, th)) {
+    const int dw = tw / 2, dh = th / 2;
+    const int bx = 8 * sx, by = (8 + kLetterH + 2 * kPad + 3) * sy;
+    for (int py = -1; py <= dh; ++py)
+      for (int px = -1; px <= dw; ++px) {
+        const bool frame = py < 0 || px < 0 || py == dh || px == dw;
+        const uint8_t *src = frame ? nullptr : &thumb[(static_cast<size_t>(py * 2) * tw + px * 2) * 3];
+        for (int ky = 0; ky < sy; ++ky)
+          for (int kx = 0; kx < sx; ++kx) {
+            const int x = bx + px * sx + kx, y = by + py * sy + ky;
+            if (x < 0 || y < 0 || x >= static_cast<int>(w) || y >= static_cast<int>(h))
+              continue;
+            uint8_t *p = &rgb[(static_cast<size_t>(y) * w + x) * 3];
+            p[0] = src ? src[0] : 0xF0;
+            p[1] = src ? src[1] : 0xE8;
+            p[2] = src ? src[2] : 0xD8;
+          }
+      }
+  }
   OsdPicture pic;
   if (hintOn && osd().hint(pic) && pic.rgba.size() >= static_cast<size_t>(pic.w) * pic.h * 4) {
     const int hx = static_cast<int>(w) - (pic.w + 8) * sx;
