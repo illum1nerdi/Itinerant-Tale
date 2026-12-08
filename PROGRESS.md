@@ -37,6 +37,13 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - The CRT mask, glow and brightness boost (1.25, which slightly clips highlights) are fixed for now: should they be settings like curvature?
 - **Dual-screen layout (asked 2026-12-05).** Which elements should move to the bottom screen by default? My proposal: the area map and HP/MP/RISK always; menus (equipment, inventory, workshop) open on the bottom screen while the game keeps running on top; the Chain/Defense gauges and target info stay on the top screen, because you watch them during combat timing. Not blocking: this needs the Android build, the hardware renderer and the HUD/UI work first.
 
+## Merge, 2026-12-08 (38): geometry precision increment 2
+- **Two-point tags:** the tag table keeps both points per SXY word and the GPU picks the nearest depth, so near walls are precise. GTE divide overflow keeps the console position.
+- **Crack fix:** untagged vertices stay on their whole pixel while the rest stays sub-pixel. Cracks per frame (`PS1_PGXP_PROBE` + `tools/pgxp_holes.py`): fight 40.4 → 0.2, cellar 5.7 → 1.2.
+- **Coverage:** Wine Cellar / Snowfly / map 3D now 100%; fight 99.7% (rest off-screen); cutscene 99.98%.
+- **Evidence:** `C:\tmp\pgxp2.png`. 1612 unit tests; regress 52/52 recomp and 52/52 interp.
+- **Found (pre-existing):** in 16:9 the minimap cube is missing from many wide frames, to fix next.
+
 ## Merge, 2026-12-08 (37): geometry precision increment 1 (Clean default)
 - **Precise vertices:** RTPS/RTPT keep a sub-pixel fraction and depth keyed by the SXY word value (works through register/scratchpad/$gp copies on both CPUs).
 - **Renderer:** only all-vertex matches get precise X/Y and perspective-correct UV in the N× shadow and the wide buffer; 1x VRAM unchanged.
