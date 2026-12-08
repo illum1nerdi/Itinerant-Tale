@@ -218,15 +218,18 @@ TEST_F(SpuAdpcmLoopFlagTest, Code1EndMuteJumpsToRepeatAddressAndReleases) {
   writeBlockHeader(0, 0x00, 0x01); // flags: Loop End, bit1=0 => Code 1
 
   spu.writeRegister(0x1F801C06, 0);      // start addr = 0
-  spu.writeRegister(0x1F801C0E, 5);      // repeat addr = 5 (=> byte addr 40)
+  spu.writeRegister(0x1F801C0E, 6);      // repeat addr = 6 (=> byte addr 48)
   spu.writeRegister(0x1F801C04, 0x1000); // pitch = 1.0
   spu.writeRegister(0x1F801D88, 0x0001); // key on voice 0
 
-  int16_t buffer[2] = {};
+  // The flags apply once the block's 28 samples have played.
+  int16_t buffer[2 * (ADPCM_SAMPLES_PER_BLOCK + 1)] = {};
+  spu.generateSamples(buffer, ADPCM_SAMPLES_PER_BLOCK);
+  EXPECT_EQ(spu.readRegister(0x1F801D9C) & 0x1, 0); // still playing the end block
   spu.generateSamples(buffer, 1);
 
   auto state = spu.debugVoiceState(0);
-  EXPECT_EQ(state.currentAddr, 40u); // jumped to repeatAddr*8, not addr+16
+  EXPECT_EQ(state.currentAddr, 64u); // jumped to repeatAddr*8 (48), not 16: next is 64
   EXPECT_TRUE(state.endFlag);
   EXPECT_TRUE(state.loopFlag);
   EXPECT_EQ(spu.readRegister(0x1F801D9C) & 0x1, 1); // ENDX bit 0 set
@@ -236,15 +239,18 @@ TEST_F(SpuAdpcmLoopFlagTest, Code3EndRepeatJumpsToRepeatAddress) {
   writeBlockHeader(0, 0x00, 0x03); // flags: Loop End + Loop Repeat => Code 3
 
   spu.writeRegister(0x1F801C06, 0);
-  spu.writeRegister(0x1F801C0E, 5); // repeat addr = 5 (=> byte addr 40)
+  spu.writeRegister(0x1F801C0E, 6); // repeat addr = 6 (=> byte addr 48)
   spu.writeRegister(0x1F801C04, 0x1000);
   spu.writeRegister(0x1F801D88, 0x0001);
 
-  int16_t buffer[2] = {};
+  // The flags apply once the block's 28 samples have played.
+  int16_t buffer[2 * (ADPCM_SAMPLES_PER_BLOCK + 1)] = {};
+  spu.generateSamples(buffer, ADPCM_SAMPLES_PER_BLOCK);
+  EXPECT_EQ(spu.readRegister(0x1F801D9C) & 0x1, 0); // still playing the end block
   spu.generateSamples(buffer, 1);
 
   auto state = spu.debugVoiceState(0);
-  EXPECT_EQ(state.currentAddr, 40u);
+  EXPECT_EQ(state.currentAddr, 64u); // playing the block at repeatAddr*8 (48)
   EXPECT_TRUE(state.endFlag);
   EXPECT_TRUE(state.loopFlag);
   EXPECT_EQ(spu.readRegister(0x1F801D9C) & 0x1, 1);
@@ -795,10 +801,10 @@ TEST_F(SpuVoiceTest, KeyOffHighHalfReleasesVoicesAbove15) {
 }
 
 TEST_F(SpuVoiceTest, EndxHighHalfReportsVoicesAbove15) {
-  // ENDX bit N is set when voice N reads a block with the Loop End flag.
+  // ENDX bit N is set when voice N finishes a block with the Loop End flag.
   loopBlock(0);
   keyOnVoice(20, 0x0000, 0x0000);
-  step();
+  step(ADPCM_SAMPLES_PER_BLOCK + 1);
   EXPECT_EQ(spu.readRegister(0x1F801D9E), 1u << (20 - 16));
   EXPECT_EQ(spu.readRegister(0x1F801D9C), 0);
 }
@@ -1281,4 +1287,313 @@ TEST(SpuKeyLatch, EndxStaysClearWhileAKeyOnIsQueued) {
   ASSERT_EQ(spu.readRegister(0x1F801D9C) & 1, 1) << "the old sound has looped";
   spu.writeRegister(0x1F801D88, 0x0001); // the game re-keys the voice
   EXPECT_EQ(spu.readRegister(0x1F801D9C) & 1, 0);
+}
+
+// Sample walking as SwanStation does it (GPL-3.0; psx-spx "SPU ADPCM
+// Samples"): a block's flags take effect once its last sample has played, a
+// repeat address the game writes while the voice plays wins over later
+// Loop Start flags, and a silent voice keeps walking while IRQ9 is on.
+// Vagrant Story's sound driver steers its streamed cutscene voices with
+// repeat-address writes and SPU IRQs (docs/notes/sound-driver.md).
+
+namespace {
+// Four blocks at `base`: Loop Start, plain, Loop Start, End+Repeat.
+void loopStartSample(SPU &spu, uint32_t base) {
+  uint8_t *ram = spu.soundRamPtr();
+  const uint8_t flags[4] = {0x04, 0x00, 0x04, 0x03};
+  for (int b = 0; b < 4; ++b) {
+    ram[base + 16 * b] = 0x00;
+    ram[base + 16 * b + 1] = flags[b];
+    std::memset(ram + base + 16 * b + 2, 0, 14);
+  }
+}
+void keyOnAt(SPU &spu, uint32_t byteAddr) {
+  spu.writeRegister(0x1F801C04, 0x1000);
+  spu.writeRegister(0x1F801C06, static_cast<uint16_t>(byteAddr / 8));
+  spu.writeRegister(0x1F801C08, 0x00FF);
+  spu.writeRegister(0x1F801C0A, 0x0000);
+  spu.writeRegister(0x1F801D88, 0x0001);
+}
+} // namespace
+
+TEST(SpuSampleWalk, RepeatAddressWrittenWhilePlayingSurvivesLoopStartFlags) {
+  SPU spu;
+  spu.reset();
+  loopStartSample(spu, 0x1000);
+  keyOnAt(spu, 0x1000);
+  static int16_t buffer[2 * 256] = {};
+  spu.generateSamples(buffer, ADPCM_SAMPLES_PER_BLOCK + 4); // into block 1
+  spu.writeRegister(0x1F801C0E, 0x2000 / 8);
+  // Blocks 2 (Loop Start) and 3 (End+Repeat) play; the jump goes to 0x2000.
+  spu.generateSamples(buffer, 3 * ADPCM_SAMPLES_PER_BLOCK);
+  EXPECT_EQ(spu.readRegister(0x1F801C0E), 0x2000 / 8);
+  EXPECT_EQ(spu.debugVoiceState(0).currentAddr, 0x2010u); // playing 0x2000
+}
+
+TEST(SpuSampleWalk, RepeatAddressWrittenInTheFirstBlockYieldsToLoopStart) {
+  SPU spu;
+  spu.reset();
+  loopStartSample(spu, 0x1000);
+  keyOnAt(spu, 0x1000);
+  static int16_t buffer[2 * 256] = {};
+  spu.generateSamples(buffer, 4); // still in block 0
+  spu.writeRegister(0x1F801C0E, 0x2000 / 8);
+  spu.generateSamples(buffer, 3 * ADPCM_SAMPLES_PER_BLOCK + 4);
+  EXPECT_EQ(spu.readRegister(0x1F801C0E), 0x1020 / 8) << "block 2's Loop Start";
+}
+
+TEST(SpuSampleWalk, KeyOnClearsTheIgnoredRepeatAddress) {
+  SPU spu;
+  spu.reset();
+  loopStartSample(spu, 0x1000);
+  keyOnAt(spu, 0x1000);
+  static int16_t buffer[2 * 256] = {};
+  spu.generateSamples(buffer, ADPCM_SAMPLES_PER_BLOCK + 4);
+  spu.writeRegister(0x1F801C0E, 0x2000 / 8);
+  spu.writeRegister(0x1F801D88, 0x0001); // a new note: Loop Start counts again
+  spu.generateSamples(buffer, 2 * ADPCM_SAMPLES_PER_BLOCK + 4);
+  EXPECT_EQ(spu.readRegister(0x1F801C0E), 0x1020 / 8);
+}
+
+TEST(SpuSampleWalk, EndMutePlaysItsLastBlockThenSilencesTheVoice) {
+  SPU spu;
+  spu.reset();
+  uint8_t *ram = spu.soundRamPtr();
+  ram[0x1000] = 0x00; // shift 0, filter 0: every nibble 7 -> 0x7000
+  ram[0x1001] = 0x01; // End+Mute
+  std::memset(ram + 0x1002, 0x77, 14);
+  spu.writeRegister(0x1F801D80, 0x3FFF); // main volume
+  spu.writeRegister(0x1F801D82, 0x3FFF);
+  spu.writeRegister(0x1F801C00, 0x3FFF);
+  spu.writeRegister(0x1F801C02, 0x3FFF);
+  keyOnAt(spu, 0x1000);
+  static int16_t buffer[2 * 64] = {};
+  spu.generateSamples(buffer, ADPCM_SAMPLES_PER_BLOCK);
+  EXPECT_NE(buffer[2 * (ADPCM_SAMPLES_PER_BLOCK - 1)], 0) << "the end block's last sample sounds";
+  EXPECT_NE(spu.readRegister(0x1F801C0C), 0);
+  spu.generateSamples(buffer, 1);
+  EXPECT_EQ(spu.debugVoiceState(0).adsrPhase, AdsrPhase::Off);
+  EXPECT_EQ(spu.readRegister(0x1F801C0C), 0) << "the driver frees voices at ENVX 0";
+  EXPECT_EQ(spu.readRegister(0x1F801D9C) & 1, 1);
+}
+
+TEST(SpuSampleWalk, KeyOffLeavesASilentVoiceSilent) {
+  SPU spu;
+  spu.reset();
+  spu.setMinNoteSamples(0);
+  spu.writeRegister(0x1F801D8C, 0x0001);
+  static int16_t buffer[2 * 8] = {};
+  spu.generateSamples(buffer, 4);
+  EXPECT_EQ(spu.debugVoiceState(0).adsrPhase, AdsrPhase::Off);
+}
+
+TEST(SpuSampleWalk, ASilentVoiceStillReachesTheIrqAddressWithIrq9On) {
+  SPU spu;
+  spu.reset();
+  uint8_t *ram = spu.soundRamPtr();
+  ram[0x1001] = 0x01; // End+Mute, repeat -> 0x2000
+  std::memset(ram + 0x2000, 0, 32);
+  spu.writeRegister(0x1F801DA4, 0x2010 / 8);
+  spu.writeRegister(0x1F801DAA, 0x0040);
+  keyOnAt(spu, 0x1000);
+  spu.writeRegister(0x1F801C0E, 0x2000 / 8);
+  static int16_t buffer[2 * 128] = {};
+  spu.generateSamples(buffer, ADPCM_SAMPLES_PER_BLOCK + 1); // ends; now silent at 0x2000
+  ASSERT_EQ(spu.debugVoiceState(0).adsrPhase, AdsrPhase::Off);
+  EXPECT_FALSE(spu.hasIrq());
+  spu.generateSamples(buffer, ADPCM_SAMPLES_PER_BLOCK + 1); // walks on to 0x2010
+  EXPECT_TRUE(spu.hasIrq());
+}
+
+// Timing of the sound driver's writes (docs/notes/sound-driver.md). VS's
+// driver runs on a 240 Hz root-counter event, but the runtime runs due ticks
+// in bursts, often two at once. Each tick's writes carry the time it was due
+// (setWriteTime), so the mixer keeps the notes one tick (183.75 samples)
+// apart; stamped by when they ran, the second tick's notes landed on the
+// first's and short notes vanished (tools/sfx_compare.py `timing`: 261 of
+// 1313 key-on gaps in the first fight under half their length, now ~20).
+
+namespace {
+std::vector<std::pair<uint32_t, uint64_t>> g_heard; // (KON/KOFF offset, sample)
+void recordHeard(char kind, uint32_t offset, uint16_t, uint64_t sample) {
+  if (kind == 'K')
+    g_heard.emplace_back(offset, sample);
+}
+int64_t nowNs() {
+  return std::chrono::duration_cast<std::chrono::nanoseconds>(
+             std::chrono::steady_clock::now().time_since_epoch())
+      .count();
+}
+} // namespace
+
+// (Fails by design with PS1_SPU_TICK_STAMP=0 in the environment: that turns
+// the stamping off.)
+TEST(SpuWriteTime, TicksRunTogetherKeepTheirSpacing) {
+  for (const bool stamped : {true, false}) {
+    SPU spu;
+    spu.reset();
+    spu.setRealtimeScheduling(true);
+    g_heard.clear();
+    spu.setAccessTrace(&recordHeard);
+    static int16_t out[2 * 8192];
+    spu.generateSamples(out, 1); // starts the mix clock
+    const int64_t t0 = nowNs();
+    std::this_thread::sleep_for(std::chrono::milliseconds(60));
+    // Two ticks due 10 ms and 14.17 ms after the clock started, run late
+    // and back to back.
+    const int64_t tickNs = 1'000'000'000 / 240;
+    setWriteTime(stamped ? t0 + 10'000'000 : 0);
+    spu.writeRegister(0x1F801D88, 0x0001);
+    setWriteTime(stamped ? t0 + 10'000'000 + tickNs : 0);
+    spu.writeRegister(0x1F801D88, 0x0002);
+    setWriteTime(0);
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    // One mix covering the time since the last (as the audio callback does).
+    const int64_t elapsed = nowNs() - t0;
+    spu.generateSamples(out, static_cast<uint32_t>(elapsed * 44100 / 1'000'000'000));
+    spu.setAccessTrace(nullptr);
+    ASSERT_EQ(g_heard.size(), 2u);
+    const double gap = static_cast<double>(g_heard[1].second - g_heard[0].second);
+    if (stamped)
+      EXPECT_NEAR(gap, 183.75, 40.0) << "one tick apart";
+    else
+      EXPECT_LT(gap, 40.0) << "unstamped writes made together land together";
+  }
+}
+
+TEST(SpuWriteTime, AWriteIsNeverStampedAhead) {
+  // A stamp still in the future (a clock mix-up) plays now, not later.
+  SPU spu;
+  spu.reset();
+  spu.setRealtimeScheduling(true);
+  g_heard.clear();
+  spu.setAccessTrace(&recordHeard);
+  static int16_t out[2 * 8192];
+  spu.generateSamples(out, 1);
+  std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  setWriteTime(nowNs() + 1'000'000'000);
+  spu.writeRegister(0x1F801D88, 0x0001);
+  setWriteTime(0);
+  std::this_thread::sleep_for(std::chrono::milliseconds(40));
+  spu.generateSamples(out, 2000);
+  spu.setAccessTrace(nullptr);
+  EXPECT_EQ(g_heard.size(), 1u);
+}
+
+// ENVX as the game reads it: the driver frees a voice at ENVX 0 and reuses
+// free voices first, so a level tens of milliseconds old (the mixer's) kept
+// finished voices busy and made it steal sounding ones.
+
+namespace {
+void loudLoop(SPU &spu, uint32_t addr) {
+  uint8_t *ram = spu.soundRamPtr();
+  ram[addr] = 0x00;
+  ram[addr + 1] = 0x07; // loops on itself
+  std::memset(ram + addr + 2, 0x77, 14);
+}
+} // namespace
+
+TEST(SpuEnvelopeReadback, AReleasedVoiceReadsZeroBeforeTheMixerGetsThere) {
+  SPU spu;
+  spu.reset();
+  spu.setRealtimeScheduling(true);
+  spu.setMinNoteSamples(0);
+  loudLoop(spu, 0x1000);
+  static int16_t out[2 * 4096];
+  spu.generateSamples(out, 1); // starts the mix clock
+  spu.writeRegister(0x1F801C04, 0x1000);
+  spu.writeRegister(0x1F801C06, 0x1000 / 8);
+  spu.writeRegister(0x1F801C08, 0x00FF); // instant attack, sustain at max
+  spu.writeRegister(0x1F801C0A, 0x0000); // linear release at the fastest rate
+  spu.writeRegister(0x1F801D88, 0x0001);
+  std::this_thread::sleep_for(std::chrono::milliseconds(40)); // past the replay delay
+  spu.generateSamples(out, 1500);
+  ASSERT_NE(spu.debugVoiceState(0).adsrPhase, AdsrPhase::Off) << "the mixer has it sounding";
+  ASSERT_GT(spu.readRegister(0x1F801C0C), 0x4000);
+  spu.writeRegister(0x1F801D8C, 0x0001); // key off; queued for the mixer
+  std::this_thread::sleep_for(std::chrono::milliseconds(5)); // > 0x7FFF/(7<<11)/44.1 ms
+  EXPECT_EQ(spu.readRegister(0x1F801C0C), 0) << "released to silence in game time";
+  EXPECT_NE(spu.debugVoiceState(0).adsrPhase, AdsrPhase::Off) << "the mixer itself lags";
+}
+
+TEST(SpuEnvelopeReadback, AFreshKeyOnReadsAboveZeroBeforeTheMixerPlaysIt) {
+  SPU spu;
+  spu.reset();
+  spu.setRealtimeScheduling(true);
+  loudLoop(spu, 0x1000);
+  static int16_t out[2 * 64];
+  spu.generateSamples(out, 1);
+  spu.writeRegister(0x1F801C04, 0x1000);
+  spu.writeRegister(0x1F801C06, 0x1000 / 8);
+  spu.writeRegister(0x1F801C08, 0x00FF);
+  spu.writeRegister(0x1F801D88, 0x0001);
+  std::this_thread::sleep_for(std::chrono::milliseconds(2));
+  EXPECT_GT(spu.readRegister(0x1F801C0C), 0) << "attacking, so the driver keeps it";
+  EXPECT_EQ(spu.debugVoiceState(0).adsrPhase, AdsrPhase::Off) << "not yet mixed";
+}
+
+TEST(SpuEnvelopeReadback, AVoiceWhoseSampleEndsReadsZero) {
+  // End+Mute ends a one-shot effect: ENVX 0 frees the voice.
+  SPU spu;
+  spu.reset();
+  spu.setRealtimeScheduling(true);
+  uint8_t *ram = spu.soundRamPtr();
+  ram[0x1001] = 0x01; // one block, End+Mute
+  std::memset(ram + 0x1002, 0x77, 14);
+  static int16_t out[2 * 64];
+  spu.generateSamples(out, 1);
+  spu.writeRegister(0x1F801C04, 0x1000);
+  spu.writeRegister(0x1F801C06, 0x1000 / 8);
+  spu.writeRegister(0x1F801C08, 0x00FF);
+  spu.writeRegister(0x1F801D88, 0x0001);
+  std::this_thread::sleep_for(std::chrono::milliseconds(3)); // 28 samples is 0.6 ms
+  EXPECT_EQ(spu.readRegister(0x1F801C0C), 0);
+}
+
+TEST(SpuEnvelopeReadback, OutsideRealTimeTheMixersLevelIsReported) {
+  // Lockstep and tests mix at fixed points; there is no wall clock to
+  // project to.
+  SPU spu;
+  spu.reset();
+  loudLoop(spu, 0x1000);
+  spu.writeRegister(0x1F801C04, 0x1000);
+  spu.writeRegister(0x1F801C06, 0x1000 / 8);
+  spu.writeRegister(0x1F801C08, 0x00FF);
+  spu.writeRegister(0x1F801D88, 0x0001);
+  std::this_thread::sleep_for(std::chrono::milliseconds(2));
+  EXPECT_EQ(spu.readRegister(0x1F801C0C), 0);
+}
+
+TEST(SpuEnvelopeReadback, AKeyOffRightAfterTheKeyOnWaitsAsTheMixerDoes) {
+  // A key-off within one driver tick of its key-on is held to a tick's
+  // length (setMinNoteSamples); the projection holds it the same way.
+  SPU spu;
+  spu.reset();
+  spu.setRealtimeScheduling(true);
+  spu.setMinNoteSamples(44100); // a second: far longer than the sleep below
+  loudLoop(spu, 0x1000);
+  static int16_t out[2 * 64];
+  spu.generateSamples(out, 1);
+  spu.writeRegister(0x1F801C04, 0x1000);
+  spu.writeRegister(0x1F801C06, 0x1000 / 8);
+  spu.writeRegister(0x1F801C08, 0x00FF);
+  spu.writeRegister(0x1F801C0A, 0x0000); // fastest release
+  spu.writeRegister(0x1F801D88, 0x0001);
+  spu.writeRegister(0x1F801D8C, 0x0001);
+  std::this_thread::sleep_for(std::chrono::milliseconds(2));
+  EXPECT_GT(spu.readRegister(0x1F801C0C), 0);
+}
+
+TEST(SpuSampleWalk, ANoiseVoiceStillEndsWithItsSample) {
+  // Noise replaces the samples, not the walk: End+Mute still ends the note.
+  SPU spu;
+  spu.reset();
+  uint8_t *ram = spu.soundRamPtr();
+  ram[0x1001] = 0x01; // End+Mute
+  spu.writeRegister(0x1F801D94, 0x0001); // voice 0 plays noise
+  keyOnAt(spu, 0x1000);
+  static int16_t buffer[2 * 64] = {};
+  spu.generateSamples(buffer, ADPCM_SAMPLES_PER_BLOCK + 1);
+  EXPECT_EQ(spu.debugVoiceState(0).adsrPhase, AdsrPhase::Off);
+  EXPECT_EQ(spu.readRegister(0x1F801D9C) & 1, 1);
 }

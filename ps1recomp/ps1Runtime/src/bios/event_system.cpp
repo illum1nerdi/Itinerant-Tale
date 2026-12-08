@@ -3,6 +3,7 @@
 #include "runtime/bios/event_system.h"
 #include "runtime/cpu_context.h"
 #include "runtime/memory.h"
+#include "runtime/spu/spu.h"
 #include "runtime/psyq/psyq_state.h"
 #include "runtime/debug/log_level.h"
 #include <chrono>
@@ -164,9 +165,10 @@ uint32_t EventSystem::enableEvent(uint32_t eventId) {
   // drain (same lock order as triggerEvent: events, then callbacks).
   if (ev.heldTicks) {
     std::lock_guard<std::mutex> lk2(cbMtx_);
-    for (; ev.heldTicks; --ev.heldTicks)
-      pendingCallbacks_.push_back(
-          {ev.handler, 0, 0, false, false, static_cast<int>(eventId)});
+    for (uint8_t k = 0; k < ev.heldTicks; ++k)
+      pendingCallbacks_.push_back({ev.handler, 0, 0, false, false, static_cast<int>(eventId),
+                                   ev.heldDueNs[k]});
+    ev.heldTicks = 0;
     pendingCount_.store(pendingCallbacks_.size(), std::memory_order_release);
   }
   EVT_LOG("[BIOS] EnableEvent({})\n", eventId);
@@ -188,7 +190,7 @@ uint32_t EventSystem::disableEvent(uint32_t eventId) {
 // counter (see triggerEvent).
 constexpr std::ptrdiff_t kMaxQueuedRcntTicks = 8;
 
-void EventSystem::triggerEvent(uint32_t classId, uint32_t specId) {
+void EventSystem::triggerEvent(uint32_t classId, uint32_t specId, int64_t dueNs) {
   std::lock_guard<std::mutex> lk(eventsMtx_);
   bool found = false;
   // `PS1_EVENT_TRACE=<id>` also reports every delivery aimed at that
@@ -252,7 +254,8 @@ void EventSystem::triggerEvent(uint32_t classId, uint32_t specId) {
                 kMaxQueuedRcntTicks)
           continue;
         pendingCallbacks_.push_back(
-            {ev.handler, 0, 0, false, false, rootCounter ? static_cast<int>(i) : -1});
+            {ev.handler, 0, 0, false, false, rootCounter ? static_cast<int>(i) : -1,
+             rootCounter ? dueNs : 0});
         // Keep the lock-free mirror in step: `Bios::drainPendingCallbacks`
         // skips the whole slow path when `hasPendingCallbacks()` reads false,
         // so a queue push that forgets this counter is a callback that never
@@ -339,7 +342,7 @@ void EventSystem::drainPendingCallbacks() {
         // it or run the handler inside the window. Held on the event, not
         // re-queued, so yield points keep their fast path meanwhile.
         if (ev.heldTicks < kMaxQueuedRcntTicks)
-          ++ev.heldTicks;
+          ev.heldDueNs[ev.heldTicks++] = cb.dueNs; // keeps its time (spu::setWriteTime)
         continue;
       }
     }
@@ -359,7 +362,22 @@ void EventSystem::drainPendingCallbacks() {
       fmt::print(stderr, "[EVT] drainPendingCallbacks: dispatching 0x{:08X} a0=0x{:X}\n",
                  cb.handlerPc, cb.hasArg ? cb.a0 : 0);
     const auto t0 = std::chrono::steady_clock::now();
-    ps1_guest_call(ctx_.mem->ramPtr(), &ctx_, cb.handlerPc);
+    {
+      // The handler's SPU writes carry the tick's due time; cleared however
+      // the call ends.
+      struct WriteTime {
+        bool set;
+        explicit WriteTime(int64_t ns) : set(ns != 0) {
+          if (set)
+            ps1::spu::setWriteTime(ns);
+        }
+        ~WriteTime() {
+          if (set)
+            ps1::spu::setWriteTime(0);
+        }
+      } writeTime(cb.dueNs);
+      ps1_guest_call(ctx_.mem->ramPtr(), &ctx_, cb.handlerPc);
+    }
     recordDispatch(cb.handlerPc,
                    static_cast<uint64_t>(
                        std::chrono::duration_cast<std::chrono::nanoseconds>(

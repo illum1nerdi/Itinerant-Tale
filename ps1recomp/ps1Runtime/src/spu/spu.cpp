@@ -1,5 +1,6 @@
 #include "runtime/spu/spu.h"
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -104,6 +105,7 @@ static uint32_t s_maxPending = 0;     // most queued writes at one mix
 static uint32_t s_keyOffAtBirth = 0;  // KOFF within 64 samples of the voice's KON
 
 namespace {
+std::atomic<int64_t> s_writeTimeNs{0}; // see setWriteTime
 int64_t steadyNowNs() {
   return std::chrono::duration_cast<std::chrono::nanoseconds>(
              std::chrono::steady_clock::now().time_since_epoch())
@@ -139,9 +141,22 @@ void SPU::setRealtimeScheduling(bool on) {
   realtime_ = on;
 }
 
+void setWriteTime(int64_t ns) {
+  // PS1_SPU_TICK_STAMP=0 stamps writes when they are made instead (for A/B
+  // runs with tools/sfx_compare.py).
+  static const bool on = [] {
+    const char *e = std::getenv("PS1_SPU_TICK_STAMP");
+    return !(e && e[0] == '0');
+  }();
+  if (on)
+    s_writeTimeNs.store(ns, std::memory_order_relaxed);
+}
+
 void SPU::writeRegister(uint32_t addr, uint16_t val) {
   std::lock_guard<std::mutex> lock(mutex_);
   const uint32_t offset = addr - 0x1F801C00;
+  if (trace_)
+    trace_('W', offset, val, 0);
   if (!queuedRegister(offset)) {
     applyRegister(offset, val);
     return;
@@ -164,7 +179,11 @@ void SPU::writeRegister(uint32_t addr, uint16_t val) {
     ++queuedCount_[slot];
     queuedLatest_[slot] = val;
   }
-  pending_.push_back(PendingWrite{steadyNowNs(), static_cast<uint16_t>(offset), val});
+  // A tick's writes carry the time it was due (never a time still ahead).
+  const int64_t now = steadyNowNs();
+  const int64_t stamp = s_writeTimeNs.load(std::memory_order_relaxed);
+  pending_.push_back(PendingWrite{stamp ? std::min(stamp, now) : now,
+                                  static_cast<uint16_t>(offset), val});
   if (pending_.size() > kMaxPending)
     applyPending(pending_.size());
 }
@@ -178,6 +197,8 @@ void SPU::applyPending(size_t count) {
 void SPU::replayWrite(const PendingWrite &w) {
   if (const int slot = liveRegSlot(w.offset); slot >= 0 && queuedCount_[slot] > 0)
     --queuedCount_[slot];
+  if (trace_ && w.offset >= 0x188 && w.offset <= 0x18E && w.value)
+    trace_('K', w.offset, w.value, sampleClock_);
   applyRegister(w.offset, w.value);
 }
 
@@ -211,11 +232,14 @@ void SPU::applyRegister(uint32_t offset, uint16_t val) {
     case 0x0A:
       v.adsrHi = val;
       break;
-    case 0x0C:
+    case 0x0C: // the envelope level itself
       v.currentVolume = val;
+      v.adsrVolume = std::clamp<int32_t>(static_cast<int16_t>(val), 0, 0x7FFF);
       break;
     case 0x0E:
       v.repeatAddr = val;
+      if (v.adsrPhase != AdsrPhase::Off && !v.firstBlock)
+        v.ignoreLoopAddress = true;
       break;
     }
     return;
@@ -384,6 +408,17 @@ void SPU::applyRegister(uint32_t offset, uint16_t val) {
 }
 
 uint16_t SPU::readRegister(uint32_t addr) const {
+  const uint16_t value = readRegisterLocked(addr);
+  if (trace_) {
+    const uint32_t offset = addr - 0x1F801C00;
+    if ((offset < 0x180 && (offset % 0x10 == 0x0C || offset % 0x10 == 0x0E)) ||
+        offset == 0x19C || offset == 0x19E || offset == 0x1AE)
+      trace_('R', offset, value, 0);
+  }
+  return value;
+}
+
+uint16_t SPU::readRegisterLocked(uint32_t addr) const {
   std::lock_guard<std::mutex> lock(mutex_);
   uint32_t offset = addr - 0x1F801C00;
 
@@ -405,7 +440,7 @@ uint16_t SPU::readRegister(uint32_t addr) const {
     case 0x0E:
       if (const int slot = liveRegSlot(offset); queuedCount_[slot] > 0)
         return queuedLatest_[slot];
-      return reg == 0x0C ? v.currentVolume : v.repeatAddr;
+      return reg == 0x0C ? projectedEnvelope(voiceIdx) : v.repeatAddr;
     }
     return 0;
   }
@@ -519,11 +554,15 @@ void SPU::pushCdDaSamples(const int16_t *samples, uint32_t count) {
 
 void SPU::keyOnVoice(uint32_t idx) {
   Voice &v = voices_[idx];
-  v.currentAddr = static_cast<uint32_t>(v.startAddr) * 8;
+  v.currentAddr = static_cast<uint32_t>(v.startAddr & ~1u) * 8; // blocks are 16-byte aligned
   v.pitchCounter = 0;
   v.prevSample1 = 0;
   v.prevSample2 = 0;
   v.decodedIndex = ADPCM_SAMPLES_PER_BLOCK; // force decode on first access
+  v.hasBlock = false;
+  v.blockFlags = 0;
+  v.firstBlock = true;
+  v.ignoreLoopAddress = false;
   std::fill(std::begin(v.decodedSamples), std::end(v.decodedSamples), int16_t{0});
   std::fill(std::begin(v.previousTail), std::end(v.previousTail), int16_t{0});
   v.adsrPhase = AdsrPhase::Attack;
@@ -539,6 +578,10 @@ void SPU::keyOnVoice(uint32_t idx) {
 
 void SPU::keyOffVoice(uint32_t idx) {
   Voice &v = voices_[idx];
+  // Already releasing or silent: a key-off changes nothing (psx-spx; a
+  // release restarted here would reset its rate counter).
+  if (v.adsrPhase == AdsrPhase::Off || v.adsrPhase == AdsrPhase::Release)
+    return;
   v.adsrPhase = AdsrPhase::Release;
   v.adsrCounter = 0;
   v.keyOff = false;
@@ -602,62 +645,59 @@ void decodeAdpcmBlockData(const uint8_t *dataBytes14, uint8_t shiftRaw,
 } // namespace
 
 void SPU::advanceAdpcmBlock(Voice &v) {
-  // Read the header byte of the 16-byte ADPCM block
-  uint8_t header = soundRam_[v.currentAddr % SOUND_RAM_SIZE];
-  uint8_t flags = soundRam_[(v.currentAddr + 1) % SOUND_RAM_SIZE];
+  // The block just played ends here: step past it, or, if it carries Loop
+  // End, set ENDX and jump to the repeat address (Code 1, End+Mute, also
+  // silences the voice; Code 3, End+Repeat, keeps it going). psx-spx
+  // soundprocessingunitspu.md:128-141; SwanStation applies the flags when the
+  // block's last sample is passed, so the whole final block is heard.
+  if (v.hasBlock) {
+    v.hasBlock = false;
+    v.firstBlock = false;
+    v.currentAddr = (v.currentAddr + ADPCM_BLOCK_SIZE) % SOUND_RAM_SIZE;
+    if (v.blockFlags & 0x01) {
+      v.endFlag = true;
+      v.loopFlag = true;
+      endxFlags_ |= (1u << (&v - voices_));
+      v.currentAddr = static_cast<uint32_t>(v.repeatAddr & ~1u) * 8 % SOUND_RAM_SIZE;
+      if (!(v.blockFlags & 0x02)) {
+        v.adsrPhase = AdsrPhase::Off;
+        v.adsrVolume = 0;
+        v.currentVolume = 0;
+      }
+    }
+  }
 
-  uint8_t shift = header & 0x0F;
+  // Read the next block.
+  const uint8_t header = soundRam_[v.currentAddr];
+  const uint8_t flags = soundRam_[(v.currentAddr + 1) % SOUND_RAM_SIZE];
+  const uint8_t shift = header & 0x0F;
   uint8_t filter = (header >> 4) & 0x07;
   if (filter > 4)
     filter = 4;
-
   uint8_t dataBytes[14];
-  for (int i = 0; i < 14; i++) {
+  for (int i = 0; i < 14; i++)
     dataBytes[i] = soundRam_[(v.currentAddr + 2 + i) % SOUND_RAM_SIZE];
-  }
 
   v.previousTail[0] = v.decodedSamples[ADPCM_SAMPLES_PER_BLOCK - 3];
   v.previousTail[1] = v.decodedSamples[ADPCM_SAMPLES_PER_BLOCK - 2];
   v.previousTail[2] = v.decodedSamples[ADPCM_SAMPLES_PER_BLOCK - 1];
-  decodeAdpcmBlockData(dataBytes, shift, ADPCM_FILTER_POS[filter],
-                       ADPCM_FILTER_NEG[filter], v.prevSample1,
-                       v.prevSample2, v.decodedSamples);
-
+  decodeAdpcmBlockData(dataBytes, shift, ADPCM_FILTER_POS[filter], ADPCM_FILTER_NEG[filter],
+                       v.prevSample1, v.prevSample2, v.decodedSamples);
   v.decodedIndex = 0;
+  v.hasBlock = true;
+  v.blockFlags = flags;
 
-  // Check IRQ
-  uint32_t irqByteAddr = static_cast<uint32_t>(irqAddr_) * 8;
-  if ((spuCtrl_ & (1 << 6)) && v.currentAddr == irqByteAddr) {
+  // IRQ9 when the block read touches the IRQ address (the block's first or
+  // second 8-byte half).
+  const uint32_t irqByteAddr = static_cast<uint32_t>(irqAddr_) * 8;
+  if ((spuCtrl_ & (1 << 6)) &&
+      (v.currentAddr == irqByteAddr || (v.currentAddr + 8) % SOUND_RAM_SIZE == irqByteAddr))
     irqPending_ = true;
-  }
 
-  // Process flags
-  if (flags & 0x04) { // Loop start
+  // Loop Start: the repeat address follows, unless the game set it while
+  // the voice was playing.
+  if ((flags & 0x04) && !v.ignoreLoopAddress)
     v.repeatAddr = static_cast<uint16_t>(v.currentAddr / 8);
-  }
-
-  // Advance to next block
-  v.currentAddr += ADPCM_BLOCK_SIZE;
-  if (v.currentAddr >= SOUND_RAM_SIZE) {
-    v.currentAddr = 0;
-  }
-
-  if (flags & 0x01) { // Loop End: set ENDX and jump, regardless of bit 1.
-    // soundprocessingunitspu.md:130,135-141: Code 1 (End+Mute, bit1=0) and
-    // Code 3 (End+Repeat, bit1=1) both "jump to Loop-address, set ENDX
-    // flag"; only Code 1 additionally forces Release with envelope zeroed.
-    v.endFlag = true;
-    endxFlags_ |= (1u << (&v - voices_)); // set ENDX bit
-    v.currentAddr = static_cast<uint32_t>(v.repeatAddr) * 8;
-    v.loopFlag = true;
-
-    if (!(flags & 0x02)) {
-      // Code 1 = End+Mute: force Release phase, envelope to zero.
-      v.adsrPhase = AdsrPhase::Release;
-      v.adsrVolume = 0;
-    }
-    // Code 3 (flags & 0x02) = End+Repeat: jump only, envelope untouched.
-  }
 }
 
 int16_t SPU::decodeAdpcmSample(Voice &v) {
@@ -686,8 +726,150 @@ SPU::decodeAdpcmBlockForTest(const uint8_t block[ADPCM_BLOCK_SIZE],
 SPU::VoiceDebugState SPU::debugVoiceState(uint32_t voiceIdx) const {
   std::lock_guard<std::mutex> lock(mutex_);
   const Voice &v = voices_[voiceIdx];
-  return VoiceDebugState{v.currentAddr, v.repeatAddr, v.loopFlag, v.endFlag,
-                         v.adsrPhase};
+  // The next block to be read, as before blocks took effect at their end.
+  const uint32_t next = !v.hasBlock ? v.currentAddr
+                        : (v.blockFlags & 0x01)
+                            ? static_cast<uint32_t>(v.repeatAddr) * 8 % SOUND_RAM_SIZE
+                            : (v.currentAddr + ADPCM_BLOCK_SIZE) % SOUND_RAM_SIZE;
+  return VoiceDebugState{next, v.repeatAddr, v.loopFlag, v.endFlag, v.adsrPhase};
+}
+
+// ENVX projection
+//
+// Vagrant Story's sound driver frees a voice when its ENVX reads 0 and hands
+// new notes the free voices first, else steals the quietest
+// (Sound_UpdateVoiceEnvelopeStates 0x80015080, Sound_FindFreeVoice
+// 0x80014D08). The mixer runs a buffer plus kReplayDelayNs behind the game,
+// so its own level is tens of milliseconds old: voices that had finished
+// still read busy, and the driver stole sounding voices about twice as often
+// as on DuckStation (tools/sfx_compare.py). The projection copies the voice,
+// replays the queued writes at their stamps and walks the envelope and the
+// sample's block flags (End+Mute ends a note) to the present; no samples are
+// decoded and pitch modulation is ignored.
+
+namespace {
+// The block flags of a projected voice, as advanceAdpcmBlock handles them.
+void walkBlock(Voice &v, const uint8_t *ram) {
+  if (v.hasBlock) {
+    v.hasBlock = false;
+    v.firstBlock = false;
+    v.currentAddr = (v.currentAddr + ADPCM_BLOCK_SIZE) % SOUND_RAM_SIZE;
+    if (v.blockFlags & 0x01) {
+      v.currentAddr = static_cast<uint32_t>(v.repeatAddr & ~1u) * 8 % SOUND_RAM_SIZE;
+      if (!(v.blockFlags & 0x02)) {
+        v.adsrPhase = AdsrPhase::Off;
+        v.adsrVolume = 0;
+      }
+    }
+  }
+  v.blockFlags = ram[(v.currentAddr + 1) % SOUND_RAM_SIZE];
+  v.hasBlock = true;
+  v.decodedIndex = 0;
+  if ((v.blockFlags & 0x04) && !v.ignoreLoopAddress)
+    v.repeatAddr = static_cast<uint16_t>(v.currentAddr / 8);
+}
+} // namespace
+
+uint16_t SPU::projectedEnvelope(uint32_t idx) const {
+  const Voice &live = voices_[idx];
+  if (!realtime_ || lastMixTimeNs_ == 0)
+    return live.currentVolume;
+  const int64_t base = lastMixTimeNs_; // the time the mixer's state stands at
+  const int64_t ahead = steadyNowNs() - base;
+  // The mixer has stopped (a lost audio device): nothing to project to.
+  if (ahead > 200'000'000)
+    return live.currentVolume;
+  const uint32_t bit = 1u << idx;
+  // A silent voice stays silent unless a key-on for it is queued.
+  if (live.adsrPhase == AdsrPhase::Off && !(keyOnPendingMask_ & bit))
+    return 0;
+  // Normally the replay delay plus a buffer or two (~1500-3000 samples).
+  const int64_t total = std::clamp<int64_t>(ahead * SAMPLE_RATE / 1'000'000'000, 0, 4096);
+  Voice v = live;
+  // A key-off this soon after the key-on waits, as applyRegister holds it.
+  int64_t keyOnAt = lastKeyOnClock_[idx] ? static_cast<int64_t>(lastKeyOnClock_[idx]) -
+                                               static_cast<int64_t>(sampleClock_) - 1
+                                         : -(int64_t{1} << 40);
+  int64_t keyOffAt = (deferredKeyOffMask_ & bit)
+                         ? static_cast<int64_t>(keyOffDueClock_[idx]) -
+                               static_cast<int64_t>(sampleClock_)
+                         : -1;
+  int64_t s = 0;
+  auto release = [&v] {
+    if (v.adsrPhase != AdsrPhase::Off && v.adsrPhase != AdsrPhase::Release) {
+      v.adsrPhase = AdsrPhase::Release;
+      v.adsrCounter = 0;
+    }
+  };
+  auto apply = [&](const PendingWrite &w) {
+    if (w.offset < 0x180) {
+      if (w.offset / 0x10 != idx)
+        return;
+      switch (w.offset % 0x10) {
+      case 0x04: v.pitch = w.value; break;
+      case 0x06: v.startAddr = w.value; break;
+      case 0x08: v.adsrLo = w.value; break;
+      case 0x0A: v.adsrHi = w.value; break;
+      case 0x0C: v.adsrVolume = std::clamp<int32_t>(static_cast<int16_t>(w.value), 0, 0x7FFF); break;
+      case 0x0E:
+        v.repeatAddr = w.value;
+        if (v.adsrPhase != AdsrPhase::Off && !v.firstBlock)
+          v.ignoreLoopAddress = true;
+        break;
+      }
+      return;
+    }
+    const uint32_t bits = (w.offset == 0x188 || w.offset == 0x18C)
+                              ? w.value
+                              : static_cast<uint32_t>(w.value) << 16;
+    if (!(bits & bit))
+      return;
+    if (w.offset == 0x188 || w.offset == 0x18A) {
+      keyOnAt = s;
+      keyOffAt = -1;
+      v.currentAddr = static_cast<uint32_t>(v.startAddr & ~1u) * 8;
+      v.pitchCounter = 0;
+      v.decodedIndex = ADPCM_SAMPLES_PER_BLOCK;
+      v.hasBlock = false;
+      v.firstBlock = true;
+      v.ignoreLoopAddress = false;
+      v.adsrPhase = AdsrPhase::Attack;
+      v.adsrVolume = 0;
+      v.adsrCounter = 0;
+    } else if (w.offset == 0x18C || w.offset == 0x18E) {
+      if (s - keyOnAt < static_cast<int64_t>(minNoteSamples_))
+        keyOffAt = keyOnAt + static_cast<int64_t>(minNoteSamples_);
+      else
+        release();
+    }
+  };
+  size_t w = 0;
+  auto writeAt = [&](const PendingWrite &pw) {
+    return std::max<int64_t>(0, (pw.timeNs - base) * SAMPLE_RATE / 1'000'000'000);
+  };
+  for (; s < total; ++s) {
+    while (w < pending_.size() && writeAt(pending_[w]) <= s)
+      apply(pending_[w++]);
+    if (keyOffAt >= 0 && s >= keyOffAt) {
+      keyOffAt = -1;
+      release();
+    }
+    if (v.adsrPhase == AdsrPhase::Off)
+      continue;
+    v.pitchCounter += std::min<uint32_t>(v.pitch, 0x4000);
+    while (v.pitchCounter >= 0x1000) {
+      v.pitchCounter -= 0x1000;
+      if (++v.decodedIndex >= ADPCM_SAMPLES_PER_BLOCK)
+        walkBlock(v, soundRam_);
+    }
+    if (v.decodedIndex >= ADPCM_SAMPLES_PER_BLOCK)
+      walkBlock(v, soundRam_);
+    if (v.adsrPhase != AdsrPhase::Off)
+      tickAdsr(v);
+  }
+  while (w < pending_.size()) // made since `total` was taken
+    apply(pending_[w++]);
+  return v.adsrPhase == AdsrPhase::Off ? 0 : static_cast<uint16_t>(v.adsrVolume);
 }
 
 // ADSR
@@ -1003,15 +1185,17 @@ void SPU::processVoice(uint32_t voiceIdx, int32_t &outL, int32_t &outR,
                        int16_t prevVoiceOutput) {
   Voice &v = voices_[voiceIdx];
 
-  if (v.adsrPhase == AdsrPhase::Off) {
+  // A silent voice still walks its sample while IRQ9 is enabled, so it can
+  // reach the IRQ address (SwanStation; VS streams cutscene voices on it).
+  if (v.adsrPhase == AdsrPhase::Off && !(spuCtrl_ & (1 << 6))) {
     return;
   }
 
   // Get sample
+  // The sample walk runs in noise mode too (psx-spx): its block flags still
+  // end the note and set ENDX.
   int16_t sample;
-  if (v.noiseMode) {
-    sample = static_cast<int16_t>(noiseLevel_);
-  } else {
+  {
     // Pitch modulation
     uint16_t pitch = v.pitch;
     if (v.pitchMod && voiceIdx > 0) {
@@ -1042,9 +1226,12 @@ void SPU::processVoice(uint32_t voiceIdx, int32_t &outL, int32_t &outR,
       const int k = static_cast<int>(v.decodedIndex) - back;
       return k >= 0 ? v.decodedSamples[k] : v.previousTail[3 + k];
     };
-    sample = static_cast<int16_t>(std::clamp(
-        gaussianInterpolate(static_cast<uint8_t>(v.pitchCounter >> 4), at(3), at(2), at(1), at(0)),
-        -32768, 32767));
+    sample = v.noiseMode
+                 ? static_cast<int16_t>(noiseLevel_)
+                 : static_cast<int16_t>(std::clamp(
+                       gaussianInterpolate(static_cast<uint8_t>(v.pitchCounter >> 4), at(3), at(2),
+                                           at(1), at(0)),
+                       -32768, 32767));
   }
 
   // Apply ADSR envelope
@@ -1071,9 +1258,13 @@ void SPU::generateSamples(int16_t *outputBuffer, uint32_t numSamples) {
 
   // Replay the queued register writes in order. In real-time mode each one
   // lands at its share of the wall time since the last mix, so key-ons keep
-  // their spacing; the whole buffer plays one mix period later than the
-  // writes were made.
-  const int64_t now = steadyNowNs();
+  // their spacing; the whole buffer plays one mix period (plus
+  // kReplayDelayNs) later than the writes were stamped. The delay leaves room
+  // for a sound-driver tick that runs a little after it was due (writes are
+  // stamped with the due time, see setWriteTime): without it, a mix that
+  // fell in between put the tick's notes at the start of the next buffer,
+  // on top of the following tick's.
+  const int64_t now = steadyNowNs() - (realtime_ ? kReplayDelayNs : 0);
   const int64_t windowStart = lastMixTimeNs_ ? lastMixTimeNs_ : now;
   const int64_t window = std::max<int64_t>(1, now - windowStart);
   lastMixTimeNs_ = now;
@@ -1081,6 +1272,13 @@ void SPU::generateSamples(int16_t *outputBuffer, uint32_t numSamples) {
   size_t nextWrite = 0;
   if (numSamples == 0) { // nothing to place the writes in: apply them all
     applyPending(pending_.size());
+  }
+  // The writes due by `now` (in queue order: a later write never goes first).
+  size_t dueWrites = pending_.size();
+  if (realtime_) {
+    dueWrites = 0;
+    while (dueWrites < pending_.size() && pending_[dueWrites].timeNs <= now)
+      ++dueWrites;
   }
   auto writeSample = [&](const PendingWrite &w) -> uint32_t {
     if (!realtime_ || numSamples == 0)
@@ -1097,8 +1295,8 @@ void SPU::generateSamples(int16_t *outputBuffer, uint32_t numSamples) {
   refreshVoiceFlags();
 
   for (uint32_t s = 0; s < numSamples; s++) {
-    if (nextWrite < pending_.size() && writeSample(pending_[nextWrite]) <= s) {
-      while (nextWrite < pending_.size() && writeSample(pending_[nextWrite]) <= s) {
+    if (nextWrite < dueWrites && writeSample(pending_[nextWrite]) <= s) {
+      while (nextWrite < dueWrites && writeSample(pending_[nextWrite]) <= s) {
         replayWrite(pending_[nextWrite]);
         ++nextWrite;
       }
@@ -1197,8 +1395,8 @@ void SPU::generateSamples(int16_t *outputBuffer, uint32_t numSamples) {
         static_cast<int16_t>(std::clamp(mixR, -32768, 32767));
   }
 
-  // Every write was stamped under the lock, at or before `now`, so the loop
-  // has replayed them all; this clears the queue.
+  // The loop has replayed every due write (each lands at or before the
+  // last sample); later ones wait for the next mix.
   pending_.erase(pending_.begin(), pending_.begin() + static_cast<std::ptrdiff_t>(nextWrite));
 
   // Clean up consumed XA/CD-DA buffers
