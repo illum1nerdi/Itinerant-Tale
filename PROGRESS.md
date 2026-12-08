@@ -6,10 +6,12 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 
 ## Loop state (read first; updated by every loop run, see docs/loop-runbook.md)
 - **Runner:** local scheduled task `itinerant-loop`, every 20 min, a fresh session per run. Lock: `.git/itinerant-loop.lock`; agent reports: `.git/loop-reports/`.
-- **In flight (dispatched 2026-12-08 ~16:35 by the scheduled loop, 2 Sonnet implementers, worktree branches named in their reports):**
-  1. 16:9 state-load fallbacks: make `cutscene-16x9` and `map-field-button-16x9` pass from the cached state (`--strict-state`); look at `map-field-no-trails` `no_state`. Contact sheet `C:\tmp\state16x9.png`.
-  2. Settings as a real title-menu entry (title half only; in-game bar later). Native-look condition applies. Contact sheet `C:\tmp\title_settings.png`.
-- **Cleanup backlog:** about 90 old agent worktrees in `.claude/worktrees/` (79 GB free on C: on 2026-12-08). Remove the merged ones a few per run, junction-safe (runbook step 2), including today's six merged agents. Also remove the stopped models agent's worktree and delete its branch `worktree-agent-a238d91364939e5b7`: it holds a never-pushed commit with a dump-derived .gltf.
+- **In flight (4 Sonnet implementers; worktree branches named in their reports):**
+  1. (2026-12-08 ~16:35 UTC) 16:9 state-load fallbacks: `cutscene-16x9`, `map-field-button-16x9` from the cached state (`--strict-state`); `map-field-no-trails` `no_state`. Contact sheet `C:	mp\state16x9.png`.
+  2. (2026-12-08 ~16:35 UTC) Settings as a real title-menu entry (title half). Contact sheet `C:	mp	itle_settings.png`.
+  3. (2026-12-08 ~16:55 UTC) Text packs increment 2: per-box width checker and auto-wrap. Contact sheet `C:	mp	extwrap.png`.
+  4. (2026-12-08 ~16:55 UTC) Host text EFIGS: fr/it/de/es lang files, accented glyphs in the host font, language follows the disc. Contact sheet `C:	mp\efigs.png`.
+- **Cleanup backlog:** about 43 merged agent worktrees left in `.claude/worktrees/` (10 removed 2026-12-08 ~16:55 UTC; 97 GB free on C:). Keep removing a few per run, junction-safe; skip any touched in the last 6 h or dirty (in-flight agents have no commits yet and look "merged"). Also remove the stopped models agent's worktree and delete its branch `worktree-agent-a238d91364939e5b7`: it holds a never-pushed commit with a dump-derived .gltf.
 - **Next ROADMAP items:** Settings in-game main-menu bar (after the title half merges); recompiler archive (after the queue, plan in docs/notes/recomp-archive-plan.md); glow timing checks with the machine to itself.
 
 ## Feedback from the user (loop runs read this first; newest first)
