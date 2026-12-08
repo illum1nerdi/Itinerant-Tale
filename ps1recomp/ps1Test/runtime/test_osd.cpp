@@ -111,3 +111,14 @@ TEST(Osd, ValueBannersShowTheNumber) {
   drawOsd(img, 320, 240, false, OsdBanner::Gamma);
   EXPECT_NE(img, grey(320, 240));
 }
+
+TEST(Osd, TheSaveStateBannerSitsAtTheBottomCentreClearOfTheHud) {
+  using ps1::gpu::OsdBanner;
+  ps1::gpu::osd().showState(OsdBanner::StateSaved, 3, 2000);
+  auto img = grey(320, 240);
+  drawOsd(img, 320, 240, false, OsdBanner::StateSaved);
+  const auto b = box(img, 320);
+  EXPECT_GT(b[1], 160); // nothing in the top two thirds (HP bar, map)
+  EXPECT_EQ(b[3], 240 - 8 - 1);
+  EXPECT_LE(std::abs((b[0] + b[2]) / 2 - 160), 1); // centred
+}

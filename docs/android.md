@@ -150,7 +150,9 @@ and names only) is packed with the configs.
   fingers can slide between buttons. Original art: plain shapes and the
   system font, drawn into a bitmap at the game's pixel size (screen height /
   240) and scaled up unfiltered. In landscape they sit in the columns beside
-  the 4:3 picture. The view hands the held buttons to the runtime
+  the picture (4:3, or the widescreen aspect, passed from the runtime); in a narrow
+  column they shrink to fit (down to 55 %), and only with almost no column
+  (picture as wide as the screen) do they overlap its edges. The view hands the held buttons to the runtime
   (`nativeTouchButtons`: PS1 pad bits), which feeds them to the pad as their
   own source (`HeldButtons::Touch`) and to the host menus as a gamepad's.
   Hidden while a gamepad is connected (`InputManager` listener). Settings >

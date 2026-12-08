@@ -61,6 +61,7 @@ const char *osdBannerText(OsdBanner banner) {
   case OsdBanner::StateFailed:
   case OsdBanner::StateBad:
   case OsdBanner::StateMismatch:
+  case OsdBanner::StateConfirm:
   case OsdBanner::StateWaiting: {
     const std::string slot = std::to_string(t);
     const std::string when = osd().detail();
@@ -72,6 +73,7 @@ const char *osdBannerText(OsdBanner banner) {
                      : banner == OsdBanner::StateFailed ? "osd.state_failed"
                      : banner == OsdBanner::StateBad    ? "osd.state_bad"
                      : banner == OsdBanner::StateMismatch ? "osd.state_mismatch"
+                     : banner == OsdBanner::StateConfirm ? "osd.state_confirm"
                                                           : "osd.state_waiting";
     text = ui::tr(id, {{"slot", slot}, {"when", when}});
     break;
@@ -152,14 +154,18 @@ const Letter *letter(char c) {
   return nullptr;
 }
 
+// `bottom`: centred at the screen's bottom (save states, clear of the
+// game's HUD at the top-left), with room above for the thumbnail
+// (`aboveH` glyph rows); else the top-left corner.
 void drawBanner(std::vector<uint8_t> &rgb, uint32_t w, uint32_t h, int sx, int sy,
-                OsdBanner banner) {
+                OsdBanner banner, bool bottom = false) {
   const char *text = osdBannerText(banner);
   const int n = static_cast<int>(std::strlen(text));
   if (n == 0)
     return;
-  const int x0 = 8 * sx, y0 = 8 * sy;
   const int boxW = (n * kAdvance - 1 + 2 * kPad) * sx, boxH = (kLetterH + 2 * kPad) * sy;
+  const int x0 = bottom ? (static_cast<int>(w) - boxW) / 2 : 8 * sx;
+  const int y0 = bottom ? static_cast<int>(h) - 8 * sy - boxH : 8 * sy;
   if (x0 + boxW > static_cast<int>(w) || y0 + boxH > static_cast<int>(h))
     return;
   // Darken the box to a quarter, so the text reads on any picture.
@@ -203,7 +209,8 @@ void drawOsd(std::vector<uint8_t> &rgb, uint32_t w, uint32_t h, bool fastForward
   // 480-line modes 2 down, so the shape survives the 4:3 stretch.
   const int sx = std::max(1, static_cast<int>((w + 160) / 320));
   const int sy = std::max(1, static_cast<int>((h + 120) / 240));
-  drawBanner(rgb, w, h, sx, sy, banner);
+  const bool stateBanner = banner >= OsdBanner::StateSaved && banner <= OsdBanner::StateWaiting;
+  drawBanner(rgb, w, h, sx, sy, banner, stateBanner);
   // A save state's thumbnail under its banner, at half its size (80x60 at
   // the 320x240 scale), in a light frame.
   std::vector<uint8_t> thumb;
@@ -211,7 +218,9 @@ void drawOsd(std::vector<uint8_t> &rgb, uint32_t w, uint32_t h, bool fastForward
   if (banner >= OsdBanner::StateSaved && banner <= OsdBanner::StateWaiting &&
       osd().thumb(thumb, tw, th)) {
     const int dw = tw / 2, dh = th / 2;
-    const int bx = 8 * sx, by = (8 + kLetterH + 2 * kPad + 3) * sy;
+    // Above the bottom-centred banner, centred too.
+    const int bx = (static_cast<int>(w) - dw * sx) / 2;
+    const int by = static_cast<int>(h) - (8 + kLetterH + 2 * kPad + 3 + dh) * sy;
     for (int py = -1; py <= dh; ++py)
       for (int px = -1; px <= dw; ++px) {
         const bool frame = py < 0 || px < 0 || py == dh || px == dw;

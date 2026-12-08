@@ -22,6 +22,12 @@ Tests: `ps1Test/runtime/test_save_state.cpp`, `test_state_gpu.cpp`,
 
 The display toggles that were on F5-F7 (CRT curvature, video signal,
 scaling) moved to Ctrl+F5/F6/F7 (they are also in Settings > Video).
+A chord's buttons (Select plus L1, R1 or Right) are held back from the game
+while the chord is down, until all of them are let go; Select alone and
+other combos reach it as before. Loading asks to be pressed again within 2 s
+("PRESS AGAIN TO LOAD SLOT n", with the slot's thumbnail); scripts and the
+`PS1_STATE_*` hooks load at once (`PS1_STATE_CONFIRM=0`: the keys too). The
+state messages and thumbnail sit at the bottom centre, clear of the HUD.
 Changing slot shows "STATE SLOT n" with the date it was saved and its
 thumbnail under the banner, or "STATE SLOT n EMPTY". Saving shows
 "STATE n SAVED" with the new thumbnail; messages come from the string table
