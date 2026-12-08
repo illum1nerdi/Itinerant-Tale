@@ -6,13 +6,15 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 
 ## Loop state (read first; updated by every loop run, see docs/loop-runbook.md)
 - **Runner:** local scheduled task `itinerant-loop`, every 20 min, a fresh session per run. Lock: `.git/itinerant-loop.lock`; agent reports: `.git/loop-reports/`.
-- **In flight (5 Sonnet implementers; worktree branches named in their reports):**
+- **In flight (7 Sonnet implementers; worktree branches named in their reports):**
   1. (2026-12-08 ~16:35 UTC) 16:9 state-load fallbacks: `cutscene-16x9`, `map-field-button-16x9` from the cached state (`--strict-state`); `map-field-no-trails` `no_state`. Contact sheet `C:\tmp\state16x9.png`.
   2. (2026-12-08 ~16:35 UTC) Settings as a real title-menu entry (title half). Contact sheet `C:\tmp\title_settings.png`.
   3. (2026-12-08 ~16:55 UTC) Text packs increment 2: per-box width checker and auto-wrap. Contact sheet `C:\tmp\textwrap.png`.
   4. (2026-12-08 ~20:40 UTC) MPD rooms increment 3: depth ordering against game prims at >1x, near-plane clipping, unbound RAM-scan cost. Contact sheet `C:\tmp\mpd_depth.png`.
   5. (2026-12-08 ~20:40 UTC) Bad-dump notice for PS1_DISC/command line/saved path (one-time, dismissable) + first verify hash on a background thread. Contact sheet `C:\tmp\bad_dump_notice.png`.
-- **Merge note:** pull with `git pull --rebase=merges --autostash origin main` after merging (plain `--rebase` flattened merge 51). Merges 53-55 (rumble, player position + disc errors, ECM lazy open) landed 2026-12-08 ~19:00-20:10 UTC; Merge 56 (runtime MPD rooms) 2026-12-08 ~20:35 UTC. Worktrees of merges 53-56 unregistered and branches deleted; empty dirs `.claude/worktrees/agent-a33fc1912fe986dad` and `agent-ae64424ddc3b9c2cd` were still held open (Permission denied): delete them next run.
+  6. (2026-12-08, loop run started 19:51 UTC by local clock) Save-state leftovers: Select+L1/R1 swallowed from the game, saved/loaded OSD message. Contact sheet `C:\tmp\savestate_osd.png`.
+  7. (same run) GPU: sign-extend polygon vertices to 11 bits like lines (get a reviewer pass at merge). Contact sheet `C:\tmp\poly_sext.png`.
+- **Merge note:** pull with `git pull --rebase=merges --autostash origin main` after merging (plain `--rebase` flattened merge 51). Merges 53-55 (rumble, player position + disc errors, ECM lazy open) landed 2026-12-08 ~19:00-20:10 UTC; Merge 56 (runtime MPD rooms) 2026-12-08 ~20:35 UTC. Worktrees of merges 53-56 unregistered and branches deleted; empty dirs `.claude/worktrees/agent-a33fc1912fe986dad` and `agent-ae64424ddc3b9c2cd` were still busy on the next run too (held by a process): retry later.
 - **Cleanup backlog:** about 23 merged agent worktrees left in `.claude/worktrees/` (6 more removed 2026-12-08 ~18:32 UTC; 117 GB free on C:). They hold submodules, so after removing the junctions use `git worktree remove --force`, on clean merged ones only. `worktree-agent-a5df2a9b4911e1d5d` skipped: its `game_assets/` is a real directory, not a junction. About 28 unmerged worktrees are 37-48 h old. Keep removing a few per run, junction-safe; skip any touched in the last 6 h or dirty (in-flight agents have no commits yet and look "merged"). `runs/` has 3788 dirs, none older than 3 days yet.
 - **Next ROADMAP items:** Settings in-game main-menu bar + remove SOUND/VIBRATION from the title menu (both after the title half merges); recompiler archive (after the queue, plan in docs/notes/recomp-archive-plan.md); glow timing, frame-rate cap and BFI 60/240 Hz checks with the machine to itself.
 
