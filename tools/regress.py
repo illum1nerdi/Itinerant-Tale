@@ -99,25 +99,36 @@ def make_fixture(name, fx, fixtures=None):
     if problems:
         return "fixture run failed: " + "; ".join(problems)
     os.makedirs(FIXTURES, exist_ok=True)
-    with open(fixture_path(name), "wb") as f:
+    # Written aside and renamed into place: a remake (after a failure) happens
+    # while other checkpoints may be starting and copying the card, and they
+    # must get the old card or the new one, never half of one.
+    tmp = fixture_path(name) + ".tmp"
+    with open(tmp, "wb") as f:
         f.write(data)
+    os.replace(tmp, fixture_path(name))
     return None
 
 
-def display_lit(run_dir, tail=5):
-    """Whether one of the last `tail` display screenshots (1500 VBlanks at the default 300) has anything on it
+def lit_problem(run_dir, tail=5):
+    """None if one of the last `tail` display screenshots (1500 VBlanks at the default 300) has anything on it
     (smoke.py's summary line `display non-black: n/m  first lit ... last lit:
     X`). Not just the very last: the opening cutscene fades to black between
-    scenes, and its timing varies, so the final shot can land on a fade."""
+    scenes, and its timing varies, so the final shot can land on a fade.
+    Otherwise, why not: the problem string for the verdict."""
     try:
         text = open(os.path.join(run_dir, "summary.txt"), encoding="utf-8").read()
     except OSError:
-        return False
+        return "lit: no summary.txt (smoke.py failed to write its report)"
     m = re.search(r"display non-black: (\d+)/(\d+)(?:.*last lit: (\S+))?", text)
-    if not m or m.group(1) == "0":
-        return False
+    if not m:
+        return "lit: no display shots"
+    if m.group(1) == "0":
+        return f"lit: all {m.group(2)} display shots are black"
     shots = sorted(glob.glob(os.path.join(run_dir, "shots", "disp_*.png")))
-    return bool(shots) and m.group(3) in [os.path.basename(s) for s in shots[-tail:]]
+    if not shots or m.group(3) not in [os.path.basename(s) for s in shots[-tail:]]:
+        return (f"lit: last {tail} display shots are black (last lit: {m.group(3)}, "
+                f"last shot: {os.path.basename(shots[-1]) if shots else 'none'})")
+    return None
 
 
 def script(cp):
@@ -227,12 +238,17 @@ def run(cp, build, fixtures):
     for kv in env:
         cmd += ["--env", kv]
     started = time.time()
-    subprocess.run(cmd, cwd=REPO, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+    proc = subprocess.run(cmd, cwd=REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    out = proc.stdout.decode("utf-8", "replace")
     dirs = [d for d in glob.glob(os.path.join(REPO, "runs", "*-" + tag))
             if os.path.getmtime(d) >= started - 5]
     if not dirs:
         return None, ["smoke.py made no run directory"]
     run_dir = max(dirs, key=os.path.getmtime)
+    if not os.path.exists(os.path.join(run_dir, "summary.txt")):
+        # smoke.py died before its report: keep what it printed (a traceback).
+        with open(os.path.join(run_dir, "smoke-output.txt"), "w", encoding="utf-8") as f:
+            f.write(out)
     try:
         EARLY[run_dir] = "stopped early" in open(
             os.path.join(run_dir, "summary.txt"), encoding="utf-8").read(3000)
@@ -274,10 +290,24 @@ def run(cp, build, fixtures):
             problems.append(f"{name} holds no save")
         elif before and os.path.exists(before) and open(before, "rb").read() == data:
             problems.append(f"{name} is unchanged: nothing was written")
-    if cp.get("lit") and not display_lit(run_dir):
-        problems.append("last display frames are black")
+    if cp.get("lit"):
+        why = lit_problem(run_dir)
+        if why:
+            problems.append(why)
+    if not os.path.exists(os.path.join(run_dir, "summary.txt")):
+        last = [l for l in out.splitlines() if l.strip()]
+        problems.append("smoke.py wrote no summary.txt"
+                        + (f": {last[-1][:120]}" if last else ""))
     for chk in cp.get("pixels", []):
         problems += check_pixels(run_dir, log, chk)
+    if problems and not EARLY.get(run_dir) and not cp.get("run_full"):
+        # Never got to its expects: say where the script got stuck.
+        stuck = [l for l in lines  # less the `allow`ed lines
+                 if l.startswith("[script] vsync=") and l.endswith("TIMED OUT")]
+        if stuck:
+            # First, for the summary line (and not again as a forbid hit).
+            problems = ["stuck at: " + stuck[0][:120]] + [
+                p for p in problems if p != "found: " + stuck[0][:120]]
     return run_dir, problems
 
 
@@ -455,8 +485,9 @@ def main():
                     # a failure. Under the lock, so no run copies a card while
                     # it is being rewritten.
                     REBUILT.add(fx)
-                    print(f"  {cp['name']}: failed from the saved card; "
-                          "remaking the fixture and retrying", flush=True)
+                    print(f"  {cp['name']}: failed from the saved card ({problems[0][:100]}"
+                          + (f"; {os.path.relpath(run_dir, REPO)}" if run_dir else "")
+                          + "); remaking the fixture and retrying", flush=True)
                     made.discard(fx)
                     a.make_fixtures = True
                     ok = ensure(fx)
@@ -474,6 +505,7 @@ def main():
             finished[0] += 1
             print(f"[{finished[0]}/{total}] {cp['name']:<22} "
                   + ("PASS" if not problems else "FAIL") + f"  {secs:5.0f} s"
+                  + (f"  ({problems[0][:100]})" if problems else "")
                   + (f"  {os.path.relpath(run_dir, REPO)}" if run_dir else ""), flush=True)
             for p in problems:
                 print("    " + p, flush=True)
@@ -529,7 +561,10 @@ def main():
     for c in cps:
         if c["name"] in timings:
             secs, early = timings[c["name"]]
-            print(f"  {c['name']:<22} {secs:6.1f} s  " + ("stopped early" if early else "full run"))
+            why = results[c["name"]][1]
+            print(f"  {c['name']:<22} {secs:6.1f} s  " + ("stopped early" if early else "full run")
+                  + (f"  FAIL: {why[0]}" + (f" (+{len(why) - 1} more)" if len(why) > 1 else "")
+                     if why else ""))
     failed = [n for n, r in results.items() if r[1]]
     print(f"\n{len(results) - len(failed)}/{len(results)} checkpoints passed"
           f" (-j {a.jobs}, {time.time() - T_START:.0f} s)")

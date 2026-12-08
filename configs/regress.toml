@@ -15,6 +15,11 @@
 #               0x44 Items, 0x45 Status, 0x47 Data, 0x48 Options,
 #               0x4A Quick Manual (seen 2026-12-06)
 #   0x800EBC78  set while the L2 shortcut panel is up (func_800C9F88)
+#   0x800F4E70  vs_battle_submenuStates[0]: the COMMAND menu's cursor, the
+#               entry whose screen is 0x41 + it (6: DATA, 0x47). Walk to an
+#               entry with wait:0x800F4E70=<n>/600:down@30, not timed Downs:
+#               a menu still loading on a slow host drops them.
+#   0x800F196C  player control mode: 1 = Ashley free to move (the field is up)
 
 # Every checkpoint ends early once all its `expect` regexes have matched (the
 # forbid checks then cover only the run up to that point). `run_full = true`
@@ -38,14 +43,17 @@ shots = 0
 # Boot, NEW GAME, the opening, the first fight's COMMAND menu; then DATA (the
 # third entry) > SAVE > slot 1 > file 1, and one circle for "Game saved."
 input = """1100:start,1300:cross,21500:circle,wait:0x800F51C0=0/1500:triangle@45,\
-+60:down,+30:down,+30:circle,wait:0x800F51C0=0x47/300,\
+wait:0x800F4E70=6/600:down@30,+30:circle,wait:0x800F51C0=0x47/300,\
 +200:circle,+120:circle,+200:circle,+200:circle"""
 env = ["PS1_AUTO_CROSS=240,21300", "PS1_FLAGS=saveanywhere", "PS1_SAVE_LIST=classic"]
 # From a fresh boot: START on the title (CONTINUE is the cursor once a save
-# exists) opens LOAD; circle confirms (cross cancels). The last circle
-# dismisses "Game loaded."; then the fight starts with its menu closed.
-load = """1300:start/20,1800:circle/20,2400:circle/20,3000:circle/20,\
-wait:0x800F51C0=0x3F/4000"""
+# exists) opens LOAD; circle confirms (cross cancels). "Game loaded." goes by
+# itself; then the load ends once Ashley is free to move (control mode
+# 0x800F196C = 1, never 1 on the title or LOAD screens) with the menu closed.
+# No press after the file's circle: one at a fixed VBlank landed in the field
+# on a slow host (parallel runs) and drew the weapon.
+load = """1300:start/20,1800:circle/20,2400:circle/20,\
+wait:0x800F196C=1/4000,wait:0x800F51C0=0x3F/600"""
 
 [fixture.wine-cellar]
 # The field: past the dragon (as the past-the-dragon checkpoint plays it) into
@@ -66,14 +74,14 @@ repeat = { from = 61000, every = 1200, to = 700000, steps = """\
 900:up/30,900:right/30,960:circle,1010:circle,1060:circle,1110:circle,1160:circle""" }
 after = """until:0x800F1880=9,wait:0x800F196C=1/30000:circle@60,\
 wait:0x800F51C0=0/3000:triangle@45,\
-+60:down,+30:down,+30:down,+30:circle,wait:0x800F51C0=0x47/300,\
+wait:0x800F4E70=6/600:down@30,+30:circle,wait:0x800F51C0=0x47/300,\
 +200:circle,+120:circle,+200:circle,+200:circle,wait:0x800F51C0=0x47/61"""
 env = ["PS1_AUTO_CROSS=240,21300", "PS1_FLAGS=saveanywhere", "PS1_SAVE_LIST=classic",
        "PS1_DEBUG=1", "PS1_CHEATS=invincible,strong"]
 expect = ['\[MemCard\] wrote .*card1\.mcd', 'wait:0x800F51C0=0x47/61 met']
 allow = ['wait:0x80000000=0x99/39000:circle@20 TIMED OUT']
-load = """1300:start/20,1800:circle/20,2400:circle/20,3000:circle/20,\
-wait:0x800F51C0=0x3F/4000"""
+load = """1300:start/20,1800:circle/20,2400:circle/20,\
+wait:0x800F196C=1/4000,wait:0x800F51C0=0x3F/600"""
 
 [fixture.snowfly-forest]
 # Snowfly Forest's first room, The Hunt Begins (zone 40, room 0;
@@ -88,14 +96,14 @@ speed = "8"
 shots = 0
 input = """wait:0x800F1880=40/6000,wait:0x800F196C=1/3000,\
 wait:0x800F51C0=0/3000:triangle@45,\
-+60:down,+30:down,+30:down,+30:circle,wait:0x800F51C0=0x47/300,\
+wait:0x800F4E70=6/600:down@30,+30:circle,wait:0x800F51C0=0x47/300,\
 +200:circle,+120:circle,+200:circle,+200:up,+60:circle,+150:circle,wait:0x800F51C0=0x47/61"""
 env = ["PS1_FLAGS=saveanywhere", "PS1_SAVE_LIST=classic", "PS1_DEBUG=1",
        "PS1_CHEATS=invincible", "PS1_WARP=40:0"]
 expect = ['\[warp\] vsync=\d+ arrived: zone 40 room 0 ', '\[MemCard\] wrote .*card1\.mcd',
           'wait:0x800F51C0=0x47/61 met']
-load = """1300:start/20,1800:circle/20,2400:circle/20,3000:circle/20,\
-wait:0x800F51C0=0x3F/4000"""
+load = """1300:start/20,1800:circle/20,2400:circle/20,\
+wait:0x800F196C=1/4000,wait:0x800F51C0=0x3F/600"""
 
 [fixture.maxed]
 # The wine-cellar save after the debug actions (src/psyq/vs_actions.cpp,
@@ -115,8 +123,8 @@ env = ["PS1_FLAGS=saveanywhere", "PS1_SAVE_LIST=classic", "PS1_DEBUG=1",
        "PS1_DEBUG_ACTIONS=fill-inventory,max-level"]
 expect = ['\[actions\] vsync=\d+ fill-inventory: weapons \d+->8', '\[actions\] vsync=\d+ max-level: ',
           '\[MemCard\] wrote .*card1\.mcd', 'wait:0x800F51C0=0x47/61 met']
-load = """1300:start/20,1800:circle/20,2400:circle/20,3000:circle/20,\
-wait:0x800F51C0=0x3F/4000"""
+load = """1300:start/20,1800:circle/20,2400:circle/20,\
+wait:0x800F196C=1/4000,wait:0x800F51C0=0x3F/600"""
 
 [defaults]
 speed = "8"
@@ -151,10 +159,10 @@ shots = 0
 from_save = "opening"
 input = """wait:0x800F51C0=0/1500:triangle@45,\
 +60:circle,wait:0x800F51C0=0x44/300,+120:cross,wait:0x800F51C0=0/600:cross@60,\
-+90:down,+30:circle,wait:0x800F51C0=0x45/300,+120:cross,wait:0x800F51C0=0/600:cross@60,\
-+90:down,+30:circle,wait:0x800F51C0=0x47/300,+120:cross,wait:0x800F51C0=0/600:cross@60,\
-+90:down,+30:circle,wait:0x800F51C0=0x48/300,+120:cross,wait:0x800F51C0=0/600:cross@60,\
-+90:down,+30:circle,wait:0x800F51C0=0x4A/300,+120:cross,wait:0x800F51C0=0/600:cross@60"""
+wait:0x800F4E70=4/600:down@30,+30:circle,wait:0x800F51C0=0x45/300,+120:cross,wait:0x800F51C0=0/600:cross@60,\
+wait:0x800F4E70=6/600:down@30,+30:circle,wait:0x800F51C0=0x47/300,+120:cross,wait:0x800F51C0=0/600:cross@60,\
+wait:0x800F4E70=7/600:down@30,+30:circle,wait:0x800F51C0=0x48/300,+120:cross,wait:0x800F51C0=0/600:cross@60,\
+wait:0x800F4E70=9/600:down@30,+30:circle,wait:0x800F51C0=0x4A/300,+120:cross,wait:0x800F51C0=0/600:cross@60"""
 expect = [
     'wait:0x800F51C0=0x44/300 met',
     'wait:0x800F51C0=0x45/300 met',
@@ -172,8 +180,8 @@ shots = 0
 from_save = "opening"
 input = """wait:0x800F51C0=0/1500:triangle@45,\
 +60:cross,wait:0x800F51C0=0x44/300,+120:circle,wait:0x800F51C0=0/600:circle@60,\
-+90:down,+30:cross,wait:0x800F51C0=0x45/300,+120:circle,wait:0x800F51C0=0/600:circle@60,\
-+90:down,+30:cross,wait:0x800F51C0=0x47/300,+120:circle,wait:0x800F51C0=0/600:circle@60"""
+wait:0x800F4E70=4/600:down@30,+30:cross,wait:0x800F51C0=0x45/300,+120:circle,wait:0x800F51C0=0/600:circle@60,\
+wait:0x800F4E70=6/600:down@30,+30:cross,wait:0x800F51C0=0x47/300,+120:circle,wait:0x800F51C0=0/600:circle@60"""
 env = ["PS1_CONFIRM=modern"]
 expect = [
     'confirm/cancel: modern',
@@ -193,7 +201,7 @@ shots = 0
 # the Normal/Battle Mode ones (field actions) stay native.
 from_save = "opening"
 input = """wait:0x800F51C0=0/1500:triangle@45,\
-+60:down,+30:down,+30:down,+30:down,+30:cross,wait:0x800F51C0=0x4A/300,\
+wait:0x800F4E70=9/600:down@30,+30:cross,wait:0x800F51C0=0x4A/300,\
 +150:cross,+200:square/400,+20:down,+20:down,+20:down,+20:down,+20:down,+20:down,\
 +20:down,+20:down,+20:down,+20:down,+20:down,+20:down,+20:down"""
 env = ["PS1_CONFIRM=modern"]
@@ -212,7 +220,7 @@ run_full = true
 # The same walk with original: every icon stays native.
 from_save = "opening"
 input = """wait:0x800F51C0=0/1500:triangle@45,\
-+60:down,+30:down,+30:down,+30:down,+30:circle,wait:0x800F51C0=0x4A/300,\
+wait:0x800F4E70=9/600:down@30,+30:circle,wait:0x800F51C0=0x4A/300,\
 +150:circle,+200:square/400,+20:down,+20:down,+20:down,+20:down,+20:down,+20:down,\
 +20:down,+20:down,+20:down,+20:down,+20:down,+20:down,+20:down"""
 expect = ['wait:0x800F51C0=0x4A/300 met']
@@ -296,7 +304,7 @@ shots = 0
 from_save = "opening"
 input = """wait:0x800F51C0=14/1500,+200:down,+60:circle,+150:left,+100:circle,+100:circle,+100:circle,+100:circle,+250:cross,+300:cross,+300:circle,+300:cross,wait:0x800F51C0=0x3F/3000,\
 wait:0x800F51C0=14/3000,+200:up,+100:circle,+150:left,+200:l1,+200:r2,+60:r2,+60:l2,+150:triangle,wait:0x800F51C0=0x3F/3000,\
-wait:0x800F51C0=0/1500:triangle@45,+60:down,+30:down,+30:circle,wait:0x800F51C0=0x47/300,\
+wait:0x800F51C0=0/1500:triangle@45,wait:0x800F4E70=6/600:down@30,+30:circle,wait:0x800F51C0=0x47/300,\
 +200:circle,+120:circle,+200:circle,+200:up,+60:circle,+150:circle,wait:0x800F51C0=0x47/61"""
 env = ["PS1_DEBUG_CHEST=3005,6000", "PS1_DEBUG=1", "PS1_CHEATS=invincible",
        "PS1_CHEST_LIMITS=modern", "PS1_DEBUG_CHEST_FILL=256", "PS1_FLAGS=saveanywhere"]
@@ -428,7 +436,7 @@ seconds = 30
 shots = 0
 from_save = "opening"
 input = """wait:0x800F51C0=0/1500:triangle@45,\
-+60:down,+30:down,+30:circle,wait:0x800F51C0=0x47/300,\
+wait:0x800F4E70=6/600:down@30,+30:circle,wait:0x800F51C0=0x47/300,\
 +200:circle,+120:circle,+200:circle,+200:up,+60:circle,+150:circle,wait:0x800F51C0=0x47/61"""
 env = ["PS1_FLAGS=saveanywhere"]
 # Card I/O is BIOS-level and instant; "Saving..." becomes "Game saved." within
@@ -452,7 +460,7 @@ seconds = 30
 shots = 0
 from_save = "opening"
 input = """wait:0x800F51C0=0/1500:triangle@45,\
-+60:down,+30:down,+30:circle,wait:0x800F51C0=0x47/300,\
+wait:0x800F4E70=6/600:down@30,+30:circle,wait:0x800F51C0=0x47/300,\
 +200:circle,+120:down,+60:circle,+200:circle,+150:circle,wait:0x800F51C0=0x47/61"""
 env = ["PS1_FLAGS=saveanywhere"]
 # Stops at the marker once "Game saved." is dismissed (see save-overwrite).
@@ -466,7 +474,7 @@ shots = 0
 from_save = "opening"
 from_card = "save-slot2"
 load = """1300:start/20,1800:circle/20,2200:down,2500:circle/20,3000:up,3100:circle/20,\
-3700:circle/20,wait:0x800F51C0=0x3F/4000"""
+wait:0x800F196C=1/4000,wait:0x800F51C0=0x3F/600"""
 input = "wait:0x800F51C0=0/1500:triangle@45"
 expect = ['wait:0x800F51C0=0/1500:triangle@45 met']
 
@@ -480,8 +488,8 @@ name = "save-list-slot1"  # overwrite slot 1 (card 1 file 1): "Overwrite?" > YES
 seconds = 30
 shots = 0
 from_save = "opening"
-load = """1300:start/20,1800:circle/20,2400:circle/20,wait:0x800F51C0=0x3F/4000"""
-input = """wait:0x800F51C0=0/1500:triangle@45,+60:down,+30:down,+30:circle,wait:0x800F51C0=0x47/300,+200:circle,+200:circle,+200:up,+60:circle,+150:circle,wait:0x800F51C0=0x47/61"""
+load = """1300:start/20,1800:circle/20,2400:circle/20,wait:0x800F196C=1/4000,wait:0x800F51C0=0x3F/600"""
+input = """wait:0x800F51C0=0/1500:triangle@45,wait:0x800F4E70=6/600:down@30,+30:circle,wait:0x800F51C0=0x47/300,+200:circle,+200:circle,+200:up,+60:circle,+150:circle,wait:0x800F51C0=0x47/61"""
 env = ["PS1_FLAGS=saveanywhere", "PS1_SAVE_LIST=list"]
 expect = ['\[savelist\] vsync=\d+ save list on card 1', '\[MemCard\] wrote .*card1\.mcd',
           'wait:0x800F51C0=0x47/61 met']
@@ -493,7 +501,7 @@ seconds = 30
 shots = 0
 from_save = "opening"
 from_card = "save-list-slot1"
-load = """1300:start/20,1800:circle/20,2400:circle/20,wait:0x800F51C0=0x3F/4000"""
+load = """1300:start/20,1800:circle/20,2400:circle/20,wait:0x800F196C=1/4000,wait:0x800F51C0=0x3F/600"""
 input = "wait:0x800F51C0=0/1500:triangle@45"
 env = ["PS1_SAVE_LIST=list"]
 expect = ['\[savelist\] vsync=\d+ load list on card 1', 'wait:0x800F51C0=0/1500:triangle@45 met']
@@ -503,8 +511,8 @@ name = "save-list-slot7"  # R1 to card 2, down to its file 2: slot 7, a new save
 seconds = 30
 shots = 0
 from_save = "opening"
-load = """1300:start/20,1800:circle/20,2400:circle/20,wait:0x800F51C0=0x3F/4000"""
-input = """wait:0x800F51C0=0/1500:triangle@45,+60:down,+30:down,+30:circle,wait:0x800F51C0=0x47/300,+200:circle,+200:r1,+60:down,+60:circle,+200:circle,+150:circle,wait:0x800F51C0=0x47/61"""
+load = """1300:start/20,1800:circle/20,2400:circle/20,wait:0x800F196C=1/4000,wait:0x800F51C0=0x3F/600"""
+input = """wait:0x800F51C0=0/1500:triangle@45,wait:0x800F4E70=6/600:down@30,+30:circle,wait:0x800F51C0=0x47/300,+200:circle,+200:r1,+60:down,+60:circle,+200:circle,+150:circle,wait:0x800F51C0=0x47/61"""
 env = ["PS1_FLAGS=saveanywhere", "PS1_SAVE_LIST=list"]
 expect = ['\[savelist\] vsync=\d+ card 2 \(slots 6-10\)', '\[MemCard\] wrote .*card2\.mcd',
           'wait:0x800F51C0=0x47/61 met']
@@ -516,7 +524,7 @@ seconds = 30
 shots = 0
 from_save = "opening"
 from_card = "save-list-slot7"
-load = """1300:start/20,1800:circle/20,2400:circle/20,wait:0x800F51C0=0x3F/4000"""
+load = """1300:start/20,1800:circle/20,2400:circle/20,wait:0x800F196C=1/4000,wait:0x800F51C0=0x3F/600"""
 input = "wait:0x800F51C0=0/1500:triangle@45"
 env = ["PS1_SAVE_LIST=list"]
 expect = ['\[savelist\] vsync=\d+ load list on card 2', 'wait:0x800F51C0=0/1500:triangle@45 met']
@@ -526,8 +534,8 @@ name = "save-list-slot50"  # L1 wraps to card 10, down x4 to its file 5: slot 50
 seconds = 30
 shots = 0
 from_save = "opening"
-load = """1300:start/20,1800:circle/20,2400:circle/20,wait:0x800F51C0=0x3F/4000"""
-input = """wait:0x800F51C0=0/1500:triangle@45,+60:down,+30:down,+30:circle,wait:0x800F51C0=0x47/300,+200:circle,+200:l1,+60:down,+30:down,+30:down,+30:down,+60:circle,+200:circle,+150:circle,wait:0x800F51C0=0x47/61"""
+load = """1300:start/20,1800:circle/20,2400:circle/20,wait:0x800F196C=1/4000,wait:0x800F51C0=0x3F/600"""
+input = """wait:0x800F51C0=0/1500:triangle@45,wait:0x800F4E70=6/600:down@30,+30:circle,wait:0x800F51C0=0x47/300,+200:circle,+200:l1,+60:down,+30:down,+30:down,+30:down,+60:circle,+200:circle,+150:circle,wait:0x800F51C0=0x47/61"""
 env = ["PS1_FLAGS=saveanywhere", "PS1_SAVE_LIST=list"]
 expect = ['\[savelist\] vsync=\d+ card 10 \(slots 46-50\)', '\[MemCard\] wrote .*card10\.mcd',
           'wait:0x800F51C0=0x47/61 met']
@@ -539,7 +547,7 @@ seconds = 30
 shots = 0
 from_save = "opening"
 from_card = "save-list-slot50"
-load = """1300:start/20,1800:circle/20,2400:circle/20,wait:0x800F51C0=0x3F/4000"""
+load = """1300:start/20,1800:circle/20,2400:circle/20,wait:0x800F196C=1/4000,wait:0x800F51C0=0x3F/600"""
 input = "wait:0x800F51C0=0/1500:triangle@45"
 env = ["PS1_SAVE_LIST=list"]
 expect = ['\[savelist\] vsync=\d+ load list on card 10', 'wait:0x800F51C0=0/1500:triangle@45 met']
@@ -634,8 +642,8 @@ name = "map-field-button-16x9"
 seconds = 30
 from_save = "wine-cellar"
 input = """wait:0x800F51C0=0/1500:triangle@45,+60:cross,wait:0x800F51C0=0x3F/600:cross@60,\
-+60:map/8,wait:0x800F51C0=6/300,+300:cross,wait:0x800F51C0=0x3F/600,\
-+120:triangle,wait:0x800F51C0=0/300,+120:l3/1"""
++300:map/8,wait:0x800F51C0=6/300,+500:cross,wait:0x800F51C0=0x3F/600,\
++120:triangle,wait:0x800F51C0=0/300,+300:l3/1"""
 env = ["PS1_ASPECT=16:9"]
 shots = 10
 expect = ['\[display\] widescreen 16:9 \(428 wide\)', '\[map\] map requested',
@@ -643,6 +651,9 @@ expect = ['\[display\] widescreen 16:9 \(428 wide\)', '\[map\] map requested',
           'wait:0x800F51C0=0x3F/600 met', 'wait:0x800F51C0=0/300 met',
           'full-screen menu open: 4:3', 'full-screen menu closed: wide', 'vsync=\d+ down l3']
 forbid = ['\[map\] map not available', '\[forest\] map:']
+# The gaps between presses are a few hundred VBlanks: shots come from the
+# host's present loop, which a loaded host (parallel runs) can starve for
+# ~300 VBlanks at speed 8, and a window without shots fails.
 # Wide whenever the field is up, in every shot (no flicker to 4:3), the
 # COMMAND popup included; the map screen, a full-screen menu, is pillarboxed
 # 4:3 (its hires_ shots, if any, are the 320-wide centre).
@@ -732,7 +743,7 @@ seconds = 40
 shots = 10
 from_save = "wine-cellar"
 input = """wait:0x800F51C0=0/1500:triangle@45,+60:cross,wait:0x800F51C0=0x3F/600:cross@60,\
-+60:map/8,wait:0x800F51C0=6/300,+90:left/80,+100:up/80,+100:right/80,+100:down/80,\
++300:map/8,wait:0x800F51C0=6/300,+90:left/80,+100:up/80,+100:right/80,+100:down/80,\
 +100:l3/1"""
 expect = ['wait:0x800F51C0=6/300 met', 'vsync=\d+ down l3']
 [[checkpoint.pixels]]
@@ -850,7 +861,7 @@ from_save = "snowfly-forest"
 input = """wait:0x800F18B4=10/6000,wait:0x800F51C0=6/1500:map@120,\
 +300:cross,wait:0x800F51C0=0x3F/600:cross@60,\
 wait:0x800F51C0=0/3000:triangle@45,\
-+60:down,+30:down,+30:down,+30:circle,wait:0x800F51C0=0x47/300,\
+wait:0x800F4E70=6/600:down@30,+30:circle,wait:0x800F51C0=0x47/300,\
 +200:circle,+120:circle,+200:circle,+200:up,+60:circle,+150:circle,wait:0x800F51C0=0x47/61"""
 env = ["PS1_FLAGS=saveanywhere", "PS1_SAVE_LIST=classic", "PS1_DEBUG=1",
        "PS1_CHEATS=invincible", "PS1_WARP=40:1,40:5,40:10"]

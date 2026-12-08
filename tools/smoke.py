@@ -73,6 +73,9 @@ def ppm_to_png(ppm, png):
         return None
     w, h = int(m.group(1)), int(m.group(2))
     rgb = data[m.end():m.end() + w * h * 3]
+    if len(rgb) < w * h * 3:
+        # Cut short: the run was stopped while the runtime was writing it.
+        return None
     write_png(png, w, h, rgb)
     sample = rgb[::97]
     return sum(sample) / max(1, len(sample))
@@ -283,6 +286,11 @@ def main():
         png = ppm[:-4] + ".png"
         b = ppm_to_png(ppm, png)
         os.remove(ppm)
+        if b is None:
+            # A dump cut short when the run was stopped (a run ended by
+            # --stop-when or the timeout can catch the runtime mid-write): not
+            # a shot. Counting it once crashed this report (no summary.txt).
+            continue
         name = os.path.basename(png)
         (disp_rows if name.startswith("disp_") else
          filt_rows if name.startswith("filt_") else

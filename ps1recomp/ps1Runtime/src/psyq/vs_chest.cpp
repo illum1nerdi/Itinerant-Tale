@@ -89,7 +89,11 @@ constexpr uint32_t fnPackageGameSaveData = 0x801037E8;
 // Test aid only (PS1_DEBUG_CHEST).
 constexpr uint32_t fnExamine = 0x800743E0;      // BATTLE: open the examined object
 constexpr uint32_t kExamineObject = 0x800F1910; // D_800F1910.unk0
-constexpr uint32_t kBattleMode = 0x800F196C;    // D_800F196C: 9 = examining
+constexpr uint32_t kBattleMode = 0x800F196C;    // D_800F196C: 1 = free to move, 9 = examining
+constexpr uint32_t kZndCdFile = 0x800F18A0;     // zoneContext.zndCdFile (loading)
+constexpr uint32_t kMpdCdFile = 0x800F18D8;     // zoneContext.mpdCdFile (loading)
+constexpr uint32_t kTransition = 0x800F1A48;    // vs_battle_screenTransitionStep
+constexpr int kDebugSettleFrames = 30;          // field idle this long before a debug open
 constexpr uint32_t kFakeObject = 0x8000FF00;
 
 // --- Save file layout (vs_Savedata, 0x5C00 bytes in a 3-block card file). ---
@@ -115,6 +119,7 @@ bool g_saveTried = false;
 bool g_findTried = false;   // ... and the silent card read   // this chest visit already tried the silent save
 // PS1_DEBUG_CHEST=<vsync>[,<vsync>...]: open a chest at each (test aid).
 std::vector<uint32_t> g_debugOpenAt;
+int g_debugIdle = 0; // field frames in a row the field has been idle
 
 // ram/rd*/wr*/callGuest: runtime/psyq/vs_guest.h.
 
@@ -996,8 +1001,8 @@ void hook_chest_menu(recomp_context *ctx) {
   }
 }
 
-// PS1_DEBUG_CHEST=<vsync>: once the field menu is closed after that VBlank,
-// open a chest where Ashley stands (what a save point's chest does). Test aid.
+// PS1_DEBUG_CHEST=<vsync>: once the field is idle (no menu, no load) after
+// that VBlank, open a chest where Ashley stands (what a save point's chest does). Test aid.
 void hook_chest_debug(recomp_context *ctx) {
   vs_warp_frame(ctx);   // PS1_WARP (vs_warp.cpp)
   vs_actions_frame(ctx); // PS1_DEBUG_ACTIONS (vs_actions.cpp)
@@ -1017,8 +1022,18 @@ void hook_chest_debug(recomp_context *ctx) {
   }
   if (g_debugOpenAt.empty())
     return;
-  if (now < g_debugOpenAt.front() || rd8(ctx, kMenuState) != 0x3F)
+  // Only once the field is up and idle (as vs_warp.cpp's fieldIdle): Ashley
+  // free to move, no menu, no screen transition, no zone/room file loading,
+  // for kDebugSettleFrames field frames. A host slowed down (parallel test
+  // runs) can still be loading the room at the given VBlank; a chest opened
+  // then left the screen black and the field ignoring the pad for good.
+  const bool idle = rd32(ctx, kBattleMode) == 1 && rd8(ctx, kMenuState) == 0x3F &&
+                    rd8(ctx, kTransition) == 0 && rd32(ctx, kZndCdFile) == 0 &&
+                    rd32(ctx, kMpdCdFile) == 0;
+  g_debugIdle = idle ? g_debugIdle + 1 : 0;
+  if (now < g_debugOpenAt.front() || g_debugIdle < kDebugSettleFrames)
     return;
+  g_debugIdle = 0;
   g_debugOpenAt.erase(g_debugOpenAt.begin());
   fmt::print("[chest] vsync={} debug: opening a chest\n", now);
   // What examining a save point's container does: BATTLE's examine mode
