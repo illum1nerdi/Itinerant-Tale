@@ -25,6 +25,8 @@
 
 #include <fmt/format.h>
 
+#include "runtime/release.h"
+
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -32,9 +34,13 @@
 
 namespace {
 
-constexpr uint32_t kBattleExecReturn = 0x80079924; // vs_battle_exec+0x78 jal + 8
-constexpr uint32_t kMenuState = 0x800F51C0;
-constexpr uint32_t kControlMode = 0x800F196C;
+// USA addresses; another release's come from its table (runtime/release.h),
+// and 0 means "not ported": the check then answers the safe way.
+uint32_t battleExecReturn() { // vs_battle_exec+0x78 jal + 8
+  return ps1::release::addr("vs.battle_exec_return", 0x80079924);
+}
+uint32_t menuStateAddr() { return ps1::release::addr("vs.menu_state", 0x800F51C0); }
+uint32_t controlModeAddr() { return ps1::release::addr("vs.control_mode", 0x800F196C); }
 
 std::atomic<bool> g_seen{false}; // the hook ran: this is Vagrant Story
 std::atomic<bool> g_inBattle{false};
@@ -43,7 +49,8 @@ std::atomic<uint32_t> g_padReads{0}; // the game's pad reads: one per game frame
 
 void hook_pad_read(recomp_context *ctx) {
   g_padReads.fetch_add(1, std::memory_order_relaxed);
-  g_inBattle.store(ctx->r[31] == kBattleExecReturn, std::memory_order_relaxed);
+  const uint32_t ret = battleExecReturn();
+  g_inBattle.store(ret != 0 && ctx->r[31] == ret, std::memory_order_relaxed);
   g_seen.store(true, std::memory_order_relaxed);
 }
 
@@ -145,10 +152,13 @@ bool vs_menu_owns_pad(const uint8_t *ram) {
     return false; // another game, or before the first pad read
   if (!g_inBattle.load(std::memory_order_relaxed))
     return true;
-  if ((ram[kMenuState & 0x1FFFFF] & 0x3F) != 0x3F)
+  const uint32_t menuState = menuStateAddr(), controlMode = controlModeAddr();
+  if (!menuState || !controlMode)
+    return false; // not ported: leave the buttons as the game has them
+  if ((ram[menuState & 0x1FFFFF] & 0x3F) != 0x3F)
     return true;
   uint32_t mode;
-  std::memcpy(&mode, ram + (kControlMode & 0x1FFFFF), 4);
+  std::memcpy(&mode, ram + (controlMode & 0x1FFFFF), 4);
   return mode == 3 || mode == 5;
 }
 
@@ -208,10 +218,13 @@ void vs_map_request() {
 bool vs_field_menu_allowed(const uint8_t *ram) {
   if (!g_seen.load(std::memory_order_relaxed) || !g_inBattle.load(std::memory_order_relaxed))
     return false;
-  if (ram[kMenuState & 0x1FFFFF] != 0x3F)
+  const uint32_t menuState = menuStateAddr(), controlMode = controlModeAddr();
+  if (!menuState || !controlMode)
+    return false;
+  if (ram[menuState & 0x1FFFFF] != 0x3F)
     return false;
   uint32_t mode;
-  std::memcpy(&mode, ram + (kControlMode & 0x1FFFFF), 4);
+  std::memcpy(&mode, ram + (controlMode & 0x1FFFFF), 4);
   return mode == 1;
 }
 

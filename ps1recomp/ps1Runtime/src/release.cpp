@@ -96,7 +96,9 @@ bool select(const std::string &serial, const std::string &generatedDir, std::str
     g_info.video = k->video;
     g_info.language = k->language;
   }
-  g_info.base = serial.empty() || serial == kBaseSerial;
+  // A serial that isn't a Vagrant Story release (another game on this
+  // runtime) is not gated: only the known non-base releases are.
+  g_info.base = serial.empty() || serial == kBaseSerial || !find(serial);
   if (g_info.base)
     return true;
   // The four Japanese serials share one disc: one table, under SLPS-02377.

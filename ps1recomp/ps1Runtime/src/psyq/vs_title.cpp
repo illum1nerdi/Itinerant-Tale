@@ -19,12 +19,15 @@
 #include "runtime/psyq/psyq_registry.h"
 #include "runtime/psyq/psyq_state.h"
 
+#include "runtime/release.h"
+
 #include <atomic>
 #include <cstdint>
 
 namespace {
 
-constexpr uint32_t kWheelFrameReturn = 0x800716E4; // vs_title_exec's per-frame drawTitleMenu
+// vs_title_exec's per-frame drawTitleMenu return; 0: not ported on this release.
+uint32_t wheelFrameReturn() { return ps1::release::addr("vs.title_wheel_return", 0x800716E4); }
 
 std::atomic<bool> g_wheelSeen{false};
 std::atomic<uint32_t> g_wheelVsync{0};      // the VBlank the wheel last drew
@@ -37,7 +40,8 @@ uint32_t vsyncNow() {
 }
 
 void hook_title_menu(recomp_context *ctx) {
-  if (ctx->r[31] != kWheelFrameReturn)
+  const uint32_t ret = wheelFrameReturn();
+  if (ret == 0 || ctx->r[31] != ret)
     return;
   const uint32_t now = vsyncNow();
   g_wheelVsync.store(now, std::memory_order_relaxed);

@@ -32,7 +32,8 @@ struct Info {
   bool tableLoaded = false;
 };
 
-/// Chooses the release from the disc's serial. A non-base serial loads
+/// Chooses the release from the disc's serial. A serial that is no Vagrant
+/// Story release (another game) counts as the base: nothing is gated. A non-base serial loads
 /// `<generatedDir>/<serial>.toml`; without it (or on a parse error) the
 /// release is still non-base, with an empty table, and `err` says why.
 bool select(const std::string &serial, const std::string &generatedDir, std::string &err);

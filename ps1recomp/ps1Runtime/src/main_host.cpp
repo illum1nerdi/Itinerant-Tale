@@ -66,6 +66,7 @@
 #include <runtime/gpu/host_screen.h>
 #include <runtime/cdrom/game_files.h>
 #include <runtime/ui/first_boot.h>
+#include <runtime/release.h>
 #include <runtime/ui/strings.h>
 #include <runtime/ui/game_files_page.h>
 #include <runtime/ui/native_file_dialog.h>
@@ -4232,6 +4233,56 @@ int main(int argc, char *argv[]) {
     }
   }
 
+  // Which release is this? A known Vagrant Story serial that isn't the base
+  // (USA) release runs on the interpreter with generated/<serial>.toml as its
+  // metadata and address table: the recompiled code and every hook address
+  // are the USA build's (runtime/release.h, docs/notes/international.md).
+  // Another game, or no disc: the base release, nothing gated.
+  if (fs.image()) {
+    std::string serial;
+    {
+      auto lock = fs.lockImage();
+      const auto id = ps1::cdrom::identify(*fs.image());
+      if (id.filesystem)
+        serial = id.serial; // a serial that isn't a VS release selects the base
+    }
+    std::string err;
+    if (!ps1::release::select(serial, "generated", err))
+      fmt::print(stderr, "[release] {}: {}\n", serial, err);
+    const auto &rel = ps1::release::current();
+    if (!serial.empty())
+      fmt::print("[release] {} {} ({}, {}, {}){}\n", serial, rel.id, rel.name, rel.video,
+                 rel.language, rel.base ? "" : "; interpreter, ported addresses only");
+    if (!rel.base) {
+      // Config addresses are the USA build's: swap in this release's, and turn
+      // a feature off when any address it needs didn't port.
+      auto &c = g_loadTurboCfg;
+      const uint32_t b = ps1::release::addr("load_turbo.busy_word", c.busyWord);
+      const uint32_t st = ps1::release::addr("load_turbo.state_byte", c.stateByte);
+      const uint32_t gt = ps1::release::addr("load_turbo.gate_word", c.gateWord);
+      const uint32_t tick = ps1::release::addr("load_turbo.tick_u16", c.tickWord);
+      bool ok = b && st && gt && c.moduleWords.size() == 2;
+      std::vector<std::pair<uint32_t, uint32_t>> words;
+      for (size_t i = 0; ok && i < c.moduleWords.size(); ++i) {
+        const auto a = ps1::release::addr(fmt::format("load_turbo.module_word{}", i).c_str(),
+                                          c.moduleWords[i].first);
+        const auto v = ps1::release::addr(
+            fmt::format("load_turbo.module_word{}.value", i).c_str(), c.moduleWords[i].second);
+        ok = a && v;
+        words.emplace_back(a, v);
+      }
+      if (ok) {
+        c.busyWord = b, c.stateByte = st, c.gateWord = gt, c.tickWord = tick;
+        c.moduleWords = std::move(words);
+      } else if (c.speed > 0.0) {
+        fmt::print(stderr, "[release] load turbo is off on {}: not ported\n", rel.serial);
+        c = LoadTurboConfig{}; // and none of the USA words stay in use
+      }
+      if (firstPersonFlag)
+        firstPersonFlag = ps1::release::addr("input.first_person_flag", firstPersonFlag);
+    }
+  }
+
   // The boot EXE. With the config's exe_path (a dev copy, extracted/) and a
   // mounted disc that is one of the known dumps' releases ([disc]
   // known_dumps: the release the code was recompiled from), it is read from
@@ -4410,9 +4461,22 @@ int main(int argc, char *argv[]) {
       fmt::print("[cpu] this build has no recompiled code: using the interpreter\n");
     be = ps1::cpu::Backend::Interp;
 #endif
+    if (!ps1::release::isBase()) {
+      // The recompiled code is the USA build's.
+      if (be != ps1::cpu::Backend::Interp)
+        fmt::print("[cpu] {} has no recompiled code: using the interpreter\n",
+                   ps1::release::current().serial);
+      be = ps1::cpu::Backend::Interp;
+      // Never the USA metadata on another release: without its table, no
+      // metadata (no HLE replacements, patches or hooks).
+      metadata = ps1::release::current().table;
+      if (metadata.empty())
+        fmt::print(stderr, "[cpu] no address table for {}: running without metadata\n",
+                   ps1::release::current().serial);
+    }
     ps1::cpu::setBackend(be);
     g_cpuMetadata = metadata; // a save state loaded on recomp switches over
-    if (be == ps1::cpu::Backend::Interp) {
+    if (be == ps1::cpu::Backend::Interp && !metadata.empty()) {
       std::string err;
       if (!ps1::interp::Interpreter::instance().loadMetadata(metadata, err))
         fmt::print(stderr, "[cpu] interpreter metadata {}: {} -- running without hooks\n",
@@ -4478,7 +4542,7 @@ int main(int argc, char *argv[]) {
         auto &st = ps1::psyq::psyq_state();
         st.rcntTickAddr = readU32("rcnt_tick_addr");
         st.rcntTicksPerVBlank = readU32("rcnt_ticks_per_vblank");
-        st.gpuEnvAddr = readU32("gpu_env_addr");
+        st.gpuEnvAddr = ps1::release::addr("timing.gpu_env_addr", readU32("gpu_env_addr"));
         st.intrStackTop = readU32("intr_stack_top");
         if (st.intrStackTop != 0)
           fmt::print("[timing] interrupt stack top at 0x{:08X}\n", st.intrStackTop);
@@ -5460,13 +5524,19 @@ int main(int argc, char *argv[]) {
           // Full-screen menus and cutscenes are 4:3 (vs_widescreen.cpp; a
           // cutscene switches at BATTLE's frame swap, this only follows).
           static bool lastMenu = false;
-          const bool menu = vs_fullscreen_menu(memory.read8(0x800F51C0));
+          // (USA addresses; off where the release didn't port them.)
+          const uint32_t menuAddr = ps1::release::addr("vs.menu_state", 0x800F51C0);
+          const uint32_t bw0 = ps1::release::addr("load_turbo.module_word0", 0x8009723C);
+          const uint32_t bw1 = ps1::release::addr("load_turbo.module_word1", 0x800C8C50);
+          const bool menu = menuAddr && vs_fullscreen_menu(memory.read8(menuAddr));
           if (menu != lastMenu)
             fmt::print(stderr, "[display] vsync={} full-screen menu {}: {}\n", newCount,
                        menu ? "open" : "closed", menu ? "4:3" : "wide");
           lastMenu = menu;
           const bool battle =
-              memory.read32(0x8009723C) == 0x3C071F80u && memory.read32(0x800C8C50) == 0x27BDFFD8u;
+              bw0 && bw1 &&
+              memory.read32(bw0) == ps1::release::addr("load_turbo.module_word0.value", 0x3C071F80u) &&
+              memory.read32(bw1) == ps1::release::addr("load_turbo.module_word1.value", 0x27BDFFD8u);
           gpu.setPillarbox(menu || vs_cutscene_43(battle));
         }
         auto grab = [&](ps1::debug::BugReportFrame &f) {
