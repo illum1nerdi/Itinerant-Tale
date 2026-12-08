@@ -388,3 +388,44 @@ vec3 screenFilter(vec2 uv, vec2 fragCoord) {
     return lcd(uv);
   return sharpBilinear(uv);
 }
+
+// ---- black frame insertion: beam simulation --------------------------------
+//
+// A rolling scan, like a CRT's electron beam, on a display refreshing k times
+// per 60 Hz picture (frame_pacing.h): each refresh draws sub-frame `phase`
+// (0..k-1) of the sweep. Each pixel's light for one 60 Hz period, in linear
+// light, is emitted as a pulse that starts when the beam passes its row
+// (tubePos 0 at the top, 1 at the bottom, in sub-frames: tubePos * k) and
+// lasts as many sub-frames as its brightness needs (brightness x k x gain:
+// a bright pixel spreads over more sub-frames, a dark one fades sooner).
+// This refresh shows the part of the pulse inside [phase, phase + 1), from
+// this period's picture (`cur`) and the tail of the previous period's
+// (`prev`), whose bottom rows lit late. Adapted from the CRT beam simulator by
+// Mark Rejhon (Blur Busters) and Timothy Lottes, MIT licence, (c) 2024
+// (github.com/blurbusters/crt-beam-simulator; THIRD_PARTY.md): the
+// interval-overlap model and its sRGB conversions; per refresh rather than
+// on a free-running frame counter, so without its LCD anti-retention phase
+// drift.
+float beamToLinear(float c) {
+  return c > 0.04045 ? pow(c / 1.055 + 0.055 / 1.055, 2.4) : c / 12.92;
+}
+float beamToSrgb(float c) {
+  return clamp(c * 12.92, 0.0031308 * 12.92, pow(max(c, 0.0), 1.0 / 2.4) * 1.055 - 0.055);
+}
+vec3 beamToLinear(vec3 c) { return vec3(beamToLinear(c.r), beamToLinear(c.g), beamToLinear(c.b)); }
+vec3 beamToSrgb(vec3 c) { return vec3(beamToSrgb(c.r), beamToSrgb(c.g), beamToSrgb(c.b)); }
+
+vec3 beamOverlap(vec3 aStart, vec3 aEnd, float bStart, float bEnd) {
+  return max(vec3(0.0), min(aEnd, vec3(bEnd)) - max(aStart, vec3(bStart)));
+}
+
+vec3 beamSimulate(vec3 cur, vec3 prev, float tubePos, float phase, float frames, float gain) {
+  float scale = frames * gain;
+  vec3 lc = beamToLinear(clamp(cur, 0.0, 1.0)) * scale;
+  vec3 lp = beamToLinear(clamp(prev, 0.0, 1.0)) * scale;
+  float tube = clamp(tubePos, 0.0, 1.0) * frames;
+  vec3 sPrev = vec3(tube - frames), sCur = vec3(tube);
+  vec3 o = beamOverlap(sPrev, sPrev + lp, phase, phase + 1.0) +
+           beamOverlap(sCur, sCur + lc, phase, phase + 1.0);
+  return clamp(beamToSrgb(o), 0.0, 1.0);
+}

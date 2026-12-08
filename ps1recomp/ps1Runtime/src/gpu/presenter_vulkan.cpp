@@ -136,6 +136,9 @@ struct VulkanState {
   VkCommandBuffer cmd = VK_NULL_HANDLE;
   VkFence inFlight = VK_NULL_HANDLE;
   VkSemaphore imageReady = VK_NULL_HANDLE;
+  // Paced: signalled when the acquired image is really free (the previous
+  // present is on screen), so at most one frame waits for the display.
+  VkFence acquired = VK_NULL_HANDLE;
   bool submitted = false;
 
   // Host-visible staging for the composed frame (RGBA8, up to 1024x512).
@@ -207,8 +210,18 @@ struct FilterPush {
   int32_t stage; // 0: screen filter, 1: video-signal pass
   float gain, invGamma; // brightness gain, gamma exponent
   float res;            // texels per PS1 pixel (the internal resolution)
+  // Black frame insertion, beam simulation (frame_pacing.h): sub-frame,
+  // refreshes per 60 Hz (< 2: off), light gain, previous picture's row
+  // offset in the source (0: the same picture).
+  float beamPhase, beamFrames, beamGain, prevOff;
 };
-static_assert(sizeof(FilterPush) == 68);
+static_assert(sizeof(FilterPush) == 84);
+
+// Black frame insertion for one refresh's filter pass.
+struct BeamParams {
+  float phase = 0, frames = 0, gain = 0.7f, prevOff = 0;
+  float boost = 1.0f; // brightness gain multiplier (Full frame boost)
+};
 
 namespace {
 
@@ -780,6 +793,7 @@ bool PresenterVulkan::init(const std::string &windowTitle) {
   VkFenceCreateInfo fci{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
   VkSemaphoreCreateInfo sci{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
   if (v.vkCreateFence(v.device, &fci, nullptr, &v.inFlight) != VK_SUCCESS ||
+      v.vkCreateFence(v.device, &fci, nullptr, &v.acquired) != VK_SUCCESS ||
       v.vkCreateSemaphore(v.device, &sci, nullptr, &v.imageReady) != VK_SUCCESS)
     return fail("sync objects");
 
@@ -903,18 +917,20 @@ bool PresenterVulkan::createSwapchain() {
 
   // Not paced by the display, like the OpenGL presenter's swap interval 0:
   // the host loop presents each new guest frame as soon as it exists.
+  // Paced (black frame insertion, Classic Framerate): FIFO, every refresh,
+  // with as few images as allowed so no more than one frame queues.
   uint32_t nModes = 0;
   v.vkGetPhysicalDeviceSurfacePresentModesKHR(v.phys, v.surface, &nModes, nullptr);
   std::vector<VkPresentModeKHR> modes(nModes);
   v.vkGetPhysicalDeviceSurfacePresentModesKHR(v.phys, v.surface, &nModes, modes.data());
   VkPresentModeKHR mode = VK_PRESENT_MODE_FIFO_KHR;
   for (VkPresentModeKHR want : {VK_PRESENT_MODE_MAILBOX_KHR, VK_PRESENT_MODE_IMMEDIATE_KHR})
-    if (std::find(modes.begin(), modes.end(), want) != modes.end()) {
+    if (!paced_ && std::find(modes.begin(), modes.end(), want) != modes.end()) {
       mode = want;
       break;
     }
 
-  uint32_t count = caps.minImageCount + 1;
+  uint32_t count = paced_ ? std::max(2u, caps.minImageCount) : caps.minImageCount + 1;
   if (caps.maxImageCount && count > caps.maxImageCount)
     count = caps.maxImageCount;
 
@@ -1158,6 +1174,7 @@ static FilterPush makePush(const FilterParams &filter, uint32_t w, uint32_t h, c
   push.stage = stage;
   push.gain = brightnessGain(filter.brightness);
   push.invGamma = gammaExponent(filter.gamma);
+  push.beamGain = 0.7f;
   return push;
 }
 
@@ -1208,7 +1225,8 @@ static void recordSignal(VulkanState &v, const FilterParams &filter, uint32_t w,
 // video signal, the signal pass runs first and the filter reads its output.
 // `w` x `h`: the logical size; the source holds `res` texels per pixel.
 static void recordFilter(VulkanState &v, VkFramebuffer fb, VkExtent2D ext, const Viewport &vp,
-                         const FilterParams &filter, uint32_t w, uint32_t h, uint32_t res) {
+                         const FilterParams &filter, uint32_t w, uint32_t h, uint32_t res,
+                         const BeamParams &beam = BeamParams{}) {
   const bool sig = wantsSignal(v, filter);
   if (sig)
     recordSignal(v, filter, w, h, res);
@@ -1230,8 +1248,13 @@ static void recordFilter(VulkanState &v, VkFramebuffer fb, VkExtent2D ext, const
   const VkRect2D scissor{{vp.x, vp.y}, {static_cast<uint32_t>(vp.w), static_cast<uint32_t>(vp.h)}};
   v.vkCmdSetScissor(v.cmd, 0, 1, &scissor);
   // The signal pass's output is at PS1 resolution, in its own image.
-  const FilterPush push =
+  FilterPush push =
       sig ? makePush(filter, w, h, vp, 0) : makePush(filter, w, h, vp, 0, res, v.srcW, v.srcH);
+  push.gain *= beam.boost;
+  push.beamPhase = beam.phase;
+  push.beamFrames = beam.frames;
+  push.beamGain = beam.gain;
+  push.prevOff = sig ? 0.0f : beam.prevOff; // the signal pass ran on this picture only
   v.vkCmdPushConstants(v.cmd, v.pipeLayout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof push, &push);
   v.vkCmdDraw(v.cmd, 3, 1, 0, 0);
   v.vkCmdEndRenderPass(v.cmd);
@@ -1279,7 +1302,9 @@ bool PresenterVulkan::captureOne(const FilterParams &filter, uint32_t outW, uint
   if (filter.signal != VideoSignal::Rgb && !signalReady(v))
     return false;
   // "none" with a video signal takes the shader path too (its sharp mode).
-  const bool shaded = filter.filter != ScreenFilter::None || wantsSignal(v, filter) || adjusts(filter);
+  int shotPhase = 0, shotFrames = 0;
+  const bool shaded = filter.filter != ScreenFilter::None || wantsSignal(v, filter) || adjusts(filter) ||
+                      shotBeam(shotPhase, shotFrames);
   if (shaded && !v.pipeline)
     return false;
   if (v.submitted) {
@@ -1308,7 +1333,13 @@ bool PresenterVulkan::captureOne(const FilterParams &filter, uint32_t outW, uint
   recordUpload(w, h, shaded);
   constexpr VkPipelineStageFlags T = VK_PIPELINE_STAGE_TRANSFER_BIT;
   if (shaded) {
-    recordFilter(v, v.capFb, {outW, outH}, vp, filter, w / scale, h / scale, scale);
+    BeamParams beam; // PS1_SHOT_BEAM: a beam-simulation sub-frame
+    int phase = 0, frames = 0;
+    if (shotBeam(phase, frames)) {
+      beam.phase = static_cast<float>(phase);
+      beam.frames = static_cast<float>(frames);
+    }
+    recordFilter(v, v.capFb, {outW, outH}, vp, filter, w / scale, h / scale, scale, beam);
     barrier(v, v.capImg, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
             VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
             VK_ACCESS_TRANSFER_READ_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, T);
@@ -1357,48 +1388,147 @@ static constexpr bool kRecreateOnSuboptimal = false;
 static constexpr bool kRecreateOnSuboptimal = true;
 #endif
 
-void PresenterVulkan::renderFrame() {
-  if (!vk_ || !vk_->device || !window_)
+// An image awaitRefresh() acquired but never presented: its imageReady
+// signal was never waited on, so the semaphore is replaced (the image goes
+// back with the swapchain that is about to be made again).
+void PresenterVulkan::dropAcquired() {
+  if (!acquired_ || !vk_ || !vk_->device)
     return;
+  acquired_ = false;
   VulkanState &v = *vk_;
+  v.vkDeviceWaitIdle(v.device);
+  v.vkDestroySemaphore(v.device, v.imageReady, nullptr);
+  VkSemaphoreCreateInfo sci{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+  v.vkCreateSemaphore(v.device, &sci, nullptr, &v.imageReady);
+  needRecreate_ = true;
+}
 
-  // Compose the display area (15- or 24-bit, or the true-colour picture)
-  // exactly as the display dump does.
-  uint32_t w = 0, h = 0;
-  DisplayState ds;
-  // At an internal resolution, the N x picture (composed here, on the
-  // presenter's thread), `scale` texels per PS1 pixel.
-  uint32_t scale = 1;
-  composePresentSnapshot(gpu_, snapVram_, ds, rgb_, w, h, scale);
-  // A host menu (host_screen.h) replaces the game's picture.
-  const bool hostPic = hostScreen().copy(rgb_, w, h);
-  if (hostPic)
-    scale = 1;
-  drawOsd(rgb_, w, h, osd().fastForward.load(std::memory_order_relaxed),
-          osd().banner());
-  if (w == 0 || h == 0 || w > v.srcW || h > v.srcH)
+void PresenterVulkan::setPaced(bool on) {
+  if (on == paced_)
     return;
+  dropAcquired();
+  paced_ = on;
+  needRecreate_ = true; // FIFO and fewer images, or back to mailbox
+  havePic_ = false;
+}
 
-  // One frame in flight: the previous submit must be done before the
-  // staging buffer and command buffer are reused.
+// The swapchain exists and matches the window; false when there is nothing
+// to draw into (minimised, or not complete yet).
+bool PresenterVulkan::ensureSwapchain() {
+  VulkanState &v = *vk_;
+  int dw = 0, dh = 0;
+  SDL_Vulkan_GetDrawableSize(window_, &dw, &dh);
+  if (dw <= 0 || dh <= 0)
+    return false; // minimised
+  if (needRecreate_ || !v.swapchain || dw != lastDrawW_ || dh != lastDrawH_) {
+    dropAcquired(); // the image awaitRefresh() took goes with the old swapchain
+    if (!createSwapchain()) {
+      fmt::print(stderr, "[Vulkan] swapchain: {}\n", failure_);
+      return false;
+    }
+    if (needRecreate_ || !v.swapchain)
+      return false; // minimised, or not complete yet
+  }
+  return true;
+}
+
+// The previous submit is done: the staging buffer and command buffer are free.
+static void waitSubmitted(VulkanState &v) {
   if (v.submitted) {
     v.vkWaitForFences(v.device, 1, &v.inFlight, VK_TRUE, UINT64_MAX);
     v.vkResetFences(v.device, 1, &v.inFlight);
     v.submitted = false;
   }
+}
 
-  int dw = 0, dh = 0;
-  SDL_Vulkan_GetDrawableSize(window_, &dw, &dh);
-  if (dw <= 0 || dh <= 0)
-    return; // minimised
-  if (needRecreate_ || !v.swapchain || dw != lastDrawW_ || dh != lastDrawH_) {
-    if (!createSwapchain()) {
-      fmt::print(stderr, "[Vulkan] swapchain: {}\n", failure_);
-      return;
-    }
-    if (needRecreate_ || !v.swapchain)
-      return; // minimised, or not complete yet
+// Acquires the next swapchain image (signalling imageReady); with `wait`,
+// also waits until the image is really free. False if none.
+bool PresenterVulkan::acquire(uint32_t &idx, bool wait) {
+  VulkanState &v = *vk_;
+  if (wait)
+    v.vkResetFences(v.device, 1, &v.acquired);
+  VkResult r = v.vkAcquireNextImageKHR(v.device, v.swapchain, UINT64_MAX, v.imageReady,
+                                       wait ? v.acquired : VK_NULL_HANDLE, &idx);
+  if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_ERROR_SURFACE_LOST_KHR) {
+    needRecreate_ = true; // createSwapchain makes a new surface if it's lost
+    surfaceLost_ = surfaceLost_ || r == VK_ERROR_SURFACE_LOST_KHR;
+    return false;
   }
+  if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR)
+    return false;
+  if (r == VK_SUBOPTIMAL_KHR && kRecreateOnSuboptimal)
+    needRecreate_ = true; // still present this image
+  if (wait)
+    v.vkWaitForFences(v.device, 1, &v.acquired, VK_TRUE, UINT64_MAX);
+  return true;
+}
+
+int64_t PresenterVulkan::awaitRefresh() {
+  if (!paced_ || !vk_ || !vk_->device || !window_)
+    return steadyNowNs();
+  if (acquired_)
+    return acquiredAt_;
+  waitSubmitted(*vk_);
+  if (!ensureSwapchain() || !acquire(acquiredIdx_, true))
+    return 0; // nothing to wait on (minimised, swapchain being made)
+  acquired_ = true;
+  acquiredAt_ = steadyNowNs();
+  return acquiredAt_;
+}
+
+void PresenterVulkan::renderFrame() {
+  if (!vk_ || !vk_->device || !window_)
+    return;
+  VulkanState &v = *vk_;
+  const RefreshPlan plan = takePlan();
+
+  // Compose the display area (15- or 24-bit, or the true-colour picture)
+  // exactly as the display dump does. Paced, a held picture (Classic
+  // Framerate, the refreshes between two pictures) is the last one composed.
+  uint32_t w = 0, h = 0;
+  DisplayState ds;
+  // At an internal resolution, the N x picture (composed here, on the
+  // presenter's thread), `scale` texels per PS1 pixel.
+  uint32_t scale = 1;
+  bool hostPic = false;
+  if (!paced_ || plan.newPicture || !havePic_) {
+    if (paced_ && havePic_) { // the beam simulation's previous picture
+      std::swap(prevRgb_, rgb_);
+      prevW_ = picW_;
+      prevH_ = picH_;
+    }
+    composePresentSnapshot(gpu_, snapVram_, ds, rgb_, w, h, scale);
+    // A host menu (host_screen.h) replaces the game's picture.
+    hostPic = hostScreen().copy(rgb_, w, h);
+    if (hostPic)
+      scale = 1;
+    drawOsd(rgb_, w, h, osd().fastForward.load(std::memory_order_relaxed),
+            osd().banner());
+    picW_ = w;
+    picH_ = h;
+    picScale_ = scale;
+    picDs_ = ds;
+    picHost_ = hostPic;
+    havePic_ = true;
+  } else {
+    w = picW_;
+    h = picH_;
+    scale = picScale_;
+    ds = picDs_;
+    hostPic = picHost_;
+  }
+  // Paced, a refresh with nothing to show is black: every refresh presents,
+  // so the display keeps pacing the loop.
+  const bool noPicture = w == 0 || h == 0 || w > v.srcW || h > v.srcH;
+  if (noPicture && !paced_)
+    return;
+
+  // One frame in flight: the previous submit must be done before the
+  // staging buffer and command buffer are reused.
+  waitSubmitted(v);
+
+  if (!acquired_ && !ensureSwapchain())
+    return;
 
   // "none" keeps the transfer-only blit path; the other filters, and any
   // video signal but rgb, draw with the fragment shader (when its pipeline
@@ -1409,53 +1539,97 @@ void PresenterVulkan::renderFrame() {
   filter.frame = ps1::psyq::psyq_state().vsyncCounter.load(std::memory_order_relaxed);
   // Laid out every frame: follows the game's display mode and the window.
   const Viewport vp =
-      layoutPicture(static_cast<int>(v.extent.width), static_cast<int>(v.extent.height),
-                    static_cast<int>(w / scale), static_cast<int>(h / scale),
-                    !hostPic && displayLines480(ds), filter.scaling, wideWidth());
-  if (vp.w <= 0 || vp.h <= 0)
+      noPicture ? Viewport{}
+                : layoutPicture(static_cast<int>(v.extent.width), static_cast<int>(v.extent.height),
+                                static_cast<int>(w / scale), static_cast<int>(h / scale),
+                                !hostPic && displayLines480(ds), filter.scaling, wideWidth());
+  if ((vp.w <= 0 || vp.h <= 0) && !paced_)
     return;
+  bool black = paced_ && (!plan.lit || noPicture || vp.w <= 0 || vp.h <= 0);
+  // Black frame insertion's beam simulation and brightness boost draw with
+  // the shader.
+  const bool bfiShader = paced_ && (plan.beam || plan.gain != 1.0f);
   const bool shaded =
-      (filter.filter != ScreenFilter::None || wantsSignal(v, filter) || adjusts(filter)) &&
+      (filter.filter != ScreenFilter::None || wantsSignal(v, filter) || adjusts(filter) ||
+       bfiShader) &&
       filtersReady();
-  if (!shaded && !preparePrescale(vp, w, h))
-    return;
-  fillStaging(rgb_, w, h);
+  BeamParams beam;
+  uint32_t rows = h;
+  if (!black && !shaded && !preparePrescale(vp, w, h)) {
+    if (!paced_)
+      return;
+    black = true;
+  }
+  if (!black) {
+    fillStaging(rgb_, w, h);
+    if (shaded && paced_ && plan.beam) {
+      beam.phase = static_cast<float>(plan.beamPhase);
+      beam.frames = static_cast<float>(plan.beamFrames);
+      beam.gain = std::min(1.0f, 0.7f * plan.gain);
+      // The previous 60 Hz period's picture, stacked below this one, when
+      // it differs and fits.
+      if (!plan.beamPrevSame && prevW_ == w && prevH_ == h && 2 * h <= v.srcH &&
+          prevRgb_.size() >= static_cast<size_t>(w) * h * 3) {
+        uint8_t *dst = v.stagingPtr + static_cast<size_t>(w) * h * 4;
+        for (uint32_t i = 0, n = w * h; i < n; ++i) {
+          dst[i * 4 + 0] = prevRgb_[i * 3 + 0];
+          dst[i * 4 + 1] = prevRgb_[i * 3 + 1];
+          dst[i * 4 + 2] = prevRgb_[i * 3 + 2];
+          dst[i * 4 + 3] = 0xFF;
+        }
+        beam.prevOff = static_cast<float>(h);
+        rows = 2 * h;
+      }
+    } else if (shaded && paced_) {
+      beam.boost = plan.gain;
+    }
+  }
 
   uint32_t idx = 0;
-  VkResult r = v.vkAcquireNextImageKHR(v.device, v.swapchain, UINT64_MAX, v.imageReady,
-                                       VK_NULL_HANDLE, &idx);
-  if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_ERROR_SURFACE_LOST_KHR) {
-    needRecreate_ = true; // createSwapchain makes a new surface if it's lost
-    surfaceLost_ = surfaceLost_ || r == VK_ERROR_SURFACE_LOST_KHR;
+  if (acquired_) {
+    idx = acquiredIdx_;
+    acquired_ = false;
+  } else if (!acquire(idx, paced_)) {
     return;
   }
-  if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR)
-    return;
-  if (r == VK_SUBOPTIMAL_KHR && kRecreateOnSuboptimal)
-    needRecreate_ = true; // still present this image
   const VkImage swapImg = v.swapImages[idx];
 
   v.vkResetCommandBuffer(v.cmd, 0);
   VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
   bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
   v.vkBeginCommandBuffer(v.cmd, &bi);
-  recordUpload(w, h, shaded);
-  if (shaded) {
-    recordFilter(v, v.framebuffers[idx], v.extent, vp, filter, w / scale, h / scale, scale);
-    barrier(v, swapImg, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
-            VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, 0,
-            VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT);
-  } else {
-    recordBlit(v, swapImg, vp, w, h);
+  if (black) {
+    // Black frame insertion: the whole image black.
+    constexpr VkPipelineStageFlags T = VK_PIPELINE_STAGE_TRANSFER_BIT;
+    barrier(v, swapImg, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0,
+            VK_ACCESS_TRANSFER_WRITE_BIT, T, T);
+    const VkClearColorValue clear{{0.0f, 0.0f, 0.0f, 1.0f}};
+    const VkImageSubresourceRange whole{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    v.vkCmdClearColorImage(v.cmd, swapImg, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &clear, 1,
+                           &whole);
     barrier(v, swapImg, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
-            VK_ACCESS_TRANSFER_WRITE_BIT, 0, VK_PIPELINE_STAGE_TRANSFER_BIT,
-            VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT);
+            VK_ACCESS_TRANSFER_WRITE_BIT, 0, T, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT);
+  } else {
+    recordUpload(w, rows, shaded);
+    if (shaded) {
+      recordFilter(v, v.framebuffers[idx], v.extent, vp, filter, w / scale, h / scale, scale,
+                   beam);
+      barrier(v, swapImg, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+              VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, 0,
+              VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT);
+    } else {
+      recordBlit(v, swapImg, vp, w, h);
+      barrier(v, swapImg, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+              VK_ACCESS_TRANSFER_WRITE_BIT, 0, VK_PIPELINE_STAGE_TRANSFER_BIT,
+              VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT);
+    }
   }
   v.vkEndCommandBuffer(v.cmd);
 
   VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
-  const VkPipelineStageFlags waitStage =
-      shaded ? VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT : VK_PIPELINE_STAGE_TRANSFER_BIT;
+  const VkPipelineStageFlags waitStage = shaded && !black
+                                             ? VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
+                                             : VK_PIPELINE_STAGE_TRANSFER_BIT;
   si.waitSemaphoreCount = 1;
   si.pWaitSemaphores = &v.imageReady;
   si.pWaitDstStageMask = &waitStage;
@@ -1482,7 +1656,7 @@ void PresenterVulkan::renderFrame() {
   pi.swapchainCount = 1;
   pi.pSwapchains = &v.swapchain;
   pi.pImageIndices = &idx;
-  r = v.vkQueuePresentKHR(v.queue, &pi);
+  const VkResult r = v.vkQueuePresentKHR(v.queue, &pi);
   if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_ERROR_SURFACE_LOST_KHR ||
       (r == VK_SUBOPTIMAL_KHR && kRecreateOnSuboptimal))
     needRecreate_ = true;
@@ -1525,6 +1699,8 @@ void PresenterVulkan::destroy() {
         v.vkDestroySemaphore(v.device, v.imageReady, nullptr);
       if (v.inFlight)
         v.vkDestroyFence(v.device, v.inFlight, nullptr);
+      if (v.acquired)
+        v.vkDestroyFence(v.device, v.acquired, nullptr);
       if (v.pool)
         v.vkDestroyCommandPool(v.device, v.pool, nullptr);
       v.vkDestroyDevice(v.device, nullptr);

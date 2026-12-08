@@ -1,5 +1,6 @@
 #include "runtime/gpu/screen_filter.h"
 #include "runtime/gpu/widescreen.h"
+#include "runtime/gpu/frame_pacing.h"
 
 #include <algorithm>
 #include <cctype>
@@ -193,6 +194,32 @@ int applyDisplayToml(std::string_view text, FilterSettings &s, std::vector<std::
         continue;
       }
       s.setScaling(sc);
+    } else if (name == "black_frame_insertion") {
+      BfiMode m;
+      if (!v.is_string() || !parseBfiMode(v.as_string(), m)) {
+        errors.push_back(fmt::format("{}: expected \"off\", \"full\" or \"beam\"", where));
+        continue;
+      }
+      s.bfi.store(static_cast<int>(m), std::memory_order_relaxed);
+    } else if (name == "bfi_ratio") {
+      // Full frame at 240 Hz: lit + black refreshes.
+      if (!v.is_string() || (v.as_string() != "1+3" && v.as_string() != "2+2")) {
+        errors.push_back(fmt::format("{}: expected \"1+3\" or \"2+2\"", where));
+        continue;
+      }
+      s.bfiLit240.store(v.as_string() == "2+2" ? 2 : 1, std::memory_order_relaxed);
+    } else if (name == "bfi_boost") {
+      if (!v.is_integer() || (v.as_integer() != 0 && v.as_integer() != 25 && v.as_integer() != 50)) {
+        errors.push_back(fmt::format("{}: expected 0, 25 or 50 (percent)", where));
+        continue;
+      }
+      s.bfiBoost.store(static_cast<int>(v.as_integer()), std::memory_order_relaxed);
+    } else if (name == "classic_framerate") {
+      if (!v.is_boolean()) {
+        errors.push_back(fmt::format("{}: expected true or false", where));
+        continue;
+      }
+      s.classicFramerate.store(v.as_boolean(), std::memory_order_relaxed);
     } else if (name == "true_color" || name == "dither") {
       // Retired keys (older settings files): the Dithering setting replaces them.
     } else if (name == "dithering") {

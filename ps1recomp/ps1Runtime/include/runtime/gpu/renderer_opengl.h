@@ -20,6 +20,8 @@ public:
 
   // Upload VRAM texture and swap buffers
   void renderFrame() override;
+  void setPaced(bool on) override;
+  int64_t awaitRefresh() override;
 
   // Process SDL Events (close window, etc.)
   bool processEvents() override;
@@ -85,7 +87,28 @@ private:
     int texW = GPU::VRAM_WIDTH, texH = GPU::VRAM_HEIGHT;
   };
   Source uploadSnapshot();
-  void drawPicture(const Source &src, int fbW, int fbH, const FilterParams &filter);
+  // Black frame insertion for the filter pass (frame_pacing.h).
+  struct Beam {
+    float phase = 0, frames = 0, gain = 0.7f;
+    bool prev = false;   // prevTex_ holds the previous period's picture
+    float boost = 1.0f;  // brightness gain multiplier (Full frame boost)
+  };
+  void drawPicture(const Source &src, int fbW, int fbH, const FilterParams &filter,
+                   const Beam &beam);
+
+  // Paced presentation: the swap interval to set, the last swap's time, the
+  // picture on show (held between pictures) and the previous one (beam).
+  void swapPaced();
+  void copyToPrev(const Source &s);
+  bool swapDirty_ = false;
+  int64_t lastSwapNs_ = 0;
+  bool havePic_ = false;
+  Source lastSrc_{};
+  static constexpr int kPrevW = static_cast<int>(GPU::kHiResMaxW);
+  static constexpr int kPrevH = static_cast<int>(GPU::kHiResMaxH);
+  GLuint prevTex_ = 0, readFbo_ = 0, prevFbo_ = 0;
+  bool prevValid_ = false;
+  int prevW_ = 0, prevH_ = 0, prevScale_ = 1;
 };
 
 } // namespace ps1::gpu

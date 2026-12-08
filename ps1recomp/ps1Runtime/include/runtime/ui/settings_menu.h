@@ -12,12 +12,15 @@
 // Categories (L1/R1, or Left/Right on the category row at the top):
 //   Video     display mode, scaling, filter, scanline strength, signal, CRT
 //             curvature, brightness, gamma, dithering, internal resolution,
-//             geometry, aspect ratio
+//             geometry, aspect ratio, texture pack
+//   Motion    Classic Framerate, black frame insertion (mode, 240 Hz ratio,
+//             brightness boost; a photosensitivity line while on)
 //   Audio     volume, sound while fast forwarding
 //   Gameplay  confirm/cancel layout, storage chest, chest limits, save list,
 //             list paging, hold menu for map (and how long), fast-forward
 //             speed
 //   System    run the First Boot menu again, back to the title
+// (Motion sits after Gameplay so the older page numbers stay put.)
 
 #include "runtime/gpu/gpu.h"
 #include "runtime/gpu/screen_filter.h"
@@ -45,6 +48,10 @@ struct PortSettings {
   int internalRes = 1; // 1..4; takes effect on the next start
   int aspectRatio = 0; // a gpu::AspectRatio; takes effect on the next start
   std::string texturePack; // a folder in texture_packs/; "" for none (live)
+  bool classicFramerate = false; // 30 fps output (live)
+  int bfi = 0;       // a gpu::BfiMode (live)
+  int bfiLit240 = 1; // Full frame at 240 Hz: 1 (1+3) or 2 (2+2)
+  int bfiBoost = 0;  // percent: 0, 25, 50
   // Audio
   int volumePercent = 50; // 0..100, steps of 10
   bool fastForwardMute = false;
@@ -76,16 +83,22 @@ struct SettingsContext {
   int activeAspect = 0;
   /// The texture packs found (folder names, sorted).
   std::vector<std::string> texturePacks;
+  /// The display the window is on: its refresh (Hz, 0 unknown) and whether
+  /// it looked variable (VRR). Black frame insertion needs a whole multiple
+  /// of 60 Hz and no VRR.
+  double displayHz = 60.0;
+  bool displayVrr = false;
 };
 
 class SettingsMenu {
 public:
-  enum class Category { Video, Audio, Gameplay, System, Count };
+  enum class Category { Video, Audio, Gameplay, Motion, System, Count };
   /// Rows, by category; the order they are shown in.
   enum class Item {
     // Video
     DisplayMode, Scaling, Filter, Scanlines, Signal, Curvature, Brightness, Gamma, Dither,
-    InternalRes, Geometry, Aspect, TexturePack,
+    InternalRes, Geometry, Aspect, TexturePack, ClassicFramerate, Bfi, BfiRatio, BfiBoost,
+    BfiWarning, // a line, not a setting: shown while black frame insertion is on
     // Audio
     Volume, FastForwardAudio,
     // Gameplay
@@ -132,6 +145,8 @@ private:
   Row row(Item it) const;
   void change(Item it, int dir);
   std::string help(Item it) const;
+  /// Black frame insertion mode `m` (a gpu::BfiMode) can run on this display.
+  bool bfiModeUsable(int m) const;
 
   PortSettings values_;
   SettingsContext ctx_;

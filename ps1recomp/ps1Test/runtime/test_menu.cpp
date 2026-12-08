@@ -373,12 +373,14 @@ TEST(SettingsMenu, CategoriesCycleWithL1R1) {
   EXPECT_EQ(m.category(), Cat::Audio);
   m.handle(Action::NextPage);
   m.handle(Action::NextPage);
+  EXPECT_EQ(m.category(), Cat::Motion);
+  m.handle(Action::NextPage);
   EXPECT_EQ(m.category(), Cat::System);
   m.handle(Action::NextPage);
   EXPECT_EQ(m.category(), Cat::Video);
   m.handle(Action::PrevPage);
   EXPECT_EQ(m.category(), Cat::System);
-  EXPECT_EQ(m.view({}).pageInfo, "4/4");
+  EXPECT_EQ(m.view({}).pageInfo, "5/5");
 }
 
 TEST(SettingsMenu, LeftRightChangeTheRowUnderTheCursor) {
@@ -423,6 +425,86 @@ TEST(SettingsMenu, Geometry) {
   EXPECT_EQ(m.view({}).rows[geo].value, "Original");
   m.handle(Action::Left);
   EXPECT_TRUE(m.values().geometryClean);
+}
+
+// Classic Framerate and black frame insertion (frame_pacing.h): BFI greys
+// out with a hint when the display can't run it, steps over modes it can't,
+// shows the 240 Hz ratio only where it applies, and adds the photosensitivity
+// line while on.
+TEST(SettingsMenu, ClassicFramerateAndBlackFrameInsertion) {
+  auto toMotion = [](SettingsMenu &m) {
+    while (m.category() != Cat::Motion)
+      m.handle(Action::NextPage);
+  };
+  auto row = [](const SettingsMenu &m, Item it) {
+    const auto its = m.items();
+    const auto i = std::find(its.begin(), its.end(), it) - its.begin();
+    return i < static_cast<long>(its.size()) ? m.view({}).rows[i] : Row{};
+  };
+  auto moveTo = [](SettingsMenu &m, Item it) {
+    for (int n = 0; n < 40 && (m.cursor() < 0 || m.items()[m.cursor()] != it); ++n)
+      m.handle(Action::Down);
+  };
+  {
+    SettingsContext ctx;
+    ctx.displayHz = 144.0; // not a multiple of 60: nothing to choose
+    SettingsMenu m(PortSettings{}, ctx);
+    toMotion(m);
+    const Row r = row(m, Item::Bfi);
+    EXPECT_FALSE(r.enabled);
+    EXPECT_NE(r.value.find("144"), std::string::npos) << r.value;
+    EXPECT_FALSE(row(m, Item::BfiBoost).enabled);
+    const auto its = m.items();
+    EXPECT_EQ(std::find(its.begin(), its.end(), Item::BfiWarning), its.end());
+  }
+  {
+    SettingsContext ctx;
+    ctx.displayHz = 60.0; // Full frame only with Classic Framerate
+    SettingsMenu m(PortSettings{}, ctx);
+    toMotion(m);
+    EXPECT_FALSE(row(m, Item::Bfi).enabled);
+    moveTo(m, Item::ClassicFramerate);
+    m.handle(Action::Left); // On is on the left
+    EXPECT_TRUE(m.values().classicFramerate);
+    moveTo(m, Item::Bfi);
+    m.handle(Action::Right);
+    EXPECT_EQ(m.values().bfi, 1);
+    m.handle(Action::Right); // beam needs 120 Hz: stays Full frame
+    EXPECT_EQ(m.values().bfi, 1);
+    EXPECT_EQ(row(m, Item::Bfi).value, "Full frame");
+    const auto its = m.items();
+    EXPECT_NE(std::find(its.begin(), its.end(), Item::BfiWarning), its.end());
+    EXPECT_FALSE(row(m, Item::BfiRatio).enabled); // not 240 Hz
+  }
+  {
+    SettingsContext ctx;
+    ctx.displayHz = 240.0;
+    SettingsMenu m(PortSettings{}, ctx);
+    toMotion(m);
+    moveTo(m, Item::Bfi);
+    m.handle(Action::Right);
+    EXPECT_TRUE(row(m, Item::BfiRatio).enabled);
+    moveTo(m, Item::BfiRatio);
+    m.handle(Action::Right);
+    EXPECT_EQ(m.values().bfiLit240, 2);
+    EXPECT_EQ(row(m, Item::BfiRatio).value, "2 lit + 2 black");
+    moveTo(m, Item::BfiBoost);
+    m.handle(Action::Right);
+    EXPECT_EQ(m.values().bfiBoost, 25);
+    moveTo(m, Item::Bfi);
+    m.handle(Action::Right);
+    EXPECT_EQ(m.values().bfi, 2);
+    EXPECT_EQ(row(m, Item::Bfi).value, "Beam simulation");
+  }
+  {
+    SettingsContext ctx;
+    ctx.displayHz = 120.0;
+    ctx.displayVrr = true;
+    SettingsMenu m(PortSettings{}, ctx);
+    toMotion(m);
+    EXPECT_FALSE(row(m, Item::Bfi).enabled);
+    EXPECT_NE(row(m, Item::Bfi).value.find("variable"), std::string::npos);
+  }
 }
 
 // Dithering is one three-way choice; the internal resolution shows when it
