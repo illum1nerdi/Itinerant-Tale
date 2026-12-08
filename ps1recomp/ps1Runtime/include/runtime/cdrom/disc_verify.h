@@ -131,6 +131,13 @@ VerifyReport verifyDisc(DiscImage &disc, const DumpDb &db, const VerifyOptions &
 // Looks for LibCrypt subchannel files beside an image (x.sbi, x.sub).
 bool hasSubchannelSidecar(const std::filesystem::path &image);
 
+// Verifies an image now (the cached verdict for these exact files, else a
+// full hash that is then cached in `cacheFile`).  nullopt: the image can't
+// be opened or verification threw.
+std::optional<VerifyReport> verifyImageNow(const std::filesystem::path &image, const DumpDb &db,
+                                           const std::filesystem::path &cacheFile,
+                                           const VerifyOptions &options = {});
+
 // Verifies an image on a background thread with its own file handles,
 // remembering verdicts per (path, size, mtime) in `cacheFile` so each image
 // is hashed once.  Prints the result; the destructor waits for it.

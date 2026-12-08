@@ -2043,6 +2043,8 @@ static std::optional<ps1::cdrom::DumpDb> loadDumpDb(const std::string &configPat
   return db;
 }
 static std::optional<ps1::cdrom::DumpDb> g_gameFilesDb;
+// Hash a chosen image on the game-files page ([disc] verify = false and PS1_DISC_VERIFY=0 turn it off).
+static bool g_discVerifyOnChoose = true;
 
 // Why the game-files page is up, and where its browser starts.
 struct GameFilesNeed {
@@ -2093,7 +2095,23 @@ static bool runFirstBoot(ps1::gpu::Presenter &renderer,
     ps1::ui::GameFilesPage::Hooks hooks;
     hooks.check = [](const std::filesystem::path &p) {
       fmt::print("[disc] checking {}\n", p.string());
-      return ps1::cdrom::checkGameFiles(p, g_gameFilesDb ? &*g_gameFilesDb : nullptr);
+      auto check = ps1::cdrom::checkGameFiles(p, g_gameFilesDb ? &*g_gameFilesDb : nullptr);
+      // A readable image of the right game: the dump check (cached per file
+      // in game_assets/disc_verify.txt, else hashed now). A bad dump is a
+      // warning the player can go on past.
+      if (check.ok && g_gameFilesDb && !g_gameFilesDb->dumps.empty() && check.message.empty() &&
+          g_discVerifyOnChoose) {
+        const auto r = ps1::cdrom::verifyImageNow(
+            p, *g_gameFilesDb, std::filesystem::path("game_assets") / "disc_verify.txt");
+        if (r) {
+          fmt::print("[disc] dump check: {}\n", r->summary);
+          if (r->verdict == ps1::cdrom::Verdict::BadDump)
+            check.message = ps1::ui::tr("game_files.check.bad_dump",
+                                        {{"name", p.filename().string()},
+                                         {"game", g_gameFilesDb->game}});
+        }
+      }
+      return check;
     };
 #ifdef _WIN32
     hooks.drives = ps1::ui::systemDrives;
@@ -4003,6 +4021,8 @@ int main(int argc, char *argv[]) {
   // replaces it, for testing "not found"), then a sweep of the install
   // folder. The First Boot menu's stills come from it too.
   g_gameFilesDb = loadDumpDb(config_path);
+  if (const char *e = std::getenv("PS1_DISC_VERIFY"))
+    g_discVerifyOnChoose = std::strcmp(e, "0") != 0;
   ps1::cdrom::GameFilesCandidates discCandidates;
   // Test and scripted runs (they can't show the game-files page: an input
   // script, lockstep, PS1_AUTO_CROSS or PS1_FIRST_BOOT=0) keep the old

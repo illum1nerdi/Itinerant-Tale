@@ -141,6 +141,7 @@ picker_note = "Per un BIN/CUE scegli il file .cue, poi consenti l'accesso alla c
 not_found = "Non trovato: {path}"
 no_checker = "Nessun controllo"
 unknown_error = "errore sconosciuto"
+continue_hint = "Sceglilo di nuovo per giocare comunque."
 
 [game_files.check]
 cant_open = "Impossibile aprire {name}: {error}"
@@ -150,6 +151,7 @@ cant_read_pvd = "Impossibile leggere {name} (settore 16). Il dump potrebbe esser
 incomplete = "{name} è incompleto: il disco ha {volume} settori, l'immagine solo {total}. Rifai il dump del disco."
 cant_read_end = "Impossibile leggere {name} fino in fondo (settore {sector}). Il dump potrebbe essere danneggiato."
 cooked = "{name} ha settori da 2048 byte: filmati e voci mancheranno. Un BIN/CUE grezzo o un CHD ricavato da uno di essi li contiene."
+bad_dump = "{name} è un dump danneggiato o modificato di {game}. Potrebbe avere errori, perdere filmati o voci, o bloccarsi."
 cant_read = "Impossibile leggere {name}: {error}"
 
 # --- Settings ---------------------------------------------------------------

@@ -506,6 +506,28 @@ TEST(GameFilesPage, QuitIsTheOnlyWayOutAndDialogIsRequested) {
   fs::remove_all(dir);
 }
 
+TEST(GameFilesPage, AWarningShowsFirstAndTheSecondChoiceGoesOn) {
+  const auto dir = scratchDir("warn");
+  auto hooks = fakeHooks();
+  hooks.check = [](const fs::path &p) {
+    GameFilesCheck r;
+    r.ok = true;
+    r.message = "bad dump: " + p.filename().string();
+    return r;
+  };
+  GameFilesPage page(std::move(hooks), dir, "");
+  page.choose(dir / "a.cue");
+  EXPECT_FALSE(page.accepted());
+  EXPECT_NE(page.message().find("bad dump: a.cue"), std::string::npos);
+  EXPECT_NE(page.message().find("again"), std::string::npos); // the hint
+  page.choose(dir / "b.cue"); // another file: its own warning first
+  EXPECT_FALSE(page.accepted());
+  page.choose(dir / "b.cue");
+  EXPECT_TRUE(page.accepted());
+  EXPECT_NE(page.acceptedPath().find("b.cue"), std::string::npos);
+  fs::remove_all(dir);
+}
+
 TEST(GameFilesPage, LongListsScrollAndTheViewShowsAWindow) {
   const auto dir = scratchDir("scroll");
   for (int i = 0; i < 30; ++i)

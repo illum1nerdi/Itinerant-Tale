@@ -150,6 +150,7 @@ picker_note = "For BIN/CUE, choose the .cue file, then allow access to the folde
 not_found = "Not found: {path}"
 no_checker = "No checker"
 unknown_error = "unknown error"
+continue_hint = "Choose it again to play anyway."
 
 [game_files.check]
 cant_open = "Can't open {name}: {error}"
@@ -159,6 +160,7 @@ cant_read_pvd = "{name} can't be read (sector 16). The dump may be damaged."
 incomplete = "{name} is incomplete: the disc has {volume} sectors, the image only {total}. Dump the disc again."
 cant_read_end = "{name} can't be read to the end (sector {sector}). The dump may be damaged."
 cooked = "{name} has 2048-byte sectors: movies and voices will be missing. A raw BIN/CUE or a CHD made from one has them."
+bad_dump = "{name} is a damaged or modified dump of {game}. It may glitch, lose movies or voices, or crash."
 cant_read = "{name} can't be read: {error}"
 
 # --- Settings ---------------------------------------------------------------
