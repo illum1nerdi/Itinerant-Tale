@@ -175,6 +175,10 @@ def main():
     # Never take focus from the user's active window (user request,
     # 2026-12-08): the window shows without activating.
     env.setdefault("PS1_NO_FOCUS", "1")
+    # Silent test runs (user request, 2026-12-08): the SPU still runs and is
+    # checked as before; only the host output is muted. --env PS1_VOLUME=1
+    # brings sound back for listening tests.
+    env.setdefault("PS1_VOLUME", "0")
     # ...and never go full screen (the player default) on the desktop of
     # whoever runs them, whatever their shell exports; only an explicit
     # --env PS1_DISPLAY_MODE=fullscreen (applied below) can.
