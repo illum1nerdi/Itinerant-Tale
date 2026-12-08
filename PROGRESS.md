@@ -38,6 +38,11 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - The CRT mask, glow and brightness boost (1.25, which slightly clips highlights) are fixed for now: should they be settings like curvature?
 - **Dual-screen layout (asked 2026-12-05).** Which elements should move to the bottom screen by default? My proposal: the area map and HP/MP/RISK always; menus (equipment, inventory, workshop) open on the bottom screen while the game keeps running on top; the Chain/Defense gauges and target info stay on the top screen, because you watch them during combat timing. Not blocking: this needs the Android build, the hardware renderer and the HUD/UI work first.
 
+## Merge, 2026-12-08 (46): international releases increment 1
+- **What:** the disc serial picks the release; EU/FR/DE/JP run on the interpreter with `generated/<serial>.toml` (addresses, names, library names, patch words only). `tools/port_release.py` ports addresses; features that didn't port switch off. Reviewer pass: 3 fixes applied on the branch.
+- **Evidence:** unit tests 1658 passed; regress interp 52/52 (-j 2, 509 s; US unaffected). Smoke: EU, FR, DE and JP each log the right `[release]` line and reach the title menu (`C:\tmp\intl.png`, local).
+- **Gaps:** only the title was tested (no New Game or save on non-US discs); JP shows no Settings hint (title-wheel hook not ported) and its skip-intro patch didn't port; PAL has no 50 Hz timing and logs a LibCrypt warning; debug tools and the chest/save-list/forest-map/warp extras stay US-only for now. Conservative calls: all four JP serials share one table; non-US is interpreter-only.
+
 ## Merge, 2026-12-08 (45): phosphor glow/afterglow, overscan toggle, Motion live preview
 - **Branch:** WIP ad2940a finished by an implementer (797ab94); reviewer: no blockers, 3 fixes applied (24e5b90: failed history not retried per frame, GL history before the glow-pass skip, clear barrier covers the render-pass write). Glow default 0.3 kept (ROADMAP asks for "a light value").
 - **Evidence:** unit tests 1651 passed; regress interp 52/52 (-j 2, 503 s; interp is now the default CPU). Contact sheet `C:	mp\crt2.png` (local): glow off / default / overscan on in the Wine Cellar; overscan crops uniformly, no stretch.
