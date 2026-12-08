@@ -178,4 +178,62 @@ void tick();
 void clear();
 } // namespace gtecap
 
+/// Clipping a replacement triangle to the camera's near plane.
+namespace clip {
+constexpr int kAttrs = 6; // u, v, shade, r, g, b: what is interpolated
+struct Vert {
+  double c[3];       // camera space (GTE units; c[2] is the depth)
+  double a[kAttrs];  // attributes, linear in camera space
+};
+/// Cuts triangle `in` to the half-space c[2] >= nearZ (Sutherland-Hodgman,
+/// the winding kept): returns 0 (nothing in front), 3 or 4 corners in `out`.
+/// A corner made on the plane has its attributes interpolated in camera
+/// space (which the rasteriser's 1/z weighting turns into the perspective-
+/// correct values).
+int nearPlane(const Vert in[3], double nearZ, Vert out[4]);
+} // namespace clip
+
+/// Ordering a replacement room against the game's own primitives: the room
+/// is drawn once, with a depth buffer of 1/z (0: nothing there) that the
+/// primitives drawn after it are tested against.
+namespace depth {
+/// Where the input vector `v` lands, projected with `s` (GTE units: R v /
+/// 4096 + TR; X squeezed as the GTE drew it, without the draw offset), and
+/// its camera depth. False if it is not in front of the camera.
+bool project(const gtecap::Snap &s, const int16_t v[3], double &sx, double &sy, double &z);
+/// True if `s` projects `v` within `tol` pixels of the GTE's integer screen
+/// words (px, py); `z` is its depth.
+bool matches(const gtecap::Snap &s, const int16_t v[3], int px, int py, double tol, double &z);
+/// 1/z over a screen triangle is linear: iz(x, y) = a x + b y + c.
+struct Plane {
+  double a = 0, b = 0, c = 0;
+  bool ok = false;
+  double at(double x, double y) const { return a * x + b * y + c; }
+};
+Plane planeOf(const double x[3], const double y[3], const double iz[3]);
+/// A game primitive (1/z `iz`) is behind a room sample (1/z `room`, 0: no
+/// room there) when the room is nearer by more than a hair (the replacement's
+/// surface is not the original's: a flat shadow on the floor must show).
+inline bool hidden(float room, double iz) { return room > 0 && room > iz * 1.004; }
+/// The room's 1/z over a rectangle of a target's samples.
+struct Buffer {
+  const void *target = nullptr; // the pixel array it was drawn into
+  int x0 = 0, y0 = 0, w = 0, h = 0;
+  uint32_t vblank = ~0u; // when it was made
+  std::vector<float> z;
+  void reset(const void *tgt, int rx0, int ry0, int rw, int rh, uint32_t vb) {
+    target = tgt;
+    x0 = rx0;
+    y0 = ry0;
+    w = rw;
+    h = rh;
+    vblank = vb;
+    z.assign(static_cast<size_t>(rw) * static_cast<size_t>(rh), 0.0f);
+  }
+  bool has(int x, int y) const { return x >= x0 && y >= y0 && x < x0 + w && y < y0 + h; }
+  float &at(int x, int y) { return z[static_cast<size_t>(y - y0) * w + (x - x0)]; }
+  float at(int x, int y) const { return z[static_cast<size_t>(y - y0) * w + (x - x0)]; }
+};
+} // namespace depth
+
 } // namespace ps1::gpu::modelrep

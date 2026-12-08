@@ -347,6 +347,89 @@ TEST_F(ModelReplaceTest, DrawsTheReplacementInsteadOfTheWeapon) {
 }
 
 
+// Clipping a triangle to the near plane keeps the winding, cuts at the plane
+// and interpolates the attributes in camera space.
+TEST(ModelRepClip, CutsToTheNearPlane) {
+  using modelrep::clip::Vert;
+  auto vert = [](double x, double y, double z, double u) {
+    Vert v{};
+    v.c[0] = x;
+    v.c[1] = y;
+    v.c[2] = z;
+    v.a[0] = u;
+    return v;
+  };
+  Vert out[4];
+  // All in front: untouched. All behind: gone.
+  Vert in[3] = {vert(0, 0, 10, 0), vert(1, 0, 10, 1), vert(0, 1, 10, 2)};
+  EXPECT_EQ(modelrep::clip::nearPlane(in, 8, out), 3);
+  EXPECT_EQ(out[2].a[0], 2);
+  Vert behind[3] = {vert(0, 0, 1, 0), vert(1, 0, 2, 0), vert(0, 1, 3, 0)};
+  EXPECT_EQ(modelrep::clip::nearPlane(behind, 8, out), 0);
+  // One corner behind: a quad whose two new corners are on the plane.
+  Vert one[3] = {vert(0, 0, 4, 0), vert(8, 0, 12, 8), vert(0, 8, 12, 4)};
+  ASSERT_EQ(modelrep::clip::nearPlane(one, 8, out), 4);
+  int onPlane = 0;
+  for (int i = 0; i < 4; ++i) {
+    EXPECT_GE(out[i].c[2], 8.0);
+    if (out[i].c[2] == 8.0) {
+      ++onPlane;
+      // halfway along each edge from the corner at z 4: u likewise.
+      EXPECT_NEAR(out[i].a[0], out[i].c[0] > 0 ? 4.0 : 2.0, 1e-9);
+    }
+  }
+  EXPECT_EQ(onPlane, 2);
+  // Two behind: a triangle.
+  Vert two[3] = {vert(0, 0, 4, 0), vert(8, 0, 4, 0), vert(0, 8, 12, 0)};
+  EXPECT_EQ(modelrep::clip::nearPlane(two, 8, out), 3);
+  // The area's sign (the winding) is kept.
+  auto area = [](const Vert *v, int n) {
+    double a = 0;
+    for (int i = 0; i < n; ++i) {
+      const Vert &p = v[i], &q = v[(i + 1) % n];
+      a += p.c[0] * q.c[1] - q.c[0] * p.c[1];
+    }
+    return a;
+  };
+  ASSERT_EQ(modelrep::clip::nearPlane(one, 8, out), 4);
+  EXPECT_GT(area(one, 3) * area(out, 4), 0);
+}
+
+TEST(ModelRepDepth, ProjectsAndOrders) {
+  gteState(1000);
+  modelrep::gtecap::clear();
+  const int16_t v[3] = {20, -10, 0};
+  modelrep::gtecap::record(xy(180, 110), cop2c, v[0], v[1], v[2], 1, 1);
+  modelrep::gtecap::Hit h;
+  ASSERT_TRUE(modelrep::gtecap::lookup(xy(180, 110), h));
+  double sx, sy, z;
+  ASSERT_TRUE(modelrep::depth::project(h.snap, h.v, sx, sy, z));
+  EXPECT_NEAR(sx, 180, 1e-9);
+  EXPECT_NEAR(sy, 110, 1e-9);
+  EXPECT_NEAR(z, 1000, 1e-9);
+  EXPECT_TRUE(modelrep::depth::matches(h.snap, h.v, 181, 109, 2.0, z));
+  EXPECT_FALSE(modelrep::depth::matches(h.snap, h.v, 190, 110, 2.0, z)); // another vertex's word
+  // A plane through three screen vertices gives 1/z everywhere.
+  const double x[3] = {0, 10, 0}, y[3] = {0, 0, 10}, iz[3] = {0.001, 0.002, 0.003};
+  const auto pl = modelrep::depth::planeOf(x, y, iz);
+  ASSERT_TRUE(pl.ok);
+  EXPECT_NEAR(pl.at(5, 5), 0.0025, 1e-12);
+  const double fx[3] = {0, 5, 10}, fy[3] = {0, 5, 10};
+  EXPECT_FALSE(modelrep::depth::planeOf(fx, fy, iz).ok); // flat on screen
+  // A primitive is hidden only where the room is nearer (by more than a hair).
+  EXPECT_TRUE(modelrep::depth::hidden(1.0f / 1000, 1.0 / 2000));
+  EXPECT_FALSE(modelrep::depth::hidden(1.0f / 2000, 1.0 / 1000));
+  EXPECT_FALSE(modelrep::depth::hidden(1.0f / 1000, 1.0 / 1001)); // coplanar shadow
+  EXPECT_FALSE(modelrep::depth::hidden(0.0f, 1.0 / 1000));        // no room there
+  modelrep::depth::Buffer b;
+  b.reset(nullptr, 10, 20, 4, 3, 7);
+  EXPECT_TRUE(b.has(10, 20));
+  EXPECT_FALSE(b.has(14, 20));
+  b.at(13, 22) = 0.5f;
+  EXPECT_EQ(b.at(13, 22), 0.5f);
+  EXPECT_EQ(b.at(10, 20), 0.0f);
+}
+
 // A room geometry section: one group, a triangle and a quad (the layout
 // tools/mpd_model.py documents). Corners are multiples of 8 apart.
 std::vector<uint8_t> roomSection() {
@@ -454,6 +537,118 @@ TEST_F(ModelReplaceTest, DrawsTheReplacementRoomInsteadOfItsPolygons) {
   std::vector<uint8_t> noRoom;
   ASSERT_TRUE(gone.composeHiResDisplay(noRoom, w, h));
   EXPECT_EQ(noRoom, base);
+}
+
+// The primitives the game draws after the replacement room are tested
+// against its depth: a flat triangle farther than the room's quad is hidden
+// there, one nearer shows; 1x VRAM has both either way.
+TEST_F(ModelReplaceTest, RoomHidesFartherPrimitivesAndShowsNearerOnes) {
+  const std::vector<uint8_t> g = roomSection();
+  std::copy(g.begin(), g.end(), ram.begin() + 0x2000);
+  modelrep::Room r;
+  ASSERT_TRUE(modelrep::parseRoom(g.data(), g.size(), r));
+  const int16_t corners[4][3] = {{-16, -16, 0}, {16, -16, 0}, {-16, 16, 0}, {16, 16, 0}};
+  char name[32];
+  std::snprintf(name, sizeof name, "room_%016llx", static_cast<unsigned long long>(r.key));
+  writeModel(dir / "pack" / "models", name);
+  texrep::controller().setPack((dir / "pack").string());
+  auto frame = [&](GPU &gp, int triZ) {
+    gp.reset();
+    drawArea(gp, 0, 0, 320, 240);
+    gp.setInternalRes(2);
+    upload(gp, 640, 0, 16, 16, weaponTexture());
+    modelrep::gtecap::clear();
+    gteState(1000);
+    for (const auto &c : corners)
+      modelrep::gtecap::record(xy(160 + c[0], 120 + c[1]), cop2c, c[0], c[1], c[2], 1, 1);
+    gp.writeGP0(0x2D808080);
+    gp.writeGP0(xy(144, 104));
+    gp.writeGP0(0u << 16 | 0);
+    gp.writeGP0(xy(176, 104));
+    gp.writeGP0(static_cast<uint32_t>((2u << 7) | (640 / 64)) << 16 | 15);
+    gp.writeGP0(xy(144, 136));
+    gp.writeGP0(15u << 8 | 0);
+    gp.writeGP0(xy(176, 136));
+    gp.writeGP0(15u << 8 | 15);
+    // "Ashley": a green triangle projected with its own state, at z triZ.
+    gteState(triZ);
+    const int16_t t[3][3] = {{-10, -10, 0}, {10, -10, 0}, {0, 10, 0}};
+    for (const auto &c : t)
+      modelrep::gtecap::record(xy(160 + c[0], 120 + c[1]), cop2c, c[0], c[1], c[2], 1, 1);
+    gp.writeGP0(0x2000FF00);
+    gp.writeGP0(xy(150, 110));
+    gp.writeGP0(xy(170, 110));
+    gp.writeGP0(xy(160, 130));
+  };
+  std::vector<uint8_t> farImg, nearImg;
+  uint32_t w = 0, h = 0;
+  GPU farGpu, nearGpu;
+  frame(farGpu, 2000);
+  frame(nearGpu, 500);
+  ASSERT_TRUE(farGpu.composeHiResDisplay(farImg, w, h));
+  ASSERT_TRUE(nearGpu.composeHiResDisplay(nearImg, w, h));
+  const auto behind = at(farImg, w, 320, 230), front = at(nearImg, w, 320, 230);
+  EXPECT_GE(behind[0], 240); // the room's red shows through: the triangle is behind it
+  EXPECT_EQ(behind[1], 0);
+  EXPECT_GE(front[1], 240); // the triangle is in front
+  EXPECT_EQ(front[0], 0);
+  // 1x VRAM has the triangle either way (the game's own).
+  EXPECT_EQ(farGpu.getVRAM()[115 * 1024 + 160].raw, nearGpu.getVRAM()[115 * 1024 + 160].raw);
+  EXPECT_EQ(nearGpu.getVRAM()[115 * 1024 + 160].raw & 0x3E0, 0x3E0u);
+}
+
+// A room triangle that reaches behind the camera is cut at the near plane,
+// not dropped: a plane through the view axis crossing the camera still draws
+// the part in front.
+TEST_F(ModelReplaceTest, RoomTriangleCrossingTheNearPlaneIsClipped) {
+  const std::vector<uint8_t> g = roomSection();
+  std::copy(g.begin(), g.end(), ram.begin() + 0x2000);
+  modelrep::Room r;
+  ASSERT_TRUE(modelrep::parseRoom(g.data(), g.size(), r));
+  const int16_t corners[4][3] = {{-16, -16, 0}, {16, -16, 0}, {-16, 16, 0}, {16, 16, 0}};
+  char name[32];
+  std::snprintf(name, sizeof name, "room_%016llx", static_cast<unsigned long long>(r.key));
+  writeModel(dir / "pack" / "models", name);
+  texrep::controller().setPack((dir / "pack").string());
+  GPU gp;
+  gp.reset();
+  drawArea(gp, 0, 0, 320, 240);
+  gp.setInternalRes(2);
+  upload(gp, 640, 0, 16, 16, weaponTexture());
+  modelrep::gtecap::clear();
+  // The camera is turned so the model's x axis runs into the screen (the
+  // quad's x -20..20 is camera z -20..20: half of it behind the eye), its y
+  // axis across, and x also lifts it (camera y = x / 2 + 5).
+  gteState(0);
+  cop2c[0] = 4096u << 16;           // RT11 = 0, RT12 = 4096 (camera x = y)
+  cop2c[1] = 2048u << 16;           // RT13 = 0, RT21 = 2048 (camera y = x / 2 ...)
+  cop2c[2] = 0;                     // RT22 = 0, RT23 = 0
+  cop2c[3] = 4096;                  // RT31 = 4096 (camera z = x), RT32 = 0
+  cop2c[4] = 0;                     // RT33 = 0
+  cop2c[6] = 5;                     // TRY
+  cop2c[7] = 0;                     // TRZ
+  cop2c[26] = 100;                  // H
+  for (const auto &c : corners)
+    modelrep::gtecap::record(xy(160 + c[0], 120 + c[1]), cop2c, c[0], c[1], c[2], 1, 1);
+  gp.writeGP0(0x2D808080);
+  gp.writeGP0(xy(144, 104));
+  gp.writeGP0(0u << 16 | 0);
+  gp.writeGP0(xy(176, 104));
+  gp.writeGP0(static_cast<uint32_t>((2u << 7) | (640 / 64)) << 16 | 15);
+  gp.writeGP0(xy(144, 136));
+  gp.writeGP0(15u << 8 | 0);
+  gp.writeGP0(xy(176, 136));
+  gp.writeGP0(15u << 8 | 15);
+  std::vector<uint8_t> rgb;
+  uint32_t w = 0, h = 0;
+  ASSERT_TRUE(gp.composeHiResDisplay(rgb, w, h));
+  int red = 0;
+  for (uint32_t y = 0; y < h; ++y)
+    for (uint32_t x = 0; x < w; ++x) {
+      const auto c = at(rgb, w, x, y);
+      red += c[0] >= 240 && c[1] == 0 && c[2] == 0;
+    }
+  EXPECT_GT(red, 500);
 }
 
 } // namespace
