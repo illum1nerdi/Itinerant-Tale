@@ -450,6 +450,8 @@ Order matters here. Reach gameplay first, then do controller support **before an
   - Selected at start-up (`PS1_CPU=interp|recomp`); default `recomp` in dev builds until it passes.
   - *Done when:* the full regress passes on the interpreter, the every-room sweep is clean, and speed is measured on PC and in the Android emulator.
 - [ ] **Android build.** Prerequisite for the dual-screen item below.
+  - **Milestone 2 + GLES merged 2026-12-07:** interpreter APK without game code, touch controls, pause in background, .cue via folder grant, GLES 3.0 fallback, Android First Boot page.
+    - **Left:** a real arm64 device test (speed, GL context loss), touch d-pad overlapping the 16:9 picture edge.
   - **Milestone 1 merged 2026-12-07** (`android/`, `tools/android.py`, `docs/android.md`):
     - The x86_64 emulator boots through First Boot to the title from a SAF-picked image (read via fd) and loads the Wine Cellar at 60 VBlanks/s.
     - arm64 builds but is untested on a device.

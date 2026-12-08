@@ -36,6 +36,13 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - The CRT mask, glow and brightness boost (1.25, which slightly clips highlights) are fixed for now: should they be settings like curvature?
 - **Dual-screen layout (asked 2026-12-05).** Which elements should move to the bottom screen by default? My proposal: the area map and HP/MP/RISK always; menus (equipment, inventory, workshop) open on the bottom screen while the game keeps running on top; the Chain/Defense gauges and target info stay on the top screen, because you watch them during combat timing. Not blocking: this needs the Android build, the hardware renderer and the HUD/UI work first.
 
+## Merge, 2026-12-07 (33): Android GLES 3.0 fallback presenter
+- **Presenter:** `renderer_opengl.cpp` builds for GLES 3.0 too (`#version 300 es` filters). Vulkan stays the default; GLES is used when Vulkan fails, or forced with `PS1_PRESENTER=gles`.
+- **First Boot / Settings on Android:** a welcome page replaces the window/full-screen page; the Display mode row is removed from Settings → Video.
+- **Evidence:** `C:\tmp\android_gles.png`. GLES vs Vulkan: 2,963 of 2.59M pixels differ (Ashley's idle animation). The fallback with Vulkan blocked drew an identical title. 1578 unit tests; regress 49/49.
+- **Untested:** GL context loss (never triggered on the emulator).
+- **Seen:** at 16:9 the left touch d-pad slightly overlaps the wide picture's edge.
+
 ## Merge, 2026-12-07 (32): regress hardening
 - **boot-to-new-game:** smoke.py crashed on a VRAM dump cut short at shutdown (no summary.txt, so the lit check failed). It now skips truncated dumps.
 - **modern-chest-save-screen:** `PS1_DEBUG_CHEST` opened the chest mid-load at a fixed VBlank. It now waits for 30 idle field frames (reproduced 3/10 at -j10, now 12/12 at -j12).
