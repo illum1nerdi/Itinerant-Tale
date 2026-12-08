@@ -412,6 +412,11 @@ Order matters here. Reach gameplay first, then do controller support **before an
   - Settings → Video "Black frame insertion": Off (default) / On, plus a lit-to-black ratio at 240 Hz. Greyed out with a hint when the refresh isn't a multiple of 60, or with VRR active.
   - Optional brightness boost to offset the dimming. A warning line for photosensitive players.
   - *Done when:* at 120 Hz every other refresh is black with no frame drops or doubled lit frames over 10 minutes (measured with present timestamps), and Off is unchanged.
+- [ ] **"Classic Framerate" video setting (user request, 2026-12-08).** Caps the game's pictures to 30 fps, the original's 3D rate.
+  - Today VS already draws 3D at 30 (two VBlanks per picture). The cap matters once the 60 fps / frame generation items add pictures: Classic Framerate turns those off and holds 30.
+  - **With black frame insertion (user design):** on a 60 Hz display each game picture shows for one refresh, then black for one, so 60 Hz output carries 30 game pictures and 30 black frames. At 120 Hz: 1 lit + 3 black (or 2 + 2), per the BFI ratio setting.
+  - **Caveat:** 30 Hz light pulses flicker strongly on most displays, much more than BFI at 120 Hz. Keep the photosensitivity warning on this combination, and test how it looks before making it a recommended preset.
+  - Menus/2D screens that update at 60 (unmeasured) are capped to 30 too while it's on; the field is unaffected (already 30).
 - [ ] **Frame-rate cap setting (user request, 2026-12-08): 60 / 90 / 120 / 144 / 240.**
   - **Today:** the presenter shows one picture per new guest frame (VBlank-driven, about 60 per second; VS itself draws 3D at 30 or less). It presents with no display pacing (Vulkan mailbox/immediate, GL swap interval 0). So output never goes above 60 distinct pictures per second, and a higher cap would only repeat frames.
   - A cap above 60 becomes useful with frame generation (item below) or BFI. Add the setting with frame generation: the cap limits generated output, defaults to the display refresh, and is clamped to it.
