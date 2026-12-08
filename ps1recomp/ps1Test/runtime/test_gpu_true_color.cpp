@@ -139,7 +139,9 @@ uint64_t vramHash(const GPU &gpu) {
 // instead of cutting it to 5 bits first (before: 0x5ba402aa6964c23d and
 // 0x91189602df4f5253). With those polygons' colours rounded down to
 // multiples of 8, the stream still gives the old 0x5ba402aa6964c23d: that
-// fix is the only change.
+// fix is the only change. Re-pinned again when polygon vertices became
+// 11-bit signed (psx-spx): fuzzDraw's x up to 1183 now wraps negative
+// (before: 0x220580a3eae26d04 and 0xba22f35aaf63882e).
 constexpr uint64_t kDefaultHash = 0x476d8572b79985c3ull;
 constexpr uint64_t kUnditheredHash = 0xbb89025ad0b0db2aull;
 

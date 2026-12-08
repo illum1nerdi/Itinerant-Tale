@@ -2936,7 +2936,7 @@ void GPU::executeGP0Command() {
       uint32_t words[4];
       for (int i = 0; i < verts; ++i)
         words[i] = commandQueue_[1 + i * stride];
-      classify(words, verts, false, cmdAddr_);
+      classify(words, verts, true, cmdAddr_); // 11-bit, as the rasteriser
       // PS1_PGXP_MISS=<n> (diagnostic): the first n polygons drawn without
       // sub-pixel data for every vertex, with their packet address and each
       // vertex's gtetag::state, for finding what Clean geometry misses.
@@ -4706,7 +4706,8 @@ void GPU::classify(const uint32_t *words, int count, bool sext11, uint32_t addr)
     primSqueezed_ = false;
   }
   // Clean geometry: a polygon whose every vertex has its sub-pixel data. The
-  // word must be the GTE's own (a copy masked to 11 bits draws elsewhere).
+  // word must be the GTE's own (a copy masked to 11 bits draws in the same
+  // place but carries no sub-pixel data, so it is left out).
   const bool pgxp = count >= 3 && pgxp_.load(std::memory_order_relaxed);
   auto exactWord = [](uint32_t w) {
     const int x = static_cast<int16_t>(w & 0xFFFF), y = static_cast<int16_t>(w >> 16);
@@ -4753,8 +4754,8 @@ void GPU::classify(const uint32_t *words, int count, bool sext11, uint32_t addr)
       }
       if (p.z)
         ++nPrecise;
-      precMap_[precMapN_++] = {static_cast<int16_t>(words[i] & 0xFFFF) + drawOffsetX_,
-                               static_cast<int16_t>(words[i] >> 16) + drawOffsetY_, p};
+      precMap_[precMapN_++] = {polyCoord(words[i] & 0xFFFF) + drawOffsetX_,
+                               polyCoord(words[i] >> 16) + drawOffsetY_, p};
     }
     // PS1_PGXP_LEGACY=1 (diagnostic, A/B against increment 1): all vertices
     // with a single point or the whole polygon whole-pixel.
