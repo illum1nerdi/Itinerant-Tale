@@ -8,6 +8,8 @@
 #include "runtime/cdrom/virtual_fs.h"
 
 #include <array>
+#include <atomic>
+#include <thread>
 #include <chrono>
 #include <cstring>
 #include <filesystem>
@@ -458,9 +460,232 @@ TEST_F(DiscImageTest, EcmRoundTripsAndIsFoundForACueNamingTheBin) {
   expectSameSectors(*viaCue);
   // A truncated ECM is reported, not read as garbage.
   fs::resize_file(dir / "game.bin.ecm", ecmSize / 2);
+  // The open does not wait for the index, so the damage shows up once the
+  // size is asked for.
   std::string err;
-  EXPECT_FALSE(DiscImage::open(dir / "game.bin.ecm", &err));
-  EXPECT_NE(err.find("game.bin.ecm"), std::string::npos) << err;
+  auto cut = DiscImage::open(dir / "game.bin.ecm", &err);
+  ASSERT_TRUE(cut) << err;
+  EXPECT_EQ(cut->getTotalSectors(), 0u);
+  EXPECT_NE(cut->error().find("game.bin.ecm"), std::string::npos) << cut->error();
+}
+
+namespace {
+
+// A larger synthetic disc (Mode 1, Mode 2 Form 1/2, odd sectors that ECM
+// must store literally) so the background indexer has real work to race.
+struct SynthDisc : SectorReader {
+  std::vector<Raw> raw;
+  explicit SynthDisc(uint32_t n) : raw(n) {
+    uint32_t seed = 12345;
+    for (uint32_t lba = 0; lba < n; ++lba) {
+      uint8_t user[2048];
+      for (auto &b : user) {
+        seed = seed * 1664525u + 1013904223u;
+        b = uint8_t(seed >> 24);
+      }
+      uint8_t *s = raw[lba].data();
+      switch (lba % 5) {
+      case 0: sec::buildMode1(s, lba, user); break;
+      case 3: {
+        static const uint8_t sh[4] = {1, 1, 0x64, 4};
+        sec::writeHeader(s, lba, 2);
+        std::memcpy(s + 16, sh, 4);
+        std::memcpy(s + 20, sh, 4);
+        std::memcpy(s + 24, user, 2048);
+        sec::finishMode2Form2(s);
+        break;
+      }
+      case 4: // not reproducible: stored literally
+        std::memcpy(s, user, 2048);
+        std::memcpy(s + 2048, user, 304);
+        break;
+      default: sec::buildMode2Form1(s, lba, user); break;
+      }
+    }
+  }
+  std::optional<Sector> readSector(uint32_t lba) override {
+    if (lba >= raw.size())
+      return std::nullopt;
+    Sector s;
+    std::memcpy(s.raw, raw[lba].data(), 2352);
+    return s;
+  }
+  uint32_t getTotalSectors() const override { return uint32_t(raw.size()); }
+};
+
+constexpr uint32_t kSynthSectors = 30000;
+
+} // namespace
+
+TEST_F(DiscImageTest, EcmReadsInAnyOrderRightAfterOpen) {
+  SynthDisc synth(kSynthSectors);
+  const auto path = dir / "big.bin.ecm";
+  {
+    std::ofstream out(path, std::ios::binary);
+    ASSERT_TRUE(writeEcm(synth, out));
+  }
+  std::string err;
+  auto src = detail::openEcm(path, &err);
+  ASSERT_TRUE(src) << err;
+  // Scrambled order, starting before the indexer can have finished.
+  uint32_t x = 1;
+  int bad = 0;
+  for (int i = 0; i < 400; ++i) {
+    x = x * 1103515245u + 12345u;
+    const uint32_t lba = (x >> 8) % kSynthSectors;
+    uint8_t got[2352];
+    if (!src->read(uint64_t(lba) * 2352, got, 2352) ||
+        std::memcmp(got, synth.raw[lba].data(), 2352) != 0)
+      ++bad;
+  }
+  EXPECT_EQ(bad, 0);
+  // A read straddling two sectors, then the size and the very last byte.
+  uint8_t two[4];
+  ASSERT_TRUE(src->read(uint64_t(10) * 2352 + 2350, two, 4));
+  EXPECT_EQ(std::memcmp(two, synth.raw[10].data() + 2350, 2), 0);
+  EXPECT_EQ(std::memcmp(two + 2, synth.raw[11].data(), 2), 0);
+  EXPECT_EQ(src->size(), uint64_t(kSynthSectors) * 2352);
+  uint8_t last = 0;
+  ASSERT_TRUE(src->read(src->size() - 1, &last, 1));
+  EXPECT_EQ(last, synth.raw[kSynthSectors - 1][2351]);
+  EXPECT_FALSE(src->read(src->size(), &last, 1)); // past the end
+}
+
+TEST_F(DiscImageTest, EcmReadsRaceTheIndexerAndEachOther) {
+  SynthDisc synth(kSynthSectors);
+  const auto path = dir / "race.bin.ecm";
+  {
+    std::ofstream out(path, std::ios::binary);
+    ASSERT_TRUE(writeEcm(synth, out));
+  }
+  for (int round = 0; round < 5; ++round) {
+    std::string err;
+    auto src = detail::openEcm(path, &err);
+    ASSERT_TRUE(src) << err;
+    std::atomic<int> bad{0};
+    std::vector<std::thread> ts;
+    for (uint32_t t = 0; t < 6; ++t)
+      ts.emplace_back([&, t] {
+        uint32_t x = 777 + t * 31;
+        for (int i = 0; i < 300; ++i) {
+          x = x * 1103515245u + 12345u;
+          // Thread 0 walks forward from the start (just behind the indexer);
+          // the rest jump around, many past what is indexed yet.
+          const uint32_t lba = t == 0 ? uint32_t(i * 90) : (x >> 8) % kSynthSectors;
+          uint8_t got[2352];
+          if (!src->read(uint64_t(lba) * 2352, got, 2352) ||
+              std::memcmp(got, synth.raw[lba].data(), 2352) != 0)
+            ++bad;
+          if (t == 5 && i == 150 && src->size() != uint64_t(kSynthSectors) * 2352)
+            ++bad;
+        }
+      });
+    for (auto &t : ts)
+      t.join();
+    EXPECT_EQ(bad, 0) << "round " << round;
+  }
+}
+
+TEST_F(DiscImageTest, EcmClosedWhileStillIndexingDoesNotHang) {
+  SynthDisc synth(kSynthSectors);
+  const auto path = dir / "quit.bin.ecm";
+  {
+    std::ofstream out(path, std::ios::binary);
+    ASSERT_TRUE(writeEcm(synth, out));
+  }
+  for (int i = 0; i < 20; ++i) {
+    std::string err;
+    auto src = detail::openEcm(path, &err);
+    ASSERT_TRUE(src) << err;
+  } // destroyed at once; the indexer is stopped and joined
+}
+
+TEST_F(DiscImageTest, EcmDamageIsReportedAndEarlySectorsStayReadable) {
+  SynthDisc synth(kSynthSectors);
+  const auto path = dir / "cut.bin.ecm";
+  {
+    std::ofstream out(path, std::ios::binary);
+    ASSERT_TRUE(writeEcm(synth, out));
+  }
+  fs::resize_file(path, fs::file_size(path) / 2);
+  std::string err;
+  auto src = detail::openEcm(path, &err);
+  ASSERT_TRUE(src) << err;
+  EXPECT_EQ(src->size(), 0u); // the image as a whole is refused
+  uint8_t got[2352];
+  ASSERT_TRUE(src->read(0, got, 2352));
+  EXPECT_EQ(std::memcmp(got, synth.raw[0].data(), 2352), 0);
+  EXPECT_FALSE(src->read(uint64_t(kSynthSectors - 1) * 2352, got, 2352));
+}
+
+TEST_F(DiscImageTest, EcmOpensWithoutTheSizeAndResolvesOnDemand) {
+  SynthDisc synth(kSynthSectors);
+  const auto path = dir / "lazy.bin.ecm";
+  {
+    std::ofstream out(path, std::ios::binary);
+    ASSERT_TRUE(writeEcm(synth, out));
+  }
+  std::string err;
+  // Raw image: sectors read, then totals resolve to the real count.
+  auto raw = DiscImage::open(path, &err);
+  ASSERT_TRUE(raw) << err;
+  auto s0 = raw->readSector(0);
+  ASSERT_TRUE(s0);
+  EXPECT_EQ(std::memcmp(s0->raw, synth.raw[0].data(), 2352), 0);
+  EXPECT_EQ(raw->getTotalSectors(), kSynthSectors);
+  EXPECT_TRUE(raw->resolved());
+  EXPECT_TRUE(raw->error().empty());
+  EXPECT_TRUE(raw->warnings().empty());
+  ASSERT_EQ(raw->tracks().size(), 1u);
+  EXPECT_EQ(raw->tracks()[0].length, kSynthSectors);
+  EXPECT_FALSE(raw->readSector(kSynthSectors));
+  auto last = raw->readSector(kSynthSectors - 1);
+  ASSERT_TRUE(last);
+  EXPECT_EQ(std::memcmp(last->raw, synth.raw[kSynthSectors - 1].data(), 2352), 0);
+  // Cue naming the ECM.
+  auto cue = DiscImage::open(write("lazy.cue", "FILE \"lazy.bin.ecm\" BINARY\n  TRACK 01 MODE2/2352\n"
+                                             "    INDEX 01 00:00:00\n"),
+                             &err);
+  ASSERT_TRUE(cue) << err;
+  auto c1 = cue->readSector(kSynthSectors - 1);
+  ASSERT_TRUE(c1);
+  EXPECT_EQ(std::memcmp(c1->raw, synth.raw[kSynthSectors - 1].data(), 2352), 0);
+  EXPECT_EQ(cue->getTotalSectors(), kSynthSectors);
+  EXPECT_EQ(cue->tracks().back().length, kSynthSectors);
+  EXPECT_NE(cue->format().find("ECM"), std::string::npos);
+  // Images that open and are destroyed before anyone asks for the size.
+  for (int i = 0; i < 5; ++i)
+    ASSERT_TRUE(DiscImage::open(path, &err)) << err;
+}
+
+TEST_F(DiscImageTest, DamagedEcmStillFailsTheOpenWhereTheSizeIsNeeded) {
+  SynthDisc synth(3000);
+  auto makeEcm = [&](const char *name) {
+    const auto path = dir / name;
+    {
+      std::ofstream out(path, std::ios::binary);
+      EXPECT_TRUE(writeEcm(synth, out));
+    }
+    fs::resize_file(path, fs::file_size(path) / 2);
+    return path;
+  };
+  std::string err;
+  // CloneCD with a .sub needs the size to check the subchannel length.
+  makeEcm("Cc.img");
+  write("Cc.sub", std::string(size_t(3000) * 96, '\0'));
+  write("Cc.ccd", "[CloneCD]\r\nVersion=3\r\n[Disc]\r\nTocEntries=4\r\nSessions=1\r\n"
+                  "[TRACK 1]\r\nMODE=2\r\nINDEX 1=0\r\n");
+  EXPECT_FALSE(DiscImage::open(dir / "Cc.ccd", &err));
+  EXPECT_NE(err.find("damaged ECM"), std::string::npos) << err;
+  // A cue whose first (non-last) file is the damaged ECM.
+  makeEcm("a.bin");
+  write("b.bin", std::string(size_t(100) * 2352, '\0'));
+  err.clear();
+  EXPECT_FALSE(DiscImage::open(
+      write("two.cue", "FILE \"a.bin\" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\n"
+                      "FILE \"b.bin\" BINARY\n  TRACK 02 AUDIO\n    INDEX 01 00:00:00\n"),
+      &err));
+  EXPECT_NE(err.find("damaged ECM"), std::string::npos) << err;
 }
 
 // --- CHD --------------------------------------------------------------------

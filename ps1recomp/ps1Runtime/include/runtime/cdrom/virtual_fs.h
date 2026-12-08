@@ -75,6 +75,7 @@ private:
   };
   std::vector<FileSpan> fileTable_; // sorted by lba
   bool fileTableBuilt_ = false;
+  bool damageLogged_ = false; // the lazily found image damage was reported
 };
 
 } // namespace ps1::cdrom

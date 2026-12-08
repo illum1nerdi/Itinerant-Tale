@@ -10,11 +10,13 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cctype>
 #include <cstring>
 #include <fmt/format.h>
 #include <fstream>
 #include <map>
+#include <mutex>
 #include <sstream>
 
 namespace fs = std::filesystem;
@@ -135,6 +137,20 @@ std::optional<fs::path> resolveFile(const fs::path &dir, const std::string &name
 
 } // namespace detail
 
+// Waits for a source that indexes itself in the background (ECM) and reports
+// the damage it found; true when the file is usable.
+static bool sourceOk(ByteSource &src, std::string *error, bool needSize = false) {
+  if (src.lazySize() && !needSize)
+    return true; // damage is reported by DiscImage::error() instead
+  src.size();
+  const std::string e = src.error();
+  if (e.empty())
+    return true;
+  if (error)
+    *error = e;
+  return false;
+}
+
 std::unique_ptr<ByteSource> openByteSource(const fs::path &path, std::string *error) {
   auto f = detail::openFile(path, error);
   if (!f)
@@ -173,6 +189,13 @@ struct Segment {
   bool subInterleaved = false;
   ByteSource *subSrc = nullptr;
   uint64_t subOffset = 0;
+  // The stored sectors run to the end of `src`, whose size is not known yet
+  // (ECM indexing in the background).  `count` is then only an upper bound;
+  // the source ends reads at the real end.  resolve() finds the real count:
+  // size / stride - startFrame.
+  bool lazy = false;
+  uint32_t startFrame = 0;
+  std::string leftoverNote; // appended to "N bytes left over after the last whole sector"
 };
 
 class SegmentedImage : public DiscImage {
@@ -252,15 +275,70 @@ public:
     }
     segments_.push_back(s);
   }
+  // A segment running to the end of a source whose size is not known yet.
+  void addLazy(Segment s, uint32_t startFrame, std::string note) {
+    s.lazy = true;
+    s.startFrame = startFrame;
+    s.leftoverNote = std::move(note);
+    s.count = s.lba < kMaxDiscSectors ? kMaxDiscSectors - s.lba : 0;
+    pending_ = true;
+    add(s);
+  }
   void finish() {
     std::sort(segments_.begin(), segments_.end(),
               [](const Segment &a, const Segment &b) { return a.lba < b.lba; });
-    totalSectors_ = 0;
-    for (const auto &s : segments_)
-      totalSectors_ = std::max(totalSectors_, s.lba + s.count);
     for (const auto &s : segments_)
       if (s.subInterleaved || s.subSrc)
         hasSub_ = true;
+    if (!pending_)
+      layoutTracks(nullptr);
+  }
+  bool resolved() const override { return !pending_ || resolvedFlag_.load(); }
+  std::string error() const override {
+    resolve();
+    return error_;
+  }
+  void setFormat(std::string f) { format_ = std::move(f); }
+  std::vector<DiscTrack> &tracks() { return tracks_; }
+  void warn(std::string w) { warnings_.push_back(std::move(w)); }
+  void addFile(const std::string &f) { files_.push_back(f); }
+  void setCooked() { cooked_ = true; }
+
+protected:
+  // Waits for the lazy sources' sizes (once) and finishes the layout.
+  void resolve() const override {
+    if (!pending_)
+      return;
+    std::call_once(once_, [this] {
+      const_cast<SegmentedImage *>(this)->layoutTracks(this);
+      resolvedFlag_ = true;
+    });
+  }
+
+private:
+  // Total sectors, track lengths and size-dependent warnings.  `lazy` is
+  // non-null when segments_ holds lazy segments to be sized.
+  void layoutTracks(const SegmentedImage *lazy) {
+    totalSectors_ = 0;
+    for (const auto &s : segments_) {
+      uint32_t count = s.count;
+      if (lazy && s.lazy) {
+        const uint64_t bytes = s.src->size();
+        if (const std::string e = s.src->error(); !e.empty() && error_.empty())
+          error_ = e;
+        if (bytes % s.stride)
+          warnings_.push_back(fmt::format("{}: {} bytes left over after the last whole sector ({})",
+                                          s.src->name(), bytes % s.stride, s.leftoverNote));
+        const uint64_t frames = bytes / s.stride;
+        const uint64_t room = s.lba < kMaxDiscSectors ? kMaxDiscSectors - s.lba : 0;
+        const uint64_t have = frames > s.startFrame ? frames - s.startFrame : 0;
+        if (have > room)
+          warnings_.push_back(fmt::format("the image is larger than a CD; sectors past {} are ignored",
+                                          kMaxDiscSectors));
+        count = uint32_t(std::min(have, room));
+      }
+      totalSectors_ = std::max(totalSectors_, s.lba + count);
+    }
     // Track lengths run to the next track's pregap (or the disc end).
     for (size_t i = 0; i < tracks_.size(); ++i) {
       const auto &n = tracks_[std::min(i + 1, tracks_.size() - 1)];
@@ -270,13 +348,7 @@ public:
       tracks_[i].length = end > tracks_[i].start ? end - tracks_[i].start : 0;
     }
   }
-  void setFormat(std::string f) { format_ = std::move(f); }
-  std::vector<DiscTrack> &tracks() { return tracks_; }
-  void warn(std::string w) { warnings_.push_back(std::move(w)); }
-  void addFile(const std::string &f) { files_.push_back(f); }
-  void setCooked() { cooked_ = true; }
 
-private:
   const Segment *find(uint32_t lba) {
     if (last_ < segments_.size()) {
       const auto &s = segments_[last_];
@@ -297,6 +369,10 @@ private:
   std::vector<Segment> segments_;
   size_t last_ = 0;
   bool hasSub_ = false;
+  bool pending_ = false; // has lazy segments; layoutTracks() runs in resolve()
+  mutable std::once_flag once_;
+  mutable std::atomic<bool> resolvedFlag_{false};
+  std::string error_;
 };
 
 const std::string kCookedWarning =
@@ -335,8 +411,9 @@ std::optional<RawLayout> probeRaw(ByteSource &src) {
 
 std::unique_ptr<DiscImage> openRaw(const fs::path &path, std::string *error) {
   auto src = openByteSource(path, error);
-  if (!src)
+  if (!src || !sourceOk(*src, error))
     return nullptr;
+  const bool lazy = src->lazySize();
   auto img = std::make_unique<SegmentedImage>();
   bool ecm = false, cso = false;
   {
@@ -362,18 +439,24 @@ std::unique_ptr<DiscImage> openRaw(const fs::path &path, std::string *error) {
     fmtName += " BIN (2352 bytes/sector)";
   }
   img->setFormat(fmtName);
-  const uint64_t size = src->size();
-  if (size % layout.stride)
-    img->warn(fmt::format("{}: {} bytes left over after the last whole sector "
-                          "(truncated or padded image?)",
-                          path.filename().string(), size % layout.stride));
   Segment s;
   s.lba = 0;
-  s.count = uint32_t(size / layout.stride);
   s.stride = layout.stride;
   s.storage = layout.storage;
-  s.src = img->own(std::move(src));
-  img->add(s);
+  if (lazy) {
+    // Do not wait for the whole ECM index; the size is found on demand.
+    s.src = img->own(std::move(src));
+    img->addLazy(s, 0, "truncated or padded image?");
+  } else {
+    const uint64_t size = src->size();
+    if (size % layout.stride)
+      img->warn(fmt::format("{}: {} bytes left over after the last whole sector "
+                            "(truncated or padded image?)",
+                            path.filename().string(), size % layout.stride));
+    s.count = uint32_t(size / layout.stride);
+    s.src = img->own(std::move(src));
+    img->add(s);
+  }
   DiscTrack t;
   t.number = 1;
   t.kind = TrackKind::Mode2;
@@ -583,9 +666,9 @@ std::unique_ptr<DiscImage> openCue(const fs::path &cuePath, std::string *error) 
                               "are supported (convert the image to BIN/CUE or CHD)",
                               f.name, f.type));
     auto src = openByteSource(*resolved, error);
-    if (!src)
+    if (!src || !sourceOk(*src, error))
       return nullptr;
-    if (src->size() != fs::file_size(*resolved))
+    if (src->lazySize() || src->size() != fs::file_size(*resolved))
       ecm = true; // decoded (ECM) stream
     img->addFile(resolved->filename().string());
     sources[i] = img->own(std::move(src));
@@ -595,6 +678,10 @@ std::unique_ptr<DiscImage> openCue(const fs::path &cuePath, std::string *error) 
 
   // Lay the files out on the disc one after another.  Within a file, track
   // starts are the INDEX times; PREGAP adds unstored sectors.
+  size_t lastFile = 0;
+  for (size_t ti = 0; ti < tracks.size(); ++ti)
+    if (tracks[ti].fileIndex >= 0)
+      lastFile = std::max(lastFile, size_t(tracks[ti].fileIndex));
   int64_t fileBase = 0; // disc LBA of the file's first byte
   int64_t shift = 0;    // PREGAP sectors inserted so far in this file
   for (size_t fi = 0; fi < files.size(); ++fi) {
@@ -608,9 +695,14 @@ std::unique_ptr<DiscImage> openCue(const fs::path &cuePath, std::string *error) 
     Storage st;
     TrackKind kind;
     modeInfo(tracks[inFile[0]].mode, stride0, st, kind);
-    const uint64_t bytes = sources[fi]->size();
-    const uint32_t fileFrames = uint32_t(bytes / stride0);
-    if (bytes % stride0)
+    // The last file's size can stay unknown while an ECM is still being
+    // indexed; nothing is laid out after it.
+    const bool lazyFile = fi == lastFile && sources[fi]->lazySize();
+    if (!lazyFile && !sourceOk(*sources[fi], error, true))
+      return nullptr; // an ECM file whose size is needed here and is damaged
+    const uint64_t bytes = lazyFile ? 0 : sources[fi]->size();
+    const uint32_t fileFrames = lazyFile ? kMaxDiscSectors : uint32_t(bytes / stride0);
+    if (!lazyFile && bytes % stride0)
       img->warn(fmt::format("{}: {} bytes left over after the last whole sector "
                             "(truncated or padded file?)",
                             sources[fi]->name(), bytes % stride0));
@@ -671,7 +763,10 @@ std::unique_ptr<DiscImage> openCue(const fs::path &cuePath, std::string *error) 
         s.audio = kind == TrackKind::Audio;
         if (stride0 == 2448)
           s.stride = 2448; // CDG: subchannel after each sector
-        img->add(s);
+        if (lazyFile && k + 1 == inFile.size())
+          img->addLazy(s, uint32_t(idx0 + skip), "truncated or padded file?");
+        else
+          img->add(s);
       }
       if (st == Storage::Mode2Cooked || st == Storage::Mode1Cooked) {
         img->setCooked();
@@ -736,19 +831,26 @@ std::unique_ptr<DiscImage> openCcd(const fs::path &ccdPath, std::string *error) 
     return nullptr;
   }
   auto src = openByteSource(*imgPath, error);
-  if (!src)
+  if (!src || !sourceOk(*src, error))
     return nullptr;
   auto img = std::make_unique<SegmentedImage>();
   img->setFormat("CloneCD (CCD/IMG)");
   img->addFile(ccdPath.filename().string());
   img->addFile(imgPath->filename().string());
   Segment s;
-  s.count = uint32_t(src->size() / 2352);
-  if (src->size() % 2352)
-    img->warn(fmt::format("{}: {} bytes left over after the last whole sector",
-                          imgPath->filename().string(), src->size() % 2352));
+  const auto subPath = detail::resolveFile(dir, stem + ".sub");
+  // A .sub is checked against the image length, which needs the size now.
+  const bool lazy = src->lazySize() && !subPath;
+  if (!lazy) {
+    if (!sourceOk(*src, error, true))
+      return nullptr;
+    s.count = uint32_t(src->size() / 2352);
+    if (src->size() % 2352)
+      img->warn(fmt::format("{}: {} bytes left over after the last whole sector",
+                            imgPath->filename().string(), src->size() % 2352));
+  }
   s.src = img->own(std::move(src));
-  if (auto subPath = detail::resolveFile(dir, stem + ".sub")) {
+  if (subPath) {
     std::string err;
     if (auto sub = openByteSource(*subPath, &err)) {
       if (sub->size() < uint64_t(s.count) * 96)
@@ -761,7 +863,10 @@ std::unique_ptr<DiscImage> openCcd(const fs::path &ccdPath, std::string *error) 
       }
     }
   }
-  img->add(s);
+  if (lazy)
+    img->addLazy(s, 0, "image");
+  else
+    img->add(s);
   for (const auto &[n, t] : tracks) {
     DiscTrack dt;
     dt.number = uint8_t(n);
@@ -876,7 +981,7 @@ std::unique_ptr<DiscImage> openMds(const fs::path &mdsPath, std::string *error) 
         return nullptr;
       }
       auto s = openByteSource(*p, error);
-      if (!s)
+      if (!s || !sourceOk(*s, error, true))
         return nullptr;
       img->addFile(p->filename().string());
       src = img->own(std::move(s));

@@ -12,15 +12,20 @@
 //           -> 2336 bytes (everything after the header)
 //   type 3: `count` Mode 2 Form 2 sectors, 4 subheader + 2324 data
 //           -> 2336 bytes
-// The chunks are position-independent, so one pass at open time builds an
-// index (output offset -> input offset) and reads then decode only what
-// they touch.  Written from the format description; no ECM code copied.
+// The chunks are position-independent, so one pass builds an index (output
+// offset -> input offset) and reads then decode only what they touch.  The
+// pass runs on a background thread from open(); reads wait only for the
+// part of the index they need.  Written from the format description; no ECM code copied.
 
 #include "runtime/cdrom/cd_sector.h"
 #include "runtime/cdrom/image_stream.h"
 #include "runtime/cdrom/disc_image.h"
 
 #include <algorithm>
+#include <atomic>
+#include <condition_variable>
+#include <mutex>
+#include <thread>
 #include <cstring>
 #include <fmt/format.h>
 #include <fstream>
@@ -42,94 +47,55 @@ struct Chunk {
 constexpr uint32_t kInSize[4] = {1, 2051, 2052, 2328};
 constexpr uint32_t kOutSize[4] = {1, 2352, 2336, 2336};
 
+// Indexing runs on a background thread started by open(): it publishes
+// chunks in batches while read() waits only until the chunk holding the
+// bytes it needs has been published.  size() needs the whole stream, so it
+// waits for the end of the index (or returns 0 if the file is damaged; the
+// message is then in error()).
 class EcmSource : public ByteSource {
 public:
+  ~EcmSource() override {
+    stop_ = true;
+    if (indexer_.joinable())
+      indexer_.join();
+  }
+
+  // Checks the signature and starts the indexer.  A damaged file is
+  // reported by error() once the indexer reaches the damage.
   bool open(const fs::path &p, std::string *error) {
     name_ = p.filename().string();
-    file_.open(p, std::ios::binary | std::ios::ate);
+    path_ = p;
+    file_.open(p, std::ios::binary);
     if (!file_.is_open()) {
       if (error)
         *error = fmt::format("can't open {}", p.string());
       return false;
     }
-    const uint64_t fileSize = uint64_t(file_.tellg());
-    file_.seekg(0);
-    // Buffered scan of the chunk headers.
-    std::vector<uint8_t> buf(1 << 20);
-    uint64_t bufStart = 0;
-    size_t bufLen = 0;
-    uint64_t pos = 4;
-    auto byteAt = [&](uint64_t at, int &out) -> bool {
-      if (at < bufStart || at >= bufStart + bufLen) {
-        file_.clear();
-        file_.seekg(std::streamoff(at));
-        file_.read(reinterpret_cast<char *>(buf.data()), std::streamsize(buf.size()));
-        bufStart = at;
-        bufLen = size_t(file_.gcount());
-        if (bufLen == 0)
-          return false;
-      }
-      out = buf[size_t(at - bufStart)];
-      return true;
-    };
-    auto fail = [&](const std::string &why) {
+    char magic[4] = {};
+    file_.read(magic, 4);
+    if (std::memcmp(magic, "ECM\0", 4) != 0) {
       if (error)
-        *error = fmt::format("{}: {} at byte {} (damaged ECM file?)", name_, why, pos);
+        *error = fmt::format("{}: no ECM signature at byte 4 (damaged ECM file?)", name_);
       return false;
-    };
-    {
-      char magic[4] = {};
-      file_.read(magic, 4);
-      if (std::memcmp(magic, "ECM\0", 4) != 0)
-        return fail("no ECM signature");
     }
-    uint64_t out = 0;
-    for (;;) {
-      int c;
-      if (!byteAt(pos++, c))
-        return fail("file ends before the end marker");
-      const uint8_t type = uint8_t(c & 3);
-      uint32_t num = uint32_t(c >> 2) & 0x1F;
-      int bits = 5;
-      while (c & 0x80) {
-        if (!byteAt(pos++, c))
-          return fail("file ends inside a chunk header");
-        if (bits > 31)
-          return fail("chunk length too long");
-        num |= uint32_t(c & 0x7F) << bits;
-        bits += 7;
-      }
-      if (num == 0xFFFFFFFFu)
-        break;
-      const uint64_t count = uint64_t(num) + 1;
-      if (count >= 0x80000000u)
-        return fail("chunk length too long");
-      chunks_.push_back({out, pos, uint32_t(count), type});
-      pos += count * kInSize[type];
-      out += count * kOutSize[type];
-      if (pos > fileSize)
-        return fail("chunk runs past the end of the file");
-    }
-    size_ = out;
-    if (pos + 4 > fileSize)
-      return fail("missing the final EDC");
-    trailerEdcOffset_ = pos;
+    indexer_ = std::thread([this] { index(); });
     return true;
   }
 
   bool read(uint64_t offset, void *dstv, size_t len) override {
-    if (offset + len > size_)
-      return false;
     auto *dst = static_cast<uint8_t *>(dstv);
+    if (len == 0) { // a zero-length read at or before the end is fine
+      std::unique_lock<std::mutex> lk(mu_);
+      cv_.wait(lk, [&] { return done_ || offset <= indexedOut_; });
+      return offset <= indexedOut_;
+    }
     while (len) {
-      // Last chunk starting at or before `offset`.
-      auto it = std::upper_bound(chunks_.begin(), chunks_.end(), offset,
-                                 [](uint64_t o, const Chunk &c) { return o < c.out; });
-      if (it == chunks_.begin())
+      Chunk c;
+      if (!findChunk(offset, c))
         return false;
-      const Chunk &c = *(it - 1);
       const uint64_t rel = offset - c.out;
       size_t n;
+      std::lock_guard<std::mutex> io(ioMu_);
       if (c.type == 0) {
         n = size_t(std::min<uint64_t>(len, c.count - rel));
         if (!rawRead(c.in + rel, dst, n))
@@ -150,17 +116,175 @@ public:
     return true;
   }
 
-  uint64_t size() const override { return size_; }
+  // The size is only known once the index is complete; callers that can
+  // do without it (the image layout) ask for it later.
+  bool lazySize() const override { return true; }
+
+  uint64_t size() const override {
+    std::unique_lock<std::mutex> lk(mu_);
+    cv_.wait(lk, [&] { return done_; });
+    return failed_ ? 0 : size_;
+  }
   std::string name() const override { return name_; }
+  // The damage found by the indexer ("" while fine or still indexing).
+  std::string error() const override {
+    std::lock_guard<std::mutex> lk(mu_);
+    return error_;
+  }
 
 private:
+  // The chunk holding `offset`, waiting for the indexer to get that far.
+  bool findChunk(uint64_t offset, Chunk &out) const {
+    std::unique_lock<std::mutex> lk(mu_);
+    cv_.wait(lk, [&] { return done_ || offset < indexedOut_; });
+    if (offset >= indexedOut_)
+      return false; // past the end (or the damage)
+    auto it = std::upper_bound(chunks_.begin(), chunks_.end(), offset,
+                               [](uint64_t o, const Chunk &c) { return o < c.out; });
+    if (it == chunks_.begin())
+      return false;
+    out = *(it - 1);
+    return true;
+  }
+
+  // Thread body: an exception (bad_alloc on a crafted file, ...) must not
+  // reach std::terminate; it is reported like any other damage.
+  void index() {
+    try {
+      indexChunks();
+    } catch (const std::exception &e) {
+      fail(e.what());
+    } catch (...) {
+      fail("unexpected error");
+    }
+  }
+
+  void fail(const char *why) {
+    std::lock_guard<std::mutex> lk(mu_);
+    error_ = fmt::format("{}: {} while indexing (damaged ECM file?)", name_, why);
+    failed_ = true;
+    size_ = indexedOut_;
+    done_ = true;
+    cv_.notify_all();
+  }
+
+  void indexChunks() {
+    // Own handle and buffer: reads use file_ concurrently.
+    ImageStream in(path_, std::ios::binary | std::ios::ate);
+    const uint64_t fileSize = in.is_open() ? uint64_t(in.tellg()) : 0;
+    std::vector<uint8_t> buf(1 << 20);
+    uint64_t bufStart = 0;
+    size_t bufLen = 0;
+    uint64_t pos = 4;
+    auto byteAt = [&](uint64_t at, int &o) -> bool {
+      if (at < bufStart || at >= bufStart + bufLen) {
+        in.clear();
+        in.seekg(std::streamoff(at));
+        in.read(reinterpret_cast<char *>(buf.data()), std::streamsize(buf.size()));
+        bufStart = at;
+        bufLen = size_t(in.gcount());
+        if (bufLen == 0)
+          return false;
+      }
+      o = buf[size_t(at - bufStart)];
+      return true;
+    };
+    std::string why;
+    uint64_t out = 0;
+    std::vector<Chunk> batch;
+    auto publish = [&](bool last) {
+      std::lock_guard<std::mutex> lk(mu_);
+      chunks_.insert(chunks_.end(), batch.begin(), batch.end());
+      batch.clear();
+      indexedOut_ = out;
+      if (last) {
+        size_ = out;
+        done_ = true;
+      }
+      cv_.notify_all();
+    };
+    uint64_t published = pos;
+    bool ok = in.is_open();
+    if (!ok)
+      why = "can't reopen the file";
+    while (ok && !stop_) {
+      int c;
+      if (!byteAt(pos++, c)) {
+        why = "file ends before the end marker";
+        ok = false;
+        break;
+      }
+      const uint8_t type = uint8_t(c & 3);
+      uint32_t num = uint32_t(c >> 2) & 0x1F;
+      int bits = 5;
+      while (c & 0x80) {
+        if (!byteAt(pos++, c)) {
+          why = "file ends inside a chunk header";
+          ok = false;
+          break;
+        }
+        if (bits > 31) {
+          why = "chunk length too long";
+          ok = false;
+          break;
+        }
+        num |= uint32_t(c & 0x7F) << bits;
+        bits += 7;
+      }
+      if (!ok)
+        break;
+      if (num == 0xFFFFFFFFu)
+        break;
+      const uint64_t count = uint64_t(num) + 1;
+      if (count >= 0x80000000u) {
+        why = "chunk length too long";
+        ok = false;
+        break;
+      }
+      batch.push_back({out, pos, uint32_t(count), type});
+      pos += count * kInSize[type];
+      out += count * kOutSize[type];
+      if (pos > fileSize) {
+        why = "chunk runs past the end of the file";
+        ok = false;
+        break;
+      }
+      // Publish by input scanned as well, so small images become readable
+      // early instead of all at the end.
+      if (batch.size() >= kBatch || pos - published >= kPublishBytes) {
+        publish(false);
+        published = pos;
+      }
+    }
+    if (stop_) { // closing: nobody will read the result, but wake any waiter
+      std::lock_guard<std::mutex> lk(mu_);
+      failed_ = true;
+      done_ = true;
+      cv_.notify_all();
+      return;
+    }
+    if (ok && pos + 4 > fileSize) {
+      why = "missing the final EDC";
+      ok = false;
+    }
+    if (!ok) {
+      // Chunks before the damage stay readable, but the image as a whole
+      // is rejected (size() == 0), as before.
+      std::lock_guard<std::mutex> lk(mu_);
+      error_ = fmt::format("{}: {} at byte {} (damaged ECM file?)", name_, why, pos);
+      failed_ = true;
+    }
+    publish(true);
+  }
+
   bool rawRead(uint64_t at, uint8_t *dst, size_t n) {
     file_.clear();
     file_.seekg(std::streamoff(at));
     return bool(file_.read(reinterpret_cast<char *>(dst), std::streamsize(n)));
   }
 
-  // Decodes sector `k` of chunk `c`; returns its output bytes.
+  // Decodes sector `k` of chunk `c`; returns its output bytes.  Caller holds
+  // ioMu_ (file_ and the one-sector cache).
   const uint8_t *decode(const Chunk &c, uint32_t k) {
     const uint64_t in = c.in + uint64_t(k) * kInSize[c.type];
     if (in == cachedIn_)
@@ -199,11 +323,25 @@ private:
     return cachedOut_;
   }
 
-  ImageStream file_;
+  static constexpr size_t kBatch = 4096;           // chunks per publish
+  static constexpr uint64_t kPublishBytes = 1 << 20; // or input bytes
+
+  fs::path path_;
   std::string name_;
+  std::thread indexer_;
+  std::atomic<bool> stop_{false};
+
+  mutable std::mutex mu_; // guards the block below
+  mutable std::condition_variable cv_;
   std::vector<Chunk> chunks_;
+  uint64_t indexedOut_ = 0; // decoded bytes covered by chunks_
+  bool done_ = false;
+  bool failed_ = false;
   uint64_t size_ = 0;
-  uint64_t trailerEdcOffset_ = 0;
+  std::string error_;
+
+  std::mutex ioMu_; // guards file_ and the cache
+  ImageStream file_;
   uint8_t cache_[2352] = {};
   const uint8_t *cachedOut_ = nullptr;
   uint64_t cachedIn_ = ~uint64_t(0);
