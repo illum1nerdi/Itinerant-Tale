@@ -6,14 +6,16 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 
 ## Loop state (read first; updated by every loop run, see docs/loop-runbook.md)
 - **Runner:** local scheduled task `itinerant-loop`, every 20 min, a fresh session per run. Lock: `.git/itinerant-loop.lock`; agent reports: `.git/loop-reports/`.
-- **In flight (6 Sonnet implementers; worktree branches named in their reports):**
+- **In flight (8 Sonnet implementers, at the cap; worktree branches named in their reports):**
   1. (2026-12-08 ~16:35 UTC) 16:9 state-load fallbacks: `cutscene-16x9`, `map-field-button-16x9` from the cached state (`--strict-state`); `map-field-no-trails` `no_state`. Contact sheet `C:\tmp\state16x9.png`.
   2. (2026-12-08 ~16:35 UTC) Settings as a real title-menu entry (title half). Contact sheet `C:\tmp\title_settings.png`.
   3. (2026-12-08 ~16:55 UTC) Text packs increment 2: per-box width checker and auto-wrap. Contact sheet `C:\tmp\textwrap.png`.
   4. (2026-12-08 ~16:55 UTC) Host text EFIGS: fr/it/de/es lang files, accented glyphs in the host font, language follows the disc. Contact sheet `C:\tmp\efigs.png`.
   5. (2026-12-08 ~17:20 UTC) Overscan toggle (Settings → Video). Contact sheet `C:\tmp\overscan.png`.
   6. (2026-12-08 ~17:20 UTC) Force feedback increment 1: SIO motor bytes → SDL rumble, settings.toml keys. Contact sheet `C:\tmp\rumble.png`.
-- **Cleanup backlog:** about 34 merged agent worktrees left in `.claude/worktrees/` (9 more removed 2026-12-08 ~17:20 UTC, including the models agent's `worktree-agent-a238d91364939e5b7` and its dump-derived commit; 112 GB free on C:). Keep removing a few per run, junction-safe; skip any touched in the last 6 h or dirty (in-flight agents have no commits yet and look "merged"). `runs/` has 3788 dirs, none older than 3 days yet.
+  7. (2026-12-08 ~17:40 UTC) Disc verify: corrupted-image end-to-end test (2 flipped files must be named in the report; skipped without a disc). Text report, no contact sheet.
+  8. (2026-12-08 ~17:40 UTC) ECM index off the start-up path (lazy or background, race tests). Contact sheet `C:\tmp\ecm_lazy.png`.
+- **Cleanup backlog:** about 23 merged agent worktrees left in `.claude/worktrees/` (10 more removed 2026-12-08 ~17:35 UTC; 119 GB free on C:). They hold submodules, so after removing the junctions use `git worktree remove --force`, on clean merged ones only. `worktree-agent-a5df2a9b4911e1d5d` skipped: its `game_assets/` is a real directory, not a junction. About 28 unmerged worktrees are 37-48 h old. Keep removing a few per run, junction-safe; skip any touched in the last 6 h or dirty (in-flight agents have no commits yet and look "merged"). `runs/` has 3788 dirs, none older than 3 days yet.
 - **Next ROADMAP items:** Settings in-game main-menu bar + remove SOUND/VIBRATION from the title menu (both after the title half merges); recompiler archive (after the queue, plan in docs/notes/recomp-archive-plan.md); glow timing, frame-rate cap and BFI 60/240 Hz checks with the machine to itself.
 
 ## Feedback from the user (loop runs read this first; newest first)
