@@ -57,6 +57,39 @@ private:
   std::size_t cap_, head_ = 0, count_ = 0;
 };
 
+/// One VBlank of pad input: the first pad's word as InputController::buttonState
+/// gives it (active low, BTN_* bits; 0xFFFF = nothing held). The DualShock's
+/// analog axes are not kept: the game reads a digital pad and the host maps
+/// the sticks to the d-pad before this point.
+struct InputRecord {
+  uint32_t vblank = 0;
+  uint16_t pad = 0xFFFF;
+};
+
+/// A fixed ring of InputRecords (the last 5 minutes, ~144 KB) for one writer.
+class InputRing {
+public:
+  explicit InputRing(std::size_t capacity);
+  std::size_t capacity() const { return cap_; }
+  std::size_t size() const { return count_; }
+  void push(uint32_t vblank, uint16_t pad);
+  /// The i-th record, oldest first.
+  const InputRecord &at(std::size_t i) const { return buf_[(head_ + cap_ - count_ + i) % cap_]; }
+
+private:
+  std::unique_ptr<InputRecord[]> buf_;
+  std::size_t cap_, head_ = 0, count_ = 0;
+};
+
+/// The ring as a PS1_INPUT_SCRIPT (runtime/input/input_script.h): one
+/// `<vblank>:<button>/<frames>` step per run of VBlanks a button was held,
+/// comma separated, on one line without a newline, ordered by when each run
+/// ended. A gap in the VBlank numbers (a save state load) ends every run.
+/// Calls write(ctx, chars, len); no allocation, usable from the crash handler.
+void dumpInputScript(const InputRing &ring, void (*write)(void *, const char *, std::size_t),
+                     void *ctx);
+std::string inputScriptText(const InputRing &ring);
+
 /// state.csv header line (with '\n').
 const char *stateCsvHeader();
 /// One row (with '\n') into buf; returns the length (0 if buf is too small).
@@ -108,11 +141,13 @@ uint32_t currentVblank();
 /// is called by startLogCapture.
 void initReportRings();
 StateRing *stateRing();
+InputRing *inputRing();
 EventRing *eventRing();
 /// Called by the log pump for each line (after its level is known).
 void noteLogLine(std::string_view line, int level);
 
 /// Crash path: writes the state ring as CSV through `write`. No allocation.
+void dumpInputsRaw(void (*write)(void *, const char *, std::size_t), void *ctx);
 void dumpStateRaw(void (*write)(void *, const char *, std::size_t), void *ctx);
 
 } // namespace ps1::debug

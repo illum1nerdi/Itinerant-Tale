@@ -410,7 +410,7 @@ unsigned long threadId() {
 }
 
 /// Crash path: writes the state ring and the events ring next to the crash log
-/// as crash_<stamp>.state.csv and crash_<stamp>.events.log (no allocation;
+/// as crash_<stamp>.state.csv, .events.log and .inputs.txt (no allocation;
 /// plain text, no game data). `base` is the path without extension.
 #if defined(_WIN32)
 void crashSinkWrite(void *ctx, const char *p, std::size_t n) {
@@ -426,15 +426,17 @@ void crashSinkWrite(void *ctx, const char *p, std::size_t n) {
 }
 void writeCrashRings(const wchar_t *base) {
   wchar_t path[1200];
-  for (int which = 0; which < 2; ++which) {
-    if (_snwprintf(path, 1200, which ? L"%ls.events.log" : L"%ls.state.csv", base) <= 0)
+  for (int which = 0; which < 3; ++which) {
+    if (_snwprintf(path, 1200, which == 2 ? L"%ls.inputs.txt" : which ? L"%ls.events.log" : L"%ls.state.csv", base) <= 0)
       return;
     path[1199] = 0;
     const HANDLE h = CreateFileW(path, GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_NEW,
                                  FILE_ATTRIBUTE_NORMAL, nullptr);
     if (h == INVALID_HANDLE_VALUE)
       continue;
-    if (which)
+    if (which == 2)
+      ps1::debug::dumpInputsRaw(crashSinkWrite, h);
+    else if (which)
       ps1::debug::eventRing() ? ps1::debug::eventRing()->dumpRaw(crashSinkWrite, h) : void();
     else
       ps1::debug::dumpStateRaw(crashSinkWrite, h);
@@ -454,14 +456,16 @@ void crashSinkWrite(void *ctx, const char *p, std::size_t n) {
 }
 void writeCrashRings(const char *base) {
   char path[1200];
-  for (int which = 0; which < 2; ++which) {
-    if (std::snprintf(path, sizeof path, which ? "%s.events.log" : "%s.state.csv", base) <= 0)
+  for (int which = 0; which < 3; ++which) {
+    if (std::snprintf(path, sizeof path, which == 2 ? "%s.inputs.txt" : which ? "%s.events.log" : "%s.state.csv", base) <= 0)
       return;
     const int fd = ::open(path, O_WRONLY | O_CREAT | O_EXCL, 0644);
     if (fd < 0)
       continue;
     void *ctx = reinterpret_cast<void *>(static_cast<intptr_t>(fd));
-    if (which)
+    if (which == 2)
+      ps1::debug::dumpInputsRaw(crashSinkWrite, ctx);
+    else if (which)
       ps1::debug::eventRing() ? ps1::debug::eventRing()->dumpRaw(crashSinkWrite, ctx) : void();
     else
       ps1::debug::dumpStateRaw(crashSinkWrite, ctx);

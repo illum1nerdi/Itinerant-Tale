@@ -293,6 +293,11 @@ std::string summaryText(const ReportSummary &s,
   for (const auto &[name, size] : files)
     out += fmt::format("  {:<18} {}\n", name, size);
   out += "\nstate.csv is one row per VBlank for the last 5 minutes. note.txt is yours to fill in.\n";
+  if (s.hasInputs)
+    out += fmt::format(
+        "inputs.txt replays the pad for VBlanks {}..{}: load a save state taken at or before "
+        "VBlank {} (F7), then run with PS1_INPUT_SCRIPT=@inputs.txt (docs/notes/bug-reports.md).\n",
+        s.inputsFrom, s.inputsTo, s.inputsFrom);
   return out;
 }
 
@@ -331,6 +336,8 @@ fs::path BugReportWriter::write(const BugReportCapture &c) const {
   ok &= writeText(dir / "report.json", c.info.text());
   ok &= writeText(dir / "note.txt", noteTemplate(c));
   ok &= writeText(dir / "inputs.csv", PadLog::csv(c.inputs));
+  if (!c.inputScript.empty())
+    ok &= writeText(dir / "inputs.txt", c.inputScript);
   for (const auto &[name, data] : c.blobs)
     ok &= writeFile(dir / name, data.data(), data.size());
   for (const auto &[name, text] : c.texts)

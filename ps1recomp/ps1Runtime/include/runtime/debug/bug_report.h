@@ -132,6 +132,9 @@ struct ReportSummary {
   int posX = 0, posY = 0, posZ = 0, facing = 0;
   std::string roomName, areaTitle; // from the disc, "" when not known
   std::vector<std::string> lastEvents;
+  /// The VBlanks inputs.txt covers (hasInputs: it is in the report).
+  bool hasInputs = false;
+  uint32_t inputsFrom = 0, inputsTo = 0;
 };
 /// summary.txt: what, when and where, the last events, and the files (name,
 /// bytes; the shots folder as one entry).
@@ -144,6 +147,7 @@ struct BugReportCapture {
   ReportSummary summary;
   std::vector<StateRecord> states; // state.csv, oldest first
   std::string events;              // events.log
+  std::string inputScript;         // inputs.txt: PS1_INPUT_SCRIPT, last 5 minutes
   uint32_t vblank = 0;
   std::time_t wallTime = 0;
   JsonObject info; // report.json: build, settings, speed...
