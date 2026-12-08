@@ -5,6 +5,7 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 ---
 
 ## Questions for the user
+- **Sound (2026-12-07):** please listen to `C:	mp\sfx_compare\` (README.txt). Do the fight and Wine Cellar "after" clips fix the glitches and wrong effects you heard?
 - *Answered (releases):* a cached interpreter on every platform; no game code ships. Fast forward is capped at 8x.
 - **International releases (2026-12-07; design `docs/notes/international.md`):**
   1. Bring up EU English first, or Japanese first?
@@ -35,6 +36,14 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - Should F3–F6 be rebindable in controls.toml?
   - The CRT mask, glow and brightness boost (1.25, which slightly clips highlights) are fixed for now: should they be settings like curvature?
 - **Dual-screen layout (asked 2026-12-05).** Which elements should move to the bottom screen by default? My proposal: the area map and HP/MP/RISK always; menus (equipment, inventory, workshop) open on the bottom screen while the game keeps running on top; the Chain/Defense gauges and target info stay on the top screen, because you watch them during combat timing. Not blocking: this needs the Android build, the hardware renderer and the HUD/UI work first.
+
+## Merge, 2026-12-07 (34): sound accuracy pass
+- **Tick timing:** SPU writes carry their tick's due time; the mixer plays them 12 ms late. First fight: squashed key-on gaps 261 → 18 (of ~1340); mean timing error 5.7 → 2.2 ms.
+- **Live envelope reads (0x0C)** for the driver's voice stealing. Opening cutscene vs DuckStation: key-ons on a different voice 469 → 144 (of ~1470).
+- **Sample end/loop handling** as SwanStation / psx-spx: the last block plays out; a loop address set mid-play is kept.
+- **Tools and evidence:** `PS1_SPU_TRACE`, `tools/sfx_compare.py`, `docs/notes/sound-driver.md`. 1592 unit tests; regress 49/49 recomp and 49/49 interp.
+- **Listening pack** `C:\tmp\sfx_compare\` (local only): cutscene before/after/reference with loudness-shape match 0.36→0.60, 0.75→0.85, 0.70→0.85, 0.93→0.96; fight and cellar before/after.
+- **DuckStation's repo has an AGENTS.md asking AI tools not to work on it:** agents now run only the installed program and never read its source (references.md updated).
 
 ## Merge, 2026-12-07 (33): Android GLES 3.0 fallback presenter
 - **Presenter:** `renderer_opengl.cpp` builds for GLES 3.0 too (`#version 300 es` filters). Vulkan stays the default; GLES is used when Vulkan fails, or forced with `PS1_PRESENTER=gles`.
