@@ -1,0 +1,436 @@
+// ps1Runtime -- model replacement: glTF loading, WEP parsing, GTE capture.
+// See runtime/gpu/model_replace.h and docs/notes/model-replacement.md.
+
+#define CGLTF_IMPLEMENTATION
+#include <cgltf.h>
+
+#include <runtime/gpu/model_replace.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <map>
+
+namespace ps1::gpu::modelrep {
+
+namespace fs = std::filesystem;
+
+namespace {
+
+std::vector<uint8_t> readAll(const fs::path &p) {
+  std::ifstream f(p, std::ios::binary);
+  return std::vector<uint8_t>((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+}
+
+uint32_t rd32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | static_cast<uint32_t>(p[3]) << 24; }
+int16_t rd16s(const uint8_t *p) { return static_cast<int16_t>(p[0] | p[1] << 8); }
+uint16_t rd16(const uint8_t *p) { return static_cast<uint16_t>(p[0] | p[1] << 8); }
+
+// The image a material samples: decoded once per glTF image.
+int imageOf(const cgltf_data *data, const cgltf_material *m, const fs::path &dir,
+            std::map<const cgltf_image *, int> &done, Model &out, std::string &warn) {
+  if (!m || !m->has_pbr_metallic_roughness)
+    return -1;
+  const cgltf_texture *t = m->pbr_metallic_roughness.base_color_texture.texture;
+  if (!t || !t->image)
+    return -1;
+  const cgltf_image *im = t->image;
+  if (auto it = done.find(im); it != done.end())
+    return it->second;
+  std::vector<uint8_t> bytes;
+  if (im->buffer_view && im->buffer_view->buffer->data) {
+    const auto *p = static_cast<const uint8_t *>(im->buffer_view->buffer->data) + im->buffer_view->offset;
+    bytes.assign(p, p + im->buffer_view->size);
+  } else if (im->uri && std::strncmp(im->uri, "data:", 5) != 0) {
+    std::string uri = im->uri;
+    cgltf_decode_uri(uri.data());
+    uri.resize(std::strlen(uri.c_str()));
+    bytes = readAll(dir / fs::u8path(uri));
+  }
+  texrep::RgbaImage img;
+  std::string err;
+  if (bytes.empty() || !texrep::decodePng(bytes, img, err)) {
+    warn = "texture " + std::string(im->uri ? im->uri : "(embedded)") + ": " +
+           (bytes.empty() ? std::string("not found") : err);
+    done[im] = -1;
+    return -1;
+  }
+  out.images.push_back(std::move(img));
+  done[im] = static_cast<int>(out.images.size()) - 1;
+  (void)data;
+  return done[im];
+}
+
+} // namespace
+
+bool loadModel(const std::string &path, Model &out, std::string &err) {
+  out = {};
+  cgltf_options opt{};
+  cgltf_data *data = nullptr;
+  if (cgltf_parse_file(&opt, path.c_str(), &data) != cgltf_result_success) {
+    err = "not a glTF file";
+    return false;
+  }
+  struct Free {
+    cgltf_data *d;
+    ~Free() { cgltf_free(d); }
+  } guard{data};
+  if (cgltf_load_buffers(&opt, data, path.c_str()) != cgltf_result_success) {
+    err = "its buffers could not be read";
+    return false;
+  }
+  if (cgltf_validate(data) != cgltf_result_success) {
+    err = "invalid glTF";
+    return false;
+  }
+  const fs::path dir = fs::u8path(path).parent_path();
+  std::map<const cgltf_image *, int> images;
+  std::string warn;
+  bool first = true;
+  for (size_t ni = 0; ni < data->nodes_count; ++ni) {
+    const cgltf_node &node = data->nodes[ni];
+    if (!node.mesh)
+      continue;
+    float m[16];
+    cgltf_node_transform_world(&node, m);
+    // A skinned mesh is in its bind pose (the model space): the node's own
+    // transform does not apply (glTF 2.0). Its joints name the game's bones.
+    std::vector<uint8_t> jointBone;
+    if (node.skin) {
+      std::fill_n(m, 16, 0.0f);
+      m[0] = m[5] = m[10] = m[15] = 1.0f;
+      for (size_t j = 0; j < node.skin->joints_count; ++j) {
+        const cgltf_node *jn = node.skin->joints[j];
+        int bone = static_cast<int>(j);
+        if (jn && jn->name && std::strncmp(jn->name, "bone", 4) == 0)
+          bone = std::atoi(jn->name + 4);
+        jointBone.push_back(static_cast<uint8_t>(std::clamp(bone, 0, 255)));
+      }
+    }
+    for (size_t pi = 0; pi < node.mesh->primitives_count; ++pi) {
+      const cgltf_primitive &prim = node.mesh->primitives[pi];
+      if (prim.type != cgltf_primitive_type_triangles)
+        continue;
+      const cgltf_accessor *apos = nullptr, *anrm = nullptr, *auv = nullptr, *ajnt = nullptr,
+                           *awgt = nullptr;
+      for (size_t a = 0; a < prim.attributes_count; ++a) {
+        const cgltf_attribute &at = prim.attributes[a];
+        if (at.type == cgltf_attribute_type_position)
+          apos = at.data;
+        else if (at.type == cgltf_attribute_type_normal)
+          anrm = at.data;
+        else if (at.type == cgltf_attribute_type_texcoord && at.index == 0)
+          auv = at.data;
+        else if (at.type == cgltf_attribute_type_joints && at.index == 0)
+          ajnt = at.data;
+        else if (at.type == cgltf_attribute_type_weights && at.index == 0)
+          awgt = at.data;
+      }
+      if (!apos)
+        continue;
+      Mesh mesh;
+      const size_t n = apos->count;
+      mesh.pos.resize(n * 3);
+      mesh.nrm.assign(n * 3, 0.0f);
+      mesh.uv.assign(n * 2, 0.0f);
+      for (size_t i = 0; i < n; ++i) {
+        float p[3] = {};
+        cgltf_accessor_read_float(apos, i, p, 3);
+        const float x = m[0] * p[0] + m[4] * p[1] + m[8] * p[2] + m[12];
+        const float y = m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13];
+        const float z = m[2] * p[0] + m[6] * p[1] + m[10] * p[2] + m[14];
+        float *g = &mesh.pos[i * 3];
+        g[0] = x * kUnitsPerMetre;
+        g[1] = -y * kUnitsPerMetre;
+        g[2] = -z * kUnitsPerMetre;
+        for (int k = 0; k < 3; ++k) {
+          out.lo[k] = first ? g[k] : std::min(out.lo[k], g[k]);
+          out.hi[k] = first ? g[k] : std::max(out.hi[k], g[k]);
+        }
+        first = false;
+        if (anrm && i < anrm->count) {
+          float q[3] = {};
+          cgltf_accessor_read_float(anrm, i, q, 3);
+          float a = m[0] * q[0] + m[4] * q[1] + m[8] * q[2];
+          float b = m[1] * q[0] + m[5] * q[1] + m[9] * q[2];
+          float c = m[2] * q[0] + m[6] * q[1] + m[10] * q[2];
+          const float l = std::sqrt(a * a + b * b + c * c);
+          if (l > 0) {
+            mesh.nrm[i * 3] = a / l;
+            mesh.nrm[i * 3 + 1] = -b / l;
+            mesh.nrm[i * 3 + 2] = -c / l;
+          }
+        }
+        if (auv && i < auv->count)
+          cgltf_accessor_read_float(auv, i, &mesh.uv[i * 2], 2);
+        if (!jointBone.empty() && ajnt && awgt && i < ajnt->count && i < awgt->count) {
+          cgltf_uint j[4] = {};
+          float w[4] = {};
+          cgltf_accessor_read_uint(ajnt, i, j, 4);
+          cgltf_accessor_read_float(awgt, i, w, 4);
+          std::array<uint8_t, 4> b{};
+          std::array<float, 4> ws{};
+          float sum = 0;
+          for (int k = 0; k < 4; ++k) {
+            b[k] = j[k] < jointBone.size() ? jointBone[j[k]] : 0;
+            ws[k] = j[k] < jointBone.size() ? std::max(w[k], 0.0f) : 0.0f;
+            sum += ws[k];
+          }
+          if (sum > 0)
+            for (float &x : ws)
+              x /= sum;
+          mesh.bones.push_back(b);
+          mesh.weights.push_back(ws);
+        }
+      }
+      if (mesh.bones.size() != n) { // all or none
+        mesh.bones.clear();
+        mesh.weights.clear();
+      }
+      if (prim.indices) {
+        mesh.idx.resize(prim.indices->count);
+        for (size_t i = 0; i < prim.indices->count; ++i)
+          mesh.idx[i] = static_cast<uint32_t>(cgltf_accessor_read_index(prim.indices, i));
+      } else {
+        mesh.idx.resize(n);
+        for (size_t i = 0; i < n; ++i)
+          mesh.idx[i] = static_cast<uint32_t>(i);
+      }
+      mesh.idx.resize(mesh.idx.size() / 3 * 3);
+      if (std::any_of(mesh.idx.begin(), mesh.idx.end(), [&](uint32_t v) { return v >= n; })) {
+        err = "an index is out of range";
+        return false;
+      }
+      if (prim.material && prim.material->has_pbr_metallic_roughness)
+        std::copy_n(prim.material->pbr_metallic_roughness.base_color_factor, 4, mesh.color);
+      mesh.image = imageOf(data, prim.material, dir, images, out, warn);
+      out.triangles += mesh.idx.size() / 3;
+      out.meshes.push_back(std::move(mesh));
+    }
+  }
+  if (out.meshes.empty()) {
+    err = "no triangle meshes";
+    return false;
+  }
+  if (!warn.empty())
+    err = warn; // usable, with a warning
+  return true;
+}
+
+bool parseWepBlock(const uint8_t *b, size_t len, Wep &out, int64_t ramAddr) {
+  out = {};
+  if (len < 0x40)
+    return false;
+  // In RAM the game has turned the offsets into pointers (KSEG0).
+  auto field = [&](int k) -> size_t {
+    const uint32_t f = rd32(b + k);
+    if (ramAddr >= 0 && (f & 0xFF000000u) == 0x80000000u) {
+      const int64_t o = static_cast<int64_t>(f & 0x1FFFFF) - ramAddr;
+      return o >= 0 ? static_cast<size_t>(o) : ~size_t(0);
+    }
+    return f;
+  };
+  const size_t to = field(0x30), go = field(0x34), vo = field(0x38), po = field(0x3C);
+  if (to == ~size_t(0) || go == ~size_t(0) || vo == ~size_t(0) || po == ~size_t(0) ||
+      go < 0x40 + 16 || (go - 0x40) % 16 || vo <= go || (vo - go) % 4 || po <= vo ||
+      (po - vo) % 8 || to < po || po > len)
+    return false;
+  const int nb = static_cast<int>((go - 0x40) / 16), ng = static_cast<int>((vo - go) / 4);
+  if (nb > 64 || ng > 64)
+    return false;
+  std::vector<std::pair<int32_t, int>> bones(nb); // length, parent
+  for (int i = 0; i < nb; ++i) {
+    bones[i].first = static_cast<int32_t>(rd32(b + 0x40 + 16 * i));
+    bones[i].second = static_cast<int8_t>(b[0x44 + 16 * i]);
+  }
+  size_t start = 0;
+  for (int g = 0; g < ng; ++g) {
+    const int bone = rd16s(b + go + 4 * g);
+    const size_t end = rd16(b + go + 4 * g + 2);
+    if (bone < 0 || bone >= nb || end < start || vo + 8 * end > po)
+      return false;
+    for (size_t i = start; i < end; ++i) {
+      const uint8_t *v = b + vo + 8 * i;
+      out.verts.push_back({rd16s(v), rd16s(v + 2), rd16s(v + 4), static_cast<int16_t>(bone)});
+    }
+    start = end;
+  }
+  if (vo + 8 * start != po || start == 0)
+    return false;
+  out.origin.resize(nb);
+  for (int k = 0; k < nb; ++k) {
+    // A bone's origin: its parent's plus (-parent length, 0, 0).
+    int32_t x = 0;
+    int c = k;
+    for (int guard = 0; guard < 64; ++guard) {
+      const int p = bones[c].second;
+      if (p < 0 || p >= nb)
+        break;
+      x -= bones[p].first;
+      c = p;
+    }
+    out.origin[k] = {x, 0, 0};
+  }
+  return true;
+}
+
+bool parseWep(const uint8_t *d, size_t len, Wep &out) {
+  out = {};
+  if (len < 0x50 || std::memcmp(d, "H01\0", 4) != 0)
+    return false;
+  if (!parseWepBlock(d + 0x10, len - 0x10, out))
+    return false;
+  if (out.origin.size() != d[4]) // the header's bone count
+    return false;
+  return true;
+}
+
+bool findWep(const uint8_t *ram, size_t ramSize, const int16_t v[3], Wep &out) {
+  if (!ram || ramSize < 0x100)
+    return false;
+  // A record of zeros (a vertex at the origin) matches all over free RAM:
+  // the caller tries another vertex.
+  if (v[0] == 0 && v[1] == 0 && v[2] == 0)
+    return false;
+  // Bounded work per search (one VBlank's worth at most); a miss is retried.
+  size_t budget = size_t(1) << 22;
+  // The vertex record {x, y, z, 0}; then the block holding it: its offsets
+  // put it in the vertex list, at a whole record.
+  uint8_t rec[8] = {static_cast<uint8_t>(v[0]), static_cast<uint8_t>(v[0] >> 8),
+                    static_cast<uint8_t>(v[1]), static_cast<uint8_t>(v[1] >> 8),
+                    static_cast<uint8_t>(v[2]), static_cast<uint8_t>(v[2] >> 8), 0, 0};
+  const uint8_t *end = ram + ramSize - 8;
+  for (const uint8_t *p = ram; p < end; ++p) {
+    p = std::search(p, end, rec, rec + 8);
+    if (p >= end)
+      break;
+    if ((p - ram) & 3) // vertex lists are word-aligned
+      continue;
+    const size_t a = static_cast<size_t>(p - ram);
+    for (size_t blk = a; blk + 0x8000 > a && blk >= 4; blk -= 4) {
+      if (blk + 0x40 > ramSize)
+        continue;
+      if (budget-- == 0)
+        return false;
+      // (The list's pointer: KSEG0 in RAM; an offset in a file.)
+      const uint32_t vf = rd32(ram + blk + 0x38), pf = rd32(ram + blk + 0x3C);
+      const size_t va = (vf & 0xFF000000u) == 0x80000000u ? (vf & 0x1FFFFF) : blk + vf;
+      const size_t pa = (pf & 0xFF000000u) == 0x80000000u ? (pf & 0x1FFFFF) : blk + pf;
+      if (va > a || pa <= a || (a - va) % 8)
+        continue;
+      if (parseWepBlock(ram + blk, ramSize - blk, out, static_cast<int64_t>(blk))) {
+        out.addr = static_cast<uint32_t>(blk);
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+namespace gtecap {
+
+bool g_on = false;
+
+namespace {
+constexpr size_t kSnaps = 2048; // ring
+constexpr size_t kSlots = 1 << 14;
+struct Entry {
+  uint32_t word = 0;   // the SXY word (by-word table) or 0 (by-vector table)
+  uint32_t vblank = 0; // 0: empty
+  uint32_t snap = 0;   // ring index
+  uint64_t id = 0;     // the snapshot's id then
+  int16_t v[3] = {};
+};
+Snap g_snaps[kSnaps];
+size_t g_snapHead = 0;
+uint64_t g_nextId = 1;
+Entry g_tab[kSlots];  // by SXY word
+Entry g_vtab[kSlots]; // by input vector
+uint32_t g_vblank = 1;
+
+size_t slotOf(uint32_t w) { return (w * 2654435761u) >> 18; }
+size_t slotOfV(const int16_t *v) {
+  const uint32_t h = static_cast<uint16_t>(v[0]) * 73856093u ^ static_cast<uint16_t>(v[1]) * 19349663u ^
+                     static_cast<uint16_t>(v[2]) * 83492791u;
+  return (h * 2654435761u) >> 18;
+}
+bool fresh(const Entry &e) {
+  return e.vblank != 0 && g_vblank - e.vblank <= 3 && g_snaps[e.snap].id == e.id;
+}
+} // namespace
+
+void record(uint32_t sxyWord, const uint32_t *c, int16_t vx, int16_t vy, int16_t vz, int32_t sqNum,
+            int32_t sqDen) {
+  Snap s;
+  s.r[0] = static_cast<int16_t>(c[0]);
+  s.r[1] = static_cast<int16_t>(c[0] >> 16);
+  s.r[2] = static_cast<int16_t>(c[1]);
+  s.r[3] = static_cast<int16_t>(c[1] >> 16);
+  s.r[4] = static_cast<int16_t>(c[2]);
+  s.r[5] = static_cast<int16_t>(c[2] >> 16);
+  s.r[6] = static_cast<int16_t>(c[3]);
+  s.r[7] = static_cast<int16_t>(c[3] >> 16);
+  s.r[8] = static_cast<int16_t>(c[4]);
+  s.tr[0] = static_cast<int32_t>(c[5]);
+  s.tr[1] = static_cast<int32_t>(c[6]);
+  s.tr[2] = static_cast<int32_t>(c[7]);
+  s.ofx = static_cast<int32_t>(c[24]);
+  s.ofy = static_cast<int32_t>(c[25]);
+  s.h = static_cast<uint16_t>(c[26]);
+  s.sqNum = sqNum;
+  s.sqDen = sqDen;
+  Snap &last = g_snaps[g_snapHead];
+  if (last.id == 0 || std::memcmp(last.r, s.r, sizeof s.r) != 0 ||
+      std::memcmp(last.tr, s.tr, sizeof s.tr) != 0 || last.ofx != s.ofx || last.ofy != s.ofy ||
+      last.h != s.h || last.sqNum != s.sqNum || last.sqDen != s.sqDen) {
+    g_snapHead = (g_snapHead + 1) % kSnaps;
+    s.id = g_nextId++;
+    g_snaps[g_snapHead] = s;
+  }
+  Entry e;
+  e.word = sxyWord;
+  e.vblank = g_vblank;
+  e.snap = static_cast<uint32_t>(g_snapHead);
+  e.id = g_snaps[g_snapHead].id;
+  e.v[0] = vx;
+  e.v[1] = vy;
+  e.v[2] = vz;
+  g_tab[slotOf(sxyWord)] = e;
+  g_vtab[slotOfV(e.v)] = e;
+}
+
+bool lookup(uint32_t word, Hit &out) {
+  const Entry &e = g_tab[slotOf(word)];
+  if (e.word != word || !fresh(e))
+    return false;
+  out.snap = g_snaps[e.snap];
+  std::copy_n(e.v, 3, out.v);
+  return true;
+}
+
+bool lookupVector(const int16_t v[3], Hit &out) {
+  const Entry &e = g_vtab[slotOfV(v)];
+  if (e.v[0] != v[0] || e.v[1] != v[1] || e.v[2] != v[2] || !fresh(e))
+    return false;
+  out.snap = g_snaps[e.snap];
+  std::copy_n(e.v, 3, out.v);
+  return true;
+}
+
+void tick() { ++g_vblank; }
+
+void clear() {
+  for (Entry &e : g_tab)
+    e = {};
+  for (Entry &e : g_vtab)
+    e = {};
+  for (Snap &s : g_snaps)
+    s = {};
+  g_snapHead = 0;
+}
+
+} // namespace gtecap
+
+} // namespace ps1::gpu::modelrep

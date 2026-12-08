@@ -35,6 +35,10 @@
 #include <unordered_map>
 #include <vector>
 
+namespace ps1::gpu::modelrep {
+struct Model;
+}
+
 namespace ps1::gpu::texrep {
 
 struct RgbaImage {
@@ -176,7 +180,14 @@ public:
     std::map<Key, std::string> files;          // exact keys
     std::map<uint64_t, std::string> anyClut;   // <tex>.png
     std::unordered_map<uint64_t, std::vector<std::string>> byTex; // both, by tex
+    std::map<uint64_t, std::string> models; // models/<tex>.gltf (model_replace.h)
   };
+  /// Game thread: the replacement model for the texture key `tex` (a
+  /// weapon's), or null: none in the pack, or still loading (queued on a
+  /// worker the first time it is asked for).
+  const modelrep::Model *findModel(uint64_t tex);
+  /// Whether the pack's index lists any model.
+  bool hasModels() const { return index_ && !index_->models.empty(); }
   /// Indexes a pack folder (or a pack name in the pack roots); null if not found.
   static std::unique_ptr<Index> indexPack(const std::string &name);
 
@@ -205,7 +216,12 @@ private:
     std::string path;                 // empty: an index
     std::unique_ptr<Replacement> rep; // null: failed
     std::unique_ptr<Index> index;
+    uint64_t modelKey = 0; // a model's result (path is its file)
+    std::unique_ptr<modelrep::Model> model; // null: failed
   };
+  std::map<uint64_t, std::unique_ptr<modelrep::Model>> models_; // loaded (null: failed)
+  std::set<uint64_t> modelPending_;
+  void modelsChanged(); // gtecap on while the index has models
   std::mutex resMu_;
   std::vector<Result> results_;
   std::atomic<bool> resReady_{false};

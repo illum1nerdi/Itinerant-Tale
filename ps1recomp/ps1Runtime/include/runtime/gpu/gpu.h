@@ -15,6 +15,8 @@
 
 #include "runtime/gpu/widescreen.h"
 #include "runtime/gpu/texture_replace.h"
+#include "runtime/gpu/model_replace.h"
+#include <unordered_map>
 #include <string>
 #include <atomic>
 #include <cstdint>
@@ -685,7 +687,40 @@ private:
     const texrep::Replacement *rep = nullptr;
     int u0 = 0, v0 = 0;
     bool drawn = false;
+    uint64_t tex = 0;            // the texture key (0: no source)
+    int sx = 0, sy = 0, sw = 0, sh = 0; // its source (VRAM words)
   } texUse_;
+  // Model replacement (runtime/gpu/model_replace.h). A polygon of a weapon
+  // the pack replaces: draws the replacement at the first of its polygons
+  // in an ordering table, and leaves the original out of the display-only
+  // targets (true). False: not a replaced model's, or its transform is
+  // unknown (the original draws).
+  bool modelPoly(const HiResTri &tri);
+  bool suppressModelPoly(const HiResTri &tri); // leave the original out of the display passes
+  struct ModelInst {
+    uint64_t key = 0;
+    struct Bone {
+      bool ok = false; // its own GTE state was found (else the anchor's)
+      double r[9] = {}, t[3] = {}; // model space -> camera: r * m + t
+      uint64_t snap = 0;           // the GTE state (gtecap::Snap::id)
+      bool claimed = false;        // unresolved: snap is its first polygon's
+    };
+    std::vector<Bone> bones; // per game bone
+    int anchor = 0;          // the bone rigid meshes follow
+  };
+  std::vector<ModelInst> modelDrawn_; // drawn in this ordering table
+  struct WepCache {
+    std::shared_ptr<modelrep::Wep> wep; // null: not found (yet)
+    uint32_t retry = 0;                 // the VBlank to search RAM again
+  };
+  std::unordered_map<uint64_t, WepCache> wepCache_;
+  uint64_t modelInst_ = 0, modelPolys_ = 0, modelMiss_ = 0;
+  bool hrMaterializeOnly_ = false; // rasterShadow: only make blocks current
+  void drawModel(const modelrep::Model &m, const ModelInst &inst,
+                 const modelrep::gtecap::Snap &s, Color24 light);
+  void rasterModel(const modelrep::Model &m, const ModelInst &inst,
+                   const modelrep::gtecap::Snap &s, Color24 light, const RasterTarget &t,
+                   bool squeezed, double xOff, double yOff);
   // A draw path is drawing texUse_.rep (counts the primitive once).
   void texRepDrawn() {
     if (!texUse_.drawn) {
