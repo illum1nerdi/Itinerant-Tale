@@ -50,6 +50,7 @@ import tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import extract_disc  # noqa: E402
 import dump_textures as dt  # noqa: E402
+import mpd_model  # noqa: E402
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCALE = 0.01  # metres per game unit
@@ -394,18 +395,87 @@ def models(f, listing, names, kinds):
                     yield kind, path, off, d
 
 
+def rooms(f, listing, names, sample, out, verify):
+    """Dump (or, with `verify`, only round-trip) the rooms of every ZND:
+    returns (ok, bad, rows). Each MPD is parsed, written as `rooms/<key>.gltf`
+    with its textures (`<tex>_<clut>.png`, shared by name), read back and
+    compared polygon by polygon."""
+    by_lba = {lba: (p, size) for p, lba, size in listing}
+    mpds = []
+    for path, lba, size in listing:
+        if not path.upper().endswith(".ZND") or (names and not any(path.upper().endswith(n.upper()) for n in names)):
+            continue
+        z = extract_disc.read_user(f, lba, (size + 2047) // 2048)[:size]
+        if len(z) < 8:
+            continue
+        tims = [t for _, t, _ in dt.find_tims(z)]
+        mo, ml = dt.u32(z, 0), dt.u32(z, 4)
+        for k in range(ml // 8):
+            lba_m, size_m = struct.unpack_from("<2I", z, mo + 8 * k)
+            if lba_m == 0 or size_m < 48:
+                continue  # an empty room slot
+            mpds.append((path, tims, by_lba.get(lba_m, (f"LBA{lba_m}", size_m))[0], lba_m, size_m))
+    if sample:
+        step = max(1, len(mpds) // sample)
+        mpds = mpds[::step][:sample]
+    ok = bad = 0
+    rows, seen = [], set()
+    rdir = os.path.join(out, "rooms")
+    if not verify:
+        os.makedirs(rdir, exist_ok=True)
+    stats = {"ident": 0}
+    for zpath, tims, mpath, lba_m, size_m in mpds:
+        d = extract_disc.read_user(f, lba_m, (size_m + 2047) // 2048)[:size_m]
+        try:
+            m = mpd_model.Mpd(d)
+        except ValueError as e:
+            if "no geometry" not in str(e) and "no room" not in str(e):
+                print(f"{mpath}: {e}", file=sys.stderr)
+                bad += 1
+            continue
+        key = m.key
+        pics = mpd_model.page_pictures(dt.Vram(tims), m.pages())
+        g, blob, images = mpd_model.gltf_of(m, key, pics)
+        err = mpd_model.reload_check(g, blob, m, pics)
+        if err:
+            print(f"{mpath} {key}: reload: {err}", file=sys.stderr)
+            bad += 1
+            continue
+        ok += 1
+        stats["ident"] += m.non_identity_groups()
+        n_poly = len(m.polys())
+        rows.append((mpath, 0, key, sum(4 if q.quad else 3 for q in m.polys()), sum(2 if q.quad else 1 for q in m.polys()),
+                     f"room in {dt.describe(zpath)}"))
+        if verify or key in seen:
+            continue
+        seen.add(key)
+        with open(os.path.join(rdir, f"{key}.bin"), "wb") as o:
+            o.write(blob)
+        with open(os.path.join(rdir, f"{key}.gltf"), "w") as o:
+            json.dump(g, o, indent=1)
+        for name, (w, h, rgba) in images.items():
+            with open(os.path.join(rdir, f"{name}.png"), "wb") as o:
+                o.write(dt.png(w, h, rgba))
+    print(f"rooms: {ok} parsed and reloaded identically, {bad} failed, "
+          f"{stats['ident']} groups with a non-identity matrix", file=sys.stderr)
+    return ok, bad, rows
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("image", help="the disc image (any format the runtime reads)")
     ap.add_argument("--out", default=os.path.join(REPO, "game_assets", "model_dump"))
     ap.add_argument("--files", default="", help="comma list of disc file name endings, e.g. 10.WEP")
     ap.add_argument("--verify", action="store_true", help="parse and reload-check only; write nothing")
-    ap.add_argument("--kinds", default="weapon,character", help="weapon, character or both (default)")
+    ap.add_argument("--kinds", default="weapon,character,room",
+                    help="comma list of weapon, character, room (default: all). Rooms go to <out>/rooms/")
+    ap.add_argument("--room-sample", type=int, default=0, metavar="N",
+                    help="only N rooms, spread over the disc (with --verify: a quick round trip)")
     args = ap.parse_args(argv)
     names = [n for n in args.files.split(",") if n]
     kinds = set(args.kinds.split(","))
     tmp = tempfile.mkdtemp(prefix="dump_models_")
-    n_ok = {"weapon": 0, "character": 0}
+    n_ok = {"weapon": 0, "character": 0, "room": 0}
     n_bad = 0
     seen = {}
     rows = []
@@ -451,6 +521,11 @@ def main(argv=None) -> int:
                     name, pw, ph, rgba, _, _ = dt.upload_pictures(w.texture)[0]
                     with open(os.path.join(args.out, f"{key}.png"), "wb") as o:
                         o.write(dt.png(pw, ph, rgba))
+            if "room" in kinds:
+                r_ok, r_bad, r_rows = rooms(f, listing, names, args.room_sample, args.out, args.verify)
+                n_bad += r_bad
+                rows += r_rows
+                n_ok["room"] = r_ok
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     if not args.verify:
@@ -458,7 +533,7 @@ def main(argv=None) -> int:
             o.write("file\toffset\tkey\tvertices\ttriangles\twhat\n")
             for r in rows:
                 o.write("\t".join(str(c) for c in r) + "\n")
-    print(f"weapons: {n_ok['weapon']}, characters: {n_ok['character']} parsed and reloaded "
+    print(f"weapons: {n_ok['weapon']}, characters: {n_ok['character']}, rooms: {n_ok['room']} parsed and reloaded "
           f"identically, {n_bad} failed, {len(seen)} distinct keys"
           + ("" if args.verify else f"; written to {args.out}"))
     return 1 if n_bad else 0
