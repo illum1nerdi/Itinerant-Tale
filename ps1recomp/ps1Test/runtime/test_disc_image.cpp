@@ -460,9 +460,13 @@ TEST_F(DiscImageTest, EcmRoundTripsAndIsFoundForACueNamingTheBin) {
   expectSameSectors(*viaCue);
   // A truncated ECM is reported, not read as garbage.
   fs::resize_file(dir / "game.bin.ecm", ecmSize / 2);
+  // The open does not wait for the index, so the damage shows up once the
+  // size is asked for.
   std::string err;
-  EXPECT_FALSE(DiscImage::open(dir / "game.bin.ecm", &err));
-  EXPECT_NE(err.find("game.bin.ecm"), std::string::npos) << err;
+  auto cut = DiscImage::open(dir / "game.bin.ecm", &err);
+  ASSERT_TRUE(cut) << err;
+  EXPECT_EQ(cut->getTotalSectors(), 0u);
+  EXPECT_NE(cut->error().find("game.bin.ecm"), std::string::npos) << cut->error();
 }
 
 namespace {
@@ -612,6 +616,46 @@ TEST_F(DiscImageTest, EcmDamageIsReportedAndEarlySectorsStayReadable) {
   ASSERT_TRUE(src->read(0, got, 2352));
   EXPECT_EQ(std::memcmp(got, synth.raw[0].data(), 2352), 0);
   EXPECT_FALSE(src->read(uint64_t(kSynthSectors - 1) * 2352, got, 2352));
+}
+
+TEST_F(DiscImageTest, EcmOpensWithoutTheSizeAndResolvesOnDemand) {
+  SynthDisc synth(kSynthSectors);
+  const auto path = dir / "lazy.bin.ecm";
+  {
+    std::ofstream out(path, std::ios::binary);
+    ASSERT_TRUE(writeEcm(synth, out));
+  }
+  std::string err;
+  // Raw image: sectors read, then totals resolve to the real count.
+  auto raw = DiscImage::open(path, &err);
+  ASSERT_TRUE(raw) << err;
+  auto s0 = raw->readSector(0);
+  ASSERT_TRUE(s0);
+  EXPECT_EQ(std::memcmp(s0->raw, synth.raw[0].data(), 2352), 0);
+  EXPECT_EQ(raw->getTotalSectors(), kSynthSectors);
+  EXPECT_TRUE(raw->resolved());
+  EXPECT_TRUE(raw->error().empty());
+  EXPECT_TRUE(raw->warnings().empty());
+  ASSERT_EQ(raw->tracks().size(), 1u);
+  EXPECT_EQ(raw->tracks()[0].length, kSynthSectors);
+  EXPECT_FALSE(raw->readSector(kSynthSectors));
+  auto last = raw->readSector(kSynthSectors - 1);
+  ASSERT_TRUE(last);
+  EXPECT_EQ(std::memcmp(last->raw, synth.raw[kSynthSectors - 1].data(), 2352), 0);
+  // Cue naming the ECM.
+  auto cue = DiscImage::open(write("lazy.cue", "FILE \"lazy.bin.ecm\" BINARY\n  TRACK 01 MODE2/2352\n"
+                                             "    INDEX 01 00:00:00\n"),
+                             &err);
+  ASSERT_TRUE(cue) << err;
+  auto c1 = cue->readSector(kSynthSectors - 1);
+  ASSERT_TRUE(c1);
+  EXPECT_EQ(std::memcmp(c1->raw, synth.raw[kSynthSectors - 1].data(), 2352), 0);
+  EXPECT_EQ(cue->getTotalSectors(), kSynthSectors);
+  EXPECT_EQ(cue->tracks().back().length, kSynthSectors);
+  EXPECT_NE(cue->format().find("ECM"), std::string::npos);
+  // Images that open and are destroyed before anyone asks for the size.
+  for (int i = 0; i < 5; ++i)
+    ASSERT_TRUE(DiscImage::open(path, &err)) << err;
 }
 
 // --- CHD --------------------------------------------------------------------

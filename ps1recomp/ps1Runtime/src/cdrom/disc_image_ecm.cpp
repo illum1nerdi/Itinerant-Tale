@@ -84,6 +84,11 @@ public:
 
   bool read(uint64_t offset, void *dstv, size_t len) override {
     auto *dst = static_cast<uint8_t *>(dstv);
+    if (len == 0) { // a zero-length read at or before the end is fine
+      std::unique_lock<std::mutex> lk(mu_);
+      cv_.wait(lk, [&] { return done_ || offset <= indexedOut_; });
+      return offset <= indexedOut_;
+    }
     while (len) {
       Chunk c;
       if (!findChunk(offset, c))
@@ -110,6 +115,10 @@ public:
     }
     return true;
   }
+
+  // The size is only known once the index is complete; callers that can
+  // do without it (the image layout) ask for it later.
+  bool lazySize() const override { return true; }
 
   uint64_t size() const override {
     std::unique_lock<std::mutex> lk(mu_);
@@ -138,7 +147,28 @@ private:
     return true;
   }
 
+  // Thread body: an exception (bad_alloc on a crafted file, ...) must not
+  // reach std::terminate; it is reported like any other damage.
   void index() {
+    try {
+      indexChunks();
+    } catch (const std::exception &e) {
+      fail(e.what());
+    } catch (...) {
+      fail("unexpected error");
+    }
+  }
+
+  void fail(const char *why) {
+    std::lock_guard<std::mutex> lk(mu_);
+    error_ = fmt::format("{}: {} while indexing (damaged ECM file?)", name_, why);
+    failed_ = true;
+    size_ = indexedOut_;
+    done_ = true;
+    cv_.notify_all();
+  }
+
+  void indexChunks() {
     // Own handle and buffer: reads use file_ concurrently.
     ImageStream in(path_, std::ios::binary | std::ios::ate);
     const uint64_t fileSize = in.is_open() ? uint64_t(in.tellg()) : 0;
@@ -173,6 +203,7 @@ private:
       }
       cv_.notify_all();
     };
+    uint64_t published = pos;
     bool ok = in.is_open();
     if (!ok)
       why = "can't reopen the file";
@@ -218,8 +249,12 @@ private:
         ok = false;
         break;
       }
-      if (batch.size() >= kBatch)
+      // Publish by input scanned as well, so small images become readable
+      // early instead of all at the end.
+      if (batch.size() >= kBatch || pos - published >= kPublishBytes) {
         publish(false);
+        published = pos;
+      }
     }
     if (stop_)
       return;
@@ -283,7 +318,8 @@ private:
     return cachedOut_;
   }
 
-  static constexpr size_t kBatch = 4096; // chunks per publish
+  static constexpr size_t kBatch = 4096;           // chunks per publish
+  static constexpr uint64_t kPublishBytes = 1 << 20; // or input bytes
 
   fs::path path_;
   std::string name_;

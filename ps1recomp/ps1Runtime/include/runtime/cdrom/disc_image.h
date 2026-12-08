@@ -52,6 +52,9 @@ public:
   // Damage found after open (ECM indexes in the background, so a truncated
   // file shows up once size() has returned); "" when fine.
   virtual std::string error() const { return {}; }
+  // True when size() may block until the whole file has been scanned (ECM),
+  // so openers should not call it unless they need it.
+  virtual bool lazySize() const { return false; }
 };
 
 // Opens `path` as a plain file or, when it is an ECM file (by content), as
@@ -69,14 +72,34 @@ public:
                                          std::string *error);
 
   std::optional<Sector> readSector(uint32_t lba) override = 0;
-  uint32_t getTotalSectors() const override { return totalSectors_; }
+  // Waits for the size of a lazily indexed image (ECM) when it is not known
+  // yet; 0 if the file turned out to be damaged (see error()).
+  uint32_t getTotalSectors() const override {
+    resolve();
+    return totalSectors_;
+  }
 
   // Short name of the format ("BIN/CUE", "CHD", ...).
   const std::string &format() const { return format_; }
-  const std::vector<DiscTrack> &tracks() const { return tracks_; }
+  // (The last track's length needs the size, so this waits like
+  // getTotalSectors() when the image is still being indexed.)
+  const std::vector<DiscTrack> &tracks() const {
+    resolve();
+    return tracks_;
+  }
   // Non-fatal problems found while opening (missing XA data, odd cue paths
   // that had to be resolved, partial trailing sectors, ...).
-  const std::vector<std::string> &warnings() const { return warnings_; }
+  const std::vector<std::string> &warnings() const {
+    resolve();
+    return warnings_;
+  }
+  // False while the image size is still being worked out in the background
+  // (ECM): readSector() already works, getTotalSectors()/tracks()/warnings()
+  // would wait.
+  virtual bool resolved() const { return true; }
+  // Damage found after open ("" when fine, or not known yet).  Check it
+  // after getTotalSectors().
+  virtual std::string error() const { return {}; }
   // The files the image was read from, for messages.
   const std::vector<std::string> &files() const { return files_; }
   // True when the data was stored as 2048-byte user data only: sector
@@ -91,6 +114,10 @@ public:
   }
 
 protected:
+  // Fills in totalSectors_, track lengths and size-dependent warnings for
+  // images whose size is found lazily; a no-op otherwise.
+  virtual void resolve() const {}
+
   std::string format_;
   std::vector<DiscTrack> tracks_;
   std::vector<std::string> warnings_;

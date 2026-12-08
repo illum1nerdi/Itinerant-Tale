@@ -19,12 +19,19 @@ bool VirtualFs::loadDisc(const std::filesystem::path &imagePath) {
     return false;
   }
   image_ = std::move(img);
-  fmt::print("[CDROM] {}: {}, {} track(s), {} sectors{}\n",
-             imagePath.filename().string(), image_->format(),
-             image_->tracks().size(), image_->getTotalSectors(),
-             image_->hasSubchannel() ? ", subchannel" : "");
-  for (const auto &w : image_->warnings())
-    fmt::print(stderr, "[CDROM] WARNING: {}\n", w);
+  // An ECM image is still being indexed in the background: the track and
+  // sector counts would make this wait for the whole file, so skip them.
+  if (image_->resolved()) {
+    fmt::print("[CDROM] {}: {}, {} track(s), {} sectors{}\n",
+               imagePath.filename().string(), image_->format(),
+               image_->tracks().size(), image_->getTotalSectors(),
+               image_->hasSubchannel() ? ", subchannel" : "");
+    for (const auto &w : image_->warnings())
+      fmt::print(stderr, "[CDROM] WARNING: {}\n", w);
+  } else {
+    fmt::print("[CDROM] {}: {}, indexing in the background\n",
+               imagePath.filename().string(), image_->format());
+  }
 
   isoParser_ = std::make_unique<Iso9660Parser>(*image_);
   if (isoParser_->initialize()) {

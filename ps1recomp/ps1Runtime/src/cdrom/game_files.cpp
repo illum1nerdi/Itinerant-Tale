@@ -277,6 +277,10 @@ static GameFilesCheck checkImpl(const std::filesystem::path &image, const DumpDb
                           (static_cast<uint32_t>(d[82]) << 16) |
                           (static_cast<uint32_t>(d[83]) << 24);
   const uint32_t total = disc->getTotalSectors();
+  if (const std::string damage = disc->error(); !damage.empty()) {
+    r.message = ui::tr("game_files.check.cant_open", {{"name", name}, {"error", damage}});
+    return r;
+  }
   if (volume > total) {
     r.message = ui::tr("game_files.check.incomplete",
                        {{"name", name}, {"volume", volume}, {"total", total}});
