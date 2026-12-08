@@ -1,5 +1,6 @@
 #include "runtime/input/input.h"
 #include "runtime/metrics.h"
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <memory>
@@ -527,10 +528,15 @@ uint8_t InputController::processSioTransfer(uint8_t dataIn) {
     return 0x5A; // Always 0x5A
 
   case SioState::TransferPadLo:
+    pendingSmall_ = dataIn; // the 4th poll byte: the small motor
     sioState_ = SioState::TransferPadHi;
     return buttonState(selectedPort_) & 0xFF;
 
   case SioState::TransferPadHi:
+    // The 5th poll byte: the large motor. Only a DualShock has motors.
+    if (selectedPort_ == 0 &&
+        (port.padType == PadType::Analog || port.padType == PadType::DualShock))
+      rumble_.setMotors(pendingSmall_, dataIn, rumbleNowMs());
     if (port.padType == PadType::Analog || port.padType == PadType::DualShock) {
       sioState_ = SioState::TransferAnalogRX;
     } else {

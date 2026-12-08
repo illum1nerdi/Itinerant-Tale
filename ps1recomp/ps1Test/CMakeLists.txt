@@ -102,6 +102,7 @@ add_executable(ps1Runtime_tests
     runtime/test_active_device.cpp
     runtime/test_input_script.cpp
     runtime/test_menu_hold.cpp
+    runtime/test_rumble.cpp
     runtime/test_bindings.cpp
     runtime/test_screen_filter.cpp
     runtime/test_display_layout.cpp

@@ -54,6 +54,11 @@ tick_u16 = "0x8002F54C"
 # the d-pad (looking around) instead of L1/R1 (camera rotation).
 first_person_flag = "0x800F186C"
 
+# libpad never runs its SIO exchange under the HLE BIOS, so the DualShock
+# actuator pair (small motor, large motor) is read from the game's port 1
+# record each VBlank (docs/notes/input.md, "Rumble").
+rumble_actuator_addr = "0x80050198"
+
 # Default controls for this game, under the player's controls.toml (same
 # format: configs/controls.example.toml). Vagrant Story's first-person view is
 # the PS1's R3; it goes on the L3 click, which the game doesn't otherwise use,

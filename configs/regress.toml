@@ -1027,3 +1027,14 @@ expect = ['\[state\] verify: re-captured state is identical',
           '(?s)\[state\] loaded .*wait:0x800F51C0=0/30 met']
 forbid = ['verify: re-captured state differs', '\[state\] can.t load']
 lit = true
+
+[[checkpoint]]
+name = "rumble-fight"  # the first fight: ○ attacks repeatedly; the game's actuator bytes decode to motor levels
+seconds = 40
+shots = 40
+from_save = "opening"
+input = "wait:0x800F196C=1/3000:circle@20"
+env = ["PS1_CPU=interp"]
+expect = ['\[rumble\] on at 100%', '\[rumble\] t=\d+ms small=[0-9A-F]{2} large=[0-9A-F]{2} -> low=[1-9]\d* high=\d+']
+allow = ['wait:0x800F196C=1/3000:circle@20 TIMED OUT']
+lit = true
