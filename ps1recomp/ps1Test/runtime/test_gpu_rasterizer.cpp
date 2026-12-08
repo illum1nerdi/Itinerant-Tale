@@ -158,3 +158,35 @@ TEST_F(GpuRasterizerTest, PolygonNegativeVertexExtendsBeforeDrawOffset) {
   EXPECT_EQ(vram[10 * GPU::VRAM_WIDTH + 52].raw, kGreen);
   EXPECT_EQ(vram[10 * GPU::VRAM_WIDTH + 40].raw, 0);
 }
+
+// Rectangle/sprite positions are 11-bit signed too (psx-spx), applied before
+// the drawing offset.
+TEST_F(GpuRasterizerTest, RectNegativeXSignExtendedFrom11Bits) {
+  gpu.writeGP0(0x7800FF00);          // 16x16 flat rect
+  gpu.writeGP0((4u << 16) | 0x7F8u); // x = -8, y = 4
+  const Color16 *vram = gpu.getVRAM();
+  EXPECT_EQ(vram[8 * GPU::VRAM_WIDTH + 0].raw, kGreen); // x -8..7 -> 0..7 visible
+  EXPECT_EQ(vram[8 * GPU::VRAM_WIDTH + 7].raw, kGreen);
+  EXPECT_EQ(vram[8 * GPU::VRAM_WIDTH + 8].raw, 0);
+}
+
+TEST_F(GpuRasterizerTest, RectX07F0IsMinus16NotTwoThousand) {
+  gpu.writeGP0(0x6000FF00);       // variable-size flat rect
+  gpu.writeGP0(0x07F0u);          // x = -16, y = 0
+  gpu.writeGP0((8u << 16) | 24u); // 24 x 8: covers x -16..7
+  const Color16 *vram = gpu.getVRAM();
+  EXPECT_EQ(vram[2 * GPU::VRAM_WIDTH + 0].raw, kGreen);
+  EXPECT_EQ(vram[2 * GPU::VRAM_WIDTH + 7].raw, kGreen);
+  EXPECT_EQ(vram[2 * GPU::VRAM_WIDTH + 8].raw, 0);
+  EXPECT_EQ(vram[2 * GPU::VRAM_WIDTH + 1000].raw, 0);
+}
+
+TEST_F(GpuRasterizerTest, RectBitsAboveBit10IgnoredAndOffsetAfterExtend) {
+  gpu.writeGP0(0xE5000000 | 50); // draw offset x=50
+  gpu.writeGP0(0x7800FF00);
+  gpu.writeGP0((0xF800u << 16) | 0x1FF8u); // junk above bit 10; x = -8
+  const Color16 *vram = gpu.getVRAM();
+  EXPECT_EQ(vram[3 * GPU::VRAM_WIDTH + 42].raw, kGreen); // -8+50 = 42
+  EXPECT_EQ(vram[3 * GPU::VRAM_WIDTH + 57].raw, kGreen);
+  EXPECT_EQ(vram[3 * GPU::VRAM_WIDTH + 58].raw, 0);
+}

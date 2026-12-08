@@ -368,6 +368,12 @@ struct RepSampler {
 };
 } // namespace
 
+// Polygon and rectangle vertex coordinates are 11-bit signed (psx-spx); bits above bit 10
+// are ignored. Applied before the drawing offset, as for lines.
+static inline int polyCoord(uint32_t v) {
+  return (static_cast<int32_t>(v << 21)) >> 21;
+}
+
 void GPU::texSource(int x, int y, int w, int h, const uint16_t *words, size_t stride,
                     const uint64_t *hash) {
   w = std::min(w, 1024);
@@ -411,8 +417,8 @@ void GPU::texDrawCheck(uint32_t opcode) {
   // count as the whole draw area.
   int x0 = drawAreaX1_, y0 = drawAreaY1_, x1 = drawAreaX2_, y1 = drawAreaY2_;
   auto vtx = [&](uint32_t word, int &x, int &y) {
-    x = static_cast<int16_t>(word & 0xFFFF) + drawOffsetX_;
-    y = static_cast<int16_t>(word >> 16) + drawOffsetY_;
+    x = polyCoord(word & 0xFFFF) + drawOffsetX_;
+    y = polyCoord(word >> 16) + drawOffsetY_;
   };
   if (opcode < 0x40) {
     const int stride = 1 + ((opcode & 0x04) ? 1 : 0) + ((opcode & 0x10) ? 1 : 0);
@@ -3427,12 +3433,6 @@ void GPU::executeTextureWindow() {
   texWindowOffsetY_ = ((cmd >> 15) & 0x1F) * 8;
 }
 
-// Polygon vertex coordinates are 11-bit signed (psx-spx); bits above bit 10
-// are ignored. Applied before the drawing offset, as for lines.
-static inline int polyCoord(uint32_t v) {
-  return (static_cast<int32_t>(v << 21)) >> 21;
-}
-
 void GPU::executeMonochromePoly3() {
   uint32_t c = commandQueue_[0] & 0xFFFFFF;
   Color16 c16;
@@ -4000,8 +4000,8 @@ void GPU::executeRect() {
             ((((c >> 16) & 0xFF) >> 3) << 10);
 
   Vertex v;
-  v.x = (int16_t)(commandQueue_[1] & 0xFFFF) + drawOffsetX_;
-  v.y = (int16_t)(commandQueue_[1] >> 16) + drawOffsetY_;
+  v.x = polyCoord(commandQueue_[1] & 0xFFFF) + drawOffsetX_;
+  v.y = polyCoord(commandQueue_[1] >> 16) + drawOffsetY_;
 
   int w = 0, h = 0;
   bool isTextured = (opcode & 0x04) != 0;
