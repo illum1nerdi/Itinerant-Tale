@@ -184,11 +184,17 @@ def run_batch(out, card, a, batch, results, lock):
             # The load's last Circle can open the attack target sphere ("No
             # target in range!"), which holds the field busy until a press:
             # Cross cancels it.
+            # The presses must outlast the longest scene chain: The Faerie
+            # Circle (40:21) plays ~20000 VBlanks of scenes at max speed, and
+            # how many VBlanks a game frame takes at max speed depends on the
+            # CPU executor (more on the interpreter), so a 20000 cap ran out
+            # mid-dialogue there on interp. A real hang is still caught by
+            # --stuck (wall seconds without a warp line).
             steps = [LOAD, "+60:cross/20"]
             for z, r in todo:
                 steps += [f"wait:0x800F1880={z}/200000", f"wait:0x800F18B4={r}/200000",
                           "wait:0x80000000=0x99/240",
-                          f"wait:0x800F196C=1/20000:{a.advance}"]
+                          f"wait:0x800F196C=1/{a.advance_max}:{a.advance}"]
             extra["PS1_INPUT_SCRIPT"] = ",".join(steps)
         env = base_env(d, card, extra)
         st = {"cur": None, "t": time.time(), "lines": [], "done": set(), "skipped": set()}
@@ -374,6 +380,8 @@ def main():
     ap.add_argument("--advance", default="circle@60",
                     help="button@every pressed in each room while Ashley isn't free to move "
                          "(first-visit scenes, dialogue); 'none' for no presses")
+    ap.add_argument("--advance-max", type=int, default=100000,
+                    help="VBlanks to keep pressing --advance in one room before giving up")
     a = ap.parse_args()
 
     card = os.path.join(FIXTURES, a.fixture + ".mcd")

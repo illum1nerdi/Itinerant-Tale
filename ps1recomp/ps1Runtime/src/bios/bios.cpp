@@ -861,6 +861,8 @@ void Bios::updatePadBuffers() {
 }
 
 void Bios::idleWait() {
+  if (yieldsSuspended_)
+    return;
   ++idleWaits_;
   // Sleep for the next VBlank only when an interrupt can actually be taken
   // and none is already pending; otherwise this is an ordinary yield (on

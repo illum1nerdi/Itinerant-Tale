@@ -76,6 +76,22 @@ public:
     uint64_t hleCalls = 0;     // HLE functions run in place of guest code
   };
   Stats stats() const;
+
+  /// Differential test against the recompiled code (also `PS1_DIFF=N`,
+  /// `PS1_DIFF_EVERY=K`): each guest call's callee is run sandboxed here, then
+  /// as recompiled code, and the results compared; the first `perTarget`
+  /// calls of every function, plus every `every`th call (0: none). Off with
+  /// perTarget 0. See docs/notes/interpreter.md.
+  void setDifferential(uint32_t perTarget, uint32_t every);
+  struct DiffStats {
+    uint64_t calls = 0;     // calls seen
+    uint64_t tests = 0;     // sandboxed runs started
+    uint64_t compared = 0;  // ran on both executors and compared
+    uint64_t diverged = 0;  // compared and different
+    uint64_t skipped = 0;   // not comparable (I/O, HLE, idle wait, ...)
+    uint64_t noRecomp = 0;  // no recompiled function at the address
+  };
+  DiffStats diffStats() const;
   /// Cached block count (tests).
   size_t cachedBlocks() const;
 
