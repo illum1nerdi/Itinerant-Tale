@@ -54,7 +54,11 @@ Long sessions run under `/loop`. Each iteration does the following:
 
 The user wants the loop to be cheap. Measured 2026-12-08: parallel Opus worktree agents used 64% of a weekly limit in 48 h. Each agent re-reads its whole growing history on every request, so one long Opus agent costs tens of millions of tokens.
 
-- **Concurrency:** at most **two** worktree agents at a time, and usually one. Never fan out across many ROADMAP items at once.
+- **Concurrency (user decision, 2026-12-08):**
+  - Up to **8 Sonnet agents** (`implementer`, `smoke-runner`) at once, each on an independent ROADMAP item in different files.
+  - At most **2 Opus agents** (`general-purpose` opus, `mips-analyst`, `reviewer`) at once, and they count toward the 8.
+  - With many agents running, regress runs inside agents should use `-j 2`, because heavy load causes timing flakes (seen 2026-12-08). Re-run a failing checkpoint alone before believing it.
+  - Merge and run the full regress in the main session one branch at a time.
 - **The escalation ladder for dispatch:**
   1. **Inline (main session):** a grep, a short read, a single `smoke.py` run, merging, logging, small doc edits. Don't spawn for a few tool calls.
   2. **`haiku`:** searches (`Explore`), page fetches (`web-fetch`), mechanical summaries.

@@ -49,7 +49,7 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 - `worktree-agent-abb61d4cb306cf2c6`: international releases increment 1 (detection, hook gating, bring-up). `C:\tmp\intl.png`.
 - **Next, after glow merges** (same settings code): ROADMAP "Settings as a real title-menu entry and an in-game main-menu bar".
 - **Token rule from now on:** follow CLAUDE.md "Keep token use down".
-  - At most 2 agents at a time, usually 1.
+  - Up to 8 Sonnet agents at once, with at most 2 of them Opus (user decision); in-agent regress at -j 2.
   - The new `implementer` agent (Sonnet) is the default; Opus `general-purpose` only for hard work.
 - **Suggested order for the next session:**
   1. **Glow/overscan/Motion preview WIP:** review, finish and merge it. This unblocks the Settings title-entry item.
