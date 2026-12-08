@@ -55,6 +55,9 @@ struct PortSettings {
   bool holdMenuForMap = true;
   int holdMenuForMapMs = 500; // 100..3000, steps of 100
   int fastForwardSpeed = 4;   // one of kFastForwardSpeeds
+  // Controls (Android only: the on-screen touch buttons)
+  bool touchControls = true;
+  int touchOpacity = 60; // 10..100, steps of 10
 
   bool operator==(const PortSettings &) const = default;
 };
@@ -82,10 +85,15 @@ public:
     Volume, FastForwardAudio,
     // Gameplay
     Confirm, Chest, ChestLimits, SaveList, ListPaging, ForestMap, HoldMap, HoldMapMs, FastForwardSpeed,
+    TouchControls, TouchOpacity, // Android only
     // System
     RunFirstBoot, BackToTitle,
   };
-  static constexpr int kFastForwardSpeeds[] = {2, 3, 4, 8}; // as input::kFastForwardSpeeds
+#if defined(__ANDROID__) // as input::kFastForwardSpeeds
+  static constexpr int kFastForwardSpeeds[] = {2, 3, 4};
+#else
+  static constexpr int kFastForwardSpeeds[] = {2, 3, 4, 8};
+#endif
 
   SettingsMenu(PortSettings initial, SettingsContext ctx);
 

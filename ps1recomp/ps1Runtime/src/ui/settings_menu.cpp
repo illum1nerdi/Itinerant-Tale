@@ -80,7 +80,11 @@ std::vector<Item> SettingsMenu::items() const {
   case Category::Gameplay:
     return {Item::Confirm,    Item::Chest,   Item::ChestLimits, Item::SaveList,
             Item::ListPaging, Item::ForestMap, Item::HoldMap, Item::HoldMapMs,
-            Item::FastForwardSpeed};
+            Item::FastForwardSpeed,
+#if defined(__ANDROID__)
+            Item::TouchControls, Item::TouchOpacity,
+#endif
+    };
   default: return {Item::RunFirstBoot, Item::BackToTitle};
   }
 }
@@ -221,6 +225,12 @@ Row SettingsMenu::row(Item it) const {
          tr("settings.value.times", {{"value", v.fastForwardSpeed}}));
     break;
   }
+  case Item::TouchControls: onOff("settings.label.touch", v.touchControls); break;
+  case Item::TouchOpacity:
+    number("settings.label.touch_opacity", tr("settings.value.percent", {{"value", v.touchOpacity}}),
+           v.touchOpacity > 10, v.touchOpacity < 100);
+    r.enabled = v.touchControls;
+    break;
   case Item::RunFirstBoot:
     r.kind = Row::Kind::Action;
     r.label = tr("settings.label.first_boot");
@@ -270,6 +280,8 @@ void SettingsMenu::change(Item it, int d) {
     v.holdMenuForMapMs = std::clamp(v.holdMenuForMapMs + 100 * d, 100, 3000);
     break;
   case Item::FastForwardSpeed: v.fastForwardSpeed = step(kFastForwardSpeeds, v.fastForwardSpeed, d); break;
+  case Item::TouchControls: v.touchControls = !right; break;
+  case Item::TouchOpacity: v.touchOpacity = std::clamp(v.touchOpacity + 10 * d, 10, 100); break;
   default: break;
   }
 }
@@ -335,7 +347,14 @@ std::string SettingsMenu::help(Item it) const {
   case Item::ForestMap: return tr("settings.help.forest_map");
   case Item::HoldMap: return tr("settings.help.hold_map");
   case Item::HoldMapMs: return tr("settings.help.hold_time");
-  case Item::FastForwardSpeed: return tr("settings.help.ff_speed");
+  case Item::FastForwardSpeed:
+#if defined(__ANDROID__)
+    return tr("settings.help.ff_speed_android");
+#else
+    return tr("settings.help.ff_speed");
+#endif
+  case Item::TouchControls: return tr("settings.help.touch");
+  case Item::TouchOpacity: return tr("settings.help.touch_opacity");
   case Item::RunFirstBoot: return tr("settings.help.first_boot");
   case Item::BackToTitle: return tr("settings.help.back_to_title");
   case Item::ChestLimits:

@@ -209,7 +209,7 @@ private:
 /// release a button another source still holds.
 class HeldButtons {
 public:
-  enum Source { Keyboard, PadButtons, Stick, RightStick, kSources };
+  enum Source { Keyboard, PadButtons, Stick, RightStick, Touch, kSources };
   void set(Source src, uint16_t btn, bool down, InputController &input,
            int port = 0);
   /// Lets go of everything `src` holds (an unplugged pad's buttons and sticks).

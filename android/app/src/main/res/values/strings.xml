@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Itinerant Tale</string>
+    <string name="cue_grant_folder">Now choose the folder that holds the disc image\'s .bin files.</string>
+    <string name="cue_file_missing">%1$s is not in that folder. Choose the folder that holds the .cue sheet and its .bin files.</string>
 </resources>

@@ -20,8 +20,13 @@
 
 namespace ps1::input {
 
-/// The fast-forward speeds on offer (user decision, 2026-12-07: capped at 8x).
+/// The fast-forward speeds on offer (user decision, 2026-12-07: capped at 8x;
+/// on Android at 4x, which a phone's renderer can hold).
+#if defined(__ANDROID__)
+inline constexpr int kFastForwardSpeeds[] = {2, 3, 4};
+#else
 inline constexpr int kFastForwardSpeeds[] = {2, 3, 4, 8};
+#endif
 /// The nearest of kFastForwardSpeeds (ties go to the lower one).
 int snapFastForwardSpeed(double speed);
 
