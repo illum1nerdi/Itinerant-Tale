@@ -45,7 +45,7 @@ into the run's folder (`runs/<run>/bug_reports/`).
 | `screen.png` | the frame on screen at the report, as the window shows it (true colour included) |
 | `shots/vblank_<n>.png` | one picture per 60 VBlanks, the last 30 |
 | `summary.txt` | read this first: build, time, where (zone and room, with the room's title read from the disc), the last 10 events, the files list |
-| `state.csv` | one row per VBlank for the last 5 minutes: `vblank,zone,room,control,menu,transition,event,hp,hp_max,mp` (zone 9 = Wine Cellar; menu is hex; hp columns empty when Ashley's stats aren't loaded) |
+| `state.csv` | one row per VBlank for the last 5 minutes: `vblank,zone,room,control,menu,transition,event,hp,hp_max,mp,x,y,z,facing` (zone 9 = Wine Cellar; menu is hex; hp columns empty when Ashley's stats aren't loaded, position columns empty when his entity isn't) |
 | `events.log` | runtime events of the last 5 minutes, each with its VBlank: warnings and errors (dispatch misses, unknown GP0/GP1 opcodes, HLE/BIOS warnings), CD reads (`[CDREAD] lba=N file=MAP/ZONE009.ZND`), overlay changes, stalls, warps. Repeats collapse to `(xN)` |
 | `log_tail.txt` | the last 4 MB of the in-RAM log (everything the game printed, not only events) |
 | `ram.bin`, `scratchpad.bin` | main RAM (2 MB) and the scratchpad (1 KB) |
@@ -81,8 +81,12 @@ A report is about 4 MB plus the PNGs (a busy frame is ~90 KB).
   allocated once). Zone and room are `zoneContext.zndId` (0x800F1880) and
   `.mapId` (0x800F18B4); control mode 0x800F196C; menu id 0x800F51C0;
   transition step 0x800F1A48; event state 0x800F4C34; HP/MP through
-  0x800F1928 -> +0x3C (+0x18, +0x1A, +0x1C; the debug menu's chain). **Not
-  recorded:** the player's position (no verified address yet) and the overlay
+  0x800F1928 -> +0x3C (+0x18, +0x1A, +0x1C; the debug menu's chain). **Position:** the same actor's
+  +0x44 is its `EntityBase*` (rood-reverse `entity.h`; the pointer
+  `getEntityBase` returns, which `vs_battle_getActorPosition` copies from);
+  `position` is three s16 at +0x1C/+0x1E/+0x20 (x, y, z; y is height) and
+  `facing` the s16 at +0x26 (4096 = a full turn). summary.txt has an `Ashley:`
+  line with the last row's values. **Not recorded:** the overlay
   set (the overlay manager is not what VS's loads go through here; the
   `[CDREAD]` events show the PRG/ZND/MPD files that were loaded instead).
 - **Event ring.** Not a second set of call sites: the log pump
@@ -114,6 +118,25 @@ A report is about 4 MB plus the PNGs (a busy frame is ~90 KB).
   packets, `tools/bugreport.py`, and replaying `inputs.csv` (it needs the
   lockstep port; see "Reproduction" below).
 
+### Player position: verification (2026-12-08)
+
+Walk in the Wine Cellar from the wine-cellar save fixture (`python -I tools/smoke.py
+--speed 4 --card game_assets/test_fixtures/wine-cellar.mcd --input "<load>,+240:up/150,+300:right/150,+600:report"`,
+`<load>` as in `configs/regress.toml`). state.csv rows (vblank,...,x,y,z,facing):
+
+    2669,9,0,1,3F,0,0,250,250,50,448,0,448,2048   standing at the spawn
+    2699,9,0,1,3F,0,0,250,250,50,580,0,316,3328   UP held: x +132, z -132, turning
+    2729,9,0,1,3F,0,0,250,250,50,580,0,316,3584   stopped (wall), facing settled
+    2999,9,0,1,3F,0,0,250,250,50,460,0,280,340    RIGHT held: turning, moving
+    3089,9,0,1,3F,0,0,250,250,50,214,0,310,512    ...walking -x
+    3149,9,0,1,3F,0,0,250,250,50,190,0,310,512    stopped against the crates
+
+The position changes only while a direction is held, y stays 0 on the flat
+floor, and the on-screen Ashley moves from the room's left toward the camera
+(frames at VBlank 2640 and 2820 show it), matching x/z. Facing changes in the
+direction of travel (4096 = 360 degrees). The axes are the game's world axes,
+not screen axes; the camera in this room is rotated relative to them.
+
 ## Goals
 
 - **Always on, nearly free.** Recording runs during normal play with no
@@ -133,7 +156,7 @@ A report is about 4 MB plus the PNGs (a busy frame is ~90 KB).
 | Stream | Rate | Contents | Kept |
 |---|---|---|---|
 | Inputs | every VBlank | pad 1/2 buttons and sticks, host hotkeys (fast forward) | whole session, on disk |
-| Game state | every VBlank | VBlank number, zone/room, control mode, menu, transition, event state, HP/MP (done; overlay set and player position not yet) | ring, 5 min, `state.csv` |
+| Game state | every VBlank | VBlank number, zone/room, control mode, menu, transition, event state, HP/MP (done; player position done; overlay set not yet) | ring, 5 min, `state.csv` |
 | Runtime events | as they happen | dispatch misses, unknown GP0 opcodes, HLE warnings, CD reads (LBA and file), overlay loads, stalls (done; sound commands and SPU key-ons not yet) | ring, 5 min, `events.log` |
 | Call trace | every dispatch | last ~64k guest function entries (address, VBlank) | ring |
 | Screenshots | 1 per second | displayed frame, small PNG | ring, 60 s |

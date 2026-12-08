@@ -34,18 +34,23 @@ TEST(StateRing, CsvRowsAndMissingStats) {
   a.hp = 100;
   a.hpMax = 120;
   a.mp = 7;
+  a.hasPos = true;
+  a.posX = -40;
+  a.posY = 12;
+  a.posZ = 300;
+  a.facing = 2048;
   r.push(a);
   StateRecord b;
   b.vblank = 6;
   r.push(b);
   const std::string csv = stateCsv(r);
-  EXPECT_EQ(csv, std::string(stateCsvHeader()) + "5,9,2,1,3F,0,0,100,120,7\n" +
-                     "6,0,0,0,00,0,0,,,\n");
+  EXPECT_EQ(csv, std::string(stateCsvHeader()) + "5,9,2,1,3F,0,0,100,120,7,-40,12,300,2048\n" +
+                     "6,0,0,0,00,0,0,,,,,,,\n");
 }
 
 TEST(StateRing, FiveMinutesAreAboutAMegabyteOfRecords) {
   EXPECT_EQ(kRingVblanks, 18000u);
-  EXPECT_LE(sizeof(StateRecord), 24u);
+  EXPECT_LE(sizeof(StateRecord), 32u);
 }
 
 TEST(EventRing, WrapsKeepingNewest) {
@@ -100,9 +105,15 @@ TEST(ReportSummary, ListsWhereAndTheLastEventsAndFiles) {
   s.zone = 9;
   s.room = 0;
   s.roomName = "Wine Cellar";
+  s.hasPos = true;
+  s.posX = -40;
+  s.posY = 0;
+  s.posZ = 300;
+  s.facing = 2048;
   s.lastEvents = {"   100  [CDREAD] lba=1 file=X"};
   const std::string t = summaryText(s, {{"state.csv", 1234}, {"shots/ (2 files)", 0}});
   EXPECT_NE(t.find("zone 9 room 0 - Wine Cellar"), std::string::npos) << t;
+  EXPECT_NE(t.find("x -40 y 0 z 300 facing 2048"), std::string::npos) << t;
   EXPECT_NE(t.find("[CDREAD] lba=1"), std::string::npos);
   EXPECT_NE(t.find("state.csv"), std::string::npos);
   EXPECT_NE(t.find("abc1234"), std::string::npos);

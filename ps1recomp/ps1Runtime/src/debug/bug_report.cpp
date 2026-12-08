@@ -281,6 +281,9 @@ std::string summaryText(const ReportSummary &s,
   } else {
     out += "where:    unknown\n";
   }
+  if (s.hasPos)
+    out += fmt::format("Ashley:   x {} y {} z {} facing {} (4096 = full turn)\n", s.posX, s.posY,
+                       s.posZ, s.facing);
   out += "\nlast events (events.log has the whole 5 minutes):\n";
   if (s.lastEvents.empty())
     out += "  (none)\n";

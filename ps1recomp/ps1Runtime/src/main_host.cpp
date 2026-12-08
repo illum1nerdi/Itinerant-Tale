@@ -640,6 +640,14 @@ static ps1::debug::StateRecord sampleGameState(ps1::Memory &mem, uint32_t vblank
     r.hpMax = mem.read16(stats + 0x1A);
     r.mp = mem.read16(stats + 0x1C);
   }
+  const uint32_t ent = isRam(actor) ? mem.read32(actor + 0x44) : 0;
+  if (isRam(ent) && isRam(ent + 0x28)) {
+    r.hasPos = true;
+    r.posX = static_cast<int16_t>(mem.read16(ent + 0x1C));
+    r.posY = static_cast<int16_t>(mem.read16(ent + 0x1E));
+    r.posZ = static_cast<int16_t>(mem.read16(ent + 0x20));
+    r.facing = static_cast<int16_t>(mem.read16(ent + 0x26));
+  }
   return r;
 }
 
@@ -5650,6 +5658,11 @@ int main(int argc, char *argv[]) {
             if (!c.states.empty()) {
               c.summary.zone = c.states.back().zone;
               c.summary.room = c.states.back().room;
+              c.summary.hasPos = c.states.back().hasPos;
+              c.summary.posX = c.states.back().posX;
+              c.summary.posY = c.states.back().posY;
+              c.summary.posZ = c.states.back().posZ;
+              c.summary.facing = c.states.back().facing;
               fillRoomTitle(c.summary, &fs, true);
             }
             grab(c.current);
@@ -6455,6 +6468,11 @@ int main(int argc, char *argv[]) {
         if (!c.states.empty()) {
           c.summary.zone = c.states.back().zone;
           c.summary.room = c.states.back().room;
+          c.summary.hasPos = c.states.back().hasPos;
+          c.summary.posX = c.states.back().posX;
+          c.summary.posY = c.states.back().posY;
+          c.summary.posZ = c.states.back().posZ;
+          c.summary.facing = c.states.back().facing;
           fillRoomTitle(c.summary, &fs, false);
         }
         const auto *ram = static_cast<const uint8_t *>(memory.ramPtr());

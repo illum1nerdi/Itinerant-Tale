@@ -28,7 +28,8 @@ constexpr uint32_t kRingVblanks = 5 * 60 * 60;
 /// room 0x800F18B4 (mapId), control 0x800F196C, menu 0x800F51C0 (u8),
 /// transition 0x800F1A48 (u8), event 0x800F4C34 (u8); Ashley's stats are
 /// reached through 0x800F1928 -> +0x3C (hp +0x18, max +0x1A, mp +0x1C).
-/// Player position is not recorded: no verified address yet.
+/// Position: the same actor's +0x44 is its EntityBase; x/y/z are the s16s at
+/// +0x1C/+0x1E/+0x20 and the facing the s16 at +0x26 (4096 = a full turn).
 struct StateRecord {
   uint32_t vblank = 0;
   uint32_t control = 0;
@@ -36,6 +37,8 @@ struct StateRecord {
   uint16_t hp = 0, hpMax = 0, mp = 0;
   uint8_t room = 0, menu = 0, transition = 0, event = 0;
   bool hasStats = false;
+  int16_t posX = 0, posY = 0, posZ = 0, facing = 0;
+  bool hasPos = false;
 };
 
 /// A fixed ring of StateRecords for one writer (the game thread). push() never

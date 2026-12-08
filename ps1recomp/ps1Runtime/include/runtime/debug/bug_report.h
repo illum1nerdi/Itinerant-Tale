@@ -128,6 +128,8 @@ struct ReportSummary {
   std::string build, built, time, trigger;
   uint32_t vblank = 0;
   int zone = -1, room = -1;        // -1: unknown
+  bool hasPos = false;             // Ashley's field position (report_rings.h)
+  int posX = 0, posY = 0, posZ = 0, facing = 0;
   std::string roomName, areaTitle; // from the disc, "" when not known
   std::vector<std::string> lastEvents;
 };
