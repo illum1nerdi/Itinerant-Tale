@@ -814,6 +814,7 @@ Order matters here. Reach gameplay first, then do controller support **before an
   - **Original spec:** match the game's model data by hash at load time and draw the replacement mesh (glTF, with its own textures and higher poly count) with the original skeleton/animation where it has one. Needs mapping the game's model formats (rood-reverse has the file formats).
 
 ## Known issues / parking lot
+- **GPU: rectangle (sprite) vertices should be 11-bit signed too** (reviewer, merge 59). `executeRect` (gpu.cpp) still decodes them as int16, so a sprite at x word 0x07F0 draws at 2032 instead of -16. Put it in its own commit and re-pin the true-colour fuzz hash.
 - ~~**Freeze after loading a save / stairs scene**~~ **Resolved 2026-12-06: not a runtime bug.**
   - **Cause:** the scenes after the dragon (the "Lea Monde" title card, N_LEA.GIM at LBA 135431) only advance on a button press. The checkpoint's scripted presses ended at a fixed VBlank, so long fights left the run sitting there.
   - **Gap test:** with input withheld for 4000 VBlanks after N_LEA, the next read (MUSIC115) came on the first press, and play continued to the Wine Cellar.

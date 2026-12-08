@@ -56,9 +56,14 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - The CRT mask, glow and brightness boost (1.25, which slightly clips highlights) are fixed for now: should they be settings like curvature?
 - **Dual-screen layout (asked 2026-12-05).** Which elements should move to the bottom screen by default? My proposal: the area map and HP/MP/RISK always; menus (equipment, inventory, workshop) open on the bottom screen while the game keeps running on top; the Chain/Defense gauges and target info stay on the top screen, because you watch them during combat timing. Not blocking: this needs the Android build, the hardware renderer and the HUD/UI work first.
 
+## Merge, 2026-12-08 (59): polygon vertices are 11-bit signed
+- **What:** `polyCoord()` in gpu.cpp sign-extends polygon X/Y from 11 bits before the drawing offset, in all 8 triangle/quad executors, as lines already did (psx-spx). The reviewer pass found that the classifier and sub-pixel map still read 16-bit coordinates; fixed on the branch (836e593), so the widescreen/HUD bounds match the rasteriser. 3 new rasteriser tests. The true-colour fuzz hashes were re-pinned: fuzzDraw x up to 1183 now wraps negative, as on hardware.
+- **Evidence (main):** unit tests 1701 passed. Rebuilt in `build/tests`: the earlier "1692" for merge 58 came from a stale test binary, and both merges are covered now. Full regress interp `-j 2`: 55/55 in 830 s; card fallbacks: cutscene-16x9, map-field-button, map-field-hold-triangle. `C:\tmp\poly_sext.png` (local).
+- **Follow-up (ROADMAP):** `executeRect` still decodes sprite coordinates as 16-bit.
+
 ## Merge, 2026-12-08 (58): save-state pad chord gate
 - **What:** new `runtime/input/state_chord.h` (StateChordGate): the Select+L1/R1 save-state chord is hidden from the game until every button is up. A lone Select is held back 150 ms, then passed to the game 80 ms later, so a plain tap still works. 6 new unit tests. The "STATE n SAVED/LOADED" banners already existed, so they needed no change.
-- **Evidence (main, single-thread loop):** the 5 checkpoints that fell back to the card on the branch were rerun alone with `--strict-state`, all from the save state: 5/5 on main and 5/5 on the merge. Unit tests 1692 passed. Full regress interp `-j 2`: 55/55 in 807 s; card fallbacks under load were debug-menu-actions, debug-menu-warp, instant-chest-triangle and snowfly-forest-map. `C:\tmp\savestate_osd.png` (local).
+- **Evidence (main, single-thread loop):** the 5 checkpoints that fell back to the card on the branch were rerun alone with `--strict-state`, all from the save state: 5/5 on main and 5/5 on the merge. Unit tests: see merge 59 (stale binary here). Full regress interp `-j 2`: 55/55 in 807 s; card fallbacks under load were debug-menu-actions, debug-menu-warp, instant-chest-triangle and snowfly-forest-map. `C:\tmp\savestate_osd.png` (local).
 - **Left:** the controller chord itself is only unit-tested, because scripted runs use script tokens.
 
 ## Merge, 2026-12-08 (57): MPD rooms increment 3, depth ordering + near-plane clip
