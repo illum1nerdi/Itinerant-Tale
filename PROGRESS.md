@@ -36,6 +36,16 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - The CRT mask, glow and brightness boost (1.25, which slightly clips highlights) are fixed for now: should they be settings like curvature?
 - **Dual-screen layout (asked 2026-12-05).** Which elements should move to the bottom screen by default? My proposal: the area map and HP/MP/RISK always; menus (equipment, inventory, workshop) open on the bottom screen while the game keeps running on top; the Chain/Defense gauges and target info stay on the top screen, because you watch them during combat timing. Not blocking: this needs the Android build, the hardware renderer and the HUD/UI work first.
 
+## Merge, 2026-12-07 (31): Android milestone 2
+- **`interp` APK flavour:** no game code (`tools/android.py check-no-game-code`: 4.2 MB .so, 0 recompiled symbols vs 4860 in the recomp flavour); defaults to the interpreter.
+- **Emulator speed (interp):** 1.00x normal; 4x FF holds steady (choices 2/3/4x, default 4x); max 14.8x field, 17x battle.
+- **Lifecycle and input:** pause in background with no catch-up sprint on return; touch overlay beside the 4:3 picture, hidden with a gamepad, with Settings toggle and opacity.
+- **Disc page:** Android wording and pad/touch prompts; .cue via a folder grant.
+- **Evidence:** `C:\tmp\android2.png`. 1577 unit tests; regress 47/49 in the parallel run.
+  - modern-chest-save-screen hit 401 s (normally 20 s) and its reload follower failed with it. Both pass alone.
+  - Second load-related flake today (boot-to-new-game on interp); investigate.
+- **Left:** GLES presenter; First Boot Display page still shows F11/Alt+Enter wording on Android; real-device test.
+
 ## Merge, 2026-12-07 (30): interpreter increment 2
 - **40:21 was sweep input timing:** `--advance-max` now defaults to 100000; interp arrives at VBlank 24917. Interp sweep: 355/360 rooms arrive, and the misses match recomp's.
 - **past-the-dragon** now starts from the `opening` fixture with load-relative input, speed 12.
