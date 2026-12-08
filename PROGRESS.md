@@ -6,13 +6,12 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 
 ## Loop state (read first; updated by every loop run, see docs/loop-runbook.md)
 - **Runner:** local scheduled task `itinerant-loop`, every 20 min, a fresh session per run. Lock: `.git/itinerant-loop.lock`; agent reports: `.git/loop-reports/`.
-- **In flight (8 Sonnet implementers, at the cap; worktree branches named in their reports):**
+- **In flight (7 Sonnet implementers; worktree branches named in their reports):**
   1. (2026-12-08 ~16:35 UTC) 16:9 state-load fallbacks: `cutscene-16x9`, `map-field-button-16x9` from the cached state (`--strict-state`); `map-field-no-trails` `no_state`. Contact sheet `C:\tmp\state16x9.png`.
   2. (2026-12-08 ~16:35 UTC) Settings as a real title-menu entry (title half). Contact sheet `C:\tmp\title_settings.png`.
   3. (2026-12-08 ~16:55 UTC) Text packs increment 2: per-box width checker and auto-wrap. Contact sheet `C:\tmp\textwrap.png`.
   4. (2026-12-08 ~18:00 UTC) Disc errors shown on the First Boot game-files page (good / bad dump / unreadable). Contact sheet `C:\tmp\disc_errors.png`.
   5. (2026-12-08 ~18:00 UTC) Bug reports: Ashley's field position found, verified and logged in state.csv/summary.txt. `C:\tmp\player_pos.png`.
-  6. (2026-12-08 ~18:05 UTC) Model replacement: MPD rooms (dumper + round-trip; runtime if it fits). Contact sheet `C:\tmp\mpd_model.png`.
   7. (2026-12-08 ~18:15 UTC) Rumble, sent back after review: one clock for the timeout, VS actuator address behind a game TOML key, pad-type gate (builds on `worktree-agent-ae64424ddc3b9c2cd`; review in `.git/loop-reports/merged/*.sent-back.md`). Needs no second reviewer pass unless it adds new threading.
   8. (2026-12-08 ~18:20 UTC) ECM, sent back after review: try/catch in the indexer thread, open without waiting for the full index (lazy last-segment size), open times before/after (builds on `worktree-agent-ab2faa179a2b1d1ec`). Reviewer pass on the final diff before merging (threading).
 - **Merge note:** `git pull --rebase --autostash` flattened the merge-51 `--no-ff` merges into linear commits (content intact, not force-pushed). Use `git pull --rebase=merges --autostash origin main` after merging.
@@ -55,6 +54,11 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - Should F3–F6 be rebindable in controls.toml?
   - The CRT mask, glow and brightness boost (1.25, which slightly clips highlights) are fixed for now: should they be settings like curvature?
 - **Dual-screen layout (asked 2026-12-05).** Which elements should move to the bottom screen by default? My proposal: the area map and HP/MP/RISK always; menus (equipment, inventory, workshop) open on the bottom screen while the game keeps running on top; the Chain/Defense gauges and target info stay on the top screen, because you watch them during combat timing. Not blocking: this needs the Android build, the hardware renderer and the HUD/UI work first.
+
+## Merge, 2026-12-08 (52): MPD room dumper (model replacement, rooms increment 1)
+- **What:** `tools/mpd_model.py` parses MPD room polygons (vertices 2-4 are s8 offsets ×8 from vertex 1) to textured glTF; `tools/dump_models.py --kinds room --room-sample N`, output only in ignored `game_assets/model_dump/rooms/`. Runtime plan in `docs/notes/model-replacement.md` "Rooms (MPD)".
+- **Evidence (agent's):** `--verify` round-trips all 421 rooms identically (91 empty MPDs skipped); weapons 418 and characters 657 still pass. `C:\tmp\mpd_model.png` (local): the Wine Cellar rendered from the dump, textured, two views. Tools and docs only, no runtime change, so no regress run.
+- **Left:** runtime room replacement + procedural test room; 6 groups with non-identity matrices (moving parts) not applied; semi-transparent polygons not marked in materials.
 
 ## Merge, 2026-12-08 (51): host text EFIGS, disc-corruption test; overscan confirmed already done
 - **What:** fr/it/de/es translations of all 250 host-text ids (`review = "machine"`), accented menu-font glyphs composed from the original glyphs, language order PS1_LANG > settings.toml `[ui] language` > disc language > English. Settings pages scroll when rows overflow. `tools/test_disc_corruption.py` (entry below). The overscan agent found the toggle already on main (1ed82be) and re-verified it (`C:\tmp\overscan.png`); the ROADMAP item is ticked.
