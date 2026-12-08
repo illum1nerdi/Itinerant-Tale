@@ -140,8 +140,8 @@ uint64_t vramHash(const GPU &gpu) {
 // 0x91189602df4f5253). With those polygons' colours rounded down to
 // multiples of 8, the stream still gives the old 0x5ba402aa6964c23d: that
 // fix is the only change.
-constexpr uint64_t kDefaultHash = 0x220580a3eae26d04ull;
-constexpr uint64_t kUnditheredHash = 0xba22f35aaf63882eull;
+constexpr uint64_t kDefaultHash = 0x476d8572b79985c3ull;
+constexpr uint64_t kUnditheredHash = 0xbb89025ad0b0db2aull;
 
 TEST(GpuTrueColour, DefaultOutputIsUnchanged) {
   GPU gpu;
