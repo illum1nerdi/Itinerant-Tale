@@ -38,6 +38,12 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - The CRT mask, glow and brightness boost (1.25, which slightly clips highlights) are fixed for now: should they be settings like curvature?
 - **Dual-screen layout (asked 2026-12-05).** Which elements should move to the bottom screen by default? My proposal: the area map and HP/MP/RISK always; menus (equipment, inventory, workshop) open on the bottom screen while the game keeps running on top; the Chain/Defense gauges and target info stay on the top screen, because you watch them during combat timing. Not blocking: this needs the Android build, the hardware renderer and the HUD/UI work first.
 
+## Merge, 2026-12-08 (47): Iron sigil app icon set; window title; taskbar fix
+- **Icons** (user picked concept A of three): `tools/make_app_icons.py` (procedural) writes `assets/app_icon/`: PNGs 16-512 (16/32 hand-tuned pixel art), a 9-size `.ico` embedded in the exe, a 64x64 SDL window icon, Android adaptive (flagstone background, safe-zone sigil, monochrome layer), legacy square/round and a 512 Play icon. Contact sheet `C:\tmp\app_icons.png` (local). Not checked: a Gradle build with the new res dir.
+- **Window title** reads "Itinerant Tale" (read off a live window).
+- **Taskbar:** the no-focus windows (`PS1_NO_FOCUS`) had dropped off the taskbar; `WS_EX_APPWINDOW` brings them back. Smoke: both flags set, 0/26 samples with focus.
+- **Evidence:** unit tests 1658 passed; regress interp 52/52 (-j 2, 506 s).
+
 ## Merge, 2026-12-08 (46): international releases increment 1
 - **What:** the disc serial picks the release; EU/FR/DE/JP run on the interpreter with `generated/<serial>.toml` (addresses, names, library names, patch words only). `tools/port_release.py` ports addresses; features that didn't port switch off. Reviewer pass: 3 fixes applied on the branch.
 - **Evidence:** unit tests 1658 passed; regress interp 52/52 (-j 2, 509 s; US unaffected). Smoke: EU, FR, DE and JP each log the right `[release]` line and reach the title menu (`C:\tmp\intl.png`, local).
