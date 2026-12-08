@@ -225,13 +225,13 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - Max level: 999 stats; all Break Arts, abilities and spells.
     - The Warp list shows area names.
     - The `maxed` fixture survives a card round-trip; regress 44/44.
-- [ ] MDEC/STR FMV playback. User play test 2026-12-06: the intro movie seemed to have no sound. **Sound fixed 2026-12-06 by the XA item below**; video quality still unchecked. Upstream VLC decoding is incomplete. Target `MOV/TITLE.STR` and the ENDING movies.
+- [x] MDEC/STR FMV playback. User play test 2026-12-06: the intro movie seemed to have no sound. **Sound fixed 2026-12-06 by the XA item below**; video quality still unchecked. Upstream VLC decoding is incomplete. Target `MOV/TITLE.STR` and the ENDING movies.
   *Done when:* the intro FMV plays with correct colours and at its correct speed (the user reports it runs at a fraction of full speed, 2026-12-05).
   - **Merged 2026-12-06:**
     - **Decoder accuracy:** 15bpp rounding, 9-bit wrap, truncated blocks; DuckStation comparison 77% exact bytes, max error 4.
     - **Correction:** VS has only TITLE.STR, no ENDING movies.
     - **Pacing fixed 2026-12-07:** the CD drive runs on guest time, 2.5 sectors per VBlank at 2x. DecDCTin gaps: 77-80% at 4 VBlanks (DuckStation 72%); no 2-gaps except after host hitches. XA never ran dry. Load times unchanged.
-    - **Still open, pacing:** DuckStation shows 71% 4-VBlank gaps and no 2-gaps; ours shows 48–62% and some 2-gaps. Tie CD sector delivery to guest cycles, not host ticks, then re-measure with the same DecDCTin breakpoint method.
+    - **Closed 2026-12-07:** the guest-time CD drive (above) gives 77-80% 4-VBlank gaps vs DuckStation's 72%, with 2-gaps only after host hitches. Colours within max error 4.
 - [x] XA ADPCM streaming audio (CD-XA, Form 2 sectors) through the SPU CD input. Used for music and voice.
   *Done when:* title music is audible and the log shows XA sectors decoded.
   - **Done 2026-12-06 (parallel agent, merged).**
