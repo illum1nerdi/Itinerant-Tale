@@ -32,6 +32,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <functional>
 #include <stdexcept>
@@ -479,12 +480,20 @@ public:
 
   /// Host-owned, read-only bytes the game sees at physical HOST_TEXT_BASE
   /// (Expansion Region 1, unmapped on a retail console and never used by
-  /// Vagrant Story): translated strings (src/psyq/vs_text.cpp). `data` must
-  /// outlive the Memory and not change while the game runs.
-  void setHostText(const uint8_t *data, uint32_t size) {
+  /// Vagrant Story): translated strings (src/psyq/vs_text.cpp). Process-wide,
+  /// set once while the pack loads, before any game thread starts. `data`
+  /// must stay valid and unchanged for the process. `identity` hashes the
+  /// pack's name and bytes; save states record it. Returns false (and
+  /// installs nothing) if `size` is over HOST_TEXT_MAX.
+  static bool setHostText(const uint8_t *data, uint32_t size, uint64_t identity) {
+    if (data && size > HOST_TEXT_MAX)
+      return false;
     hostText_ = data;
-    hostTextSize_ = data ? std::min<uint32_t>(size, HOST_TEXT_MAX) : 0;
+    hostTextSize_ = data ? size : 0;
+    hostTextId_ = data ? identity : 0;
+    return true;
   }
+  static uint64_t hostTextIdentity() { return hostTextId_; }
 
   uint8_t *scratchpadPtr() { return scratchpad_; }
   const uint8_t *scratchpadPtr() const { return scratchpad_; }
@@ -525,16 +534,25 @@ public:
   /// watchpoints and write logs are configuration.
   void saveState(state::Writer &w) const {
     w.begin("MEMR");
-    w.io(uint32_t{1});
+    w.io(uint32_t{2});
+    w.io(hostTextId_); // the text pack in use (0: none): its strings sit outside RAM
     w.end();
   }
   void loadState(state::Reader &r) {
     r.begin("MEMR");
     uint32_t version = 0;
     r.io(version);
-    if (r.ok() && version != 1)
+    if (r.ok() && version != 1 && version != 2)
       r.fail("MEMR: unknown version");
+    uint64_t pack = 0;
+    if (r.ok() && version >= 2)
+      r.io(pack);
     r.end();
+    if (r.ok() && pack != hostTextId_)
+      std::fprintf(stderr, "[text] WARNING: this state was saved with %s but %s is loaded; "
+                           "text boxes open in it may show wrong strings\n",
+                   pack ? "a different text pack" : "no text pack",
+                   hostTextId_ ? "a text pack" : "none");
   }
 
   // Write Watchpoint
@@ -573,8 +591,9 @@ private:
   uint8_t ram_[RAM_SIZE];
   uint8_t scratchpad_[SCRATCHPAD_SIZE];
   uint8_t bios_[BIOS_SIZE];
-  const uint8_t *hostText_ = nullptr;
-  uint32_t hostTextSize_ = 0;
+  static inline const uint8_t *hostText_ = nullptr;
+  static inline uint32_t hostTextSize_ = 0;
+  static inline uint64_t hostTextId_ = 0;
 
   // Hardware device pointers (non-owning)
   ps1::gpu::GPU *gpu_ = nullptr;

@@ -1,6 +1,7 @@
 // Vagrant Story text codec and pack format (src/psyq/vs_text_codec.cpp).
 // All strings here are made up for the test; none is the game's text.
 
+#include "runtime/memory.h"
 #include "runtime/psyq/vs_text_codec.h"
 
 #include <gtest/gtest.h>
@@ -73,6 +74,24 @@ TEST(VsTextCodec, EveryByteRoundTrips) {
       EXPECT_EQ(out, lone);
     }
   }
+}
+
+TEST(VsTextHostRegion, ReadableThroughKseg0AndCapped) {
+  static const uint8_t region[4] = {1, 2, 3, 0xE7};
+  ASSERT_TRUE(ps1::Memory::setHostText(region, 4, 77));
+  {
+    ps1::Memory mem;
+    EXPECT_EQ(mem.read8(0x9F000002), 3);
+    EXPECT_EQ(mem.read8(0x9F000003), 0xE7);
+    EXPECT_EQ(mem.read8(0x9F000004), 0); // past the region
+  }
+  EXPECT_EQ(ps1::Memory::hostTextIdentity(), 77u);
+  // Over the cap: refused, previous region untouched.
+  EXPECT_FALSE(ps1::Memory::setHostText(region, ps1::Memory::HOST_TEXT_MAX + 1, 5));
+  EXPECT_EQ(ps1::Memory::hostTextIdentity(), 77u);
+  ps1::Memory::setHostText(nullptr, 0, 0);
+  ps1::Memory mem;
+  EXPECT_EQ(mem.read8(0x9F000000), 0);
 }
 
 TEST(VsTextCodec, Fnv64) {

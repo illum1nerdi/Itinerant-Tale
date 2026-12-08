@@ -60,7 +60,6 @@ struct Pack {
 };
 
 Pack g_pack;
-std::atomic<ps1::Memory *> g_installedIn{nullptr};
 std::atomic<uint32_t> g_swaps{0};
 
 fs::path findPack(const std::string &spec) {
@@ -121,35 +120,59 @@ void loadPack() {
         ++dup;
     }
   }
+  size_t over = 0;
   for (auto &[key, bytes] : byKey) {
+    // Never hand out an address past the region the CPU can see.
+    const size_t need = bytes.size() + 2; // terminator + possible pad
+    if (g_pack.region.size() + need > ps1::Memory::HOST_TEXT_MAX) {
+      ++over;
+      continue;
+    }
     g_pack.where[key] = kHostTextGuest + static_cast<uint32_t>(g_pack.region.size());
     g_pack.region.insert(g_pack.region.end(), bytes.begin(), bytes.end());
     g_pack.region.push_back(vs_text::kTerminator);
     if (g_pack.region.size() & 1)
       g_pack.region.push_back(0xEB);
   }
-  g_pack.loaded = !byKey.empty();
+  // Install now, before the game thread exists. The identity (pack name and
+  // bytes) goes into save states so a mismatched load can be warned about.
+  if (!g_pack.where.empty()) {
+    uint64_t id = vs_text::fnv64(reinterpret_cast<const uint8_t *>(dir.string().data()),
+                                 dir.string().size());
+    id ^= vs_text::fnv64(g_pack.region.data(), g_pack.region.size()) * 0x9E3779B97F4A7C15ull;
+    if (id == 0)
+      id = 1;
+    g_pack.loaded = ps1::Memory::setHostText(g_pack.region.data(),
+                                             static_cast<uint32_t>(g_pack.region.size()), id);
+  }
+  if (over)
+    fmt::print(stderr, "[text] pack too large: {} strings left out (region cap {} bytes)\n", over,
+               ps1::Memory::HOST_TEXT_MAX);
   fmt::print("[text] pack {}: {} files, {} entries, {} translated ({} bytes), {} unchanged, "
              "{} bad, {} duplicate keys, {} originals not matching their key\n",
-             dir.string(), files.size(), entries, byKey.size(), g_pack.region.size(), unchanged,
-             bad, dup, keyMismatch);
+             dir.string(), files.size(), entries, g_pack.where.size(), g_pack.region.size(),
+             unchanged, bad, dup, keyMismatch);
 }
 
 // The translated copy of the string at `addr`, or 0.
 uint32_t lookup(recomp_context *ctx, uint32_t addr) {
   if (!g_pack.loaded || addr == 0)
     return 0;
+  // Only strings in RAM or the scratchpad: never read I/O space (those reads
+  // have side effects) or our own region.
+  constexpr uint32_t kRam = 0x00200000, kScratch = 0x1F800000, kScratchSize = 0x400;
+  const uint32_t phys = addr & 0x1FFFFFFFu;
+  const bool inRam = phys < kRam;
+  if (!inRam && !(phys >= kScratch && phys < kScratch + kScratchSize))
+    return 0;
   ps1::Memory *mem = ctx->mem;
-  if (g_installedIn.load(std::memory_order_relaxed) != mem) {
-    mem->setHostText(g_pack.region.data(), static_cast<uint32_t>(g_pack.region.size()));
-    g_installedIn.store(mem, std::memory_order_relaxed);
-  }
-  if ((addr & 0xFF000000u) == (kHostTextGuest & 0xFF000000u))
-    return 0; // already ours
   uint8_t buf[kMaxString];
   size_t n = 0;
   while (n < kMaxString) {
-    const uint8_t b = mem->read8(addr + static_cast<uint32_t>(n));
+    const uint32_t a = addr + static_cast<uint32_t>(n);
+    if (inRam ? ((a & 0x1FFFFFFFu) >= kRam) : ((a & 0x1FFFFFFFu) >= kScratch + kScratchSize))
+      return 0; // ran off the end of the area without a terminator
+    const uint8_t b = mem->read8(a);
     if (b == vs_text::kTerminator)
       break;
     buf[n++] = b;
