@@ -5617,23 +5617,27 @@ int main(int argc, char *argv[]) {
         }
       }
       if (!inputScript.empty()) {
+        // The script's clock, which never goes back over a state load: every
+        // `[script] vsync=` line uses it, as the shot names do (tools/regress.py
+        // maps those lines to shots).
+        const uint32_t scriptVsync = newCount + g_stateVblankShift.load(std::memory_order_relaxed);
         const auto events = inputScript.step(
-            newCount + g_stateVblankShift.load(std::memory_order_relaxed),
+            scriptVsync,
             [&memory](uint32_t addr) { return memory.read8(addr); },
             [](const std::string &line) { fmt::print(stderr, "{}\n", line); });
         for (const auto &e : events) {
           if (e.button == ps1::input::InputScript::kFastForward) {
             g_fastForwardScript.store(e.down, std::memory_order_relaxed);
-            fmt::print(stderr, "[script] vsync={} {} fast forward\n", newCount,
+            fmt::print(stderr, "[script] vsync={} {} fast forward\n", scriptVsync,
                        e.down ? "down" : "up");
           } else if (e.button == ps1::input::InputScript::kSettings) {
             if (e.down) {
-              fmt::print(stderr, "[script] vsync={} settings\n", newCount);
+              fmt::print(stderr, "[script] vsync={} settings\n", scriptVsync);
               requestTitleSettings("script", 1200);
             }
           } else if (e.button == ps1::input::InputScript::kDebugMenu) {
             if (e.down) {
-              fmt::print(stderr, "[script] vsync={} debug menu\n", newCount);
+              fmt::print(stderr, "[script] vsync={} debug menu\n", scriptVsync);
               requestDebugMenu("script");
             }
           } else if (e.button == ps1::input::InputScript::kStateSave) {
@@ -5645,15 +5649,15 @@ int main(int argc, char *argv[]) {
           } else if (e.button == ps1::input::InputScript::kMap) {
             g_mapScriptDown.store(e.down, std::memory_order_relaxed);
             if (e.down)
-              fmt::print(stderr, "[script] vsync={} map button\n", newCount);
+              fmt::print(stderr, "[script] vsync={} map button\n", scriptVsync);
           } else if (e.button == ps1::input::InputScript::kBugReport) {
             if (e.down) {
               g_bugReportRequest.store(kReportScript, std::memory_order_relaxed);
-              fmt::print(stderr, "[script] vsync={} bug report\n", newCount);
+              fmt::print(stderr, "[script] vsync={} bug report\n", scriptVsync);
             }
           } else if (e.down) {
             input.press(e.button, 0);
-            fmt::print(stderr, "[script] vsync={} down {}\n", newCount,
+            fmt::print(stderr, "[script] vsync={} down {}\n", scriptVsync,
                        ps1::input::padButtonName(e.button));
           } else {
             input.release(e.button, 0);

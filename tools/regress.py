@@ -185,11 +185,21 @@ def wants_state(cp):
                 and not any(kv.startswith(("PS1_STATE_", "PS1_WARP=")) for kv in cp["env"]))
 
 
+def state_name(cp):
+    """The key of the state a checkpoint starts from: its fixture, or (with a
+    `state_load` script, e.g. one that stops in a cinematic) the fixture plus
+    that script."""
+    import hashlib
+    if cp.get("state_load"):
+        return cp["from_save"] + "@" + hashlib.sha1(cp["state_load"].encode()).hexdigest()[:6]
+    return cp["from_save"]
+
+
 def state_ok(cp):
-    return wants_state(cp) and cp["from_save"] in STATES and cp["from_save"] not in STATE_BAD
+    return wants_state(cp) and state_name(cp) in STATES and state_name(cp) not in STATE_BAD
 
 
-def state_key(fx, fixtures):
+def state_key(fx, fixtures, load):
     """What a state depends on: the executable (a state loads only into the
     build that made it), the fixture's card and its load script."""
     import hashlib
@@ -197,40 +207,40 @@ def state_key(fx, fixtures):
     for path in (os.path.join(REPO, "build", "game", "ps1recomp", "ps1Runtime", "ItinerantTale.exe"), fixture_path(fx)):
         with open(path, "rb") as f:
             h.update(hashlib.sha1(f.read()).digest())
-    h.update(fixtures[fx]["load"].encode())
+    h.update(load.encode())
     return h.hexdigest()[:16]
 
 
-def make_state(fx, fixtures):
-    """Play the fixture's load script on the interpreter and save a state of
-    the loaded field to a file kept for this run. Returns an error or None."""
+def make_state(name, fx, fixtures, load):
+    """Play the fixture's load script (or `load`) on the interpreter and save a
+    state of the loaded field to a file kept for this run. Returns an error or None."""
     cache = os.path.join(FIXTURES, "states")
     os.makedirs(cache, exist_ok=True)
-    key = state_key(fx, fixtures)
-    dst = os.path.join(cache, f"{fx}-{key}.state")
+    key = state_key(fx, fixtures, load)
+    dst = os.path.join(cache, f"{name}-{key}.state")
     if os.path.exists(dst):
         # An unchanged build, card and load script: reuse the state.
-        STATES[fx] = dst
-        print(f"  save state '{fx}' reused ({key})", flush=True)
+        STATES[name] = dst
+        print(f"  save state '{name}' reused ({key})", flush=True)
         return None
-    for old in glob.glob(os.path.join(cache, fx + "-*.state")):
+    for old in glob.glob(os.path.join(cache, name + "-*.state")):
         os.remove(old)  # made by another build
     d = os.path.join(REPO, "runs", f"_states-{os.getpid()}")
     os.makedirs(d, exist_ok=True)
-    cp = {"name": "state-" + fx, "seconds": 60, "speed": "8", "shots": 0,
-          "from_save": fx, "load": fixtures[fx]["load"], "input": "+30:state_save",
+    cp = {"name": "state-" + name.replace("@", "-"), "seconds": 60, "speed": "8", "shots": 0,
+          "from_save": fx, "load": load, "input": "+30:state_save",
           "env": ["PS1_CPU=interp", "PS1_STATE_DIR=" + d, "PS1_STATE_CONFIRM=0",
                   "PS1_SAVE_LIST=classic"],
           "expect": [r"\[state\] saved "]}
-    print(f"  making save state '{fx}' ...", flush=True)
+    print(f"  making save state '{name}' ...", flush=True)
     t0 = time.time()
     run_dir, problems = run(cp, False, fixtures, make=True)
     files = glob.glob(os.path.join(d, "*.state"))
     if problems or not files:
         return "; ".join(problems) or "no state file written"
     os.replace(files[0], dst)
-    STATES[fx] = dst
-    print(f"  save state '{fx}' ready ({time.time() - t0:.0f} s)", flush=True)
+    STATES[name] = dst
+    print(f"  save state '{name}' ready ({time.time() - t0:.0f} s)", flush=True)
     return None
 
 
@@ -253,9 +263,11 @@ def run(cp, build, fixtures, make=False):
             # Start from the state of the loaded field: no title/LOAD walk
             # (the card is still copied in, for checkpoints that save).
             # The script starts at VBlank 1, before the state is applied: wait
-            # for the field's control mode (0 at boot) so its waits see the state.
-            load_steps = "wait:0x800F196C=1/600"
-            env.append("PS1_STATE_LOAD=" + STATES[cp["from_save"]])
+            # for the field's control mode (0 at boot) so its waits see the state
+            # (`state_wait`: another wait that is false at boot, for a state
+            # made by a `state_load` script that stops elsewhere).
+            load_steps = cp.get("state_wait", "wait:0x800F196C=1/600")
+            env.append("PS1_STATE_LOAD=" + STATES[state_name(cp)])
             env.append("PS1_STATE_CONFIRM=0")
         if "PS1_CONFIRM=modern" in env:
             # The fixture's load script presses the game's own confirm
@@ -568,12 +580,13 @@ def main():
             results[cp["name"]] = (None, [f"fixture '{fx}' could not be made"])
     # One save state per fixture, interpreter runs only (a state is tied to the
     # build that made it, so it is made here and kept for this run only).
-    for fx in sorted({c["from_save"] for c in cps
-                      if c["name"] not in results and wants_state(c)}):
-        err = make_state(fx, fixtures)
+    for sn, c in sorted({state_name(c): c for c in cps
+                         if c["name"] not in results and wants_state(c)}.items()):
+        err = make_state(sn, c["from_save"], fixtures,
+                         c.get("state_load") or fixtures[c["from_save"]]["load"])
         if err:
-            print(f"  save state '{fx}' failed ({err[:100]}); its checkpoints use the card")
-            STATE_BAD.add(fx)
+            print(f"  save state '{sn}' failed ({err[:100]}); its checkpoints use the card")
+            STATE_BAD.add(sn)
     lock = threading.RLock()
     total = len(cps)
     finished = [len(results)]
@@ -587,7 +600,7 @@ def main():
                   + (f"; {os.path.relpath(run_dir, REPO)}" if run_dir else "")
                   + "); retrying from the card", flush=True)
             with lock:
-                STATE_BAD.add(fx)
+                STATE_BAD.add(state_name(cp))
             run_dir, problems = run(cp, False, fixtures)
             if not problems:
                 FALLBACK.add(cp["name"])

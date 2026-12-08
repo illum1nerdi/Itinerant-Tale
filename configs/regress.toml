@@ -723,6 +723,10 @@ min_width = 428
 name = "cutscene-16x9"
 seconds = 25
 from_save = "opening"
+# The state is made at the cinematic (scene byte 1) of the load, not at the
+# fight after it: a state of the fight has no cinematic left to check.
+state_load = """1300:start/20,1800:circle/20,2400:circle/20,wait:0x800EB9AF=1/4000"""
+state_wait = "wait:0x800EB9AF=1/600"
 input = "wait:0x800EB9AF=0/1500,+300:l3/1"
 env = ["PS1_ASPECT=16:9"]
 shots = 10
@@ -731,7 +735,7 @@ expect = ['\[display\] widescreen 16:9 \(428 wide\)', 'cutscene started: 4:3',
 [[checkpoint.pixels]]
 name = "cinematic 4:3"
 image = "hires"
-from = 'down circle'
+from = 'down circle|wait:0x800EB9AF=1/600 met'
 to = 'wait:0x800EB9AF=0/1500 met'
 to_offset = -10
 max_width = 320
@@ -756,7 +760,6 @@ min_width = 428
 # trails pile up from ~800 to ~2000 (checked 2026-12-07 by disabling E6).
 [[checkpoint]]
 name = "map-field-no-trails"
-no_state = true  # starts from the card: its minimap check needs the room drawn by a real load
 seconds = 40
 shots = 10
 from_save = "wine-cellar"

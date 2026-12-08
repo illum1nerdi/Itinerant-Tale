@@ -114,4 +114,7 @@ void vs_widescreen_load_state(ps1::state::Reader &r) {
   r.begin("WIDE");
   r.io(g_cutscene);
   r.end();
+  // The detector only logs a change: say where a loaded state stands.
+  if (g_cutscene.load(std::memory_order_relaxed))
+    fmt::print(stderr, "[display] cutscene started: 4:3 (from a save state)\n");
 }
