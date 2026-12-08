@@ -52,14 +52,28 @@ Long sessions run under `/loop`. Each iteration does the following:
 
 ### Keep token use down
 
-The user wants the loop to be cheap. Send simple work to cheaper models and keep the expensive model for hard reasoning.
+The user wants the loop to be cheap. Measured 2026-12-08: parallel Opus worktree agents used 64% of a weekly limit in 48 h. Each agent re-reads its whole growing history on every request, so one long Opus agent costs tens of millions of tokens.
 
-- **The main loop session runs on Opus,** not Fable. Switch to Fable with `/model` only for a bug that Opus has failed on twice.
-- **Agent models are pinned in their frontmatter:** `smoke-runner` runs on Sonnet; `mips-analyst` and `reviewer` run on Opus. Don't override them upward.
-- **Other agents: pass `model` when you dispatch.** Use `haiku` for file or log searches (`Explore`), fetching a page (`web-fetch`) and mechanical summaries; use `sonnet` for small, well-specified edits or scripts. Use `opus` only for design, debugging and review.
-- **Don't spawn an agent for something that takes a few direct tool calls.** A grep, a short read or a single `smoke.py` run whose `summary.txt` is all you need is cheaper inline.
-- One `mips-analyst` at a time, with a narrow question (one function or one stall), not "explain this overlay".
-- Read screenshots sparingly: one or two per run, not the whole filmstrip.
+- **Concurrency:** at most **two** worktree agents at a time, and usually one. Never fan out across many ROADMAP items at once.
+- **The escalation ladder for dispatch:**
+  1. **Inline (main session):** a grep, a short read, a single `smoke.py` run, merging, logging, small doc edits. Don't spawn for a few tool calls.
+  2. **`haiku`:** searches (`Explore`), page fetches (`web-fetch`), mechanical summaries.
+  3. **`implementer` agent (pinned to Sonnet):** the default for ROADMAP feature, fix, tool and packaging work with a clear spec. It carries the setup, verification and commit rules, so keep dispatch prompts short: task, done-when, contact sheet path, attribution lines.
+  4. **`general-purpose` with `model: opus`:** only for hard reverse-engineering, design with real trade-offs, or a bug an `implementer` reported blocked twice. Say why in the dispatch description.
+  5. **Fable:** only for a bug Opus has failed on twice (`/model`).
+- **Pinned agents:** `smoke-runner` runs on Sonnet; `implementer` on Sonnet; `mips-analyst` and `reviewer` on Opus. Don't override them upward.
+  - `mips-analyst` gets one narrow question at a time.
+  - `reviewer` runs only for risky runtime changes: IRQ/timing, dispatch, GPU, memory, threading.
+- **Keep agent tasks small:** one increment, roughly an hour of work. If an item is big, split it in ROADMAP first. A smaller task means a shorter history and fewer tokens per request.
+- **The main session:**
+  - Start a fresh session when the history gets long, roughly once a day of loop time. Leave a handoff note in PROGRESS for any in-flight branches.
+  - While only waiting on agents, schedule wakeups 30-60 min apart.
+  - Agents notify on completion; never poll.
+- **Screenshots:** read them sparingly, one or two per run, not the whole filmstrip.
+- **Worktree hygiene:** after merging an agent branch, remove its worktree. Each holds junctions to `ISO`, `extracted`, `external` and `game_assets`.
+  - Delete the junctions first, with `cmd /c rmdir <junction>`, which removes only the link.
+  - Then run `git worktree remove`.
+  - Never `rm -rf` a worktree that still has junctions.
 
 Tools (all `python -I tools/<name>.py --help`):
 - `regen`: extract, analyze, recompile, then configure/build
@@ -79,7 +93,7 @@ Run gotchas on Windows:
 
 - `ps1recomp/` — PS1 static recompiler (subtree, GPL-3.0-or-later); its `third_party/` deps are submodules.
 - `tools/` — project-specific scripts (see "Autonomous work loop"; `guard_game_data.py`: game-data commit guard).
-- `.claude/agents/` — project agents: `smoke-runner`, `mips-analyst`, `reviewer`.
+- `.claude/agents/` — project agents: `implementer` (Sonnet, default for feature work), `smoke-runner`, `mips-analyst`, `reviewer`.
 - `ROADMAP.md` / `PROGRESS.md` — work queue and session log.
 - `assets/` — shipped original / AI-generated assets + `MANIFEST.toml` provenance log.
 - `game_assets/` — UI assets built from the user's disc at runtime (ignored).

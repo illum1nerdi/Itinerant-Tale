@@ -5,6 +5,7 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 ---
 
 ## Questions for the user
+- **Disk cleanup (2026-12-08):** may the loop delete the merged agent worktrees in `.claude/worktrees/` (about 55, junctions removed first)? About 27 unmerged ones are listed separately for you to decide.
 - **Sound (2026-12-07):** please listen to `C:\tmp\sfx_compare\` (README.txt). Do the fight and Wine Cellar "after" clips fix the glitches and wrong effects you heard?
 - *Answered (releases):* a cached interpreter on every platform; no game code ships. Fast forward is capped at 8x.
 - **International releases (2026-12-07; design `docs/notes/international.md`):**
@@ -47,7 +48,20 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 - `worktree-agent-a66a00a8839ef0560`: game text dumper / rebuilder / translation loader. Contact sheet `C:\tmp\textpack.png`.
 - `worktree-agent-abb61d4cb306cf2c6`: international releases increment 1 (detection, hook gating, bring-up). `C:\tmp\intl.png`.
 - **Next, after glow merges** (same settings code): ROADMAP "Settings as a real title-menu entry and an in-game main-menu bar".
-- **Token rule from now on:** at most 1-2 agents at a time, sonnet by default (see the token-budget memory).
+- **Token rule from now on:** follow CLAUDE.md "Keep token use down".
+  - At most 2 agents at a time, usually 1.
+  - The new `implementer` agent (Sonnet) is the default; Opus `general-purpose` only for hard work.
+- **Suggested order for the next session:**
+  1. **Glow/overscan/Motion preview WIP:** review, finish and merge it. This unblocks the Settings title-entry item.
+  2. **Settings as a native title entry and an in-game bar:** if the art can't be matched, keep the hint and show the user side-by-side shots.
+  3. **Character models WIP.**
+  4. **Game text WIP.**
+  5. **International WIP:** it uses the user's US/JP/EU/FR/DE images in ISO/, which stay local.
+  6. **Then the rest of ROADMAP Phase 3,** as one small increment at a time.
+- **Disk:** `.claude/worktrees/` holds about 80 old agent worktrees (over 100 GB).
+  - **Waiting on the user's go-ahead** before any deletion (see Questions).
+  - When approved, use the junction-safe method in CLAUDE.md "Worktree hygiene".
+  - Remove merged branches' worktrees first; list the unmerged ones for the user.
 
 ## Merge, 2026-12-08 (44): release packaging (no releases published)
 - **Interp-only build:** `-DITINERANT_GAME_CODE=OFF`, 9.6 MB exe.
