@@ -175,6 +175,7 @@ dither = "Dithering"
 geometry = "Geometry"
 internal_res = "Internal resolution"
 aspect = "Aspect ratio"
+texture_pack = "Texture pack"
 ff_audio = "Sound in fast forward"
 confirm = "Confirm / cancel"
 chest = "Storage chest"
@@ -203,6 +204,7 @@ times = "{value}x"
 internal_res = "{value}x{note}"
 aspect = "{value}{note}"
 on_restart = " (on restart)"
+texture_pack_none = "None"
 
 [settings.help]
 display = "Full screen or a window. F11 or Alt+Enter also switches."
@@ -217,6 +219,7 @@ dither = "Original: the PS1's 4x4 dither at its own pixel size. High-res dither:
 geometry = "Clean: 3D holds still and textures keep their perspective (at an internal resolution above 1x, or in widescreen). Original: the PS1's wobbling vertices and warping textures."
 internal_res = "Draws 3D at up to 4x the PS1's resolution: sharper edges, same picture size. Takes effect on the next start."
 aspect = "16:9, 16:10 and 21:9 show more of the scene at the sides; the HUD stays in the 4:3 middle, and 2D screens and movies get black bars. Never stretched. Takes effect on the next start."
+texture_pack = "Replacement textures from a folder in texture_packs/. They show at an internal resolution above 1x, and on 3D in widescreen."
 volume = "How loud the game plays. A tone plays as it changes."
 ff_audio = "Sound while the fast-forward button is held."
 confirm = "Modern: the bottom button confirms. Original: the right button, as on the PS1. Only menus change."
@@ -261,6 +264,10 @@ room_note = "Confirm warps there (through a door into the room) and closes the m
 [debug.action.fill_inventory]
 label = "Fill inventory"
 about = "Fills the bag's free slots: weapons, blades, grips, shields, armour, gems, keys, sigils, items, grimoires."
+
+[debug.action.texture_dump]
+label = "Dump textures: {state}"
+about = "Writes each texture the game draws with to game_assets/texture_dump/ as a PNG, once per texture."
 
 [debug.action.max_level]
 label = "Max level"

@@ -1,5 +1,6 @@
 #include "runtime/gpu/gpu.h"
 #include "runtime/gpu/vram_dump.h"
+#include "runtime/gpu/screen_filter.h"
 #include "runtime/gpu/widescreen.h"
 #include <runtime/platform_compat.h>
 #include <cstdlib>
@@ -147,6 +148,7 @@ void GPU::reset() {
 
   std::fill(vram_.begin(), vram_.end(), Color16{0});
   std::fill(displayVram_.begin(), displayVram_.end(), Color16{0});
+  texSrc_.reset();
   for (WideSlot &w : wide_) {
     w.key.store(0, std::memory_order_relaxed);
     w.n3d.store(0, std::memory_order_relaxed);
@@ -243,7 +245,305 @@ struct SpanLerp {
     }
   }
 };
+// The texel range [lo,hi] of one axis through the E2 texture window (mask
+// and offset in texels): what sampleTexel can reach.
+void windowRange(int lo, int hi, int mask, int off, int &olo, int &ohi) {
+  if (!mask) {
+    olo = lo;
+    ohi = hi;
+    return;
+  }
+  off &= mask;
+  if ((lo & mask) == (hi & mask)) { // inside one repeat of the window
+    olo = (lo & ~mask) | off;
+    ohi = (hi & ~mask) | off;
+  } else { // the whole window
+    olo = off;
+    ohi = off | (0xFF & ~mask);
+  }
+  if (olo > ohi)
+    std::swap(olo, ohi);
+}
+
+// Samples a replacement texture (texture_replace.h) at a texel position:
+// whole texel (before the texture window) plus a 16-bit fraction. Nearest or
+// bilinear (the Bilinear screen filter), clamped to the primitive's texel
+// region so neighbouring textures in a sheet never bleed in. Transparency
+// and the semi-transparency bit come from the nearest pixel's alpha, so
+// cut-out edges stay hard at the replacement's resolution.
+struct RepSampler {
+  const uint8_t *px = nullptr;
+  int w = 0, h = 0, R = 1;
+  int x0 = 0, x1 = 0, y0 = 0, y1 = 0; // the region, in replacement pixels
+  int u0 = 0, v0 = 0;                 // the source's corner, in page texels
+  int wmx = 0, wox = 0, wmy = 0, woy = 0;
+  int64_t bias = 0; // half a target sample, in 16.16 replacement pixels
+  bool bilinear = false;
+
+  void init(const texrep::Replacement &rep, int repU0, int repV0, int uLo, int uHi, int vLo,
+            int vHi, int n, int mx, int ox, int my, int oy) {
+    px = rep.img.rgba.data();
+    w = rep.img.w;
+    h = rep.img.h;
+    R = rep.scale;
+    u0 = repU0;
+    v0 = repV0;
+    wmx = mx;
+    wox = ox & mx;
+    wmy = my;
+    woy = oy & my;
+    int a, b, c, d;
+    windowRange(uLo, uHi, mx, ox, a, b);
+    windowRange(vLo, vHi, my, oy, c, d);
+    x0 = std::clamp((a - u0) * R, 0, w - 1);
+    x1 = std::clamp((b - u0 + 1) * R - 1, 0, w - 1);
+    y0 = std::clamp((c - v0) * R, 0, h - 1);
+    y1 = std::clamp((d - v0 + 1) * R - 1, 0, h - 1);
+    x1 = std::max(x1, x0);
+    y1 = std::max(y1, y0);
+    bias = static_cast<int64_t>(R) * 32768 / n;
+    bilinear = filterSettings().current() == ScreenFilter::Bilinear;
+  }
+  // False: transparent. Else the colour (8 bits) and the STP bit.
+  bool sample(int ui, int fu, int vi, int fv, int &r, int &g, int &b, uint16_t &stp) const {
+    ui = (ui & ~wmx) | wox;
+    vi = (vi & ~wmy) | woy;
+    int64_t X = (static_cast<int64_t>(ui - u0) * 65536 + fu) * R + bias;
+    int64_t Y = (static_cast<int64_t>(vi - v0) * 65536 + fv) * R + bias;
+    auto at = [&](int x, int y) {
+      return px + (static_cast<size_t>(std::clamp(y, y0, y1)) * w + std::clamp(x, x0, x1)) * 4;
+    };
+    if (!bilinear) {
+      const uint8_t *p = at(static_cast<int>(X >> 16), static_cast<int>(Y >> 16));
+      if (p[3] < 64)
+        return false;
+      r = p[0];
+      g = p[1];
+      b = p[2];
+      stp = p[3] < 192 ? 0x8000 : 0;
+      return true;
+    }
+    X -= 32768;
+    Y -= 32768;
+    const int ix = static_cast<int>(X >> 16), iy = static_cast<int>(Y >> 16);
+    const int fx = static_cast<int>(X & 0xFFFF), fy = static_cast<int>(Y & 0xFFFF);
+    const uint8_t *t[4] = {at(ix, iy), at(ix + 1, iy), at(ix, iy + 1), at(ix + 1, iy + 1)};
+    const int64_t wt[4] = {int64_t(65536 - fx) * (65536 - fy), int64_t(fx) * (65536 - fy),
+                           int64_t(65536 - fx) * fy, int64_t(fx) * fy};
+    const uint8_t *nearest = t[(fx >= 32768 ? 1 : 0) + (fy >= 32768 ? 2 : 0)];
+    if (nearest[3] < 64)
+      return false;
+    int64_t sr = 0, sg = 0, sb = 0, sw = 0;
+    for (int i = 0; i < 4; ++i)
+      if (t[i][3] >= 64) {
+        sr += wt[i] * t[i][0];
+        sg += wt[i] * t[i][1];
+        sb += wt[i] * t[i][2];
+        sw += wt[i];
+      }
+    r = static_cast<int>(sr / sw);
+    g = static_cast<int>(sg / sw);
+    b = static_cast<int>(sb / sw);
+    stp = nearest[3] < 192 ? 0x8000 : 0;
+    return true;
+  }
+};
 } // namespace
+
+void GPU::texSource(int x, int y, int w, int h) {
+  texSrc_.add(reinterpret_cast<const uint16_t *>(vram_.data()), x, y, std::min(w, 1024),
+              std::min(h, 512));
+}
+
+void GPU::texDrawCheck(uint32_t opcode) {
+  if (texSrc_.size() == 0)
+    return;
+  // Whether the draw area holds any source, kept until either changes.
+  if (texDrawGen_ != texSrc_.generation() || texArea_[0] != drawAreaX1_ ||
+      texArea_[1] != drawAreaY1_ || texArea_[2] != drawAreaX2_ || texArea_[3] != drawAreaY2_) {
+    texDrawGen_ = texSrc_.generation();
+    texArea_[0] = drawAreaX1_;
+    texArea_[1] = drawAreaY1_;
+    texArea_[2] = drawAreaX2_;
+    texArea_[3] = drawAreaY2_;
+    texDrawHits_ = drawAreaX2_ >= drawAreaX1_ && drawAreaY2_ >= drawAreaY1_ &&
+                   texSrc_.overlaps(drawAreaX1_, drawAreaY1_, drawAreaX2_ - drawAreaX1_ + 1,
+                                    drawAreaY2_ - drawAreaY1_ + 1);
+  }
+  if (!texDrawHits_)
+    return;
+  // Rendering into a texture (render-to-texture): the primitive's box in
+  // the draw area stops being the texture that was uploaded there. Lines
+  // count as the whole draw area.
+  int x0 = drawAreaX1_, y0 = drawAreaY1_, x1 = drawAreaX2_, y1 = drawAreaY2_;
+  auto vtx = [&](uint32_t word, int &x, int &y) {
+    x = static_cast<int16_t>(word & 0xFFFF) + drawOffsetX_;
+    y = static_cast<int16_t>(word >> 16) + drawOffsetY_;
+  };
+  if (opcode < 0x40) {
+    const int stride = 1 + ((opcode & 0x04) ? 1 : 0) + ((opcode & 0x10) ? 1 : 0);
+    const int verts = (opcode & 0x08) ? 4 : 3;
+    int bx0 = 1 << 20, by0 = 1 << 20, bx1 = -(1 << 20), by1 = -(1 << 20);
+    for (int i = 0; i < verts; ++i) {
+      int x, y;
+      vtx(commandQueue_[1 + i * stride], x, y);
+      bx0 = std::min(bx0, x);
+      by0 = std::min(by0, y);
+      bx1 = std::max(bx1, x);
+      by1 = std::max(by1, y);
+    }
+    x0 = std::max(x0, bx0);
+    y0 = std::max(y0, by0);
+    x1 = std::min(x1, bx1);
+    y1 = std::min(y1, by1);
+  } else if (opcode >= 0x60) {
+    int x, y, w = 1, h = 1;
+    vtx(commandQueue_[1], x, y);
+    switch ((opcode >> 3) & 3) {
+    case 0: {
+      const uint32_t sz = commandQueue_[(opcode & 0x04) ? 3 : 2];
+      w = static_cast<int>(sz & 0xFFFF);
+      h = static_cast<int>(sz >> 16);
+      break;
+    }
+    case 2: w = h = 8; break;
+    case 3: w = h = 16; break;
+    default: break;
+    }
+    x0 = std::max(x0, x);
+    y0 = std::max(y0, y);
+    x1 = std::min(x1, x + w - 1);
+    y1 = std::min(y1, y + h - 1);
+  }
+  if (x1 >= x0 && y1 >= y0)
+    texSrc_.invalidate(x0, y0, x1 - x0 + 1, y1 - y0 + 1);
+}
+
+void GPU::texLookup(uint16_t tpage, uint16_t clut, int uLo, int uHi, int vLo, int vHi) {
+  texUse_ = {};
+  texrep::Controller &ctl = texrep::controller();
+  if (!ctl.active())
+    return;
+  ++texLookups_;
+  int a, b, c, d;
+  windowRange(uLo, uHi, texWindowMaskX_, texWindowOffsetX_, a, b);
+  windowRange(vLo, vHi, texWindowMaskY_, texWindowOffsetY_, c, d);
+  const int depth = std::min((tpage >> 7) & 3, 2);
+  const int ppw = depth == 0 ? 4 : depth == 1 ? 2 : 1; // texels per VRAM word
+  const int tpX = (tpage & 0xF) * 64, tpY = ((tpage >> 4) & 1) * 256;
+  const int x0 = tpX + a / ppw, x1 = tpX + b / ppw, y0 = tpY + c, y1 = tpY + d;
+  if (x1 >= static_cast<int>(VRAM_WIDTH) || y1 >= static_cast<int>(VRAM_HEIGHT))
+    return;
+  const texrep::Tracker::Source *s = texSrc_.find(x0, y0, x1, y1);
+  if (!s && (b > a || d > c)) {
+    // UVs whose largest value is one past the last texel drawn (a 16-pixel
+    // quad mapped 0..16): the texel at the far edge is never sampled.
+    const int x1e = tpX + std::max(a, b - 1) / ppw, y1e = tpY + std::max(c, d - 1);
+    s = texSrc_.find(x0, y0, x1e, y1e);
+  }
+  if (!s) {
+    // PS1_TEXTURE_MISS=<n> (diagnostic): the first n regions no source
+    // answers for, and whether one overlaps them (a newer source covers part).
+    static const long missMax = [] {
+      const char *e = std::getenv("PS1_TEXTURE_MISS");
+      return e ? std::strtol(e, nullptr, 10) : 0L;
+    }();
+    static long missN = 0;
+    if (missN < missMax) {
+      ++missN;
+      fmt::print(stderr, "[texrep] miss vblank {} words ({},{})-({},{}) depth {}: {}\n", vblanks_,
+                 x0, y0, x1, y1, depth,
+                 texSrc_.overlaps(x0, y0, x1 - x0 + 1, y1 - y0 + 1) ? "overlapped" : "no source");
+    }
+    return;
+  }
+  ++texFound_;
+  // The CLUT as it is now: an animated CLUT is a new key per palette.
+  uint16_t pal[256];
+  const int nPal = depth == 0 ? 16 : depth == 1 ? 256 : 0;
+  const size_t clutRow = static_cast<size_t>((clut >> 6) & 0x1FF) * VRAM_WIDTH;
+  const int clutX = (clut & 0x3F) * 16;
+  for (int i = 0; i < nPal; ++i)
+    pal[i] = vram_[clutRow + (clutX + i) % VRAM_WIDTH].raw;
+  texrep::Key k;
+  k.tex = texrep::texKey(s->hash, depth);
+  k.clut = nPal ? static_cast<uint32_t>(texrep::hashWords(pal, nPal, 0)) : 0;
+  const int texW = s->w * ppw, texH = s->h;
+  // A source partly overwritten since its upload is not dumped: the picture
+  // would no longer match its key.
+  if (!texSrc_.overwritten(s))
+    ctl.sampled(k, [&](texrep::RgbaImage &img) {
+    img.w = texW;
+    img.h = texH;
+    img.rgba.resize(static_cast<size_t>(texW) * texH * 4);
+    auto x5 = [](uint32_t v) { return static_cast<uint8_t>((v << 3) | (v >> 2)); };
+    for (int y = 0; y < texH; ++y)
+      for (int x = 0; x < texW; ++x) {
+        const uint16_t word =
+            vram_[static_cast<size_t>(s->y + y) * VRAM_WIDTH + s->x + x / ppw].raw;
+        uint16_t t = word;
+        if (depth == 0)
+          t = pal[(word >> ((x & 3) * 4)) & 0xF];
+        else if (depth == 1)
+          t = pal[(word >> ((x & 1) * 8)) & 0xFF];
+        uint8_t *o = &img.rgba[(static_cast<size_t>(y) * texW + x) * 4];
+        o[0] = x5(t & 0x1F);
+        o[1] = x5((t >> 5) & 0x1F);
+        o[2] = x5((t >> 10) & 0x1F);
+        o[3] = t == 0 ? 0 : (t & 0x8000) ? 128 : 255;
+      }
+  });
+  if (const texrep::Replacement *r = ctl.find(k, texW, texH))
+    texUse_ = {r, (s->x - tpX) * ppw, s->y - tpY};
+}
+
+void GPU::shadowSpriteRep(const Vertex &v, int w, int h, int uBase, int vBase, bool raw,
+                          bool blend, int cR, int cG, int cB) {
+  const int n = hrScale_;
+  const int x0 = std::max(v.x, drawAreaX1_), x1 = std::min(v.x + w - 1, drawAreaX2_);
+  const int y0 = std::max(v.y, drawAreaY1_), y1 = std::min(v.y + h - 1, drawAreaY2_);
+  if (x0 > x1 || y0 > y1)
+    return;
+  RepSampler rs;
+  const bool wrapU = uBase + w - 1 > 255, wrapV = vBase + h - 1 > 255;
+  rs.init(*texUse_.rep, texUse_.u0, texUse_.v0, wrapU ? 0 : uBase, wrapU ? 255 : uBase + w - 1,
+          wrapV ? 0 : vBase, wrapV ? 255 : vBase + h - 1, n, texWindowMaskX_, texWindowOffsetX_,
+          texWindowMaskY_, texWindowOffsetY_);
+  ++texReplaced_;
+  const size_t hw = static_cast<size_t>(VRAM_WIDTH) * n;
+  for (int py = y0; py <= y1; ++py) {
+    const int vi = (vBase + py - v.y) & 0xFF;
+    const size_t row = static_cast<size_t>(py % VRAM_HEIGHT);
+    for (int pxl = x0; pxl <= x1; ++pxl) {
+      const int ui = (uBase + pxl - v.x) & 0xFF;
+      const size_t col = static_cast<size_t>(pxl % VRAM_WIDTH);
+      const uint32_t idx = static_cast<uint32_t>(row * VRAM_WIDTH + col);
+      if (hrTag_[idx] != vram_[idx].raw)
+        materializeHiRes(idx);
+      for (int j = 0; j < n; ++j) {
+        Color16 *dst = hrVram_.data() + (row * n + j) * hw + col * n;
+        for (int k = 0; k < n; ++k) {
+          int r, g, b;
+          uint16_t stp;
+          if (!rs.sample(ui, k * 65536 / n, vi, j * 65536 / n, r, g, b, stp))
+            continue;
+          if (!raw) { // rectangles are never dithered
+            r = std::min(r * cR / 128, 255);
+            g = std::min(g * cG / 128, 255);
+            b = std::min(b * cB / 128, 255);
+          }
+          Color16 o{static_cast<uint16_t>((r >> 3) | ((g >> 3) << 5) | ((b >> 3) << 10) | stp)};
+          if (maskCheck_ && (dst[k].raw & 0x8000))
+            continue;
+          if (blend && stp)
+            o = applyBlend(o, dst[k]);
+          o.raw |= maskSet_;
+          dst[k] = o;
+        }
+      }
+    }
+  }
+}
 
 void GPU::hiResTriangle(const HiResTri &tri) {
   const int n = hrScale_;
@@ -260,6 +560,12 @@ void GPU::shadowTriangle(const HiResTri &in) {
   // the raster's half-pixel shift puts exactly there), and the triangle then
   // maps its texture affinely (persp off).
   HiResTri tri = in;
+  if (tri.textured && texUse_.rep) {
+    tri.rep = texUse_.rep;
+    tri.repU0 = texUse_.u0;
+    tri.repV0 = texUse_.v0;
+    ++texReplaced_;
+  }
   if (primPrecise_) {
     tri.precise = tri.persp = true;
     int found = 0;
@@ -439,12 +745,23 @@ void GPU::rasterShadow(const HiResTri &in, const RasterTarget &t) {
   };
 
   // The span loop, specialised on texturing and shading.
-  auto raster = [&](auto texturedTag, auto gouraudTag, auto perspTag) {
+  auto raster = [&](auto texturedTag, auto gouraudTag, auto perspTag, auto repTag) {
     constexpr bool kTex = decltype(texturedTag)::value;
     constexpr bool kGou = decltype(gouraudTag)::value;
     // Clean geometry: UV interpolated perspective-correct, as u/z and 1/z
     // (the barycentric weights over each vertex's depth).
     constexpr bool kPersp = kTex && decltype(perspTag)::value;
+    // Texture replacement: sampled at sub-texel positions (affine UV in
+    // 8.8), from the replacement instead of VRAM.
+    constexpr bool kRep = kTex && decltype(repTag)::value;
+    constexpr int kUs = kRep ? 256 : 1;
+    RepSampler rs;
+    if constexpr (kRep)
+      rs.init(*tri.rep, tri.repU0, tri.repV0, std::min({tri.t[0].u, tri.t[1].u, tri.t[2].u}),
+              std::max({tri.t[0].u, tri.t[1].u, tri.t[2].u}),
+              std::min({tri.t[0].v, tri.t[1].v, tri.t[2].v}),
+              std::max({tri.t[0].v, tri.t[1].v, tri.t[2].v}), n, wmx, texWindowOffsetX_, wmy,
+              texWindowOffsetY_);
     // Locals: stores through the shadow row could otherwise alias them.
     const bool raw = tri.raw, blend = tri.blend, maskCheck = maskCheck_;
     const uint16_t flat = tri.flat.raw, maskSet = maskSet_;
@@ -453,8 +770,8 @@ void GPU::rasterShadow(const HiResTri &in, const RasterTarget &t) {
     };
     SpanLerp lu, lv, lr, lg, lb;
     if constexpr (kTex && !kPersp) {
-      lu.setStep(dNum(tri.t[0].u, tri.t[1].u, tri.t[2].u), area);
-      lv.setStep(dNum(tri.t[0].v, tri.t[1].v, tri.t[2].v), area);
+      lu.setStep(dNum(tri.t[0].u * kUs, tri.t[1].u * kUs, tri.t[2].u * kUs), area);
+      lv.setStep(dNum(tri.t[0].v * kUs, tri.t[1].v * kUs, tri.t[2].v * kUs), area);
     }
     // kPersp: numerators of u and v and the denominator, per sample.
     double iz[3] = {}, pu = 0, pv = 0, pw = 0, dpu = 0, dpv = 0, dpw = 0;
@@ -501,8 +818,8 @@ void GPU::rasterShadow(const HiResTri &in, const RasterTarget &t) {
         pv = b0 * tri.t[0].v + b1 * tri.t[1].v + b2 * tri.t[2].v;
         pw = b0 + b1 + b2;
       } else if constexpr (kTex) {
-        lu.start(w0 * tri.t[0].u + w1 * tri.t[1].u + w2 * tri.t[2].u, area);
-        lv.start(w0 * tri.t[0].v + w1 * tri.t[1].v + w2 * tri.t[2].v, area);
+        lu.start((w0 * tri.t[0].u + w1 * tri.t[1].u + w2 * tri.t[2].u) * kUs, area);
+        lv.start((w0 * tri.t[0].v + w1 * tri.t[1].v + w2 * tri.t[2].v) * kUs, area);
       }
       if constexpr (kGou) {
         lr.start(w0 * tri.c[0].r + w1 * tri.c[1].r + w2 * tri.c[2].r, area);
@@ -579,6 +896,39 @@ void GPU::rasterShadow(const HiResTri &in, const RasterTarget &t) {
             u = static_cast<int>(lu.q);
             v = static_cast<int>(lv.q);
           }
+          if constexpr (kRep) {
+            int ui, fu, vi, fv;
+            if constexpr (kPersp) {
+              ui = uf >> 16;
+              fu = uf & 0xFFFF;
+              vi = vf >> 16;
+              fv = vf & 0xFFFF;
+            } else {
+              ui = u >> 8;
+              fu = (u & 0xFF) << 8;
+              vi = v >> 8;
+              fv = (v & 0xFF) << 8;
+            }
+            int tr, tg, tb;
+            uint16_t stp;
+            if (!rs.sample(ui, fu, vi, fv, tr, tg, tb, stp))
+              continue; // transparent
+            if (raw) {
+              out = static_cast<uint16_t>((tr >> 3) | ((tg >> 3) << 5) | ((tb >> 3) << 10) | stp);
+            } else {
+              int r, g, bl;
+              if constexpr (kGou) {
+                r = static_cast<int>(lr.q);
+                g = static_cast<int>(lg.q);
+                bl = static_cast<int>(lb.q);
+              } else {
+                r = tri.c[0].r;
+                g = tri.c[0].g;
+                bl = tri.c[0].b;
+              }
+              out = pack(tr * r / 128, tg * g / 128, tb * bl / 128, dx, dy, stp);
+            }
+          } else {
           if (u != lastU || v != lastV) {
             lastTex = fetch(u, v);
             lastU = u;
@@ -602,6 +952,7 @@ void GPU::rasterShadow(const HiResTri &in, const RasterTarget &t) {
             out = pack((((tex & 0x1F) << 3) * r) / 128, ((((tex >> 5) & 0x1F) << 3) * g) / 128,
                        ((((tex >> 10) & 0x1F) << 3) * bl) / 128, dx, dy, tex & 0x8000);
           }
+          } // !kRep
         } else if constexpr (kGou) {
           out = pack(std::clamp(static_cast<int>(lr.q), 0, 255),
                      std::clamp(static_cast<int>(lg.q), 0, 255),
@@ -629,12 +980,17 @@ void GPU::rasterShadow(const HiResTri &in, const RasterTarget &t) {
   };
   using T = std::true_type;
   using F = std::false_type;
-  if (tri.textured && tri.precise && tri.persp)
-    tri.gouraud ? raster(T{}, T{}, T{}) : raster(T{}, F{}, T{});
+  if (tri.textured && tri.rep) {
+    if (tri.precise && tri.persp)
+      tri.gouraud ? raster(T{}, T{}, T{}, T{}) : raster(T{}, F{}, T{}, T{});
+    else
+      tri.gouraud ? raster(T{}, T{}, F{}, T{}) : raster(T{}, F{}, F{}, T{});
+  } else if (tri.textured && tri.precise && tri.persp)
+    tri.gouraud ? raster(T{}, T{}, T{}, F{}) : raster(T{}, F{}, T{}, F{});
   else if (tri.textured)
-    tri.gouraud ? raster(T{}, T{}, F{}) : raster(T{}, F{}, F{});
+    tri.gouraud ? raster(T{}, T{}, F{}, F{}) : raster(T{}, F{}, F{}, F{});
   else
-    tri.gouraud ? raster(F{}, T{}, F{}) : raster(F{}, F{}, F{});
+    tri.gouraud ? raster(F{}, T{}, F{}, F{}) : raster(F{}, F{}, F{}, F{});
 }
 
 bool GPU::hiResDisplayable(const DisplayState &ds) const {
@@ -816,6 +1172,7 @@ void GPU::loadVram(const uint8_t *data) {
     record('L', data, VRAM_WIDTH * VRAM_HEIGHT * sizeof(Color16));
   // Reinterpret the raw bytes as 16-bit pixels (little-endian matches PS1)
   std::memcpy(vram_.data(), data, VRAM_WIDTH * VRAM_HEIGHT * sizeof(Color16));
+  texSrc_.reset(); // what was uploaded where is unknown now
   if (trueColor_)
     applyTrueColor(true); // no drawn colour survives a whole-VRAM load
   resetHiResTags();
@@ -877,6 +1234,7 @@ void GPU::loadState(state::Reader &r) {
   // Derived, display-only state: drop it so the display falls back to the 1x
   // VRAM until the game draws again.
   polyLog_.clear();
+  texSrc_.reset(); // textures are known again as the game uploads them
   gp0Addr_ = cmdAddr_ = 0;
   hrRetag_ = false;
   primClass_ = 1;
@@ -924,6 +1282,7 @@ void GPU::writeVramWords(int x, int y, int w, int h, const uint16_t *words) {
         forgetHiRes(idx);
       }
   }
+  texSource(x, y, w, h);
 }
 
 void GPU::snapshotDisplayBuffer() {
@@ -1036,6 +1395,12 @@ void GPU::onVBlank() {
   ++vblanks_;
   if (tagging_)
     gtetag::tick();
+  if (vblanks_ % 600 == 0 && texrep::controller().active())
+    fmt::print(stderr,
+               "[texrep] vblank {}: {} sources; textured primitives {} looked up, {} in a "
+               "source, {} replaced; {} dumped this run\n",
+               vblanks_, texSrc_.size(), texLookups_, texFound_, texReplaced_,
+               texrep::controller().dumpedThisRun());
   if (gpuStat_ & kInterlace) {
     gpuStat_ ^= kOdd;
     gpuStat_ = (gpuStat_ & ~kField) | ((gpuStat_ & kOdd) ? kField : 0);
@@ -1148,6 +1513,8 @@ void GPU::writeGP0(uint32_t val) {
     vramTransfer_.transferWordsRemaining--;
     if (vramTransfer_.transferWordsRemaining == 0) {
       vramTransfer_.isWritingToVRAM = false;
+      texSource(static_cast<int>(vramTransfer_.destX), static_cast<int>(vramTransfer_.destY),
+                static_cast<int>(vramTransfer_.width), static_cast<int>(vramTransfer_.height));
       if (wideActive())
         wideBlit(static_cast<int>(vramTransfer_.destX), static_cast<int>(vramTransfer_.destY),
                  static_cast<int>(vramTransfer_.width), static_cast<int>(vramTransfer_.height));
@@ -1463,6 +1830,13 @@ void GPU::writeGP1(uint32_t val) {
     commandQueue_.clear();
     isCommandExecuting_ = false;
     polyline_ = false;
+    if (vramTransfer_.isWritingToVRAM) // an upload cut short still wrote
+      for (int wy : {0, -static_cast<int>(VRAM_HEIGHT)})
+        for (int wx : {0, -static_cast<int>(VRAM_WIDTH)})
+          texSrc_.invalidate(static_cast<int>(vramTransfer_.destX) + wx,
+                             static_cast<int>(vramTransfer_.destY) + wy,
+                             static_cast<int>(vramTransfer_.width),
+                             static_cast<int>(vramTransfer_.height));
     vramTransfer_.isWritingToVRAM = false;
     vramTransfer_.isReadingFromVRAM = false;
     break;
@@ -1643,6 +2017,8 @@ void GPU::executeGP0Command() {
     }
   }
 
+  if (opcode >= 0x20 && opcode < 0x80)
+    texDrawCheck(opcode);
   switch (opcode) {
   case 0x00: // NOP
     break;
@@ -2323,6 +2699,8 @@ void GPU::rasterizeTexturedTriangle(Vertex v0, Vertex v1, Vertex v2,
     std::swap(t1, t2);
     area = -area;
   }
+  texLookup(tpage, clut, std::min({t0.u, t1.u, t2.u}), std::max({t0.u, t1.u, t2.u}),
+            std::min({t0.v, t1.v, t2.v}), std::max({t0.v, t1.v, t2.v}));
   if (shadowActive()) {
     shadowTriangle({{v0, v1, v2}, {t0, t1, t2}, {color, color, color}, {}, true, false, isRaw,
                    blend, tpage, clut});
@@ -2586,6 +2964,20 @@ void GPU::executeRect() {
   if (wideActive())
     wideRect(v, w, h, isTextured, isBlend, isRaw, c16, cR, cG, cB, uBase, vBase, clut);
 
+  // Texture dump / replacement: a replaced sprite is drawn into the N x
+  // shadow, and its 1x pass then keeps those blocks (as a polygon's does).
+  if (isTextured && w > 0 && h > 0) {
+    const bool wrapU = uBase + w - 1 > 255, wrapV = vBase + h - 1 > 255;
+    texLookup(currentTexpage_, clut, wrapU ? 0 : uBase, wrapU ? 255 : uBase + w - 1,
+              wrapV ? 0 : vBase, wrapV ? 255 : vBase + h - 1);
+    if (texUse_.rep && hiResActive()) {
+      shadowSpriteRep(v, w, h, uBase, vBase, isRaw, isBlend, cR, cG, cB);
+      hrRetag_ = true;
+      hrRetagCheck_ = false;
+    }
+  }
+  RetagGuard retag{hrRetag_};
+
   for (int dy = 0; dy < h; ++dy) {
     for (int dx = 0; dx < w; ++dx) {
       int px = v.x + dx;
@@ -2754,6 +3146,10 @@ void GPU::executeFillRect() {
   if (wideActive())
     wideFill(static_cast<int>(x), static_cast<int>(y), static_cast<int>(w), static_cast<int>(h),
              c16);
+  // A fill is no texture: the sources under it (and its wrapped parts) go.
+  for (int wy : {static_cast<int>(y), static_cast<int>(y) - static_cast<int>(VRAM_HEIGHT)})
+    for (int wx : {static_cast<int>(x), static_cast<int>(x) - static_cast<int>(VRAM_WIDTH)})
+      texSrc_.invalidate(wx, wy, static_cast<int>(w), static_cast<int>(h));
 }
 
 void GPU::executeCPUToVRAM() {
@@ -2834,6 +3230,8 @@ void GPU::executeCopyVRAM() {
   if (wideActive())
     wideBlit(static_cast<int>(dx), static_cast<int>(dy), static_cast<int>(w),
              static_cast<int>(h));
+  texSource(static_cast<int>(dx), static_cast<int>(dy), static_cast<int>(w),
+            static_cast<int>(h));
 }
 
 void GPU::executeVRAMToCPU() {
@@ -3110,6 +3508,8 @@ void GPU::rasterizeGouraudTexturedTriangle(Vertex v0, Vertex v1, Vertex v2,
     std::swap(c1, c2);
     area = -area;
   }
+  texLookup(tpage, clut, std::min({t0.u, t1.u, t2.u}), std::max({t0.u, t1.u, t2.u}),
+            std::min({t0.v, t1.v, t2.v}), std::max({t0.v, t1.v, t2.v}));
   if (shadowActive()) {
     shadowTriangle({{v0, v1, v2}, {t0, t1, t2}, {c0, c1, c2}, {}, true, true, isRaw, blend,
                    tpage, clut});

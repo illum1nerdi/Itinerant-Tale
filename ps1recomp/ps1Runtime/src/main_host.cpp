@@ -2127,6 +2127,7 @@ static ps1::ui::PortSettings currentPortSettings() {
   s.geometryClean = fs.preciseGeometry.load(std::memory_order_relaxed);
   s.internalRes = fs.internalRes.load(std::memory_order_relaxed);
   s.aspectRatio = fs.aspectRatio.load(std::memory_order_relaxed);
+  s.texturePack = ps1::gpu::texrep::controller().pack();
   s.volumePercent =
       std::clamp(static_cast<int>(std::lround(g_volume.load() * 10.0 / 256.0)) * 10, 0, 100);
   s.fastForwardMute = g_fastForwardMute.load(std::memory_order_relaxed);
@@ -2254,6 +2255,12 @@ static void applyPortSettings(const ps1::ui::PortSettings &s, const ps1::ui::Por
     put("display", "aspect_ratio", std::string(name));
     if (s.aspectRatio != static_cast<int>(ps1::gpu::widescreen()))
       fmt::print("[display] aspect ratio {} from the next start\n", name);
+  }
+  if (s.texturePack != was.texturePack) {
+    // Live: the game thread loads the pack's index before its next draw.
+    ps1::gpu::texrep::controller().setPack(s.texturePack);
+    put("display", "texture_pack", s.texturePack.empty() ? std::string("none") : s.texturePack);
+    fmt::print("[texpack] texture pack: {}\n", s.texturePack.empty() ? "none" : s.texturePack);
   }
   if (s.volumePercent != was.volumePercent) {
     g_volume = volumeFromUnit(s.volumePercent / 100.0);
@@ -2391,6 +2398,7 @@ static bool runSettingsMenu(ps1::gpu::Presenter &renderer,
   ctx.chestHalf2Saved = chestHalf2Saved();
   ctx.activeInternalRes = g_gpu ? g_gpu->internalRes() : 1;
   ctx.activeAspect = static_cast<int>(ps1::gpu::widescreen());
+  ctx.texturePacks = ps1::gpu::texrep::Controller::listPacks();
   ps1::ui::PortSettings applied = currentPortSettings();
   ps1::ui::SettingsMenu sm(applied, ctx);
   bool closed = false;
@@ -2569,6 +2577,12 @@ static bool runDebugMenu(ps1::gpu::Presenter &renderer,
        ps1::ui::tr("debug.action.fill_inventory.about")},
       {"max-level", ps1::ui::tr("debug.action.max_level.label"),
        ps1::ui::tr("debug.action.max_level.about")},
+      // Switched here (runtime/gpu/texture_replace.h), not a game action.
+      {"texture-dump",
+       ps1::ui::tr("debug.action.texture_dump.label",
+                   {{"state", ps1::ui::tr(ps1::gpu::texrep::controller().dump() ? "common.on"
+                                                                                : "common.off")}}),
+       ps1::ui::tr("debug.action.texture_dump.about")},
   };
   ps1::ui::DebugMenu dm(std::move(cheats), std::move(rooms), startZone, std::move(actions));
   dm.setInfo(debugInfoLines(mem));
@@ -2606,7 +2620,13 @@ static bool runDebugMenu(ps1::gpu::Presenter &renderer,
   }
   if (const auto a = dm.takeAction()) {
     fmt::print("[debugmenu] action {}\n", *a);
-    vs_actions_request(*a);
+    if (*a == "texture-dump") {
+      auto &tex = ps1::gpu::texrep::controller();
+      tex.setDump(!tex.dump());
+      fmt::print("[texdump] dumping {}\n", tex.dump() ? "on" : "off");
+    } else {
+      vs_actions_request(*a);
+    }
   }
   const int zone = dm.currentZone();
   if (dm.visitedWarp() && zone >= 0 && zone != g_debugWarpZone) {
@@ -3000,6 +3020,24 @@ int main(int argc, char *argv[]) {
       fmt::print(stderr, "[display] widescreen {} ({} wide)\n", ps1::gpu::aspectName(a),
                  ps1::gpu::wideWidth());
     }
+  }
+  // Texture dump and replacement (runtime/gpu/texture_replace.h):
+  // PS1_TEXTURE_DUMP=1 (or the debug menu) writes each texture the game
+  // samples to game_assets/texture_dump/ (PS1_TEXTURE_DUMP_DIR); the pack is
+  // settings.toml [display] texture_pack, or PS1_TEXTURE_PACK (a name in
+  // texture_packs/ or assets/texture_packs/, or a folder path; "none").
+  {
+    auto &tex = ps1::gpu::texrep::controller();
+    if (const char *e = std::getenv("PS1_TEXTURE_DUMP_DIR"); e && *e)
+      tex.setDumpDir(e);
+    if (const char *e = std::getenv("PS1_TEXTURE_DUMP"); e && *e && std::strcmp(e, "0") != 0)
+      tex.setDump(true);
+    std::string pack = g_settings.getString("display", "texture_pack", "");
+    if (const char *e = std::getenv("PS1_TEXTURE_PACK"))
+      pack = e;
+    tex.setPack(pack);
+    if (!tex.pack().empty())
+      fmt::print(stderr, "[texpack] texture pack: {}\n", tex.pack());
   }
   ps1::spu::SPU spu;
   ps1::DMA dma;
@@ -6547,6 +6585,7 @@ int main(int argc, char *argv[]) {
       // doubling the ones already reported.
       gpu.publishMetrics();
       ps1::metrics::dumpJson();
+      ps1::gpu::texrep::controller().flush(2000); // queued texture dumps
       ps1::debug::finishLogCapture("game quit (forced exit)");
       std::_Exit(0);
     }
@@ -6562,6 +6601,7 @@ int main(int argc, char *argv[]) {
     SDL_GameControllerClose(pad);
   renderer.destroy();
   SDL_Quit();
+  ps1::gpu::texrep::controller().flush(10000); // queued texture dumps
 
   fmt::print("Simulation ended after {} frames.\n", frameCount);
   return 0;

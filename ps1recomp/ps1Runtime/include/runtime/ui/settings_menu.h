@@ -44,6 +44,7 @@ struct PortSettings {
   bool geometryClean = true; // Clean (sub-pixel, perspective) or Original
   int internalRes = 1; // 1..4; takes effect on the next start
   int aspectRatio = 0; // a gpu::AspectRatio; takes effect on the next start
+  std::string texturePack; // a folder in texture_packs/; "" for none (live)
   // Audio
   int volumePercent = 50; // 0..100, steps of 10
   bool fastForwardMute = false;
@@ -73,6 +74,8 @@ struct SettingsContext {
   int activeInternalRes = 1;
   /// The aspect ratio (a gpu::AspectRatio) this run started with.
   int activeAspect = 0;
+  /// The texture packs found (folder names, sorted).
+  std::vector<std::string> texturePacks;
 };
 
 class SettingsMenu {
@@ -82,7 +85,7 @@ public:
   enum class Item {
     // Video
     DisplayMode, Scaling, Filter, Scanlines, Signal, Curvature, Brightness, Gamma, Dither,
-    InternalRes, Geometry, Aspect,
+    InternalRes, Geometry, Aspect, TexturePack,
     // Audio
     Volume, FastForwardAudio,
     // Gameplay

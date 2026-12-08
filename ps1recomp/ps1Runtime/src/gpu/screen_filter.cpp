@@ -246,6 +246,13 @@ int applyDisplayToml(std::string_view text, FilterSettings &s, std::vector<std::
       }
       (name == "crt_curvature" ? s.crtCurvature : s.scanlineStrength)
           .store(static_cast<float>(d), std::memory_order_relaxed);
+    } else if (name == "texture_pack") {
+      // A pack folder's name (runtime/gpu/texture_replace.h); main_host
+      // reads it.
+      if (!v.is_string()) {
+        errors.push_back(fmt::format("{}: expected a pack name", where));
+        continue;
+      }
     } else {
       errors.push_back(fmt::format("{}: unknown setting", where));
       continue;

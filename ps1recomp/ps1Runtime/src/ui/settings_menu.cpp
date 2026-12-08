@@ -80,7 +80,7 @@ std::vector<Item> SettingsMenu::items() const {
 #endif
         Item::Scaling,    Item::Filter, Item::Scanlines,  Item::Signal,
         Item::Curvature,  Item::Brightness, Item::Gamma, Item::Dither,
-        Item::InternalRes, Item::Geometry, Item::Aspect};
+        Item::InternalRes, Item::Geometry, Item::Aspect, Item::TexturePack};
   case Category::Audio: return {Item::Volume, Item::FastForwardAudio};
   case Category::Gameplay:
     return {Item::Confirm,    Item::Chest,   Item::ChestLimits, Item::SaveList,
@@ -194,6 +194,19 @@ Row SettingsMenu::row(Item it) const {
                                                          : std::string()}}));
     break;
   }
+  case Item::TexturePack: {
+    // None, then each pack found; a configured pack that is missing shows
+    // by its name at the end.
+    std::vector<std::string> packs = ctx_.texturePacks;
+    if (!v.texturePack.empty() &&
+        std::find(packs.begin(), packs.end(), v.texturePack) == packs.end())
+      packs.push_back(v.texturePack);
+    const auto it = std::find(packs.begin(), packs.end(), v.texturePack);
+    const int i = v.texturePack.empty() ? 0 : static_cast<int>(it - packs.begin()) + 1;
+    list("settings.label.texture_pack", i, static_cast<int>(packs.size()) + 1,
+         v.texturePack.empty() ? tr("settings.value.texture_pack_none") : v.texturePack);
+    break;
+  }
   case Item::Volume:
     number("common.volume", tr("settings.value.percent", {{"value", v.volumePercent}}),
            v.volumePercent > 0,
@@ -272,6 +285,16 @@ void SettingsMenu::change(Item it, int d) {
   case Item::Geometry: v.geometryClean = !right; break;
   case Item::InternalRes: v.internalRes = step(kInternalRes, v.internalRes, d); break;
   case Item::Aspect: v.aspectRatio = step(kAspects, v.aspectRatio, d); break;
+  case Item::TexturePack: {
+    std::vector<std::string> packs{std::string()};
+    packs.insert(packs.end(), ctx_.texturePacks.begin(), ctx_.texturePacks.end());
+    if (std::find(packs.begin(), packs.end(), v.texturePack) == packs.end())
+      packs.push_back(v.texturePack);
+    const int i = static_cast<int>(std::find(packs.begin(), packs.end(), v.texturePack) -
+                                   packs.begin());
+    v.texturePack = packs[std::clamp(i + d, 0, static_cast<int>(packs.size()) - 1)];
+    break;
+  }
   case Item::Volume: {
     const int before = v.volumePercent;
     v.volumePercent = std::clamp(v.volumePercent + 10 * d, 0, 100);
@@ -349,6 +372,7 @@ std::string SettingsMenu::help(Item it) const {
   case Item::Geometry: return tr("settings.help.geometry");
   case Item::InternalRes: return tr("settings.help.internal_res");
   case Item::Aspect: return tr("settings.help.aspect");
+  case Item::TexturePack: return tr("settings.help.texture_pack");
   case Item::Volume: return tr("settings.help.volume");
   case Item::FastForwardAudio: return tr("settings.help.ff_audio");
   case Item::Confirm: return tr("settings.help.confirm");
