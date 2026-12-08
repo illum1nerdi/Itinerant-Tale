@@ -5,7 +5,7 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 ---
 
 ## Loop state (read first; updated by every loop run, see docs/loop-runbook.md)
-- **Runner:** local scheduled task `itinerant-loop`, every 20 min, a fresh session per run. Lock: `.git/itinerant-loop.lock`; agent reports: `.git/loop-reports/`.
+- **Runner (changed 2026-12-08 ~20:50 UTC, user decision):** the scheduled task `itinerant-loop` is **paused**. The loop runs again as a single `/loop` in one main session that reports progress in its own thread (the user found per-run sessions too hard to follow). The main session holds `.git/itinerant-loop.lock` while it merges the last workers; any old run session woken by an agent finishing must only file the report and stop. After those merges, testing pauses until the user restarts the loop.
 - **In flight (7 Sonnet implementers; worktree branches named in their reports):**
   1. (2026-12-08 ~16:35 UTC) 16:9 state-load fallbacks: `cutscene-16x9`, `map-field-button-16x9` from the cached state (`--strict-state`); `map-field-no-trails` `no_state`. Contact sheet `C:\tmp\state16x9.png`.
   2. (2026-12-08 ~16:35 UTC) Settings as a real title-menu entry (title half). Contact sheet `C:\tmp\title_settings.png`.

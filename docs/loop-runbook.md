@@ -1,5 +1,8 @@
 # Loop runbook (scheduled task)
 
+
+> **Paused (2026-12-08, user decision):** the scheduled task is off; the loop runs as one `/loop` in a single main session again. This runbook still describes each iteration's steps.
+
 The autonomous loop runs as a local scheduled task (`itinerant-loop`, every 20 minutes). Each run is a **fresh session**. Nothing carries over in chat, so every piece of state lives in files:
 
 - `ROADMAP.md`: what's next.
