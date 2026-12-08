@@ -6,7 +6,7 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 
 ## Loop state (read first; updated by every loop run, see docs/loop-runbook.md)
 - **Runner:** local scheduled task `itinerant-loop`, every 20 min, a fresh session per run. Lock: `.git/itinerant-loop.lock`; agent reports: `.git/loop-reports/`.
-- **Held by the interactive session (2026-12-08 ~11:00)** until its merge queue empties: game text (`worktree-agent-a6d98523bfb917cc3`), then save-state tests (`worktree-agent-a1f87433033ad59b0`).
+- **Held by the interactive session (2026-12-08 ~11:00)** until its merge queue empties: save-state tests (`worktree-agent-a1f87433033ad59b0`).
 - **In flight:** none besides the above.
 - **Next ROADMAP items:** Settings as a real title-menu entry (unblocked by the glow merge); recompiler archive (after the queue, plan in docs/notes/recomp-archive-plan.md); glow timing checks with the machine to itself.
 
@@ -43,6 +43,12 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - Should F3–F6 be rebindable in controls.toml?
   - The CRT mask, glow and brightness boost (1.25, which slightly clips highlights) are fixed for now: should they be settings like curvature?
 - **Dual-screen layout (asked 2026-12-05).** Which elements should move to the bottom screen by default? My proposal: the area map and HP/MP/RISK always; menus (equipment, inventory, workshop) open on the bottom screen while the game keeps running on top; the Chain/Defense gauges and target info stay on the top screen, because you watch them during combat timing. Not blocking: this needs the Android build, the hardware renderer and the HUD/UI work first.
+
+## Merge, 2026-12-08 (49): game text dumper, rebuilder and translation packs (increment 1)
+- **What:** `tools/dump_text.py` dumps the user's disc to `game_assets/text_dump/` (5804 strings, 202 blocks, byte-identical reimport). `PS1_TEXT_PACK` swaps strings in speech balloons and menu rows, served from a host-text region (disc and RAM untouched). `tools/make_test_text_pack.py` builds a procedural pseudo-localised pack into ignored `game_assets/`. Docs: `docs/notes/text-packs.md`.
+- **Reviewer fixes:** the region installs at pack load; entries past the 8 MB cap are dropped; the string scan covers RAM and scratchpad only; save states record the pack identity and warn on a mismatch.
+- **Evidence:** unit tests 1667 passed; regress interp 52/52 (-j 2, 512 s). `C:\tmp\textpack.png` (local, interp): a balloon reading "[1205] Tést line 1205" next to the original at the same moment.
+- **Left:** line wrapping and width checks; a pack font for glyphs outside the game's Latin set; menu labels and other text paths (the menu-row hook isn't confirmed in a screenshot).
 
 ## Merge, 2026-12-08 (48): character (SHP) model replacement
 - **What:** glTF replacements matched by SHP content key and posed from the game's own bone GTE states; weapon 16:9 fix. The mannequin test pack is built locally from the user's dump by `tools/make_test_model.py` into ignored `game_assets/` (the first version committed dump-derived bone lengths; removed from history before merge). Reviewer: duplicate-draw on early-stopped walks fixed.
