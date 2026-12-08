@@ -56,6 +56,11 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - The CRT mask, glow and brightness boost (1.25, which slightly clips highlights) are fixed for now: should they be settings like curvature?
 - **Dual-screen layout (asked 2026-12-05).** Which elements should move to the bottom screen by default? My proposal: the area map and HP/MP/RISK always; menus (equipment, inventory, workshop) open on the bottom screen while the game keeps running on top; the Chain/Defense gauges and target info stay on the top screen, because you watch them during combat timing. Not blocking: this needs the Android build, the hardware renderer and the HUD/UI work first.
 
+## Merge, 2026-12-08 (58): save-state pad chord gate
+- **What:** new `runtime/input/state_chord.h` (StateChordGate): the Select+L1/R1 save-state chord is hidden from the game until every button is up. A lone Select is held back 150 ms, then passed to the game 80 ms later, so a plain tap still works. 6 new unit tests. The "STATE n SAVED/LOADED" banners already existed, so they needed no change.
+- **Evidence (main, single-thread loop):** the 5 checkpoints that fell back to the card on the branch were rerun alone with `--strict-state`, all from the save state: 5/5 on main and 5/5 on the merge. Unit tests 1692 passed. Full regress interp `-j 2`: 55/55 in 807 s; card fallbacks under load were debug-menu-actions, debug-menu-warp, instant-chest-triangle and snowfly-forest-map. `C:	mp\savestate_osd.png` (local).
+- **Left:** the controller chord itself is only unit-tested, because scripted runs use script tokens.
+
 ## Merge, 2026-12-08 (57): MPD rooms increment 3, depth ordering + near-plane clip
 - **What:** per-target 1/z buffer for the replacement room (`GPU::roomZ_`); later game triangles depth-test against it via GTE-captured per-vertex 1/z. Near-plane clip (`clip::nearPlane`, kNear 8) in `rasterModel`. `PS1_ROOM_LEGACY=1` restores the old path for A/B. The agent did a reviewer pass; its #1 fixed, #2/#3 documented in docs/notes/model-replacement.md.
 - **Evidence (main after merge):** unit tests 1692 passed; regress interp 55/55 (-j 2, 786 s; card fallbacks cutscene-16x9, map-field-button-16x9 as before). `C:\tmp\mpd_depth.png` (local): Ashley hidden behind replacement pillars; the pillar at the screen edge is no longer lost.
