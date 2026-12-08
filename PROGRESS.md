@@ -37,6 +37,19 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - The CRT mask, glow and brightness boost (1.25, which slightly clips highlights) are fixed for now: should they be settings like curvature?
 - **Dual-screen layout (asked 2026-12-05).** Which elements should move to the bottom screen by default? My proposal: the area map and HP/MP/RISK always; menus (equipment, inventory, workshop) open on the bottom screen while the game keeps running on top; the Chain/Defense gauges and target info stay on the top screen, because you watch them during combat timing. Not blocking: this needs the Android build, the hardware renderer and the HUD/UI work first.
 
+## Merge, 2026-12-08 (35): save states
+- **Controls:** F5 save / F6 slot / F7 load, 10 slots; pad Select+R1 / Select+Right / Select+L1. The display toggles moved to Ctrl+F5-F7.
+- **Format:** compressed, with CRC + serial + build id checks. Design in `docs/notes/save-states.md`.
+- **Recomp:** can load (switches to the interpreter) but not save.
+- **Verified:** `PS1_STATE_VERIFY` byte-identical re-save after load in the field, battle mid-attack, COMMAND, title with XA, intro FMV, and a fresh session on both CPUs. `C:\tmp\savestates.png`.
+- **Tests:** 1592 unit tests; regress 52/52 recomp and 52/52 interp (3 new state checkpoints).
+- **Open:**
+  - FMV: the frame right after a load looks like the pre-load frame (stale N× display after load?), to check.
+  - Select+L1/R1 also reach the game.
+  - No load confirmation.
+  - The OSD/thumbnail covers the HP bar.
+  - A CRC-valid but device-invalid file is caught only after RAM is overwritten.
+
 ## Merge, 2026-12-07 (34): sound accuracy pass
 - **Tick timing:** SPU writes carry their tick's due time; the mixer plays them 12 ms late. First fight: squashed key-on gaps 261 → 18 (of ~1340); mean timing error 5.7 → 2.2 ms.
 - **Live envelope reads (0x0C)** for the driver's voice stealing. Opening cutscene vs DuckStation: key-ons on a different voice 469 → 144 (of ~1470).
