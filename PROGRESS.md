@@ -6,12 +6,13 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 
 ## Loop state (read first; updated by every loop run, see docs/loop-runbook.md)
 - **Runner:** local scheduled task `itinerant-loop`, every 20 min, a fresh session per run. Lock: `.git/itinerant-loop.lock`; agent reports: `.git/loop-reports/`.
-- **In flight (4 Sonnet implementers; worktree branches named in their reports):**
-  1. (2026-12-08 ~16:35 UTC) 16:9 state-load fallbacks: `cutscene-16x9`, `map-field-button-16x9` from the cached state (`--strict-state`); `map-field-no-trails` `no_state`. Contact sheet `C:\tmp\state16x9.png`.
-  2. (2026-12-08 ~16:35 UTC) Settings as a real title-menu entry (title half). Contact sheet `C:\tmp\title_settings.png`.
-  3. (2026-12-08 ~16:55 UTC) Text packs increment 2: per-box width checker and auto-wrap. Contact sheet `C:\tmp\textwrap.png`.
-  9. (2026-12-08 ~18:32 UTC) MPD rooms increment 2: runtime room replacement by content hash + procedural Wine Cellar test pack. Contact sheet `C:\tmp\mpd_runtime.png`.
-- **Merge note:** pull with `git pull --rebase=merges --autostash origin main` after merging (plain `--rebase` flattened merge 51). Merges 53-55 (rumble, player position + disc errors, ECM lazy open) landed 2026-12-08 ~19:00-20:10 UTC; worktrees of agent-ae64424ddc3b9c2cd, agent-acdc81ca7412c1f48 and agent-ad1ce746a3514971a are merged with junctions already removed, but were locked by their agent processes: `git worktree remove --force --force` them next run.
+- **In flight (5 Sonnet implementers; worktree branches named in their reports):**
+  1. (2026-12-08 ~16:35 UTC) 16:9 state-load fallbacks: `cutscene-16x9`, `map-field-button-16x9` from the cached state (`--strict-state`); `map-field-no-trails` `no_state`. Contact sheet `C:	mp\state16x9.png`.
+  2. (2026-12-08 ~16:35 UTC) Settings as a real title-menu entry (title half). Contact sheet `C:	mp	itle_settings.png`.
+  3. (2026-12-08 ~16:55 UTC) Text packs increment 2: per-box width checker and auto-wrap. Contact sheet `C:	mp	extwrap.png`.
+  4. (2026-12-08 ~20:40 UTC) MPD rooms increment 3: depth ordering against game prims at >1x, near-plane clipping, unbound RAM-scan cost. Contact sheet `C:	mp\mpd_depth.png`.
+  5. (2026-12-08 ~20:40 UTC) Bad-dump notice for PS1_DISC/command line/saved path (one-time, dismissable) + first verify hash on a background thread. Contact sheet `C:	mpad_dump_notice.png`.
+- **Merge note:** pull with `git pull --rebase=merges --autostash origin main` after merging (plain `--rebase` flattened merge 51). Merges 53-55 (rumble, player position + disc errors, ECM lazy open) landed 2026-12-08 ~19:00-20:10 UTC; Merge 56 (runtime MPD rooms) 2026-12-08 ~20:35 UTC. Worktrees of merges 53-56 unregistered and branches deleted; empty dirs `.claude/worktrees/agent-a33fc1912fe986dad` and `agent-ae64424ddc3b9c2cd` were still held open (Permission denied): delete them next run.
 - **Cleanup backlog:** about 23 merged agent worktrees left in `.claude/worktrees/` (6 more removed 2026-12-08 ~18:32 UTC; 117 GB free on C:). They hold submodules, so after removing the junctions use `git worktree remove --force`, on clean merged ones only. `worktree-agent-a5df2a9b4911e1d5d` skipped: its `game_assets/` is a real directory, not a junction. About 28 unmerged worktrees are 37-48 h old. Keep removing a few per run, junction-safe; skip any touched in the last 6 h or dirty (in-flight agents have no commits yet and look "merged"). `runs/` has 3788 dirs, none older than 3 days yet.
 - **Next ROADMAP items:** Settings in-game main-menu bar + remove SOUND/VIBRATION from the title menu (both after the title half merges); recompiler archive (after the queue, plan in docs/notes/recomp-archive-plan.md); glow timing, frame-rate cap and BFI 60/240 Hz checks with the machine to itself.
 
@@ -51,6 +52,11 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - Should F3–F6 be rebindable in controls.toml?
   - The CRT mask, glow and brightness boost (1.25, which slightly clips highlights) are fixed for now: should they be settings like curvature?
 - **Dual-screen layout (asked 2026-12-05).** Which elements should move to the bottom screen by default? My proposal: the area map and HP/MP/RISK always; menus (equipment, inventory, workshop) open on the bottom screen while the game keeps running on top; the Chain/Defense gauges and target info stay on the top screen, because you watch them during combat timing. Not blocking: this needs the Android build, the hardware renderer and the HUD/UI work first.
+
+## Merge, 2026-12-08 (56): runtime MPD room replacement + test-room pack
+- **What:** a pack's `models/room_<key>.gltf` replaces a loaded MPD room, matched by a polygon-corner content key in RAM (same on disc and in RAM; Wine Cellar MAP009 key `8811e30267632754`). `GPU::roomPoly` draws it at the frame's first room polygon with the camera GTE state; display-only targets only, so 1x VRAM, collision and logic stay original. Procedural pack `assets/texture_packs/test-room/` (`tools/make_test_room.py`; only a hash and a floor bounding box come from the game). New checkpoints `room-pack-on/off`. Agent did one reviewer pass on the GPU change; fixes applied.
+- **Evidence (main after merge; regress.toml conflict with `rumble-fight` resolved by keeping both):** unit tests 1688 passed; regress interp 55/55 (-j 2, 619 s; card fallbacks: cutscene-16x9, map-field-button-16x9, as before; being fixed by in-flight item 1). `C:	mp\mpd_runtime.png` (local): original room vs yellow/cyan tiles, magenta wall, grey pillars behind Ashley.
+- **Left:** depth ordering, near-plane holes (dispatched), per-group visibility, moving parts, semi-transparency, huge-room perf.
 
 ## Merge, 2026-12-08 (55): ECM index in the background; ECM images open without waiting for it
 - **What:** the ECM chunk index builds on a background thread (published every 1 MB or 4096 chunks; exceptions caught). `ByteSource::lazySize()` + a lazy last segment in `SegmentedImage` (resolved once, `call_once`) let raw/cue/ccd ECM images open at once; CCD with `.sub`, MDS and a cue's non-last ECM file still size at open and fail with "(damaged ECM file?)". `ps1disc` fails on a truncated ECM (exit 3); VirtualFs logs the error on the first failed read.
