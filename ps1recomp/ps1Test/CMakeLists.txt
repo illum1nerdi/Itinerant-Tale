@@ -133,6 +133,7 @@ add_executable(ps1Runtime_tests
     runtime/test_overlay_manager.cpp
     runtime/test_psyq_hle.cpp
     runtime/test_psyq_registry.cpp
+    runtime/test_release.cpp
     runtime/test_psyq_libapi.cpp
     runtime/test_psyq_gpu.cpp
     runtime/test_psyq_hle_contracts.cpp

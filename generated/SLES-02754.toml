@@ -1,0 +1,806 @@
+# Vagrant Story (Europe) (SLES-02754): USA metadata ported by tools/port_release.py.
+# Addresses and names only (no game data). Regenerate, don't edit.
+# The runtime uses this file as the interpreter's metadata on this release
+# and as its address table (ps1::release). Anything not here is off.
+
+[release]
+serial = "SLES-02754"
+id = "eu"
+name = "Vagrant Story (Europe)"
+exe = "SLES_027.54"
+video = "pal"
+language = "en"
+ported_from = "SLUS-01040"
+
+[addresses]
+"input.first_person_flag" = "0x800F1864"  # 6/6 refs
+"load_turbo.busy_word" = "0x800509D8"  # 4/4 refs
+"load_turbo.gate_word" = "0x800F1A40"  # 16/16 refs
+"load_turbo.module_word0" = "0x80097234"  # unique w16
+"load_turbo.module_word0.value" = "0x3C071F80"  # word
+"load_turbo.module_word1" = "0x800C8C48"  # unique w16
+"load_turbo.module_word1.value" = "0x27BDFFD8"  # word
+"load_turbo.state_byte" = "0x80056288"  # 28/28 refs
+"load_turbo.tick_u16" = "0x8002F874"  # 3/3 refs
+"timing.gpu_env_addr" = "0x8003376C"  # 3/3 refs
+"vs.battle_exec_return" = "0x8007991C"  # unique w16
+"vs.control_mode" = "0x800F1964"  # 29/29 refs
+"vs.menu_state" = "0x800F51B8"  # 5/5 refs
+"vs.title_wheel_return" = "0x800716E4"  # unique w16
+
+[overlay_dispatch]
+verify_resident = true
+
+[[hle_functions]]
+name = "libetc_GetVideoMode"
+library = "libetc"
+hle = true
+address = "0x80020690"  # USA 0x80020368, unique w8
+
+[[hle_functions]]
+name = "libcd_CD_datasync"
+library = "libcd"
+hle = true
+address = "0x8002201C"  # USA 0x80021CF4, unique w8
+
+[[hle_functions]]
+name = "libapi_InitHeap"
+library = "libapi"
+hle = true
+address = "0x80026B8C"  # USA 0x80026864, unique w8
+
+[[hle_functions]]
+name = "libapi__96_remove"
+library = "libapi"
+hle = true
+address = "0x80026BC4"  # USA 0x8002689C, unique w8
+
+[[hle_functions]]
+name = "libapi_DeliverEvent"
+library = "libapi"
+hle = true
+address = "0x80026BEC"  # USA 0x800268C4, unique w8
+
+[[hle_functions]]
+name = "libapi_OpenEvent"
+library = "libapi"
+hle = true
+address = "0x80026BFC"  # USA 0x800268D4, unique w8
+
+[[hle_functions]]
+name = "libapi_CloseEvent"
+library = "libapi"
+hle = true
+address = "0x80026C0C"  # USA 0x800268E4, unique w8
+
+[[hle_functions]]
+name = "libapi_TestEvent"
+library = "libapi"
+hle = true
+address = "0x80026C2C"  # USA 0x80026904, unique w8
+
+[[hle_functions]]
+name = "libapi_EnableEvent"
+library = "libapi"
+hle = true
+address = "0x80026C3C"  # USA 0x80026914, unique w8
+
+[[hle_functions]]
+name = "libapi_DisableEvent"
+library = "libapi"
+hle = true
+address = "0x80026C4C"  # USA 0x80026924, unique w8
+
+[[hle_functions]]
+name = "libapi_ReturnFromException"
+library = "libapi"
+hle = true
+address = "0x80026C5C"  # USA 0x80026934, unique w8
+
+[[hle_functions]]
+name = "libapi_HookEntryInt"
+library = "libapi"
+hle = true
+address = "0x80026C7C"  # USA 0x80026954, unique w8
+
+[[hle_functions]]
+name = "libapi_EnterCriticalSection"
+library = "libapi"
+hle = true
+address = "0x80026C9C"  # USA 0x80026974, unique w8
+
+[[hle_functions]]
+name = "libapi_ExitCriticalSection"
+library = "libapi"
+hle = true
+address = "0x80026CAC"  # USA 0x80026984, unique w8
+
+[[hle_functions]]
+name = "libapi_open"
+library = "libapi"
+hle = true
+address = "0x80026CBC"  # USA 0x80026994, unique w8
+
+[[hle_functions]]
+name = "libapi_read"
+library = "libapi"
+hle = true
+address = "0x80026CCC"  # USA 0x800269A4, unique w8
+
+[[hle_functions]]
+name = "libapi_write"
+library = "libapi"
+hle = true
+address = "0x80026CDC"  # USA 0x800269B4, unique w8
+
+[[hle_functions]]
+name = "libapi_close"
+library = "libapi"
+hle = true
+address = "0x80026CEC"  # USA 0x800269C4, unique w8
+
+[[hle_functions]]
+name = "libapi_nextfile"
+library = "libapi"
+hle = true
+address = "0x80026CFC"  # USA 0x800269D4, unique w8
+
+[[hle_functions]]
+name = "libapi_ChangeClearPAD"
+library = "libapi"
+hle = true
+address = "0x80026D2C"  # USA 0x80026A04, unique w8
+
+[[hle_functions]]
+name = "libapi_ChangeClearRCnt"
+library = "libapi"
+hle = true
+address = "0x80026D3C"  # USA 0x80026A14, unique w8
+
+[[hle_functions]]
+name = "libapi_SetRCnt"
+library = "libapi"
+hle = true
+address = "0x80026D4C"  # USA 0x80026A24, unique w8
+
+[[hle_functions]]
+name = "libapi_StartRCnt"
+library = "libapi"
+hle = true
+address = "0x80026E20"  # USA 0x80026AF8, unique w8
+
+[[hle_functions]]
+name = "libapi_StopRCnt"
+library = "libapi"
+hle = true
+address = "0x80026E50"  # USA 0x80026B28, unique w8
+
+[[hle_functions]]
+name = "libgpu_SetDumpFnt"
+library = "libgpu"
+hle = true
+address = "0x80027B7C"  # USA 0x80027854, unique w8
+
+[[hle_functions]]
+name = "libgpu_FntLoad"
+library = "libgpu"
+hle = true
+address = "0x80027BBC"  # USA 0x80027894, unique w8
+
+[[hle_functions]]
+name = "libgpu_FntOpen"
+library = "libgpu"
+hle = true
+address = "0x80027C5C"  # USA 0x80027934, unique w8
+
+[[hle_functions]]
+name = "libgpu_FntFlush"
+library = "libgpu"
+hle = true
+address = "0x80027F14"  # USA 0x80027BEC, unique w8
+
+[[hle_functions]]
+name = "libgpu_FntPrint"
+library = "libgpu"
+hle = true
+address = "0x80028230"  # USA 0x80027F08, unique w8
+
+[[hle_functions]]
+name = "libgpu_ResetGraph"
+library = "libgpu"
+hle = true
+address = "0x800285FC"  # USA 0x800282D4, unique w8
+
+[[hle_functions]]
+name = "libgpu_DrawSyncCallback"
+library = "libgpu"
+hle = true
+address = "0x80028880"  # USA 0x80028558, unique w8
+
+[[hle_functions]]
+name = "libgpu_SetDispMask"
+library = "libgpu"
+hle = true
+address = "0x800288E0"  # USA 0x800285B8, unique w8
+
+[[hle_functions]]
+name = "libgpu_ClearImage"
+library = "libgpu"
+hle = true
+address = "0x80028AFC"  # USA 0x800287D4, unique w12
+
+[[hle_functions]]
+name = "libgpu_MoveImage"
+library = "libgpu"
+hle = true
+address = "0x80028CE4"  # USA 0x800289BC, unique w16
+
+[[hle_functions]]
+name = "libgpu_DrawPrim"
+library = "libgpu"
+hle = true
+address = "0x80028F10"  # USA 0x80028BE8, unique w8
+
+[[hle_functions]]
+name = "libgpu_DrawOTag"
+library = "libgpu"
+hle = true
+address = "0x80028F6C"  # USA 0x80028C44, unique w16
+
+[[hle_functions]]
+name = "libgpu_PutDrawEnv"
+library = "libgpu"
+hle = true
+address = "0x80028FDC"  # USA 0x80028CB4, unique w8
+
+[[hle_functions]]
+name = "libgpu_PutDispEnv"
+library = "libgpu"
+hle = true
+address = "0x800291A8"  # USA 0x80028E80, unique w8
+
+[[hle_functions]]
+name = "libgpu__addque"
+library = "libgpu"
+hle = true
+address = "0x8002A6EC"  # USA 0x8002A3C4, unique w8
+
+[[hle_functions]]
+name = "libapi_GPU_cw"
+library = "libapi"
+hle = true
+address = "0x8002B52C"  # USA 0x8002B204, unique w8
+
+[[hle_functions]]
+name = "libgpu_LoadImage"
+library = "libgpu"
+hle = true
+address = "0x80028C24"  # USA 0x800288FC, unique w32
+
+[[hle_functions]]
+name = "libgpu_StoreImage"
+library = "libgpu"
+hle = true
+address = "0x80028C84"  # USA 0x8002895C, unique w32
+
+[[entry_hooks]]
+name = "libpad_PadInitDirect"
+address = "0x8002DFEC"  # USA 0x8002DCC4, unique w8
+
+[[entry_hooks]]
+name = "vs_pad_read"
+address = "0x80043E9C"  # USA 0x80043940, unique w8
+
+[[entry_hooks]]
+name = "vs_title_menu"
+address = "0x8007093C"  # USA 0x8007093C, unique w8
+module = "TITLE"
+
+[[idle_loops]]
+address = "0x8001FBE4"  # BOOT, unique w16
+
+[[idle_loops]]
+address = "0x8006F354"  # TITLE, unique w16
+
+[[pump_only]]
+address = "0x80025AC4"  # BOOT, unique w16
+
+[[patches]]
+set = "flag:skipintro"
+module = "TITLE"
+address = "0x8006F634"  # USA 0x8006F634, unique w16
+expected = "0x00009021"
+replacement = "0x2412014B"
+flag = "skipintro"
+
+[[patches]]
+set = "flag:saveanywhere"
+module = "BATTLE"
+address = "0x8008A570"  # USA 0x8008A578, unique w16
+expected = "0x00001021"
+replacement = "0x24020001"
+flag = "saveanywhere"
+
+[[patches]]
+set = "flag:saveanywhere"
+module = "BATTLE"
+address = "0x8008A5A0"  # USA 0x8008A5A8, unique w16
+expected = "0x00001021"
+replacement = "0x24020001"
+flag = "saveanywhere"
+
+[[patches]]
+set = "flag:saveanywhere"
+module = "BATTLE"
+address = "0x8008A5B0"  # USA 0x8008A5B8, unique w16
+expected = "0x00001021"
+replacement = "0x24020001"
+flag = "saveanywhere"
+
+[[overlays]]
+name = "TITLE"
+ram_base = 0x80068800
+binary_path = "../extracted/SLES-02754/TITLE/TITLE.PRG"
+
+[[overlays]]
+name = "BATTLE"
+ram_base = 0x80068800
+binary_path = "../extracted/SLES-02754/BATTLE/BATTLE.PRG"
+
+[[overlays]]
+name = "ENDING"
+ram_base = 0x80068800
+binary_path = "../extracted/SLES-02754/ENDING/ENDING.PRG"
+
+[[overlays]]
+name = "INITBTL"
+ram_base = 0x800F9800
+binary_path = "../extracted/SLES-02754/BATTLE/INITBTL.PRG"
+
+[[overlays]]
+name = "EFFPURGE"
+ram_base = 0x800F9800
+binary_path = "../extracted/SLES-02754/EFFECT/EFFPURGE.BIN"
+
+[[overlays]]
+name = "SCREFF2"
+ram_base = 0x800F9800
+binary_path = "../extracted/SLES-02754/GIM/SCREFF2.PRG"
+
+[[overlays]]
+name = "PLG005"
+ram_base = 0x800F9800
+binary_path = "../extracted/SLES-02754/EFFECT/PLG005.BIN"
+
+[[overlays]]
+name = "PLG044"
+ram_base = 0x800F9800
+binary_path = "../extracted/SLES-02754/EFFECT/PLG044.BIN"
+
+[[overlays]]
+name = "PLG045"
+ram_base = 0x800F9800
+binary_path = "../extracted/SLES-02754/EFFECT/PLG045.BIN"
+
+[[overlays]]
+name = "PLG047"
+ram_base = 0x800F9800
+binary_path = "../extracted/SLES-02754/EFFECT/PLG047.BIN"
+
+[[overlays]]
+name = "PLG049"
+ram_base = 0x800F9800
+binary_path = "../extracted/SLES-02754/EFFECT/PLG049.BIN"
+
+[[overlays]]
+name = "PLG050"
+ram_base = 0x800F9800
+binary_path = "../extracted/SLES-02754/EFFECT/PLG050.BIN"
+
+[[overlays]]
+name = "PLG051"
+ram_base = 0x800F9800
+binary_path = "../extracted/SLES-02754/EFFECT/PLG051.BIN"
+
+[[overlays]]
+name = "PLG053"
+ram_base = 0x800F9800
+binary_path = "../extracted/SLES-02754/EFFECT/PLG053.BIN"
+
+[[overlays]]
+name = "PLG057"
+ram_base = 0x800F9800
+binary_path = "../extracted/SLES-02754/EFFECT/PLG057.BIN"
+
+[[overlays]]
+name = "PLG061"
+ram_base = 0x800F9800
+binary_path = "../extracted/SLES-02754/EFFECT/PLG061.BIN"
+
+[[overlays]]
+name = "PLG065"
+ram_base = 0x800F9800
+binary_path = "../extracted/SLES-02754/EFFECT/PLG065.BIN"
+
+[[overlays]]
+name = "PLG069"
+ram_base = 0x800F9800
+binary_path = "../extracted/SLES-02754/EFFECT/PLG069.BIN"
+
+[[overlays]]
+name = "PLG073"
+ram_base = 0x800F9800
+binary_path = "../extracted/SLES-02754/EFFECT/PLG073.BIN"
+
+[[overlays]]
+name = "PLG077"
+ram_base = 0x800F9800
+binary_path = "../extracted/SLES-02754/EFFECT/PLG077.BIN"
+
+[[overlays]]
+name = "PLG081"
+ram_base = 0x800F9800
+binary_path = "../extracted/SLES-02754/EFFECT/PLG081.BIN"
+
+[[overlays]]
+name = "PLG082"
+ram_base = 0x800F9800
+binary_path = "../extracted/SLES-02754/EFFECT/PLG082.BIN"
+
+[[overlays]]
+name = "PLG085"
+ram_base = 0x800F9800
+binary_path = "../extracted/SLES-02754/EFFECT/PLG085.BIN"
+
+[[overlays]]
+name = "PLG086"
+ram_base = 0x800F9800
+binary_path = "../extracted/SLES-02754/EFFECT/PLG086.BIN"
+
+[[overlays]]
+name = "PLG087"
+ram_base = 0x800F9800
+binary_path = "../extracted/SLES-02754/EFFECT/PLG087.BIN"
+
+[[overlays]]
+name = "PLG114"
+ram_base = 0x800F9800
+binary_path = "../extracted/SLES-02754/EFFECT/PLG114.BIN"
+
+[[overlays]]
+name = "PLG128"
+ram_base = 0x800F9800
+binary_path = "../extracted/SLES-02754/EFFECT/PLG128.BIN"
+
+[[overlays]]
+name = "PLG129"
+ram_base = 0x800F9800
+binary_path = "../extracted/SLES-02754/EFFECT/PLG129.BIN"
+
+[[overlays]]
+name = "PLG134"
+ram_base = 0x800F9800
+binary_path = "../extracted/SLES-02754/EFFECT/PLG134.BIN"
+
+[[overlays]]
+name = "PLG135"
+ram_base = 0x800F9800
+binary_path = "../extracted/SLES-02754/EFFECT/PLG135.BIN"
+
+[[overlays]]
+name = "PLG137"
+ram_base = 0x800F9800
+binary_path = "../extracted/SLES-02754/EFFECT/PLG137.BIN"
+
+[[overlays]]
+name = "PLG138"
+ram_base = 0x800F9800
+binary_path = "../extracted/SLES-02754/EFFECT/PLG138.BIN"
+
+[[overlays]]
+name = "PLG139"
+ram_base = 0x800F9800
+binary_path = "../extracted/SLES-02754/EFFECT/PLG139.BIN"
+
+[[overlays]]
+name = "PLG141"
+ram_base = 0x800F9800
+binary_path = "../extracted/SLES-02754/EFFECT/PLG141.BIN"
+
+[[overlays]]
+name = "PLG142"
+ram_base = 0x800F9800
+binary_path = "../extracted/SLES-02754/EFFECT/PLG142.BIN"
+
+[[overlays]]
+name = "PLG143"
+ram_base = 0x800F9800
+binary_path = "../extracted/SLES-02754/EFFECT/PLG143.BIN"
+
+[[overlays]]
+name = "PLG146"
+ram_base = 0x800F9800
+binary_path = "../extracted/SLES-02754/EFFECT/PLG146.BIN"
+
+[[overlays]]
+name = "PLG147"
+ram_base = 0x800F9800
+binary_path = "../extracted/SLES-02754/EFFECT/PLG147.BIN"
+
+[[overlays]]
+name = "PLG148"
+ram_base = 0x800F9800
+binary_path = "../extracted/SLES-02754/EFFECT/PLG148.BIN"
+
+[[overlays]]
+name = "PLG149"
+ram_base = 0x800F9800
+binary_path = "../extracted/SLES-02754/EFFECT/PLG149.BIN"
+
+[[overlays]]
+name = "PLG150"
+ram_base = 0x800F9800
+binary_path = "../extracted/SLES-02754/EFFECT/PLG150.BIN"
+
+[[overlays]]
+name = "PLG152"
+ram_base = 0x800F9800
+binary_path = "../extracted/SLES-02754/EFFECT/PLG152.BIN"
+
+[[overlays]]
+name = "PLG153"
+ram_base = 0x800F9800
+binary_path = "../extracted/SLES-02754/EFFECT/PLG153.BIN"
+
+[[overlays]]
+name = "PLG154"
+ram_base = 0x800F9800
+binary_path = "../extracted/SLES-02754/EFFECT/PLG154.BIN"
+
+[[overlays]]
+name = "PLG156"
+ram_base = 0x800F9800
+binary_path = "../extracted/SLES-02754/EFFECT/PLG156.BIN"
+
+[[overlays]]
+name = "PLG158"
+ram_base = 0x800F9800
+binary_path = "../extracted/SLES-02754/EFFECT/PLG158.BIN"
+
+[[overlays]]
+name = "PLG160"
+ram_base = 0x800F9800
+binary_path = "../extracted/SLES-02754/EFFECT/PLG160.BIN"
+
+[[overlays]]
+name = "PLG161"
+ram_base = 0x800F9800
+binary_path = "../extracted/SLES-02754/EFFECT/PLG161.BIN"
+
+[[overlays]]
+name = "PLG162"
+ram_base = 0x800F9800
+binary_path = "../extracted/SLES-02754/EFFECT/PLG162.BIN"
+
+[[overlays]]
+name = "PLG165"
+ram_base = 0x800F9800
+binary_path = "../extracted/SLES-02754/EFFECT/PLG165.BIN"
+
+[[overlays]]
+name = "PLG166"
+ram_base = 0x800F9800
+binary_path = "../extracted/SLES-02754/EFFECT/PLG166.BIN"
+
+[[overlays]]
+name = "PLG167"
+ram_base = 0x800F9800
+binary_path = "../extracted/SLES-02754/EFFECT/PLG167.BIN"
+
+[[overlays]]
+name = "PLG168"
+ram_base = 0x800F9800
+binary_path = "../extracted/SLES-02754/EFFECT/PLG168.BIN"
+
+[[overlays]]
+name = "PLG169"
+ram_base = 0x800F9800
+binary_path = "../extracted/SLES-02754/EFFECT/PLG169.BIN"
+
+[[overlays]]
+name = "PLG170"
+ram_base = 0x800F9800
+binary_path = "../extracted/SLES-02754/EFFECT/PLG170.BIN"
+
+[[overlays]]
+name = "PLG198"
+ram_base = 0x800F9800
+binary_path = "../extracted/SLES-02754/EFFECT/PLG198.BIN"
+
+[[overlays]]
+name = "PLG224"
+ram_base = 0x800F9800
+binary_path = "../extracted/SLES-02754/EFFECT/PLG224.BIN"
+
+[[overlays]]
+name = "PLG232"
+ram_base = 0x800F9800
+binary_path = "../extracted/SLES-02754/EFFECT/PLG232.BIN"
+
+[[overlays]]
+name = "PLG236"
+ram_base = 0x800F9800
+binary_path = "../extracted/SLES-02754/EFFECT/PLG236.BIN"
+
+[[overlays]]
+name = "PLG242"
+ram_base = 0x800F9800
+binary_path = "../extracted/SLES-02754/EFFECT/PLG242.BIN"
+
+[[overlays]]
+name = "PLG246"
+ram_base = 0x800F9800
+binary_path = "../extracted/SLES-02754/EFFECT/PLG246.BIN"
+
+[[overlays]]
+name = "PLG250"
+ram_base = 0x800F9800
+binary_path = "../extracted/SLES-02754/EFFECT/PLG250.BIN"
+
+[[overlays]]
+name = "PLG255"
+ram_base = 0x800F9800
+binary_path = "../extracted/SLES-02754/EFFECT/PLG255.BIN"
+
+[[overlays]]
+name = "PLG260"
+ram_base = 0x800F9800
+binary_path = "../extracted/SLES-02754/EFFECT/PLG260.BIN"
+
+[[overlays]]
+name = "PLG263"
+ram_base = 0x800F9800
+binary_path = "../extracted/SLES-02754/EFFECT/PLG263.BIN"
+
+[[overlays]]
+name = "PLG265"
+ram_base = 0x800F9800
+binary_path = "../extracted/SLES-02754/EFFECT/PLG265.BIN"
+
+[[overlays]]
+name = "PLG266"
+ram_base = 0x800F9800
+binary_path = "../extracted/SLES-02754/EFFECT/PLG266.BIN"
+
+[[overlays]]
+name = "PLG272"
+ram_base = 0x800F9800
+binary_path = "../extracted/SLES-02754/EFFECT/PLG272.BIN"
+
+[[overlays]]
+name = "PLG273"
+ram_base = 0x800F9800
+binary_path = "../extracted/SLES-02754/EFFECT/PLG273.BIN"
+
+[[overlays]]
+name = "PLG291"
+ram_base = 0x800F9800
+binary_path = "../extracted/SLES-02754/EFFECT/PLG291.BIN"
+
+[[overlays]]
+name = "PLG297"
+ram_base = 0x800F9800
+binary_path = "../extracted/SLES-02754/EFFECT/PLG297.BIN"
+
+[[overlays]]
+name = "PLG300"
+ram_base = 0x800F9800
+binary_path = "../extracted/SLES-02754/EFFECT/PLG300.BIN"
+
+[[overlays]]
+name = "PLG301"
+ram_base = 0x800F9800
+binary_path = "../extracted/SLES-02754/EFFECT/PLG301.BIN"
+
+[[overlays]]
+name = "MAINMENU"
+ram_base = 0x800F9800
+binary_path = "../extracted/SLES-02754/MENU/MAINMENU.PRG"
+
+[[overlays]]
+name = "MENU0"
+ram_base = 0x80102800
+binary_path = "../extracted/SLES-02754/MENU/MENU0.PRG"
+
+[[overlays]]
+name = "MENU1"
+ram_base = 0x80102800
+binary_path = "../extracted/SLES-02754/MENU/MENU1.PRG"
+
+[[overlays]]
+name = "MENU2"
+ram_base = 0x80102800
+binary_path = "../extracted/SLES-02754/MENU/MENU2.PRG"
+
+[[overlays]]
+name = "MENU3"
+ram_base = 0x80102800
+binary_path = "../extracted/SLES-02754/MENU/MENU3.PRG"
+
+[[overlays]]
+name = "MENU4"
+ram_base = 0x80102800
+binary_path = "../extracted/SLES-02754/MENU/MENU4.PRG"
+
+[[overlays]]
+name = "MENU5"
+ram_base = 0x80102800
+binary_path = "../extracted/SLES-02754/MENU/MENU5.PRG"
+
+[[overlays]]
+name = "MENU7"
+ram_base = 0x80102800
+binary_path = "../extracted/SLES-02754/MENU/MENU7.PRG"
+
+[[overlays]]
+name = "MENU8"
+ram_base = 0x80102800
+binary_path = "../extracted/SLES-02754/MENU/MENU8.PRG"
+
+[[overlays]]
+name = "MENU9"
+ram_base = 0x80102800
+binary_path = "../extracted/SLES-02754/MENU/MENU9.PRG"
+
+[[overlays]]
+name = "MENUB"
+ram_base = 0x80102800
+binary_path = "../extracted/SLES-02754/MENU/MENUB.PRG"
+
+[[overlays]]
+name = "MENUC"
+ram_base = 0x80102800
+binary_path = "../extracted/SLES-02754/MENU/MENUC.PRG"
+
+[[overlays]]
+name = "MENUD"
+ram_base = 0x80102800
+binary_path = "../extracted/SLES-02754/MENU/MENUD.PRG"
+
+[[overlays]]
+name = "MENUE"
+ram_base = 0x80102800
+binary_path = "../extracted/SLES-02754/MENU/MENUE.PRG"
+
+[[overlays]]
+name = "MENUF"
+ram_base = 0x80102800
+binary_path = "../extracted/SLES-02754/MENU/MENUF.PRG"
+
+# Left out: the feature using each stays off on this release.
+[unported]
+"debug_effect_tick" = "0x800CF060: USA-only hook"
+"vs_chest_menu" = "0x80109778: USA-only hook"
+"vs_chest_debug" = "0x8007629C: USA-only hook"
+"vs_savelist_save_m7" = "0x80107268: USA-only hook"
+"vs_savelist_save_ti" = "0x8006E00C: USA-only hook"
+"vs_savelist_load_m7" = "0x801081DC: USA-only hook"
+"vs_savelist_load_ti" = "0x8006CABC: USA-only hook"
+"vs_savelist_sfiles_m7" = "0x80106554: USA-only hook"
+"vs_savelist_sfiles_ti" = "0x8006D2F8: USA-only hook"
+"vs_savelist_lfiles_m7" = "0x8010787C: USA-only hook"
+"vs_savelist_lfiles_ti" = "0x8006C15C: USA-only hook"
+"vs_savelist_int_m7" = "0x801047A8: USA-only hook"
+"vs_savelist_int_ti" = "0x8006A860: USA-only hook"
+"vs_manual_sprite" = "0x80103E6C: USA-only hook"
+"vs_savelist_exists_ti" = "0x8006E988: USA-only hook"
+"vs_chest_transfer" = "0x80108C6C: USA-only hook"
+"vs_chest_total" = "0x80106464: USA-only hook"
+"vs_chest_package" = "0x801037E8: USA-only hook"
+"vs_open_menu" = "0x800CACD0: USA-only hook"
+"vs_chest_rows" = "0x801005E0: USA-only hook"
+"vs_list_page" = "0x80100A5C: USA-only hook"
+"vs_forest_map_scene" = "0x801046B0: USA-only hook"
+"vs_forest_map_labels" = "0x801082A8: USA-only hook"
+"vs_forest_minimap" = "0x80098F8C: USA-only hook"
+"vs_forest_map_spread" = "0x801060E0: USA-only hook"

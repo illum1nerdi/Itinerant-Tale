@@ -13,6 +13,7 @@
 #include "runtime/psyq/psyq_pad.h"
 #include "runtime/psyq/psyq_state.h"
 #include "runtime/metrics.h"
+#include "runtime/release.h"
 
 #include <cstdlib>
 #include <cstring>
@@ -62,6 +63,15 @@ void psyq_register_arg_hook(const char *name, PsyqHleFn fn) {
 }
 
 void psyq_entry_hook(const char *name, recomp_context *ctx) {
+  // Hooks are written against the base release's addresses; on another
+  // release only the ones its table ported may run (runtime/release.h).
+  if (!ps1::release::hookAllowed(name)) {
+    static std::unordered_set<std::string> refused;
+    if (refused.insert(name).second)
+      fmt::print(stderr, "[release] entry hook '{}' is off on {}: not ported\n", name,
+                 ps1::release::current().serial);
+    return;
+  }
   auto &reg = hookRegistry();
   auto it = reg.find(name);
   if (it == reg.end()) {

@@ -1,0 +1,137 @@
+// Release selection and per-release address table (runtime/release.h).
+
+#include "runtime/release.h"
+
+#include <fmt/format.h>
+#include <toml.hpp>
+
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <unordered_map>
+#include <unordered_set>
+
+namespace ps1::release {
+namespace {
+
+struct Known {
+  const char *serial, *id, *name, *video, *language;
+};
+// configs/vagrant_story_dumps.toml has their redump hashes.
+constexpr Known kKnown[] = {
+    {"SLUS-01040", "us", "Vagrant Story (USA)", "ntsc", "en"},
+    {"SLES-02754", "eu", "Vagrant Story (Europe)", "pal", "en"},
+    {"SLES-02755", "fr", "Vagrant Story (France)", "pal", "fr"},
+    {"SLES-02756", "de", "Vagrant Story (Germany)", "pal", "de"},
+    {"SLPS-02377", "jp", "Vagrant Story (Japan)", "ntsc", "ja"},
+    // Same disc as SLPS-02377 (redump: one hash for all four editions).
+    {"SLPS-91457", "jp", "Vagrant Story (Japan)", "ntsc", "ja"},
+    {"SLPM-87393", "jp", "Vagrant Story (Japan)", "ntsc", "ja"},
+    {"SCPS-45486", "jp", "Vagrant Story (Japan)", "ntsc", "ja"},
+};
+
+Info g_info;
+std::unordered_map<std::string, uint32_t> g_addrs;
+std::unordered_set<std::string> g_hooks;
+
+const Known *find(const std::string &serial) {
+  for (const auto &k : kKnown)
+    if (serial == k.serial)
+      return &k;
+  return nullptr;
+}
+
+uint32_t parseAddr(const toml::value &v) {
+  if (v.is_integer())
+    return static_cast<uint32_t>(v.as_integer());
+  if (v.is_string())
+    return static_cast<uint32_t>(std::stoul(v.as_string(), nullptr, 0));
+  throw std::runtime_error("expected an address");
+}
+
+} // namespace
+
+void reset() {
+  g_info = Info{};
+  g_addrs.clear();
+  g_hooks.clear();
+}
+
+bool loadTable(const std::string &serial, const std::string &text, std::string &err) {
+  g_addrs.clear();
+  g_hooks.clear();
+  g_info.tableLoaded = false;
+  try {
+    const auto doc = toml::parse_str(text);
+    if (doc.contains("release")) {
+      const auto &r = doc.at("release");
+      const auto s = toml::find_or<std::string>(r, "serial", "");
+      if (!s.empty() && s != serial) {
+        err = fmt::format("the table is for {}, not {}", s, serial);
+        return false;
+      }
+    }
+    if (doc.contains("addresses"))
+      for (const auto &[k, v] : doc.at("addresses").as_table())
+        g_addrs[k] = parseAddr(v);
+    if (doc.contains("entry_hooks"))
+      for (const auto &h : doc.at("entry_hooks").as_array())
+        g_hooks.insert(h.at("name").as_string());
+  } catch (const std::exception &e) {
+    g_addrs.clear();
+    g_hooks.clear();
+    err = e.what();
+    return false;
+  }
+  g_info.tableLoaded = true;
+  return true;
+}
+
+bool select(const std::string &serial, const std::string &generatedDir, std::string &err) {
+  reset();
+  g_info.serial = serial;
+  if (const Known *k = find(serial)) {
+    g_info.id = k->id;
+    g_info.name = k->name;
+    g_info.video = k->video;
+    g_info.language = k->language;
+  }
+  g_info.base = serial.empty() || serial == kBaseSerial;
+  if (g_info.base)
+    return true;
+  // The four Japanese serials share one disc: one table, under SLPS-02377.
+  const std::string tableSerial = g_info.id == "jp" ? "SLPS-02377" : serial;
+  const auto path = std::filesystem::path(generatedDir) / (tableSerial + ".toml");
+  std::ifstream f(path, std::ios::binary);
+  if (!f) {
+    err = fmt::format("no address table {} (tools/port_release.py {})", path.string(),
+                      tableSerial);
+    return false;
+  }
+  std::stringstream ss;
+  ss << f.rdbuf();
+  if (!loadTable(tableSerial, ss.str(), err))
+    return false;
+  g_info.table = path.string();
+  return true;
+}
+
+const Info &current() { return g_info; }
+
+bool isBase() { return g_info.base; }
+
+uint32_t addr(const char *name, uint32_t usAddr) {
+  if (g_info.base)
+    return usAddr;
+  auto it = g_addrs.find(name);
+  return it == g_addrs.end() ? 0u : it->second;
+}
+
+bool hookAllowed(const std::string &name) { return g_info.base || g_hooks.count(name) != 0; }
+
+const char *languageOf(const std::string &serial) {
+  const Known *k = find(serial);
+  return k ? k->language : "";
+}
+
+} // namespace ps1::release

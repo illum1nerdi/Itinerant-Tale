@@ -1,0 +1,39 @@
+# Named USA (SLUS-01040) addresses that the runtime looks up per release
+# (ps1::release::addr), and the entry hooks that may run on another release.
+# tools/port_release.py finds each one's counterpart in another release's
+# boot EXE / overlays by signature matching and writes generated/<serial>.toml.
+# A name that doesn't port is absent there: the feature using it stays off on
+# that release (never a USA address on another disc). docs/notes/international.md.
+#
+# kind = "code": an instruction address in `module` (BOOT = the boot EXE),
+#                found by a masked instruction window around it.
+# kind = "data": a RAM address, found through the lui/lo pairs that build it
+#                in matched code (`module` is where to look for references).
+# kind = "word": a code address whose instruction word is also wanted
+#                (load turbo's module_words): ported as "code", with the
+#                release's word recorded as <name>.value.
+
+[addresses]
+# vs_confirm.cpp (confirm/cancel swap, map shortcut)
+"vs.battle_exec_return" = { kind = "code", module = "BATTLE", us = 0x80079924 }
+"vs.menu_state"         = { kind = "data", module = "BATTLE", us = 0x800F51C0 }
+"vs.control_mode"       = { kind = "data", module = "BATTLE", us = 0x800F196C }
+# vs_title.cpp (Settings from the title screen)
+"vs.title_wheel_return" = { kind = "code", module = "TITLE", us = 0x800716E4 }
+# configs/vagrant_story.toml [load_turbo]
+"load_turbo.busy_word"  = { kind = "data", module = "BOOT", us = 0x80050460 }
+"load_turbo.state_byte" = { kind = "data", module = "BOOT", us = 0x80055D10 }
+"load_turbo.gate_word"  = { kind = "data", module = "BATTLE", us = 0x800F1A48 }
+"load_turbo.tick_u16"   = { kind = "data", module = "BOOT", us = 0x8002F54C }
+"load_turbo.module_word0" = { kind = "word", module = "BATTLE", us = 0x8009723C }
+"load_turbo.module_word1" = { kind = "word", module = "BATTLE", us = 0x800C8C50 }
+# configs/vagrant_story.toml [input]
+"input.first_person_flag" = { kind = "data", module = "BATTLE", us = 0x800F186C }
+# configs/vagrant_story.toml [timing] (libgpu's environment block)
+"timing.gpu_env_addr"   = { kind = "data", module = "BOOT", us = 0x80033444 }
+
+[hooks]
+# Entry hooks whose C++ bodies use no USA address except through the names
+# above. Every other hook in configs/entry_hooks.txt is USA-only: it is never
+# written to another release's metadata and psyq_entry_hook refuses it there.
+portable = ["libpad_PadInitDirect", "vs_pad_read", "vs_title_menu"]

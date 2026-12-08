@@ -110,6 +110,7 @@ add_library(ps1Runtime_lib STATIC
     src/timers/timers.cpp
     src/save_state.cpp
     src/config.cpp
+    src/release.cpp
     src/ui/menu.cpp
     src/ui/first_boot.cpp
     src/ui/first_boot_stills.cpp
