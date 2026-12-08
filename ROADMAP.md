@@ -272,12 +272,11 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - **Still open:** NRG/ZIP/7z/m3u skipped (user); LibCrypt subchannel to the CD controller. **2026-12-08** the ECM index builds in the background and raw/cue/ccd ECM images open without waiting for it (open + first read 1.5 ms vs 112 ms warm, 1536 ms cold); a bad dump shows a warning on the First Boot game-files page (unreadable images block). Left: bad dumps supplied via `PS1_DISC`/command line/saved path are only logged.
 - [ ] **Texture and model replacement, with dumpers (user request, 2026-12-05).** Let users supply HD textures and higher-quality 3D models.
   - **Texture increment 1 merged 2026-12-08:** runtime dump + packs + TIM/ZND disc dumper + procedural test pack (`docs/notes/texture-replacement.md`). Left: widescreen sprites, WEP/SHP/MPD textures, async PNG decode, models.
-  - **Texture increment 2 merged 2026-12-08:** widescreen sprites, async pack loading, WEP/SHP/ZUD/MPD dumper, pack tools + author guide. Model replacement: WEP weapons (merge 42) and SHP characters (merge 48) done; next MPD rooms.
+  - **Texture increment 2 merged 2026-12-08:** widescreen sprites, async pack loading, WEP/SHP/ZUD/MPD dumper, pack tools + author guide. Model replacement is **on hold**: see the last Phase 3 item.
   - **Dumpers:** command-line tools that read the user's disc image (any format above) and export the game's textures (TIM, and the textures inside MPD/ZND/WEP/SHP files, with their CLUTs) to PNG, and models (WEP weapons, SHP characters, MPD rooms) to glTF, each named by a stable content hash. Output stays on the user's machine, never in this repo.
   - **Texture replacement at runtime:** the renderer identifies a texture by hashing its VRAM page region and CLUT when it's uploaded (as DuckStation and Beetle do), and draws the user's PNG (any resolution) instead. Needs the hardware renderer.
-  - **Model replacement:** match the game's model data by hash at load time and draw the replacement mesh (glTF, with its own textures and higher poly count) with the original skeleton/animation where it has one. Needs mapping the game's model formats (rood-reverse has the file formats).
   - **Packs:** a folder per pack with a manifest; enable and order packs in the Settings menu.
-  - *Done when:* a test pack replaces one character's textures and one weapon's model in-game, and the dumpers round-trip a sample of each format.
+  - *Done when:* a test pack replaces one character's textures in-game, and the dumpers round-trip a sample of each format. (The model half is on hold; see the last Phase 3 item.)
 
 - [ ] **International releases: Japanese and European discs (user request, 2026-12-07).** Itinerant Tale must run the JP and EU releases as well as the US one.
   - **Why it's big:** every hook, RAM address, overlay base and patch so far is tied to the US executable (SLUS-01040) and its overlays. Other releases are different binaries, so addresses move and some code differs.
@@ -808,6 +807,11 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - **Still open:**
       - the controller-reachable Video-menu switch (Settings menu);
       - testing on a real 1080p panel and a handheld.
+
+- [ ] **ON HOLD: model replacement (user decision, 2026-12-08). Lowest priority: do not start or continue any part of it until the user says otherwise.** Don't dispatch it, don't pick it as the next item, and don't fix its follow-ups.
+  - Done before the hold: WEP weapons (merge 42), SHP characters (merge 48), the MPD room dumper (merge 52), runtime MPD rooms (merge 56) and room depth ordering + near-plane clip (merge 57). Notes and the "Left" list: `docs/notes/model-replacement.md`.
+  - Still open when resumed: the RAM-scan cost measurement; characters and weapons reading the room depth buffer; the reviewer's #2/#3 and perf nits.
+  - **Original spec:** match the game's model data by hash at load time and draw the replacement mesh (glTF, with its own textures and higher poly count) with the original skeleton/animation where it has one. Needs mapping the game's model formats (rood-reverse has the file formats).
 
 ## Known issues / parking lot
 - ~~**Freeze after loading a save / stairs scene**~~ **Resolved 2026-12-06: not a runtime bug.**
