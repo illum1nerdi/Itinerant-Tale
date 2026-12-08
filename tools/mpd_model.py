@@ -35,7 +35,33 @@ import numpy as np
 import dump_textures as dt
 
 SCALE = 0.01
-ROOM_SEED = 0x4D5044  # "MPD"
+ROOM_SEED = 0x4D5032  # "MP2"
+
+
+def stable_words(geo: bytes):
+    """The 16-bit words the room key hashes: the group count, then per group
+    its polygon counts and each polygon's corners (vertex 1 and the offsets,
+    bytes 0..11, and a quad's fourth offset, bytes 32..34), as bytes packed
+    little-endian (a last odd byte padded with 0). The game rewrites the rest
+    in RAM after loading (the CLUT and texture page words, a few polygons'
+    scrolling UVs, the group headers' matrices), so a key over the whole
+    section would differ between the disc and memory; the corners never do."""
+    ng = struct.unpack_from("<I", geo, 0)[0]
+    out = bytearray(geo[0:4])
+    p = 4 + 64 * ng
+    for _ in range(ng):
+        nt, nq = struct.unpack_from("<2I", geo, p)
+        out += geo[p:p + 8]
+        p += 8
+        for k in range(nt + nq):
+            n = 40 if k >= nt else 32
+            out += geo[p:p + 12]
+            if n == 40:
+                out += geo[p + 32:p + 35]
+            p += n
+    if len(out) & 1:
+        out.append(0)
+    return list(struct.unpack(f"<{len(out) // 2}H", bytes(out)))
 
 
 class Poly:
@@ -95,8 +121,7 @@ class Mpd:
 
     @property
     def key(self) -> str:
-        g = self.geo + (b"\0" if len(self.geo) & 1 else b"")
-        return f"{dt.hash_words(list(struct.unpack(f'<{len(g) // 2}H', g)), ROOM_SEED):016x}"
+        return f"{dt.hash_words(stable_words(self.geo), ROOM_SEED):016x}"
 
     def polys(self):
         return [q for _, ps in self.groups for q in ps]

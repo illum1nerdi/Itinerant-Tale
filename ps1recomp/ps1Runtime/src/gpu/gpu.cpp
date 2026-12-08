@@ -607,7 +607,7 @@ void GPU::shadowTriangle(const HiResTri &in) {
   // the raster's half-pixel shift puts exactly there), and the triangle then
   // maps its texture affinely (persp off).
   if (in.textured && modelrep::gtecap::g_on &&
-      ((texUse_.tex && modelPoly(in)) || charPoly(in)))
+      (roomPoly(in) || (texUse_.tex && modelPoly(in)) || charPoly(in)))
     return; // a replaced model's polygon: the replacement draws instead
   HiResTri tri = in;
   if (tri.textured && texUse_.rep) {
@@ -831,6 +831,105 @@ bool GPU::modelPoly(const HiResTri &in) {
                   [&](const ModelInst &d) { return d.key == key; }))
     return suppressModelPoly(in);
   return false;
+}
+
+bool GPU::roomPoly(const HiResTri &in) {
+  static const bool log = [] {
+    const char *e = std::getenv("PS1_MODEL_LOG");
+    return e && *e && *e != '0';
+  }();
+  if (!texrep::controller().hasRooms())
+    return false;
+  const uint8_t *ram = ps1::detail::g_emuptr_ram;
+  if (!ram)
+    return false;
+  RoomBind &rb = roomBind_;
+  // The room's geometry section in RAM: checked again each second (the game
+  // loads another room in its place), searched for while none is bound.
+  if (rb.room && vblanks_ - rb.checked >= 60) {
+    rb.checked = vblanks_;
+    modelrep::Room now;
+    // (Gone if the bytes changed, or no polygon of it was seen for two
+    // seconds: the game may have loaded another room elsewhere.)
+    if (!modelrep::parseRoom(ram + rb.room->addr, 0x200000 - rb.room->addr, now) ||
+        now.key != rb.room->key || vblanks_ - std::max(rb.lastHit, rb.bound) > 120) {
+      if (log)
+        fmt::print(stderr, "[modelrep] room {:016x} at RAM {:#x} is gone\n", rb.room->key,
+                   rb.room->addr);
+      rb.room.reset();
+      rb.next = 0;
+    }
+  }
+  if (!rb.room) {
+    if (vblanks_ < rb.next)
+      return false;
+    rb.next = vblanks_ + 60;
+    rb.keys.clear(); // (the pack may have changed)
+    for (uint64_t k : texrep::controller().roomKeys())
+      rb.keys.insert(k);
+    auto r = std::make_shared<modelrep::Room>();
+    if (rb.keys.empty() || !modelrep::findRoom(ram, 0x200000, rb.keys, *r))
+      return false;
+    fmt::print(stderr, "[modelrep] room {:016x} at RAM {:#x} ({} polygons, {} corners)\n", r->key,
+               r->addr, r->polys, r->verts.size());
+    rb.room = std::move(r);
+    rb.checked = rb.bound = vblanks_;
+  }
+  const modelrep::Model *model = texrep::controller().findRoom(rb.room->key);
+  if (!model)
+    return false; // still loading: the original draws
+  // A polygon of the room: at least two corners were projected lately, all
+  // with one GTE state, and every one is a vertex of the room (not (0,0,0),
+  // which any model has). Once the room is drawn this frame, the polygon's
+  // state must be the camera's: a character's or prop's is another matrix.
+  modelrep::gtecap::Hit first;
+  int found = 0;
+  for (int i = 0; i < 3; ++i) {
+    const uint32_t word =
+        (static_cast<uint32_t>(static_cast<uint16_t>(in.v[i].y - drawOffsetY_)) << 16) |
+        static_cast<uint16_t>(in.v[i].x - drawOffsetX_);
+    modelrep::gtecap::Hit h;
+    if (!modelrep::gtecap::lookup(word, h))
+      continue;
+    if (!(h.v[0] || h.v[1] || h.v[2]) || !rb.room->verts.count(modelrep::packVec(h.v)))
+      return false;
+    if (!found++)
+      first = h;
+    else if (h.snap.id != first.snap.id)
+      return false;
+  }
+  if (found < 2)
+    return false;
+  if (rb.drawn == vblanks_) {
+    const auto &a = first.snap, &b = rb.cam;
+    if (!std::equal(a.r, a.r + 9, b.r) || !std::equal(a.tr, a.tr + 3, b.tr) || a.h != b.h ||
+        a.ofx != b.ofx || a.ofy != b.ofy)
+      return false;
+  }
+  rb.lastHit = vblanks_;
+  if (rb.drawn != vblanks_) {
+    rb.drawn = vblanks_;
+    rb.cam = first.snap;
+    // One instance, the camera: game space -> camera is R v + TR.
+    ModelInst inst;
+    inst.key = rb.room->key;
+    inst.vcol = true;
+    inst.bones.resize(1);
+    ModelInst::Bone &mb = inst.bones[0];
+    for (int k = 0; k < 9; ++k)
+      mb.r[k] = first.snap.r[k] / 4096.0;
+    for (int k = 0; k < 3; ++k)
+      mb.t[k] = first.snap.tr[k];
+    mb.ok = true;
+    mb.snap = first.snap.id;
+    drawModel(*model, inst, first.snap, {128, 128, 128}, -1);
+    ++modelInst_;
+    if (log && modelInst_ <= 40)
+      fmt::print(stderr, "[modelrep] vblank {} room {:016x} drawn (H {} OFX {:.1f} OFY {:.1f})\n",
+                 vblanks_, rb.room->key, first.snap.h, first.snap.ofx / 65536.0,
+                 first.snap.ofy / 65536.0);
+  }
+  return suppressModelPoly(in);
 }
 
 bool GPU::charPoly(const HiResTri &in) {
@@ -1221,6 +1320,7 @@ void GPU::rasterModel(const modelrep::Model &m, const ModelInst &inst,
   struct PV {
     double x, y, iz;
     float shade;
+    float col[3];
     bool ok;
   };
   // The target region the model covers: its own z-buffer (nearer wins).
@@ -1299,6 +1399,14 @@ void GPU::rasterModel(const modelrep::Model &m, const ModelInst &inst,
                              0.55 + 0.45 * std::abs(nc[0] * c[0] + nc[1] * c[1] + nc[2] * c[2]) /
                                         (nl * cl))
                        : 1.0f;
+      // A room: the game's baked vertex colours (/128 as the GPU modulates)
+      // are its light, with no view shading.
+      v.col[0] = v.col[1] = v.col[2] = 1.0f;
+      if (inst.vcol) {
+        v.shade = 1.0f;
+        if (!me.col.empty())
+          std::copy_n(&me.col[i * 3], 3, v.col);
+      }
       bx0 = std::min(bx0, v.x);
       by0 = std::min(by0, v.y);
       bx1 = std::max(bx1, v.x);
@@ -1386,9 +1494,13 @@ void GPU::rasterModel(const modelrep::Model &m, const ModelInst &inst,
             continue; // a hole
           z = static_cast<float>(iz);
           const float sh = static_cast<float>(l0 * a.shade + l1 * b.shade + l2 * c.shade);
-          const int r = std::clamp(static_cast<int>(tx[0] * kr * sh), 0, 255);
-          const int g = std::clamp(static_cast<int>(tx[1] * kg * sh), 0, 255);
-          const int bl = std::clamp(static_cast<int>(tx[2] * kb * sh), 0, 255);
+          float vc[3] = {1, 1, 1};
+          if (inst.vcol)
+            for (int k = 0; k < 3; ++k)
+              vc[k] = static_cast<float>(l0 * a.col[k] + l1 * b.col[k] + l2 * c.col[k]);
+          const int r = std::clamp(static_cast<int>(tx[0] * kr * sh * vc[0]), 0, 255);
+          const int g = std::clamp(static_cast<int>(tx[1] * kg * sh * vc[1]), 0, 255);
+          const int bl = std::clamp(static_cast<int>(tx[2] * kb * sh * vc[2]), 0, 255);
           if (t.tags) {
             const uint32_t idx = pixRow + static_cast<uint32_t>((sx / n) % VRAM_WIDTH);
             if (hrTag_[idx] != vram_[idx].raw)

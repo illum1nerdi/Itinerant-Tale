@@ -492,6 +492,14 @@ std::unique_ptr<Controller::Index> Controller::indexPack(const std::string &name
       inModels = inModels || part == "models";
     const fs::path ext = e.path().extension();
     if (inModels && (ext == ".gltf" || ext == ".glb")) {
+      const std::string stem = e.path().stem().string();
+      if (stem.size() == 21 && stem.compare(0, 5, "room_") == 0) {
+        char *end = nullptr;
+        const uint64_t rk = std::strtoull(stem.c_str() + 5, &end, 16);
+        if (end && !*end)
+          ix->rooms[rk] = e.path().string();
+        continue;
+      }
       Key k;
       bool any = false;
       if (parseKeyName(e.path().stem().string(), k, any) && any)
@@ -730,6 +738,23 @@ std::unique_ptr<modelrep::Model> loadModelFile(const std::string &path) {
 }
 } // namespace
 
+std::vector<uint64_t> Controller::roomKeys() const {
+  std::vector<uint64_t> out;
+  if (packOn_.load(std::memory_order_relaxed) && index_)
+    for (const auto &r : index_->rooms)
+      out.push_back(r.first);
+  return out;
+}
+
+const modelrep::Model *Controller::findRoom(uint64_t key) {
+  if (!packOn_.load(std::memory_order_relaxed) || !index_)
+    return nullptr;
+  const auto f = index_->rooms.find(key);
+  if (f == index_->rooms.end())
+    return nullptr;
+  return loadIndexed(key ^ 0x524F4F4D00000000ull, f->second);
+}
+
 const modelrep::Model *Controller::findModel(uint64_t tex) {
   // No reindex()/takeResults() here: the caller's find() for this primitive
   // just did both, and a reindex now would free the Replacement it returned.
@@ -738,11 +763,15 @@ const modelrep::Model *Controller::findModel(uint64_t tex) {
   const auto f = index_->models.find(tex);
   if (f == index_->models.end())
     return nullptr;
+  return loadIndexed(tex, f->second);
+}
+
+const modelrep::Model *Controller::loadIndexed(uint64_t tex, const std::string &path0) {
   if (const auto it = models_.find(tex); it != models_.end())
     return it->second.get(); // null: failed (logged once)
   if (modelPending_.count(tex))
     return nullptr;
-  const std::string path = f->second;
+  const std::string path = path0;
   if (!async()) {
     NsTimer t{packNs_};
     return (models_[tex] = loadModelFile(path)).get();

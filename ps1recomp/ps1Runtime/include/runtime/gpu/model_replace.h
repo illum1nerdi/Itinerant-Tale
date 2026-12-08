@@ -27,6 +27,7 @@
 #include <array>
 #include <cstdint>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 #include <runtime/gpu/texture_replace.h>
@@ -40,6 +41,7 @@ struct Mesh {
   std::vector<float> nrm; // xyz per vertex (unit; zero if the file has none)
   std::vector<float> uv;  // uv per vertex (0..1, glTF's: v down the image)
   std::vector<uint32_t> idx; // triangles
+  std::vector<float> col;    // rgb per vertex (COLOR_0, 1.0 = the texel as it is); empty: none
   int image = -1;            // into Model::images; -1: untextured
   float color[4] = {1, 1, 1, 1}; // base colour factor
   // Skinned: per vertex up to 4 (game bone, weight); empty: rigid.
@@ -112,6 +114,34 @@ bool parseShpBlock(const uint8_t *b, size_t len, Shp &out, int64_t ramAddr = -1)
 bool parseShp(const uint8_t *d, size_t len, Shp &out);
 /// Finds in `ram` the SHP block whose vertex list holds `v`.
 bool findShp(const uint8_t *ram, size_t ramSize, const int16_t v[3], Shp &out);
+
+/// A room (MPD) geometry section as the game holds it in RAM (unmodified:
+/// `groups u32`, 64-byte group headers, then per group `triangles u32,
+/// quads u32` and 32-byte triangles / 40-byte quads; tools/mpd_model.py has
+/// the record layout).
+struct Room {
+  uint64_t key = 0;  // content key: hashWords (seed 0x4D5032) of the corners (tools/mpd_model.py stable_words)
+  uint32_t addr = 0; // RAM offset of the section
+  size_t size = 0;   // its length in bytes
+  /// Every polygon corner as the GTE's input vector, packed (x | y << 16 |
+  /// z << 32, each 16 bits): vertex 1 is 3 x s16, the others are offsets in
+  /// units of 8 from it.
+  std::unordered_set<uint64_t> verts;
+  uint32_t polys = 0;
+};
+/// Parses a geometry section at `g` (at most `len` bytes readable); false if
+/// it is not one (its polygons must parse, each with the GPU command byte at +15).
+bool parseRoom(const uint8_t *g, size_t len, Room &out);
+/// Packs an input vector as Room::verts holds it.
+inline uint64_t packVec(const int16_t *v) {
+  return static_cast<uint64_t>(static_cast<uint16_t>(v[0])) |
+         static_cast<uint64_t>(static_cast<uint16_t>(v[1])) << 16 |
+         static_cast<uint64_t>(static_cast<uint16_t>(v[2])) << 32;
+}
+/// Scans `ram` (4-byte aligned) for the first geometry section that parses
+/// and whose key `wanted` accepts; false if none.
+bool findRoom(const uint8_t *ram, size_t ramSize, const std::unordered_set<uint64_t> &wanted,
+              Room &out);
 
 /// The GTE state a vertex was projected with.
 namespace gtecap {

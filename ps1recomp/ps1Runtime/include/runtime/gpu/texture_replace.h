@@ -181,17 +181,24 @@ public:
     std::map<uint64_t, std::string> anyClut;   // <tex>.png
     std::unordered_map<uint64_t, std::vector<std::string>> byTex; // both, by tex
     std::map<uint64_t, std::string> models; // models/<tex>.gltf (model_replace.h)
+    std::map<uint64_t, std::string> rooms;  // models/room_<key>.gltf (a room's geometry key)
   };
   /// Game thread: the replacement model for the texture key `tex` (a
   /// weapon's), or null: none in the pack, or still loading (queued on a
   /// worker the first time it is asked for).
   const modelrep::Model *findModel(uint64_t tex);
+  /// The same for a room (MPD) by its geometry key (`models/room_<key>.gltf`).
+  const modelrep::Model *findRoom(uint64_t key);
+  /// The room keys the pack has a model for (empty if none or no pack).
+  std::vector<uint64_t> roomKeys() const;
+  bool hasRooms() const { return index_ && !index_->rooms.empty(); }
   /// Whether the pack's index lists any model.
-  bool hasModels() const { return index_ && !index_->models.empty(); }
+  bool hasModels() const { return index_ && (!index_->models.empty() || !index_->rooms.empty()); }
   /// Indexes a pack folder (or a pack name in the pack roots); null if not found.
   static std::unique_ptr<Index> indexPack(const std::string &name);
 
 private:
+  const modelrep::Model *loadIndexed(uint64_t tex, const std::string &path);
   void queueDump(const Key &k, RgbaImage img);
   void reindex();      // game thread, when the pack changed
   void loadDumped();   // game thread, when dumping starts

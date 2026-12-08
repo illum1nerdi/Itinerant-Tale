@@ -49,13 +49,17 @@ This lists errors (a name that is not a key, a size that is not a whole multiple
 
 ## 5. Weapon models (glTF)
 
-A pack can also replace a weapon or a character's 3D model (rooms are a later increment). Design: [notes/model-replacement.md](notes/model-replacement.md).
+A pack can also replace a weapon or a character's 3D model (rooms: see below). Design: [notes/model-replacement.md](notes/model-replacement.md).
 
-1. **Dump the weapons:** `python -I tools/dump_models.py "<your disc image>"` writes every weapon (the `OBJ/*.WEP` files and the blades and shields inside each `MAP/*.ZUD`) to `game_assets/model_dump/` as `<key>.gltf` + `.bin` + `<key>.png`, with `index.tsv` saying which file each came from. `<key>` is the weapon texture's key, the same name the texture dump uses. The same tool also dumps the characters (SHP) and, to `rooms/`, every MPD room (`<key>.gltf` plus the room's `<tex>_<clut>.png` pictures); room replacement at runtime is not wired yet (`docs/notes/model-replacement.md`).
+1. **Dump the weapons:** `python -I tools/dump_models.py "<your disc image>"` writes every weapon (the `OBJ/*.WEP` files and the blades and shields inside each `MAP/*.ZUD`) to `game_assets/model_dump/` as `<key>.gltf` + `.bin` + `<key>.png`, with `index.tsv` saying which file each came from. `<key>` is the weapon texture's key, the same name the texture dump uses. The same tool also dumps the characters (SHP) and, to `rooms/`, every MPD room (`<key>.gltf` plus the room's `<tex>_<clut>.png` pictures); a room is replaced at runtime by `models/room_<key>.gltf` (below).
 2. **Model:** open the dump in Blender (or any glTF editor) and model your weapon over it. 1 game unit is 1 cm; the hand holds the weapon at the origin and the blade runs along +X. The dump is skinned to joints `bone0`, `bone1`, ... (the game's bones): the game poses each bone separately (the first sword's blade is turned about 15 degrees from its grip), so weight your blade to the blade's joint and your grip to the grip's. An unskinned mesh follows the first bone with geometry (the grip). Any poly count; your own textures (PNG), any size.
 3. **Export** glTF 2.0 (`.gltf` with its `.bin` and PNGs beside it, or `.glb`) as `models/<key>.gltf` inside your pack folder. Files under a `models/` folder are never taken as texture replacements, so the model's textures can have any names.
 
 In game the model is drawn where the game draws the weapon, with the game's colour for it (a bit darker where the surface turns away from the eye), in the same display-only passes as textures: internal resolution 2x and up, and widescreen. 1x VRAM keeps the original. The test pack's `models/95860e76b39dec9f.gltf` (made by `tools/make_test_model.py`) replaces the first sword with a lathed broadsword.
+
+### Rooms
+
+`python -I tools/dump_models.py "<your disc image>" --kinds room` writes each room (MPD) to `game_assets/model_dump/rooms/<key>.gltf` (game units as above, metres in glTF: 1 unit = 1 cm, +Y up; vertex colours are the game's baked light, `COLOR_0`). Put your room in your pack as `models/room_<key>.gltf` (the key is the dump's name). While that room is loaded the game's own room polygons are left out of the display-only passes (internal resolution 2x and up, widescreen) and your room is drawn instead, behind everything else the game draws; collision and logic still use the original. Any triangle count in principle, but every triangle is drawn every frame in software. Known limits (hidden geometry, moving doors): `notes/model-replacement.md`. The test pack `test-room` (`PS1_TEXTURE_PACK=test-room`, made by `tools/make_test_room.py`) replaces the Wine Cellar's first room.
 
 ## Environment variables (testing)
 
