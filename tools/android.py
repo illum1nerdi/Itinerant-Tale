@@ -89,6 +89,10 @@ def build(args) -> None:
     cmd = [gradle(), "-p", str(ANDROID), task, "--console=plain"]
     if args.abi:
         cmd.append(f"-Pabi={args.abi}")
+    if args.version_name:
+        cmd.append(f"-PitVersionName={args.version_name}")
+    if args.version_code:
+        cmd.append(f"-PitVersionCode={args.version_code}")
     print(" ".join(cmd))
     sys.exit(subprocess.call(cmd, env=env))
 
@@ -184,6 +188,8 @@ def main() -> None:
                    help="interp: shippable, no game code (default); recomp: development")
     b.add_argument("--abi", help="one ABI only (arm64-v8a or x86_64)")
     b.add_argument("--release", action="store_true")
+    b.add_argument("--version-name", help="versionName (release packaging)")
+    b.add_argument("--version-code", help="versionCode (release packaging)")
     b.set_defaults(fn=build)
     i = sub.add_parser("install")
     i.add_argument("--flavor", choices=["interp", "recomp"], default="interp")

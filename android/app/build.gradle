@@ -19,6 +19,12 @@ def sdlDir = file(project.findProperty("sdlDir") ?: "../third_party/SDL2")
 if (!new File(sdlDir, "CMakeLists.txt").exists())
     throw new GradleException("SDL2 source not found at ${sdlDir}: run `python -I tools/android.py fetch` first")
 
+// Release signing (docs/releasing.md): a keystore kept outside the repository,
+// named by IT_KEYSTORE (+ IT_KEYSTORE_PASSWORD, IT_KEY_ALIAS, IT_KEY_PASSWORD).
+// Without it the release APK is signed with the debug key (installable for
+// testing, not for a store). The keystore is never committed.
+def itKeystore = System.getenv("IT_KEYSTORE")
+
 android {
     namespace "io.github.itineranttale"
     compileSdk 35
@@ -28,8 +34,8 @@ android {
         applicationId "io.github.itineranttale"
         minSdk 26
         targetSdk 35
-        versionCode 1
-        versionName "0.1"
+        versionCode Integer.parseInt((project.findProperty("itVersionCode") ?: "1").toString())
+        versionName "${project.findProperty("itVersionName") ?: "0.1"}"
         externalNativeBuild {
             cmake {
                 // Release native code even in a debug APK: -O0 recompiled
@@ -79,6 +85,17 @@ android {
         }
     }
 
+    if (itKeystore) {
+        signingConfigs {
+            itRelease {
+                storeFile file(itKeystore)
+                storePassword System.getenv("IT_KEYSTORE_PASSWORD")
+                keyAlias System.getenv("IT_KEY_ALIAS")
+                keyPassword System.getenv("IT_KEY_PASSWORD") ?: System.getenv("IT_KEYSTORE_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         debug {
             // Native code is Release (above); keep symbols for tombstones.
@@ -86,7 +103,7 @@ android {
         }
         release {
             minifyEnabled false
-            signingConfig signingConfigs.debug
+            signingConfig itKeystore ? signingConfigs.itRelease : signingConfigs.debug
         }
     }
 
