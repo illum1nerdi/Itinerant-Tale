@@ -12,6 +12,9 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 - **Cleanup backlog:** about 90 old agent worktrees in `.claude/worktrees/` (79 GB free on C: on 2026-12-08). Remove the merged ones a few per run, junction-safe (runbook step 2), including today's six merged agents. Also remove the stopped models agent's worktree and delete its branch `worktree-agent-a238d91364939e5b7`: it holds a never-pushed commit with a dump-derived .gltf.
 - **Next ROADMAP items:** Settings in-game main-menu bar (after the title half merges); recompiler archive (after the queue, plan in docs/notes/recomp-archive-plan.md); glow timing checks with the machine to itself.
 
+## Feedback from the user (loop runs read this first; newest first)
+- *(none yet)*
+
 ## Questions for the user
 - *Answered (disk, 2026-12-08):* prune merged and stale worktrees and old runs routinely, not urgently; check free space before dispatching (now in docs/loop-runbook.md step 2).
 - **Sound (2026-12-07):** please listen to `C:\tmp\sfx_compare\` (README.txt). Do the fight and Wine Cellar "after" clips fix the glitches and wrong effects you heard?

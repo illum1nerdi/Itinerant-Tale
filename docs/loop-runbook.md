@@ -11,6 +11,10 @@ The `.git/` paths are never committed and are shared by every worktree.
 
 ## One run
 
+0. **Visible to the user remotely** (user requirement, 2026-12-08: they follow runs from their phone).
+   - At the start, try `mcp__ccd_session_mgmt__set_remote_control` with `session_id: "self"` and `enabled: true`. If it's refused, carry on: the monitor session turns it on from outside.
+   - Read "Feedback from the user" in PROGRESS.md and act on it first.
+   - If the user writes in this run's session, copy their words into that section with the date, so later runs see them.
 1. **Lock.**
    - If `.git/itinerant-loop.lock` exists and its timestamp is under 90 minutes old, another run (or an interactive session) is working. Exit at once with a one-line note.
    - Otherwise write the current ISO time to it.
@@ -28,6 +32,7 @@ The `.git/` paths are never committed and are shared by every worktree.
    - Merge with `--no-ff`, then build. Run the unit tests and `python -I tools/regress.py -j 2`; interp is the default.
    - If everything passes, add a PROGRESS entry, then commit and push following CLAUDE.md.
    - Move the report to `.git/loop-reports/merged/`.
+   - Send the user the branch's contact sheet (`SendUserFile`, display render) with a one-line caption saying what's on it. Do the same for any new contact sheet a run produces.
    - If it fails, send the branch back: dispatch an implementer with the failure.
 5. **Dispatch new work.**
    - Pick unchecked ROADMAP items that are independent of each other and of in-flight branches.
@@ -35,7 +40,8 @@ The `.git/` paths are never committed and are shared by every worktree.
    - Use the `implementer` agent with `isolation: "worktree"` and a short prompt: task, done-when, contact-sheet path, the commit trailer.
    - The prompt must end with: "As your last step, write your final report to `C:\GitHub_Repos\Itinerant-Tale\.git\loop-reports\<your branch>.md`."
 6. **Update "Loop state"** in PROGRESS.md with the in-flight branches, what each is doing, and when it was dispatched. Then commit and push.
-7. **End the run:** delete the lock and finish. Don't wait for agents; a later run merges them.
+7. **Report:** finish with a three-line summary: what merged (with test results), what was dispatched, and free disk space. If a decision is needed, ask it as a question.
+8. **End the run:** delete the lock and finish. Don't wait for agents; a later run merges them.
 
 ## Rules that matter here
 
