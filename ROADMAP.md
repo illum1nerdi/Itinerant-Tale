@@ -414,7 +414,7 @@ Order matters here. Reach gameplay first, then do controller support **before an
   - *Done when:* at 120 Hz every other refresh is black with no frame drops or doubled lit frames over 10 minutes (measured with present timestamps), and Off is unchanged.
 - [ ] **"Classic Framerate" video setting (user request, 2026-12-08).** Caps the game's pictures to 30 fps, the original's 3D rate.
   - Today VS already draws 3D at 30 (two VBlanks per picture). The cap matters once the 60 fps / frame generation items add pictures: Classic Framerate turns those off and holds 30.
-  - **With black frame insertion (user design):** on a 60 Hz display each game picture shows for one refresh, then black for one, so 60 Hz output carries 30 game pictures and 30 black frames. At 120 Hz: 1 lit + 3 black (or 2 + 2), per the BFI ratio setting.
+  - **With black frame insertion (user design):** on a 60 Hz display each game picture shows for one refresh, then black for one, so 60 Hz output carries 30 game pictures and 30 black frames. **Even split on faster displays (user decision, 2026-12-08):** each 30 fps game picture is lit for half its refreshes and black for the other half: 120 Hz → 2 lit + 2 black; 180 Hz → 3 + 3; 240 Hz → 4 + 4. Never 1 lit + 3 black, which dims the picture much more. Classic Framerate + BFI ignores the BFI ratio setting.
   - **Caveat:** 30 Hz light pulses flicker strongly on most displays, much more than BFI at 120 Hz. Keep the photosensitivity warning on this combination, and test how it looks before making it a recommended preset.
   - Menus/2D screens that update at 60 (unmeasured) are capped to 30 too while it's on; the field is unaffected (already 30).
 - [ ] **Frame-rate cap setting (user request, 2026-12-08): 60 / 90 / 120 / 144 / 240.**
