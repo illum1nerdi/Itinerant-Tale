@@ -9,8 +9,7 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 - **Handoff to the next main session (2026-12-08 ~21:40 UTC).** Start it with `/loop` (single thread). Merges 58 and 59 are done here.
   - **Merged by the /loop session:** input replay (merge 60). Model-replacement WEP/SHP depth branch `worktree-agent-a714c08521d533f30` held, not merged (report in `merged/*.held.md`).
   - **Merged by the /loop session:** rect/sprite 11-bit vertices (merge 61).
-  - **Workers still running (dispatched by scheduled runs; each files its report when done):**
-    - 16:9 state-load fallbacks (`C:\tmp\state16x9.png`);
+  - **Workers from scheduled runs (all finished by 18:40 without filing reports; merged from git one at a time; 16:9 fallbacks = merge 62):**
     - SETTINGS as a title-menu entry (`C:\tmp\title_settings.png`);
     - text-pack auto-wrap (`C:\tmp\textwrap.png`);
     - bad-dump notice at boot (`worktree-agent-a416e5cd756822b56`, `C:\tmp\bad_dump_notice.png`).
@@ -55,6 +54,10 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - Should F3–F6 be rebindable in controls.toml?
   - The CRT mask, glow and brightness boost (1.25, which slightly clips highlights) are fixed for now: should they be settings like curvature?
 - **Dual-screen layout (asked 2026-12-05).** Which elements should move to the bottom screen by default? My proposal: the area map and HP/MP/RISK always; menus (equipment, inventory, workshop) open on the bottom screen while the game keeps running on top; the Chain/Defense gauges and target info stay on the top screen, because you watch them during combat timing. Not blocking: this needs the Android build, the hardware renderer and the HUD/UI work first.
+
+## Merge, 2026-12-08 (62): 16:9 checkpoints pass from the save state
+- **What:** `[script] vsync=` button lines now use the script clock over a state load, as waits and shot names already did, so regress maps pixel windows to the right shots (map-field-button-16x9). cutscene-16x9 starts from a state made at the load cinematic; a loaded state logs a cutscene already on. map-field-no-trails drops `no_state`. (Worker `worktree-agent-a223771dcb8b9c424`, committed 11:50, never filed a report; merged from git.)
+- **Evidence (main):** unit tests 1709 passed (binary 18:42:40 > merge 18:42:32). Full regress interp `-j 2`: **55/55 in 468 s, no card fallbacks** (was 2 fallbacks, 738 s). `C:\tmp\state16x9.png` (local): 16:9 field with the command menu.
 
 ## Merge, 2026-12-08 (61): rect (sprite) vertices are 11-bit signed
 - **What:** `executeRect` uses `polyCoord()` (sign-extend from 11 bits, then the drawing offset), as merge 59 did for polygons; the draw-area classifier's vertex lambda was still int16 for polygons and rects and now uses it too. 3 new rasteriser tests (x=-8, word 0x07F0 -> -16, bits above 10 ignored). No fuzz hash changed. No reviewer pass: same helper the merge-59 reviewer checked.
