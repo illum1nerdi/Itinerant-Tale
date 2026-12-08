@@ -2107,6 +2107,332 @@ static bool runFirstBoot(ps1::gpu::Presenter &renderer,
   return true;
 }
 
+// Sleeps until `t` to within ~0.1 ms: Windows' high-resolution waitable
+// timer (not bound to the process timer resolution), elsewhere sleep_until.
+static void preciseSleepUntil(std::chrono::steady_clock::time_point t) {
+#if defined(_WIN32)
+  static thread_local HANDLE timer =
+      CreateWaitableTimerExW(nullptr, nullptr, 0x00000002 /* ..._HIGH_RESOLUTION */,
+                             TIMER_ALL_ACCESS);
+  const auto now = std::chrono::steady_clock::now();
+  if (t <= now)
+    return;
+  if (timer) {
+    LARGE_INTEGER due;
+    due.QuadPart = -static_cast<LONGLONG>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(t - now).count() / 100);
+    if (due.QuadPart < 0 && SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE)) {
+      WaitForSingleObject(timer, INFINITE);
+      return;
+    }
+  }
+#endif
+  std::this_thread::sleep_until(t);
+}
+
+// --- Display-paced presentation (runtime/gpu/frame_pacing.h) ---------------
+//
+// The main loop's side of black frame insertion and Classic Framerate: reads
+// the settings and the display, switches the presenter between paced (one
+// present per display refresh) and unpaced, plans each refresh, locks the
+// guest's VBlanks to the display's 60 Hz periods, and keeps the numbers:
+//   - every 10 s while paced, a "[pace]" line (RAM log): refreshes, lit,
+//     black, new pictures, missed refreshes, how many 60 Hz periods each
+//     picture held;
+//   - PS1_PRESENT_LOG=<file>: one line per presented refresh (wake-up ns,
+//     present-done ns, refresh index, refreshes elapsed, lit, new picture,
+//     guest VBlank, beam sub-frame), appended in blocks every 10 s (a test
+//     tool, opt-in);
+//   - PS1_LATENCY=1: the latency probe, paced or not: guest VBlank (pad
+//     latch and display snapshot) -> photon, per new picture, summarised
+//     every 10 s. Paced, the photon is the refresh after the present (FIFO,
+//     one frame queued); unpaced, the present call's return (a lower bound).
+// Off/off leaves everything as before: no pacing, no lock.
+class PacedPresenting {
+public:
+  PacedPresenting() {
+    const char *lat = std::getenv("PS1_LATENCY");
+    latency_ = lat && *lat && std::strcmp(lat, "0") != 0;
+    ps1::gpu::pacingShared().latency.store(latency_, std::memory_order_relaxed);
+    const char *vrr = std::getenv("PS1_VRR");
+    forceVrr_ = vrr && *vrr && std::strcmp(vrr, "0") != 0;
+    if (const char *p = std::getenv("PS1_PRESENT_LOG"))
+      logPath_ = p;
+  }
+  ~PacedPresenting() { flushLog(); }
+
+  // Settings and display -> paced or not, for this frame.
+  bool update(ps1::gpu::Presenter &r, bool lockstep) {
+    namespace g = ps1::gpu;
+    auto &fs = g::filterSettings();
+    auto &ps = g::pacingShared();
+    g::PacingOptions o;
+    o.bfi = static_cast<g::BfiMode>(std::clamp(fs.bfi.load(std::memory_order_relaxed), 0, 2));
+    o.classic = fs.classicFramerate.load(std::memory_order_relaxed);
+    o.litAt240 = fs.bfiLit240.load(std::memory_order_relaxed);
+    o.boost = fs.bfiBoost.load(std::memory_order_relaxed);
+    const uint64_t nowMs = SDL_GetTicks64();
+    if (r.window() && (queriedMs_ == 0 || nowMs - queriedMs_ >= 1000)) {
+      queriedMs_ = nowMs;
+      SDL_DisplayMode m{};
+      const int idx = SDL_GetWindowDisplayIndex(r.window());
+      if (idx >= 0 && SDL_GetCurrentDisplayMode(idx, &m) == 0)
+        sdlHz_ = g::refreshFromSdl(m.refresh_rate);
+      ps.refreshMilliHz.store(static_cast<int>(std::lround(sdlHz_ * 1000.0)),
+                              std::memory_order_relaxed);
+    }
+    const int k = g::refreshMultiple(sdlHz_);
+    const bool vrr = vrr_ || forceVrr_;
+    ps.multiple.store(k, std::memory_order_relaxed);
+    ps.vrr.store(vrr, std::memory_order_relaxed);
+    const bool want = g::wantsPacing(o) && k > 0 && !vrr && !lockstep && r.window();
+    if (k != lastK_) {
+      // Another display (or mode): the refresh clock starts afresh, and a
+      // variable-refresh verdict is tested again.
+      lastK_ = k;
+      vrr_ = false;
+      clock_.reset(static_cast<int64_t>(1e9 / (sdlHz_ > 0 ? sdlHz_ : 60.0)));
+      resetStats();
+      started_ = false;
+    }
+    if (want != r.paced()) {
+      r.setPaced(want);
+      clock_.reset(static_cast<int64_t>(1e9 / (sdlHz_ > 0 ? sdlHz_ : 60.0)));
+      fmt::print("[pace] display-paced presentation {} ({:.2f} Hz, {} per 60 Hz; bfi {}, "
+                 "classic framerate {})\n",
+                 want ? "on" : "off", sdlHz_, k, g::bfiModeName(o.bfi),
+                 o.classic ? "on" : "off");
+      resetStats();
+      started_ = false;
+    }
+    cadence_.configure(o, want ? k : 0, want && g::bfiUsable(o.bfi, k, o.classic, vrr));
+    ps.lock.store(want, std::memory_order_relaxed);
+    return want;
+  }
+
+  // Paced: wait for the refresh, then plan it.
+  void beforeRender(ps1::gpu::Presenter &r, ps1::gpu::GPU &gpu) {
+    namespace g = ps1::gpu;
+    int64_t t = r.awaitRefresh();
+    if (t == 0) {
+      // Nothing to wait on (a minimised window): keep to the refresh grid
+      // by the clock instead of spinning.
+      const auto due = std::chrono::steady_clock::time_point(
+          std::chrono::nanoseconds(wakeNs_ + clock_.periodNs()));
+      preciseSleepUntil(due);
+      t = g::steadyNowNs();
+    }
+    uint32_t el = clock_.tick(t);
+    if (el == 0)
+      el = 1;
+    if (pendingPhoton_) { // the picture presented last refresh is on screen now
+      pendingPhoton_ = false;
+      noteLatency(t - pendingVBlankNs_);
+    }
+    uint32_t v = ps1::psyq::psyq_state().vsyncCounter.load(std::memory_order_acquire);
+    // A 60 Hz period starts: its guest VBlank is locked to come just before
+    // (the pump), but a wake-up can come early behind a compositor. Not in
+    // yet: wait for it, up to 4 ms, rather than show the last period's
+    // picture again.
+    const uint64_t nextRefresh = started_ ? plan_.refresh + el : 0;
+    if (started_ && nextRefresh % static_cast<uint64_t>(std::max(cadence_.k(), 1)) == 0 &&
+        v == slotV_ && g::pacingShared().lock.load(std::memory_order_relaxed) &&
+        !fastForwardActive()) {
+      const int64_t until = g::steadyNowNs() + 4'000'000;
+      while (v == slotV_ && g::steadyNowNs() < until) {
+        std::this_thread::yield();
+        v = ps1::psyq::psyq_state().vsyncCounter.load(std::memory_order_acquire);
+      }
+    }
+    if (nextRefresh % static_cast<uint64_t>(std::max(cadence_.k(), 1)) == 0)
+      slotV_ = v;
+    started_ = true;
+    const bool flipped = flippedAt(v, gpu);
+    const g::RefreshPlan plan = cadence_.next(el, v, flipped);
+    // How long before this refresh the newest guest VBlank came (the phase
+    // lock aims at 5 ms), at each 60 Hz period's first refresh.
+    vbAgeNs_ = 0;
+    if (const int64_t vt = g::vblankTime(v);
+        vt && plan.refresh % static_cast<uint64_t>(std::max(cadence_.k(), 1)) == 0) {
+      vbAgeNs_ = t - vt;
+      ageSum_ += static_cast<double>(vbAgeNs_) / 1e6;
+      ageMax_ = std::max(ageMax_, static_cast<double>(vbAgeNs_) / 1e6);
+      ++ageN_;
+    }
+    const int k = std::max(cadence_.k(), 1);
+    auto &ps = g::pacingShared();
+    ps.slotStartNs.store(clock_.phaseNs() - static_cast<int64_t>(plan.refresh % k) *
+                                                clock_.periodNs(),
+                         std::memory_order_relaxed);
+    ps.slotPeriodNs.store(clock_.periodNs() * k, std::memory_order_relaxed);
+    if (!vrr_ && !forceVrr_ && clock_.unsteadyFraction() > 0.25) {
+      vrr_ = true; // FIFO wake-ups off the refresh grid: a variable refresh
+      fmt::print("[pace] the display's refresh is not steady ({:.0f}% of wake-ups off the "
+                 "grid): treated as variable refresh, pacing off\n",
+                 clock_.unsteadyFraction() * 100.0);
+    }
+    r.setPlan(plan);
+    plan_ = plan;
+    wakeNs_ = t;
+    elapsed_ = el;
+  }
+
+  // Classic Framerate, unpaced: true to keep the picture on screen (no
+  // present) for this new guest VBlank.
+  bool holdUnpaced(uint32_t v, uint32_t presented, ps1::gpu::GPU &gpu) {
+    if (!cadence_.options().classic || v == presented)
+      return false;
+    const bool flipped = flippedAt(v, gpu);
+    return !cadence_.next(v - presented, v, flipped).newPicture;
+  }
+
+  void afterRender(ps1::gpu::Presenter &r, uint32_t vblank) {
+    const int64_t done = ps1::gpu::steadyNowNs();
+    if (r.paced()) {
+      ++refreshes_;
+      missed_ += elapsed_ - 1;
+      (plan_.lit ? lit_ : black_)++;
+      if (plan_.newPicture) {
+        ++pictures_;
+        if (lastPictureSlot_ != UINT64_MAX) {
+          const uint64_t held = plan_.slot - lastPictureSlot_;
+          ++heldHist_[std::min<uint64_t>(held, 4)];
+        }
+        lastPictureSlot_ = plan_.slot;
+        if (latency_) {
+          pendingPhoton_ = true;
+          pendingVBlankNs_ = ps1::gpu::vblankTime(plan_.vblank);
+          if (!pendingVBlankNs_)
+            pendingPhoton_ = false;
+        }
+      }
+      if (!logPath_.empty())
+        log_.push_back({wakeNs_, done, plan_.refresh, elapsed_, plan_.lit, plan_.newPicture,
+                        plan_.vblank, plan_.beam ? plan_.beamPhase : -1, vbAgeNs_});
+    } else if (latency_ && vblank != lastLatencyV_) {
+      lastLatencyV_ = vblank;
+      if (const int64_t vt = ps1::gpu::vblankTime(vblank))
+        noteLatency(done - vt);
+    }
+    if (statsStartNs_ == 0)
+      statsStartNs_ = done;
+    if (done - statsStartNs_ >= 10'000'000'000LL) {
+      report(r);
+      statsStartNs_ = done;
+    }
+  }
+
+private:
+  struct Rec {
+    int64_t wake, done;
+    uint64_t refresh;
+    uint32_t elapsed;
+    bool lit, fresh;
+    uint32_t vblank;
+    int beam;
+    int64_t vbAge; // wake - newest guest VBlank (a period's first refresh; else 0)
+  };
+
+  // The game moved its display start (showed a new picture) since the last
+  // VBlank looked at.
+  bool flippedAt(uint32_t v, ps1::gpu::GPU &gpu) {
+    if (v == lastV_)
+      return false;
+    lastV_ = v;
+    const auto ds = gpu.displayStateSnapshot();
+    const bool f = ds.x0 != lastX_ || ds.y0 != lastY_;
+    lastX_ = ds.x0;
+    lastY_ = ds.y0;
+    return f;
+  }
+
+  void noteLatency(int64_t ns) {
+    if (ns > 0 && ns < 500'000'000)
+      lat_.push_back(static_cast<double>(ns) / 1e6);
+  }
+
+  void resetStats() {
+    refreshes_ = lit_ = black_ = pictures_ = missed_ = 0;
+    ageSum_ = ageMax_ = 0;
+    ageN_ = 0;
+    for (auto &h : heldHist_)
+      h = 0;
+    lastPictureSlot_ = UINT64_MAX;
+    pendingPhoton_ = false;
+  }
+
+  void report(ps1::gpu::Presenter &r) {
+    if (r.paced()) {
+      fmt::print("[pace] 10 s: {} refreshes ({:.3f} Hz measured, k {}), lit {}, black {}, "
+                 "new pictures {}, missed refreshes {} (total {}), pictures held 1/2/3/4+ "
+                 "periods: {}/{}/{}/{}, classic realigns {}; guest VBlank {:.2f} ms before the "
+                 "period (max {:.2f})\n",
+                 refreshes_, 1e9 / static_cast<double>(clock_.periodNs()), cadence_.k(), lit_,
+                 black_, pictures_, missed_, clock_.misses(), heldHist_[1], heldHist_[2],
+                 heldHist_[3], heldHist_[4], cadence_.realigns(), ageN_ ? ageSum_ / ageN_ : 0.0,
+                 ageMax_);
+      resetStats();
+    }
+    if (latency_ && !lat_.empty()) {
+      std::sort(lat_.begin(), lat_.end());
+      double sum = 0;
+      for (double d : lat_)
+        sum += d;
+      fmt::print("[latency] {}: VBlank (pad latch + snapshot) -> {} over {} pictures: avg "
+                 "{:.2f} ms, p50 {:.2f}, p95 {:.2f}, max {:.2f}\n",
+                 r.paced() ? "paced" : "unpaced",
+                 r.paced() ? "photon (next refresh)" : "present call returned", lat_.size(),
+                 sum / lat_.size(), lat_[lat_.size() / 2], lat_[lat_.size() * 95 / 100],
+                 lat_.back());
+      lat_.clear();
+    }
+    flushLog();
+  }
+
+  void flushLog() {
+    if (logPath_.empty() || log_.empty())
+      return;
+    if (std::FILE *f = std::fopen(logPath_.c_str(), logStarted_ ? "a" : "w")) {
+      if (!logStarted_)
+        std::fprintf(f, "# wake_ns done_ns refresh elapsed lit new vblank beam_phase vblank_age_ns\n");
+      logStarted_ = true;
+      for (const Rec &x : log_)
+        std::fprintf(f, "%lld %lld %llu %u %d %d %u %d %lld\n", static_cast<long long>(x.wake),
+                     static_cast<long long>(x.done), static_cast<unsigned long long>(x.refresh),
+                     x.elapsed, x.lit ? 1 : 0, x.fresh ? 1 : 0, x.vblank, x.beam,
+                     static_cast<long long>(x.vbAge));
+      std::fclose(f);
+    }
+    log_.clear();
+  }
+
+  ps1::gpu::Cadence cadence_;
+  ps1::gpu::RefreshClock clock_;
+  ps1::gpu::RefreshPlan plan_;
+  double sdlHz_ = 60.0;
+  uint64_t queriedMs_ = 0;
+  bool vrr_ = false, forceVrr_ = false, latency_ = false;
+  int64_t wakeNs_ = 0;
+  uint32_t elapsed_ = 1;
+  uint32_t lastV_ = 0, lastX_ = 0xFFFFFFFF, lastY_ = 0xFFFFFFFF, lastLatencyV_ = 0;
+  bool pendingPhoton_ = false;
+  int64_t pendingVBlankNs_ = 0;
+  uint64_t refreshes_ = 0, lit_ = 0, black_ = 0, pictures_ = 0, missed_ = 0;
+  uint64_t heldHist_[5] = {};
+  uint64_t lastPictureSlot_ = UINT64_MAX;
+  int64_t statsStartNs_ = 0;
+  bool started_ = false;  // a refresh was planned since pacing began
+  int lastK_ = -1;        // the display's refreshes per 60 Hz, as last seen
+  uint32_t slotV_ = 0;    // the newest guest VBlank at the last period's start
+  int64_t vbAgeNs_ = 0;
+  double ageSum_ = 0, ageMax_ = 0;
+  uint64_t ageN_ = 0;
+  std::vector<double> lat_;
+  std::string logPath_;
+  std::vector<Rec> log_;
+  bool logStarted_ = false;
+};
+
 // --- Settings menu (runtime/ui/settings_menu.h) ----------------------------
 
 static ps1::gpu::GPU *g_gpu = nullptr; // for the colour settings (set in main)
@@ -2128,6 +2454,10 @@ static ps1::ui::PortSettings currentPortSettings() {
   s.internalRes = fs.internalRes.load(std::memory_order_relaxed);
   s.aspectRatio = fs.aspectRatio.load(std::memory_order_relaxed);
   s.texturePack = ps1::gpu::texrep::controller().pack();
+  s.classicFramerate = fs.classicFramerate.load(std::memory_order_relaxed);
+  s.bfi = fs.bfi.load(std::memory_order_relaxed);
+  s.bfiLit240 = fs.bfiLit240.load(std::memory_order_relaxed);
+  s.bfiBoost = fs.bfiBoost.load(std::memory_order_relaxed);
   s.volumePercent =
       std::clamp(static_cast<int>(std::lround(g_volume.load() * 10.0 / 256.0)) * 10, 0, 100);
   s.fastForwardMute = g_fastForwardMute.load(std::memory_order_relaxed);
@@ -2261,6 +2591,23 @@ static void applyPortSettings(const ps1::ui::PortSettings &s, const ps1::ui::Por
     ps1::gpu::texrep::controller().setPack(s.texturePack);
     put("display", "texture_pack", s.texturePack.empty() ? std::string("none") : s.texturePack);
     fmt::print("[texpack] texture pack: {}\n", s.texturePack.empty() ? "none" : s.texturePack);
+  }
+  if (s.classicFramerate != was.classicFramerate) {
+    fs.classicFramerate.store(s.classicFramerate, std::memory_order_relaxed);
+    put("display", "classic_framerate", s.classicFramerate);
+  }
+  if (s.bfi != was.bfi) {
+    fs.bfi.store(s.bfi, std::memory_order_relaxed);
+    put("display", "black_frame_insertion",
+        std::string(ps1::gpu::bfiModeName(static_cast<ps1::gpu::BfiMode>(s.bfi))));
+  }
+  if (s.bfiLit240 != was.bfiLit240) {
+    fs.bfiLit240.store(s.bfiLit240, std::memory_order_relaxed);
+    put("display", "bfi_ratio", std::string(s.bfiLit240 == 2 ? "2+2" : "1+3"));
+  }
+  if (s.bfiBoost != was.bfiBoost) {
+    fs.bfiBoost.store(s.bfiBoost, std::memory_order_relaxed);
+    put("display", "bfi_boost", static_cast<int64_t>(s.bfiBoost));
   }
   if (s.volumePercent != was.volumePercent) {
     g_volume = volumeFromUnit(s.volumePercent / 100.0);
@@ -2399,6 +2746,12 @@ static bool runSettingsMenu(ps1::gpu::Presenter &renderer,
   ctx.activeInternalRes = g_gpu ? g_gpu->internalRes() : 1;
   ctx.activeAspect = static_cast<int>(ps1::gpu::widescreen());
   ctx.texturePacks = ps1::gpu::texrep::Controller::listPacks();
+  {
+    const auto &ps = ps1::gpu::pacingShared();
+    const int mhz = ps.refreshMilliHz.load(std::memory_order_relaxed);
+    ctx.displayHz = mhz > 0 ? mhz / 1000.0 : 0.0;
+    ctx.displayVrr = ps.vrr.load(std::memory_order_relaxed);
+  }
   ps1::ui::PortSettings applied = currentPortSettings();
   ps1::ui::SettingsMenu sm(applied, ctx);
   bool closed = false;
@@ -2859,6 +3212,23 @@ int main(int argc, char *argv[]) {
     };
     rangeEnv("PS1_BRIGHTNESS", fs.brightness, ps1::gpu::kBrightnessMin, ps1::gpu::kBrightnessMax);
     rangeEnv("PS1_GAMMA", fs.gamma, ps1::gpu::kGammaMin, ps1::gpu::kGammaMax);
+    // PS1_BFI=off|full|beam, PS1_BFI_RATIO=1+3|2+2, PS1_BFI_BOOST=0|25|50 and
+    // PS1_CLASSIC_FRAMERATE=0|1 override controls.toml (frame_pacing.h).
+    if (const char *e = std::getenv("PS1_BFI")) {
+      ps1::gpu::BfiMode m;
+      if (ps1::gpu::parseBfiMode(e, m))
+        fs.bfi.store(static_cast<int>(m), std::memory_order_relaxed);
+      else
+        fmt::print(stderr, "[display] PS1_BFI: expected off, full or beam, got '{}'\n", e);
+    }
+    if (const char *e = std::getenv("PS1_BFI_RATIO"))
+      fs.bfiLit240.store(std::strcmp(e, "2+2") == 0 ? 2 : 1, std::memory_order_relaxed);
+    if (const char *e = std::getenv("PS1_BFI_BOOST")) {
+      const int b = std::atoi(e);
+      fs.bfiBoost.store(b == 25 || b == 50 ? b : 0, std::memory_order_relaxed);
+    }
+    if (const char *e = std::getenv("PS1_CLASSIC_FRAMERATE"))
+      fs.classicFramerate.store(*e && std::strcmp(e, "0") != 0, std::memory_order_relaxed);
     // Video signal: --signal, then PS1_SIGNAL; an unknown name keeps the
     // setting.
     if (signal_name.empty())
@@ -4530,6 +4900,11 @@ int main(int argc, char *argv[]) {
           }
           if (cdromCtrl.fastReading() && now - lastTakenAt < milliseconds(100))
             std::this_thread::yield();
+          else if (ps1::gpu::pacingShared().lock.load(std::memory_order_relaxed))
+            // Paced presentation: the VBlank must land on its slot, not on
+            // the OS timer tick (15.6 ms on Windows when the 1 ms request
+            // isn't granted), which beats against 60 Hz.
+            preciseSleepUntil(std::min(next, now + microseconds(1000)));
           else
             std::this_thread::sleep_until(std::min(next, now + microseconds(1000)));
           cdSlice();
@@ -4549,7 +4924,31 @@ int main(int argc, char *argv[]) {
       // The frame that ends now, for the rest of its root-counter ticks.
       endStartNs = duration_cast<nanoseconds>(frameStart.time_since_epoch()).count();
       endPeriodNs = duration_cast<nanoseconds>(next - frameStart).count();
-      next += period;
+      // Paced presentation (black frame insertion, Classic Framerate;
+      // frame_pacing.h): the VBlanks follow the display's 60 Hz periods, a
+      // little before each begins, so every period shows exactly one new
+      // guest frame. At most 0.25% of a frame per VBlank, plus the display's
+      // own rate (within 0.5% of 60 Hz). Off: the fixed 60 Hz schedule.
+      int64_t lockNs = 0;
+      if (auto &ps = ps1::gpu::pacingShared();
+          ps.lock.load(std::memory_order_relaxed) && frameSpeed == 1.0) {
+        const int64_t slotP = std::clamp<int64_t>(
+            ps.slotPeriodNs.load(std::memory_order_relaxed), 16583000, 16750000);
+        const int64_t pNs = duration_cast<nanoseconds>(period).count();
+        const int64_t nextNs = duration_cast<nanoseconds>((next + period).time_since_epoch()).count();
+        // The snapshot is due this long before the period starts: slack for
+        // a game thread that reaches its VBlank late (PS1_PACE_LEAD_US).
+        static const int64_t kLeadNs = [] {
+          const char *e = std::getenv("PS1_PACE_LEAD_US");
+          const long us = e ? std::strtol(e, nullptr, 10) : 0;
+          return us > 0 && us < 12000 ? us * 1000LL : 5000000LL;
+        }();
+        lockNs = (slotP - pNs) +
+                 ps1::gpu::phaseLockAdjustNs(nextNs, pNs,
+                                             ps.slotStartNs.load(std::memory_order_relaxed),
+                                             slotP, kLeadNs);
+      }
+      next += period + nanoseconds(lockNs);
       // Resync after six frames of backlog, at any speed (100 ms at 1x).
       if (now - next > 6 * period) {
         // Guest time (VBlanks, and the CD drive with them) not replayed.
@@ -4746,6 +5145,7 @@ int main(int argc, char *argv[]) {
     {
       uint32_t newCount = ps1::psyq::psyq_state().vsyncCounter.fetch_add(
           1, std::memory_order_release) + 1;
+      ps1::gpu::noteVBlankTime(newCount, ps1::gpu::steadyNowNs());
       // PS1_GP0_EVERY=<n> (with PS1_SHOT_DIR): every n VBlanks, write the GP0
       // packets of the next frame that draws something to gp0_<vblank>.txt,
       // so each filmstrip shot has the primitives that made it. At high
@@ -5687,6 +6087,7 @@ int main(int argc, char *argv[]) {
   // client is the only player.
   ps1::input::InputController &padSink = step ? hostShadow : input;
   uint32_t presentedVBlank = 0;
+  PacedPresenting paced; // black frame insertion / Classic Framerate
   // `PS1_PACING_LOG=<file>`: one line per presented frame -- host ms, guest
   // VBlank, display start X.  The X flips when the game shows a new frame, so
   // uneven gaps between flips are stutter the frame-cost numbers can't show.
@@ -5850,7 +6251,8 @@ int main(int argc, char *argv[]) {
     // 1. Poll SDL2 Events.  Wait at most 1 ms for one, so a key press reaches
     // the pad within a millisecond instead of after the next presented frame.
     SDL_Event event;
-    SDL_WaitEventTimeout(nullptr, 1);
+    if (!renderer.paced())
+      SDL_WaitEventTimeout(nullptr, 1);
     while (SDL_PollEvent(&event)) {
       const uint64_t eventMs = SDL_GetTicks64();
       switch (event.type) {
@@ -6230,12 +6632,25 @@ int main(int argc, char *argv[]) {
       continue;
     }
 
-    // 2. Render -- only when the guest has produced a new frame.
+    // 2. Render -- only when the guest has produced a new frame. Paced
+    // (black frame insertion, Classic Framerate): once per display refresh,
+    // as the cadence says (frame_pacing.h, PacedPresenting).
+    const bool pacedNow = paced.update(renderer, static_cast<bool>(step));
+    if (pacedNow)
+      paced.beforeRender(renderer, gpu);
     const uint32_t vblankNow =
         ps1::psyq::psyq_state().vsyncCounter.load(std::memory_order_acquire);
-    if (vblankNow == presentedVBlank && !g_shutdown_requested &&
+    if (!pacedNow && vblankNow == presentedVBlank && !g_shutdown_requested &&
         !gameFinished.load(std::memory_order_acquire))
       continue;
+    // Classic Framerate where the display can't be paced (not a multiple of
+    // 60 Hz, or VRR): a new picture only every other VBlank, in step with
+    // the game's own; the one on screen stays until then.
+    if (!pacedNow && paced.holdUnpaced(vblankNow, presentedVBlank, gpu) &&
+        !g_shutdown_requested && !gameFinished.load(std::memory_order_acquire)) {
+      presentedVBlank = vblankNow;
+      continue;
+    }
     presentedVBlank = vblankNow;
     if (!renderer.processEvents()) {
       running = false;
@@ -6249,6 +6664,7 @@ int main(int argc, char *argv[]) {
     }();
     const auto presentStart = std::chrono::steady_clock::now();
     renderer.renderFrame();
+    paced.afterRender(renderer, vblankNow);
     if (presentTiming) {
       static double sum = 0, worst = 0;
       static int frames = 0;

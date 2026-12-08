@@ -88,6 +88,7 @@ add_library(ps1Runtime_lib STATIC
     src/gpu/host_screen.cpp
     src/gpu/screen_filter.cpp
     src/gpu/display_layout.cpp
+    src/gpu/frame_pacing.cpp
     src/gpu/widescreen.cpp
     src/debug/cheats.cpp
     src/debug/vs_rooms.cpp

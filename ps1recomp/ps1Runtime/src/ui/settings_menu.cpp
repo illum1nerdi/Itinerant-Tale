@@ -1,6 +1,7 @@
 // ps1Runtime -- the Settings menu; see runtime/ui/settings_menu.h.
 
 #include "runtime/ui/settings_menu.h"
+#include "runtime/gpu/frame_pacing.h"
 #include "runtime/gpu/widescreen.h"
 
 #include "runtime/ui/strings.h"
@@ -34,6 +35,8 @@ constexpr const char *kDitherIds[] = {"video.dither.original", "video.dither.hig
 constexpr const char *kGeometryIds[] = {"video.geometry.clean", "video.geometry.original"};
 constexpr int kInternalRes[] = {1, 2, 3, 4};
 constexpr int kAspects[] = {0, 1, 2, 3}; // gpu::AspectRatio
+constexpr const char *kBfiIds[] = {"video.bfi.off", "video.bfi.full", "video.bfi.beam"};
+constexpr int kBoosts[] = {0, 25, 50};
 
 template <typename T, size_t N> int indexOf(const T (&arr)[N], T v) {
   for (size_t i = 0; i < N; ++i)
@@ -59,11 +62,17 @@ template <typename T, size_t N> T step(const T (&arr)[N], T v, int dir) {
 SettingsMenu::SettingsMenu(PortSettings initial, SettingsContext ctx)
     : values_(initial), ctx_(ctx) {}
 
+bool SettingsMenu::bfiModeUsable(int m) const {
+  return gpu::bfiUsable(static_cast<gpu::BfiMode>(m), gpu::refreshMultiple(ctx_.displayHz),
+                        values_.classicFramerate, ctx_.displayVrr);
+}
+
 std::string SettingsMenu::categoryName(Category c) {
   switch (c) {
   case Category::Video: return tr("settings.category.video");
   case Category::Audio: return tr("settings.category.audio");
   case Category::Gameplay: return tr("settings.category.gameplay");
+  case Category::Motion: return tr("settings.category.motion");
   case Category::System: return tr("settings.category.system");
   default: return "";
   }
@@ -73,14 +82,22 @@ std::string SettingsMenu::chestHalf2Note() { return tr("settings.help.chest_half
 
 std::vector<Item> SettingsMenu::items() const {
   switch (category_) {
-  case Category::Video:
-    return {
+  case Category::Video: {
+    std::vector<Item> v = {
 #if !defined(__ANDROID__) // Android: always full screen, no window to choose
         Item::DisplayMode,
 #endif
         Item::Scaling,    Item::Filter, Item::Scanlines,  Item::Signal,
         Item::Curvature,  Item::Brightness, Item::Gamma, Item::Dither,
         Item::InternalRes, Item::Geometry, Item::Aspect, Item::TexturePack};
+    return v;
+  }
+  case Category::Motion: {
+    std::vector<Item> v = {Item::ClassicFramerate, Item::Bfi, Item::BfiRatio, Item::BfiBoost};
+    if (values_.bfi != 0) // the photosensitivity warning, while BFI is on
+      v.push_back(Item::BfiWarning);
+    return v;
+  }
   case Category::Audio: return {Item::Volume, Item::FastForwardAudio};
   case Category::Gameplay:
     return {Item::Confirm,    Item::Chest,   Item::ChestLimits, Item::SaveList,
@@ -207,6 +224,51 @@ Row SettingsMenu::row(Item it) const {
          v.texturePack.empty() ? tr("settings.value.texture_pack_none") : v.texturePack);
     break;
   }
+  case Item::ClassicFramerate: onOff("settings.label.classic_framerate", v.classicFramerate); break;
+  case Item::Bfi: {
+    const std::string hz = fmt::format("{}", static_cast<int>(std::lround(ctx_.displayHz)));
+    const int cur = std::clamp(v.bfi, 0, 2);
+    bool canL = false, canR = false;
+    for (int m = 0; m < 3; ++m) {
+      canL = canL || (m < cur && bfiModeUsable(m));
+      canR = canR || (m > cur && bfiModeUsable(m));
+    }
+    std::string value = tr(kBfiIds[cur]);
+    if (cur == 0 && !canR) {
+      // Nothing can run here: greyed, with why.
+      value = ctx_.displayVrr ? tr("settings.value.bfi_needs_fixed")
+              : v.classicFramerate
+                  ? tr("settings.value.bfi_needs_refresh_classic", {{"hz", hz}})
+                  : tr("settings.value.bfi_needs_refresh", {{"hz", hz}});
+      r.enabled = false;
+    } else if (cur != 0 && !bfiModeUsable(cur)) {
+      value = tr("settings.value.bfi_inactive", {{"value", value}, {"hz", hz}});
+    }
+    number("settings.label.bfi", value, canL, canR);
+    break;
+  }
+  case Item::BfiRatio: {
+    const int lit = v.bfiLit240 == 2 ? 2 : 1;
+    list("settings.label.bfi_ratio", lit - 1, 2,
+         tr(lit == 2 ? "video.bfi.ratio_2_2" : "video.bfi.ratio_1_3"));
+    // Only Full frame at 240 Hz without Classic Framerate (which splits
+    // evenly) uses it.
+    r.enabled = v.bfi == static_cast<int>(gpu::BfiMode::Full) && !v.classicFramerate &&
+                gpu::refreshMultiple(ctx_.displayHz) == 4 && !ctx_.displayVrr;
+    break;
+  }
+  case Item::BfiBoost: {
+    const int i = indexOf(kBoosts, v.bfiBoost);
+    list("settings.label.bfi_boost", i, 3,
+         v.bfiBoost == 0 ? tr("common.off") : tr("settings.value.boost", {{"value", v.bfiBoost}}));
+    r.enabled = v.bfi != 0;
+    break;
+  }
+  case Item::BfiWarning:
+    r.kind = Row::Kind::Action;
+    r.label = tr("settings.label.bfi_warning");
+    r.enabled = false;
+    break;
   case Item::Volume:
     number("common.volume", tr("settings.value.percent", {{"value", v.volumePercent}}),
            v.volumePercent > 0,
@@ -295,6 +357,18 @@ void SettingsMenu::change(Item it, int d) {
     v.texturePack = packs[std::clamp(i + d, 0, static_cast<int>(packs.size()) - 1)];
     break;
   }
+  case Item::ClassicFramerate: v.classicFramerate = !right; break;
+  case Item::Bfi: {
+    // The next mode this display can run, that way.
+    for (int m = std::clamp(v.bfi, 0, 2) + d; m >= 0 && m <= 2; m += d)
+      if (bfiModeUsable(m)) {
+        v.bfi = m;
+        break;
+      }
+    break;
+  }
+  case Item::BfiRatio: v.bfiLit240 = right ? 2 : 1; break;
+  case Item::BfiBoost: v.bfiBoost = step(kBoosts, v.bfiBoost, d); break;
   case Item::Volume: {
     const int before = v.volumePercent;
     v.volumePercent = std::clamp(v.volumePercent + 10 * d, 0, 100);
@@ -373,6 +447,11 @@ std::string SettingsMenu::help(Item it) const {
   case Item::InternalRes: return tr("settings.help.internal_res");
   case Item::Aspect: return tr("settings.help.aspect");
   case Item::TexturePack: return tr("settings.help.texture_pack");
+  case Item::ClassicFramerate: return tr("settings.help.classic_framerate");
+  case Item::Bfi: return tr("settings.help.bfi");
+  case Item::BfiRatio: return tr("settings.help.bfi_ratio");
+  case Item::BfiBoost: return tr("settings.help.bfi_boost");
+  case Item::BfiWarning: return "";
   case Item::Volume: return tr("settings.help.volume");
   case Item::FastForwardAudio: return tr("settings.help.ff_audio");
   case Item::Confirm: return tr("settings.help.confirm");

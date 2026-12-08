@@ -26,6 +26,12 @@ This file lists all code in this repository that came from other projects, and t
 - **Source:** the "lowbias32" integer hash finaliser by Chris Wellons (https://github.com/skeeto/hash-prospector), whose shifts and multipliers it uses.
 - **License:** public domain (Unlicense). The rest of the video-signal emulation (NTSC YIQ encoding, band-limiting, subcarrier crosstalk) is our own code, written from the NTSC signal's physics. No NTSC shader or filter library was used, including blargg's nes_ntsc/snes_ntsc.
 
+### CRT beam simulator (`ps1recomp/ps1Runtime/shaders/screen_filters.glsl`, `beamSimulate`)
+- **Source:** https://github.com/blurbusters/crt-beam-simulator (`crt-simulator.glsl`, commit 734786a)
+- **Copyright:** © 2024 Mark Rejhon (Blur Busters) & Timothy Lottes
+- **License:** MIT. The notice: "Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions: The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE."
+- **What:** the black frame insertion "Beam simulation" mode: its interval-overlap model of a rolling CRT scan (each pixel's light for one 60 Hz period emitted as a pulse that starts when the beam reaches its row and lasts as long as its brightness needs) and its sRGB/linear conversions, adapted into `beamSimulate` (vectorised, driven per display refresh by the presenter instead of a free-running frame counter, without the shadertoy harness, split screen or LCD anti-retention drift). Used by both presenters (Vulkan SPIR-V via `present.frag`, desktop GL and GLES via `renderer_opengl.cpp`).
+
 ### Libraries used by ps1-recomp (`ps1recomp/third_party/`, git submodules)
 
 | Library | Source | License |

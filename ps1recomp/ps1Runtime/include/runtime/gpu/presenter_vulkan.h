@@ -30,6 +30,8 @@ public:
 
   bool init(const std::string &windowTitle) override;
   void renderFrame() override;
+  void setPaced(bool on) override;
+  int64_t awaitRefresh() override;
   void destroy() override;
   const char *name() const override { return "Vulkan"; }
   SDL_Window *window() const override { return window_; }
@@ -66,6 +68,19 @@ private:
   std::vector<Color16> snapVram_; // VRAM of the snapshot being presented
   std::vector<uint8_t> capRgb_;    // composed picture for capture()
   bool filterWarned_ = false;      // logged that filters are unavailable
+  // Paced presentation (frame_pacing.h): the image awaitRefresh() acquired,
+  // and when; the picture on show (held between pictures) and the one
+  // before it (the beam simulation's previous period).
+  bool ensureSwapchain();
+  bool acquire(uint32_t &idx, bool wait);
+  void dropAcquired();
+  bool acquired_ = false;
+  uint32_t acquiredIdx_ = 0;
+  int64_t acquiredAt_ = 0;
+  bool havePic_ = false, picHost_ = false;
+  uint32_t picW_ = 0, picH_ = 0, picScale_ = 1, prevW_ = 0, prevH_ = 0;
+  DisplayState picDs_{};
+  std::vector<uint8_t> prevRgb_;
 };
 
 } // namespace ps1::gpu

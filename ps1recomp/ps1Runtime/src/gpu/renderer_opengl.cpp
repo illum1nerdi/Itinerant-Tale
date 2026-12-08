@@ -93,11 +93,21 @@ uniform float uFrame;
 uniform int uStage; // 0: screen filter, 1: video-signal pass
 uniform vec2 uAdjust; // brightness gain, inverse gamma exponent
 uniform float uRes;   // texels per PS1 pixel (the internal resolution)
+// Black frame insertion, beam simulation (frame_pacing.h): sub-frame,
+// refreshes per 60 Hz (< 2: off), light gain, 1 when prevTex holds the
+// previous 60 Hz period's picture (at (0,0), same size and scale).
+uniform vec4 uBeam;
+uniform sampler2D prevTex;
+uniform vec2 uPrevTexSize;
+bool gPrev = false; // source reads come from prevTex
 
 // One PS1 pixel; at an internal resolution, the bilinear sample at its
 // centre (the average of its middle texels).
 vec3 srcFetch(ivec2 p) {
     p = clamp(p, ivec2(0), ivec2(uSrcSize) - 1);
+    if (gPrev)
+        return uRes <= 1.0 ? texelFetch(prevTex, p, 0).rgb
+                           : texture(prevTex, (vec2(p) + 0.5) * uRes / uPrevTexSize).rgb;
     if (uRes <= 1.0)
         return texelFetch(srcTex, ivec2(uOrigin) + p, 0).rgb;
     return texture(srcTex, (uOrigin + (vec2(p) + 0.5) * uRes) / uTexSize).rgb;
@@ -106,6 +116,9 @@ vec3 srcFetch(ivec2 p) {
 // p in PS1 pixels. Stays inside the picture, so the other framebuffer never
 // bleeds in.
 vec3 srcLinear(vec2 p) {
+    if (gPrev)
+        return texture(prevTex, clamp(p * uRes, vec2(0.5), uSrcSize * uRes - 0.5) /
+                                uPrevTexSize).rgb;
     return texture(srcTex, (uOrigin + clamp(p * uRes, vec2(0.5), uSrcSize * uRes - 0.5)) /
                            uTexSize).rgb;
 }
@@ -115,8 +128,19 @@ static const char *FRAGMENT_SHADER_MAIN = R"(
 void main() {
     if (uStage == 1) // drawn with the viewport at (0,0), one fragment per PS1 pixel
         FragColor = vec4(signalPixel(ivec2(gl_FragCoord.xy)), 1.0);
-    else
-        FragColor = vec4(adjustColor(screenFilter(TexCoord, gl_FragCoord.xy - uOutOrigin)), 1.0);
+    else {
+        vec3 c = adjustColor(screenFilter(TexCoord, gl_FragCoord.xy - uOutOrigin));
+        if (uBeam.y > 1.5) {
+            vec3 prev = c;
+            if (uBeam.w > 0.5) {
+                gPrev = true;
+                prev = adjustColor(screenFilter(TexCoord, gl_FragCoord.xy - uOutOrigin));
+                gPrev = false;
+            }
+            c = beamSimulate(c, prev, TexCoord.y, uBeam.x, uBeam.y, uBeam.z);
+        }
+        FragColor = vec4(c, 1.0);
+    }
 }
 )";
 
@@ -441,7 +465,7 @@ RendererOpenGL::Source RendererOpenGL::uploadSnapshot() {
 // picture through `filter` into its rectangle (layoutPicture, by the
 // filter's scaling).
 void RendererOpenGL::drawPicture(const Source &srcIn, int fbW, int fbH,
-                                 const FilterParams &filter) {
+                                 const FilterParams &filter, const Beam &beam) {
   Source src = srcIn;
   auto setUniforms = [&](const Source &s, float outW, float outH, float outX, float outY,
                          int stage) {
@@ -467,7 +491,19 @@ void RendererOpenGL::drawPicture(const Source &srcIn, int fbW, int fbH,
                 static_cast<float>(filter.frame & 0xFFFF));
     glUniform1i(glGetUniformLocation(shaderProgram_, "uStage"), stage);
     glUniform2f(glGetUniformLocation(shaderProgram_, "uAdjust"),
-                brightnessGain(filter.brightness), gammaExponent(filter.gamma));
+                brightnessGain(filter.brightness) * (stage == 0 ? beam.boost : 1.0f),
+                gammaExponent(filter.gamma));
+    // The beam simulation runs in the filter pass only; its previous
+    // picture only when the source is the game's own (not the signal pass).
+    const bool prev = stage == 0 && beam.prev && s.tex != sigTex_;
+    glUniform4f(glGetUniformLocation(shaderProgram_, "uBeam"), beam.phase,
+                stage == 0 ? beam.frames : 0.0f, beam.gain, prev ? 1.0f : 0.0f);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, prevTex_);
+    glUniform1i(glGetUniformLocation(shaderProgram_, "prevTex"), 1);
+    glUniform2f(glGetUniformLocation(shaderProgram_, "uPrevTexSize"), static_cast<float>(kPrevW),
+                static_cast<float>(kPrevH));
+    glActiveTexture(GL_TEXTURE0);
   };
 
   // Video signal: a pass at PS1 resolution into sigTex_, which the filter
@@ -519,26 +555,129 @@ void RendererOpenGL::renderFrame() {
       return; // tried again next frame (glContext_ still differs)
     fmt::print("[RendererGL] GL context replaced: made its resources again\n");
     glContext_ = cur;
-    SDL_GL_SetSwapInterval(0);
+    prevTex_ = readFbo_ = prevFbo_ = 0;
+    havePic_ = false;
+    SDL_GL_SetSwapInterval(paced_ ? 1 : 0);
   }
   // A new EGL surface (after the app was away) may come back with the
   // default swap interval (1): set ours again on the first frame back.
   if (foreground_.exchange(false, std::memory_order_relaxed))
-    SDL_GL_SetSwapInterval(0);
+    SDL_GL_SetSwapInterval(paced_ ? 1 : 0);
 #endif
+  const RefreshPlan plan = takePlan();
+  if (swapDirty_) {
+    swapDirty_ = false;
+    SDL_GL_SetSwapInterval(paced_ ? 1 : 0);
+    havePic_ = false;
+  }
   int w, h;
   SDL_GL_GetDrawableSize(window_, &w, &h); // pixels, not points (HiDPI)
 #if defined(PS1_GLES)
   if (w <= 0 || h <= 0)
     return; // no surface
 #endif
-  const Source src = uploadSnapshot();
+  if (paced_ && !plan.lit) {
+    // Black frame insertion: a black refresh.
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glViewport(0, 0, w, h);
+    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT);
+    swapPaced();
+    return;
+  }
+  // Paced, a held picture (Classic Framerate, the refreshes between two
+  // pictures) is drawn from the textures as they are.
+  Source src;
+  if (!paced_ || plan.newPicture || !havePic_) {
+    if (paced_ && havePic_ && plan.beam)
+      copyToPrev(lastSrc_); // before the upload overwrites it
+    src = uploadSnapshot();
+    lastSrc_ = src;
+    havePic_ = true;
+  } else {
+    src = lastSrc_;
+  }
   FilterParams params = filterSettings().params();
   // The subcarrier phase flips every emulated VBlank (field), so dot crawl
   // follows the game's frame rate, not the host's.
   params.frame = ps1::psyq::psyq_state().vsyncCounter.load(std::memory_order_relaxed);
-  drawPicture(src, w, h, params);
+  Beam beam;
+  if (paced_) {
+    if (plan.beam) {
+      beam.phase = static_cast<float>(plan.beamPhase);
+      beam.frames = static_cast<float>(plan.beamFrames);
+      beam.gain = std::min(1.0f, 0.7f * plan.gain);
+      beam.prev = !plan.beamPrevSame && prevValid_ && prevW_ == src.w && prevH_ == src.h &&
+                  prevScale_ == src.scale;
+    } else {
+      beam.boost = plan.gain;
+    }
+  }
+  drawPicture(src, w, h, params, beam);
+  swapPaced();
+}
+
+void RendererOpenGL::setPaced(bool on) {
+  if (on != paced_) {
+    paced_ = on;
+    swapDirty_ = true; // swap interval 1 / 0, set on the GL thread
+  }
+}
+
+int64_t RendererOpenGL::awaitRefresh() {
+  // Paced, the previous swap already waited for its refresh (swapPaced);
+  // 0 when there was none since (no surface): the caller keeps time.
+  if (!paced_)
+    return steadyNowNs();
+  const int64_t t = lastSwapNs_;
+  lastSwapNs_ = 0;
+  return t;
+}
+
+// Swap; paced, then wait until the frame is on screen (no frame queued
+// behind it), and note when.
+void RendererOpenGL::swapPaced() {
   SDL_GL_SwapWindow(window_);
+  if (paced_) {
+    glFinish();
+    lastSwapNs_ = steadyNowNs();
+  }
+}
+
+// The picture `s` into prevTex_ at (0,0): the beam simulation's previous
+// 60 Hz period.
+void RendererOpenGL::copyToPrev(const Source &s) {
+  prevValid_ = false;
+  const int tw = s.w * s.scale, th = s.h * s.scale;
+  if (tw <= 0 || th <= 0 || tw > kPrevW || th > kPrevH)
+    return;
+  if (!prevTex_) {
+    glGenTextures(1, &prevTex_);
+    glBindTexture(GL_TEXTURE_2D, prevTex_);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, kPrevW, kPrevH, 0, GL_RGBA, GL_UNSIGNED_BYTE,
+                 nullptr);
+    glGenFramebuffers(1, &readFbo_);
+    glGenFramebuffers(1, &prevFbo_);
+    glBindFramebuffer(GL_FRAMEBUFFER, prevFbo_);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, prevTex_, 0);
+  }
+  glBindFramebuffer(GL_READ_FRAMEBUFFER, readFbo_);
+  glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, s.tex, 0);
+  glBindFramebuffer(GL_DRAW_FRAMEBUFFER, prevFbo_);
+  if (glCheckFramebufferStatus(GL_READ_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE &&
+      glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE) {
+    const int x = static_cast<int>(s.x), y = static_cast<int>(s.y);
+    glBlitFramebuffer(x, y, x + tw, y + th, 0, 0, tw, th, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    prevValid_ = true;
+    prevW_ = s.w;
+    prevH_ = s.h;
+    prevScale_ = s.scale;
+  }
+  glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
 
 bool RendererOpenGL::capture(const std::vector<FilterParams> &filters, uint32_t w, uint32_t h,
@@ -568,7 +707,13 @@ bool RendererOpenGL::capture(const std::vector<FilterParams> &filters, uint32_t 
     // saved under the signal's name: leave it empty (failed).
     if (filters[i].signal != VideoSignal::Rgb && !sigFbo_)
       continue;
-    drawPicture(src, static_cast<int>(w), static_cast<int>(h), filters[i]);
+    Beam beam; // PS1_SHOT_BEAM: a beam-simulation sub-frame
+    int phase = 0, frames = 0;
+    if (shotBeam(phase, frames)) {
+      beam.phase = static_cast<float>(phase);
+      beam.frames = static_cast<float>(frames);
+    }
+    drawPicture(src, static_cast<int>(w), static_cast<int>(h), filters[i], beam);
     // GL rows run bottom-up.
     glReadPixels(0, 0, static_cast<GLsizei>(w), static_cast<GLsizei>(h), GL_RGBA,
                  GL_UNSIGNED_BYTE, flipped.data());
@@ -646,6 +791,12 @@ void RendererOpenGL::destroy() {
   if (sigTex_) {
     glDeleteTextures(1, &sigTex_);
     sigTex_ = 0;
+  }
+  if (prevTex_) {
+    glDeleteTextures(1, &prevTex_);
+    glDeleteFramebuffers(1, &readFbo_);
+    glDeleteFramebuffers(1, &prevFbo_);
+    prevTex_ = readFbo_ = prevFbo_ = 0;
   }
 
   if (glContext_) {

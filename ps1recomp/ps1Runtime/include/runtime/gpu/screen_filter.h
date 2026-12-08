@@ -145,6 +145,14 @@ struct FilterSettings {
   /// Brightness (-1..1) and gamma (0.5..2); neutral 0 and 1 (F8 / F10).
   std::atomic<float> brightness{0.0f};
   std::atomic<float> gamma{1.0f};
+  /// Black frame insertion (a BfiMode, frame_pacing.h; live), lit
+  /// refreshes per 60 Hz at 240 Hz in Full frame (1: 1+3, 2: 2+2), the
+  /// brightness boost (percent: 0, 25, 50) and Classic Framerate (30 fps
+  /// output). Any of BFI / Classic on paces presents to the display.
+  std::atomic<int> bfi{0};
+  std::atomic<int> bfiLit240{1};
+  std::atomic<int> bfiBoost{0};
+  std::atomic<bool> classicFramerate{false};
 
   ScreenFilter current() const {
     return static_cast<ScreenFilter>(filter.load(std::memory_order_relaxed));
@@ -192,7 +200,8 @@ struct FilterSettings {
 FilterSettings &filterSettings();
 
 /// Applies controls.toml's [display] table (`filter`, `scanline_strength`,
-/// `crt_curvature`, `brightness`, `gamma`, `signal`, `mode`, `scaling`, `dithering`, `geometry`, `internal_resolution`, `aspect_ratio`; the retired `true_color`
+/// `crt_curvature`, `brightness`, `gamma`, `signal`, `mode`, `scaling`, `dithering`, `geometry`, `internal_resolution`, `aspect_ratio`, `black_frame_insertion`, `bfi_ratio`, `bfi_boost`,
+/// `classic_framerate`; the retired `true_color`
 /// and `dither` keys are accepted and ignored) to `s`. Bad entries are described in `errors` and
 /// skipped. Returns the number of entries applied.
 int applyDisplayToml(std::string_view text, FilterSettings &s, std::vector<std::string> &errors);

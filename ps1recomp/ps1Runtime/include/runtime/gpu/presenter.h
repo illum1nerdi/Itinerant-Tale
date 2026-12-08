@@ -4,6 +4,7 @@
 // Vulkan (the default) and OpenGL (the fallback: desktop GL 3.3, or GLES 3.0
 // on Android). See makePresenter.
 
+#include "runtime/gpu/frame_pacing.h"
 #include "runtime/gpu/gpu.h"
 #include "runtime/gpu/screen_filter.h"
 #include <SDL2/SDL.h>
@@ -25,8 +26,27 @@ public:
   // the caller may then destroy() this presenter and try another.
   virtual bool init(const std::string &windowTitle) = 0;
 
-  // Show the display snapshot taken at the last VBlank.
+  // Show the display snapshot taken at the last VBlank. Paced (setPaced),
+  // after setPlan(): what that plan says (a held picture, black, a beam
+  // sub-frame); without a fresh plan, the snapshot, lit.
   virtual void renderFrame() = 0;
+
+  // Display-paced presentation (frame_pacing.h): true presents once per
+  // display refresh (Vulkan FIFO, GL swap interval 1) with at most one
+  // frame queued; false (the default) presents unpaced, as soon as a frame
+  // exists. Takes effect at the next frame.
+  virtual void setPaced(bool on) { paced_ = on; }
+  bool paced() const { return paced_; }
+  // Paced: waits until the next display refresh begins (the previous
+  // present is on screen and its image free) and returns that time, steady
+  // ns; 0 when there was nothing to wait on (a minimised window). Unpaced:
+  // returns at once.
+  virtual int64_t awaitRefresh() { return steadyNowNs(); }
+  // Paced: the plan for the next renderFrame().
+  void setPlan(const RefreshPlan &p) {
+    plan_ = p;
+    planFresh_ = true;
+  }
 
   // Backend-specific event hook (the main loop owns SDL_PollEvent).
   virtual bool processEvents() { return true; }
@@ -50,6 +70,17 @@ public:
                        std::vector<std::vector<uint8_t>> &images) {
     (void)filters, (void)w, (void)h, (void)images;
     return false;
+  }
+
+protected:
+  bool paced_ = false;
+  RefreshPlan plan_;
+  bool planFresh_ = false;
+  // The plan for this frame (consumed): a fresh one, else a lit new picture.
+  RefreshPlan takePlan() {
+    RefreshPlan p = planFresh_ ? plan_ : RefreshPlan{};
+    planFresh_ = false;
+    return p;
   }
 };
 
