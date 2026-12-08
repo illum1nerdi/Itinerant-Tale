@@ -1271,7 +1271,7 @@ static void announceController(SDL_GameController *pad) {
                  ps1::input::padFamilyFromSdlType(SDL_GameControllerGetType(pad))));
   printControllerBindings();
   SDL_SetWindowTitle(g_hostWindow,
-                     fmt::format("ps1Recomp - controller: {}",
+                     fmt::format("Itinerant Tale - controller: {}",
                                  name ? name : "connected")
                          .c_str());
 }
@@ -3817,7 +3817,7 @@ int main(int argc, char *argv[]) {
   // Initialize renderer (creates window + OpenGL context)
   // Vulkan by default, OpenGL as the fallback (see makePresenter).
   std::unique_ptr<ps1::gpu::Presenter> presenter =
-      ps1::gpu::makePresenter(gpu, renderer_name, "ps1Recomp");
+      ps1::gpu::makePresenter(gpu, renderer_name, "Itinerant Tale");
   if (!presenter) {
     fmt::print(stderr, "Failed to initialize a presenter (Vulkan or OpenGL)!\n");
     SDL_Quit();
@@ -6626,7 +6626,7 @@ int main(int argc, char *argv[]) {
         held.releaseSource(ps1::input::HeldButtons::RightStick, padSink);
         fmt::print("[Input] GameController disconnected ({} left)\n", gamepads.size());
         if (gamepads.empty()) {
-          SDL_SetWindowTitle(g_hostWindow, "ps1Recomp");
+          SDL_SetWindowTitle(g_hostWindow, "Itinerant Tale");
           notePromptChange(promptDevice.onAllPadsRemoved(eventMs));
           touchPrompts(promptDevice, eventMs);
         } else {
