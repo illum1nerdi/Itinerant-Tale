@@ -329,7 +329,9 @@ def check_pixels(run_dir, log, chk):
     line (e.g. 'map button'). Needs `shots` > 0. `image = "hires"` checks the
     N x / widescreen pictures (hires_*.png) instead; `min_width`/`max_width`
     bound each shot's width (a 4:3 screen in widescreen has no wide picture)
-    and `allow_none` passes a range without shots. Returns problem strings."""
+    and `allow_none` passes a range without shots; `green_over_red = d` also
+    needs g >= r + d (a green tint over any background). Returns problem
+    strings."""
     name = chk.get("name", "pixels")
     lo, hi = script_vsync(log, chk["from"]), script_vsync(log, chk["to"])
     if lo is None or hi is None:
@@ -361,9 +363,10 @@ def check_pixels(run_dir, log, chk):
         pixels = (crop.get_flattened_data() if hasattr(crop, "get_flattened_data")
                   else crop.getdata())
         n = 0
+        gor = chk.get("green_over_red")
         for r, g, b in pixels:
             if (rmin[0] <= r <= rmax[0] and rmin[1] <= g <= rmax[1]
-                    and rmin[2] <= b <= rmax[2]):
+                    and rmin[2] <= b <= rmax[2] and (gor is None or g >= r + gor)):
                 n += 1
         if n < chk.get("min", 0) or n > chk.get("max", 1 << 30):
             problems.append(f"{name}: {n} matching pixels in {os.path.basename(path)} "
