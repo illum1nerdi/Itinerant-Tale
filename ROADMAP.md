@@ -539,6 +539,18 @@ Order matters here. Reach gameplay first, then do controller support **before an
   - **In-game:** a "Settings" bar on the main menu screen (the one with Status / Items / etc.), drawn like the game's other bars (same frame, font, cursor and sounds), opening the port settings over the paused game.
     - Again only if it matches the native bars. Pause semantics: the game stays paused; settings that need a restart say so.
   - *Done when:* side-by-side shots show the new entries indistinguishable in style from the originals at 1x and 3x. The title entry and the in-game bar open Settings with only a controller. Regress covers both.
+- [ ] **Remove SOUND and VIBRATION from the title menu (user request, 2026-12-08).** Both are set from their own categories in the port's Settings menu (Audio, Controller) instead.
+  - Hide the two entries so the title menu's cursor skips them and the remaining entries close up, with the same spacing and animation as the original. Do this together with the SETTINGS-entry work above: both rebuild the title menu's slot layout.
+  - The game's own sound mode (stereo/mono) and vibration flag must still be honoured: Settings writes them where the game reads them, so saves and in-game behaviour are unchanged.
+  - *Done when:* title-screen shots at 1x and 3x show no SOUND/VIBRATION entries and no gaps. The Settings Audio and Controller pages change the same game flags, checked in RAM. Regress covers the title menu.
+- [ ] **Force feedback: translate the game's DualShock rumble into modern rumble (user request, 2026-12-08).** No rumble support exists yet.
+  - Catch the pad's actuator bytes (the small and large motor values the game sends with each pad poll once analog/vibration is enabled) in the SIO pad emulation, and drive `SDL_GameControllerRumble` (or the trigger and haptic APIs where present).
+    - Small motor: on/off, mapped to the high-frequency motor.
+    - Large motor: 0-255, mapped to the low-frequency motor.
+    - Refresh every frame, with a short timeout so the rumble stops if the game stops polling.
+  - Honour the game's vibration flag. A Settings > Controller option gives rumble on/off and a strength scale (0-100%), stored in settings.toml. Android uses the device vibrator when no controller is present (optional).
+  - Use the `mips-analyst` agent to confirm how VS sends motor values (the pad-setup and actuator-alignment calls in BOOT/BATTLE).
+  - *Done when:* a lockstep log shows motor values arriving during a fight hit and a trap, a real controller rumbles for them, the Settings toggle stops it, and regress checks the decoded values in a fight checkpoint.
 - [ ] **First Boot menu (user request, 2026-12-06).** A one-time setup screen the first time the game is run.
   - **First version merged 2026-12-07:**
     - `settings.toml` beside the memcards, layered over controls.toml;
