@@ -610,6 +610,8 @@ void GPU::shadowTriangle(const HiResTri &in) {
       (roomPoly(in) || (texUse_.tex && modelPoly(in)) || charPoly(in)))
     return; // a replaced model's polygon: the replacement draws instead
   HiResTri tri = in;
+  if (modelrep::gtecap::g_on && !roomZ_.empty() && roomZAny())
+    primDepth(tri); // (PS1_ROOM_LEGACY: the room's buffer is never made)
   if (tri.textured && texUse_.rep) {
     tri.rep = texUse_.rep;
     tri.repU0 = texUse_.u0;
@@ -1299,30 +1301,89 @@ void GPU::drawModel(const modelrep::Model &m, const ModelInst &inst,
                 {hrVram_.data(), static_cast<size_t>(VRAM_WIDTH) * n,
                  static_cast<size_t>(VRAM_HEIGHT) * n, drawAreaX1_ * n, drawAreaY1_ * n,
                  drawAreaX2_ * n + n - 1, drawAreaY2_ * n + n - 1, true, 0, 0},
-                true, drawOffsetX_, drawOffsetY_, blend);
+                true, drawOffsetX_, drawOffsetY_, blend,
+                inst.vcol ? &roomZFor(hrVram_.data()) : nullptr);
   if (wideActive()) { // the wide buffer: the unsqueezed X
     const int sl = currentSlot();
     if (sl < 0)
       return;
     const RasterTarget t = wideTarget(sl);
     rasterModel(m, inst, s, light, t, false, drawOffsetX_ - t.dOffX + primShift(sl),
-                drawOffsetY_ - t.dOffY, blend);
+                drawOffsetY_ - t.dOffY, blend, inst.vcol ? &roomZFor(t.pix) : nullptr);
   }
+}
+
+modelrep::depth::Buffer &GPU::roomZFor(const void *target) {
+  for (auto &b : roomZ_)
+    if (b.target == target)
+      return b;
+  if (roomZ_.size() >= 8) // (a slot count never gets here)
+    return roomZ_[0];
+  roomZ_.emplace_back();
+  roomZ_.back().target = target;
+  return roomZ_.back();
+}
+
+const modelrep::depth::Buffer *GPU::roomZLive(const void *target) const {
+  for (const auto &b : roomZ_)
+    if (b.target == target)
+      return b.vblank == vblanks_ ? &b : nullptr;
+  return nullptr;
+}
+
+void GPU::primDepth(HiResTri &tri) const {
+  // Each vertex's 1/z from the GTE state that projected it: found by its
+  // screen word, and only believed if that state puts the input vector
+  // within two pixels of the vertex (a word is shared by whatever else
+  // landed on the same pixel).
+  tri.hasIz = false;
+  float iz[3];
+  for (int i = 0; i < 3; ++i) {
+    const int px = tri.v[i].x - drawOffsetX_, py = tri.v[i].y - drawOffsetY_;
+    const uint32_t word = (static_cast<uint32_t>(static_cast<uint16_t>(py)) << 16) |
+                          static_cast<uint16_t>(px);
+    modelrep::gtecap::Hit h;
+    double z;
+    // (A word the room itself projected may be a room vertex sharing the pixel: no depth then.)
+    if (!modelrep::gtecap::lookup(word, h) || h.snap.id == roomBind_.cam.id ||
+        !modelrep::depth::matches(h.snap, h.v, px, py, 2.0, z))
+      return;
+    iz[i] = static_cast<float>(1.0 / z);
+  }
+  std::copy_n(iz, 3, tri.iz);
+  tri.hasIz = true;
 }
 
 void GPU::rasterModel(const modelrep::Model &m, const ModelInst &inst,
                       const modelrep::gtecap::Snap &s, Color24 light, const RasterTarget &t,
-                      bool squeezed, double xOff, double yOff, int blend) {
+                      bool squeezed, double xOff, double yOff, int blend,
+                      modelrep::depth::Buffer *shared) {
   const int n = hrScale_;
   const double ofx = s.ofx / 65536.0, ofy = s.ofy / 65536.0, H = s.h;
   const double sq = squeezed && s.sqDen ? static_cast<double>(s.sqNum) / s.sqDen : 1.0;
   const bool bilinear = filterSettings().current() == ScreenFilter::Bilinear;
   struct PV {
     double x, y, iz;
+    double c[3]; // camera space (for the near-plane clip)
     float shade;
     float col[3];
-    bool ok;
+    bool ok;    // not a hidden body part
+    bool front; // in front of the near plane (x, y, iz are valid)
   };
+  // Triangles are clipped to this camera depth (GTE units): vertices behind
+  // it have no projection.
+  constexpr double kNear = 8.0;
+  bool crosses = false; // a triangle may reach past its vertices' projection
+  // PS1_ROOM_LEGACY=1 (diagnostic, for A/B pictures): a room draws as it
+  // did before the depth ordering and the near-plane clip: painter's order
+  // at its first polygon, a triangle with a corner behind the eye dropped.
+  static const bool legacy = [] {
+    const char *e = std::getenv("PS1_ROOM_LEGACY");
+    return e && *e && *e != '0';
+  }();
+  const bool legacyRoom = legacy && inst.vcol;
+  if (legacyRoom)
+    shared = nullptr;
   // The target region the model covers: its own z-buffer (nearer wins).
   const int cx0 = std::max(0, t.clipX0), cy0 = std::max(0, t.clipY0);
   const int cx1 = std::min(static_cast<int>(t.stride) - 1, t.clipX1);
@@ -1371,15 +1432,11 @@ void GPU::rasterModel(const modelrep::Model &m, const ModelInst &inst,
       for (int r = 0; r < 3; ++r)
         c[r] = R[r * 3] * p[0] + R[r * 3 + 1] * p[1] + R[r * 3 + 2] * p[2] + T[r];
       PV &v = pv[i];
-      v.ok = c[2] >= 1.0 && !hidden;
+      v.ok = !hidden;
+      std::copy_n(c, 3, v.c);
+      v.front = c[2] >= kNear;
       if (!v.ok)
         continue;
-      double sx = ofx + H * c[0] / c[2];
-      sx = ofx + (sx - ofx) * sq;
-      const double sy = ofy + H * c[1] / c[2];
-      v.x = (sx + xOff - 0.5) * n;
-      v.y = (sy + yOff - 0.5) * n;
-      v.iz = 1.0 / c[2];
       // Shading: the game's colour for the weapon, darker where the surface
       // turns away from the eye.
       // (Normals go through R's cofactor matrix, its inverse transpose up
@@ -1407,22 +1464,50 @@ void GPU::rasterModel(const modelrep::Model &m, const ModelInst &inst,
         if (!me.col.empty())
           std::copy_n(&me.col[i * 3], 3, v.col);
       }
+      if (!v.front) {
+        crosses = true;
+        continue;
+      }
+      double sx = ofx + H * c[0] / c[2];
+      sx = ofx + (sx - ofx) * sq;
+      const double sy = ofy + H * c[1] / c[2];
+      v.x = (sx + xOff - 0.5) * n;
+      v.y = (sy + yOff - 0.5) * n;
+      v.iz = 1.0 / c[2];
       bx0 = std::min(bx0, v.x);
       by0 = std::min(by0, v.y);
       bx1 = std::max(bx1, v.x);
       by1 = std::max(by1, v.y);
     }
   }
-  const int zx0 = std::max<int>(cx0, static_cast<int>(std::floor(std::max(bx0, -1e6)))),
-            zy0 = std::max<int>(cy0, static_cast<int>(std::floor(std::max(by0, -1e6))));
-  const int zx1 = std::min<int>(cx1, static_cast<int>(std::ceil(std::min(bx1, 1e6)))),
-            zy1 = std::min<int>(cy1, static_cast<int>(std::ceil(std::min(by1, 1e6))));
+  // The z-buffer's region: the model's bounds, or the whole clip rectangle
+  // (a shared buffer; a triangle cut by the near plane reaches anywhere).
+  int zx0, zy0, zx1, zy1;
+  if (shared || crosses) {
+    zx0 = cx0;
+    zy0 = cy0;
+    zx1 = cx1;
+    zy1 = cy1;
+  } else {
+    zx0 = std::max<int>(cx0, static_cast<int>(std::floor(std::max(bx0, -1e6))));
+    zy0 = std::max<int>(cy0, static_cast<int>(std::floor(std::max(by0, -1e6))));
+    zx1 = std::min<int>(cx1, static_cast<int>(std::ceil(std::min(bx1, 1e6))));
+    zy1 = std::min<int>(cy1, static_cast<int>(std::ceil(std::min(by1, 1e6))));
+  }
   if (zx0 > zx1 || zy0 > zy1)
     return;
   const int zw = zx1 - zx0 + 1, zh = zy1 - zy0 + 1;
-  if (static_cast<int64_t>(zw) * zh > (int64_t{1} << 24))
+  if (static_cast<int64_t>(zw) * zh > (int64_t{1} << 26))
     return; // (a model filling the whole screen many times over: skip)
-  std::vector<float> zb(static_cast<size_t>(zw) * zh, 0.0f);
+  std::vector<float> zLocal;
+  float *zb;
+  if (shared) { // the game's later primitives test against it (shadowTriangle)
+    shared->reset(t.pix, zx0, zy0, zw, zh, vblanks_);
+    zb = shared->z.data();
+  } else {
+    zLocal.assign(static_cast<size_t>(zw) * zh, 0.0f);
+    zb = zLocal.data();
+  }
   const bool maskCheck = maskCheck_;
   const uint16_t maskSet = maskSet_;
   for (size_t mi = 0; mi < m.meshes.size(); ++mi) {
@@ -1458,22 +1543,24 @@ void GPU::rasterModel(const modelrep::Model &m, const ModelInst &inst,
       for (int k = 0; k < 4; ++k)
         out[k] = (a[k] * (1 - fx) + b[k] * fx) * (1 - fy) + (c[k] * (1 - fx) + d[k] * fx) * fy;
     };
-    for (size_t ti = 0; ti + 2 < me.idx.size(); ti += 3) {
-      const uint32_t i0 = me.idx[ti], i1 = me.idx[ti + 1], i2 = me.idx[ti + 2];
-      const PV &a = pv[i0], &b = pv[i1], &c = pv[i2];
-      if (!a.ok || !b.ok || !c.ok)
-        continue; // behind the eye (no near-plane clipping)
+    // A projected triangle corner: screen position, 1/z, raw UV, shading.
+    struct RV {
+      double x, y, iz, u, v;
+      float shade;
+      float col[3];
+    };
+    auto emit = [&](const RV &a, const RV &b, const RV &c) {
       const double area = (c.x - a.x) * (b.y - a.y) - (c.y - a.y) * (b.x - a.x);
       if (std::abs(area) < 1e-9)
-        continue;
+        return;
       const double inv = 1.0 / area;
       const int x0 = std::max(zx0, static_cast<int>(std::ceil(std::min({a.x, b.x, c.x})))),
                 x1 = std::min(zx1, static_cast<int>(std::floor(std::max({a.x, b.x, c.x})))),
                 y0 = std::max(zy0, static_cast<int>(std::ceil(std::min({a.y, b.y, c.y})))),
                 y1 = std::min(zy1, static_cast<int>(std::floor(std::max({a.y, b.y, c.y}))));
-      const double u0 = me.uv[i0 * 2] * a.iz, v0 = me.uv[i0 * 2 + 1] * a.iz;
-      const double u1 = me.uv[i1 * 2] * b.iz, v1 = me.uv[i1 * 2 + 1] * b.iz;
-      const double u2 = me.uv[i2 * 2] * c.iz, v2 = me.uv[i2 * 2 + 1] * c.iz;
+      const double u0 = a.u * a.iz, v0 = a.v * a.iz;
+      const double u1 = b.u * b.iz, v1 = b.v * b.iz;
+      const double u2 = c.u * c.iz, v2 = c.v * c.iz;
       for (int sy = y0; sy <= y1; ++sy) {
         const size_t rowIdx = static_cast<size_t>(sy % static_cast<int>(t.rows)) * t.stride;
         const uint32_t pixRow = static_cast<uint32_t>((sy / n) % VRAM_HEIGHT) * VRAM_WIDTH;
@@ -1527,6 +1614,55 @@ void GPU::rasterModel(const modelrep::Model &m, const ModelInst &inst,
           dst.raw = static_cast<uint16_t>(r5 | (g5 << 5) | (b5 << 10) | maskSet);
         }
       }
+    };
+    // Each triangle: whole if all its corners are in front of the near plane,
+    // cut to it (the polygon's corners, then a fan) if some are, else out.
+    auto corner = [&](const PV &p, uint32_t i) {
+      RV r{p.x, p.y, p.iz, me.uv[i * 2], me.uv[i * 2 + 1], p.shade, {p.col[0], p.col[1], p.col[2]}};
+      return r;
+    };
+    for (size_t ti = 0; ti + 2 < me.idx.size(); ti += 3) {
+      const uint32_t i0 = me.idx[ti], i1 = me.idx[ti + 1], i2 = me.idx[ti + 2];
+      const PV &a = pv[i0], &b = pv[i1], &c = pv[i2];
+      if (!a.ok || !b.ok || !c.ok)
+        continue; // (a body part the game doesn't draw)
+      if (legacyRoom && !(a.front && b.front && c.front))
+        continue;
+      if (a.front && b.front && c.front) {
+        emit(corner(a, i0), corner(b, i1), corner(c, i2));
+        continue;
+      }
+      if (!a.front && !b.front && !c.front)
+        continue;
+      modelrep::clip::Vert in[3], poly[4];
+      const PV *pp[3] = {&a, &b, &c};
+      const uint32_t ii[3] = {i0, i1, i2};
+      for (int k = 0; k < 3; ++k) {
+        std::copy_n(pp[k]->c, 3, in[k].c);
+        in[k].a[0] = me.uv[ii[k] * 2];
+        in[k].a[1] = me.uv[ii[k] * 2 + 1];
+        in[k].a[2] = pp[k]->shade;
+        for (int j = 0; j < 3; ++j)
+          in[k].a[3 + j] = pp[k]->col[j];
+      }
+      const int np = modelrep::clip::nearPlane(in, kNear, poly);
+      RV rv[4];
+      for (int k = 0; k < np; ++k) {
+        const double *q = poly[k].c;
+        double sx = ofx + H * q[0] / q[2];
+        sx = ofx + (sx - ofx) * sq;
+        const double sy = ofy + H * q[1] / q[2];
+        rv[k] = {(sx + xOff - 0.5) * n,
+                 (sy + yOff - 0.5) * n,
+                 1.0 / q[2],
+                 poly[k].a[0],
+                 poly[k].a[1],
+                 static_cast<float>(poly[k].a[2]),
+                 {static_cast<float>(poly[k].a[3]), static_cast<float>(poly[k].a[4]),
+                  static_cast<float>(poly[k].a[5])}};
+      }
+      for (int k = 1; k + 1 < np; ++k)
+        emit(rv[0], rv[k], rv[k + 1]);
     }
   }
 }
@@ -1539,6 +1675,7 @@ void GPU::swapWinding(HiResTri &t) {
   std::swap(t.py[1], t.py[2]);
   std::swap(t.fox[1], t.fox[2]);
   std::swap(t.z[1], t.z[2]);
+  std::swap(t.iz[1], t.iz[2]);
 }
 
 void GPU::rasterShadow(const HiResTri &in, const RasterTarget &t) {
@@ -1624,6 +1761,21 @@ void GPU::rasterShadow(const HiResTri &in, const RasterTarget &t) {
                (static_cast<int64_t>(minY) * S - p0.y) * dx;
   }
 
+  // A replacement room drawn this VBlank (roomZ_): the samples where it is
+  // nearer than this polygon stay as they are. 1/z is linear over the
+  // screen, so a plane through the three vertices gives it at each sample.
+  const modelrep::depth::Buffer *rd = tri.hasIz ? roomZLive(t.pix) : nullptr;
+  modelrep::depth::Plane zPlane;
+  if (rd) {
+    const double px[3] = {static_cast<double>(a.x) / S, static_cast<double>(b.x) / S,
+                          static_cast<double>(c.x) / S};
+    const double py[3] = {static_cast<double>(a.y) / S, static_cast<double>(b.y) / S,
+                          static_cast<double>(c.y) / S};
+    const double iz3[3] = {tri.iz[0], tri.iz[1], tri.iz[2]};
+    zPlane = modelrep::depth::planeOf(px, py, iz3);
+    if (!zPlane.ok)
+      rd = nullptr;
+  }
   // What is fixed for the triangle, out of the sample loop.
   const bool hrDitherOn = hrDither_.load(std::memory_order_relaxed);
   const bool dither = ditherEnable_ && ditherActive();
@@ -1889,6 +2041,9 @@ void GPU::rasterShadow(const HiResTri &in, const RasterTarget &t) {
         }
         if (matOnly)
           continue; // (a replaced model's polygon: its 1x pass re-tags)
+        if (rd && rd->has(sx, sy) &&
+            modelrep::depth::hidden(rd->at(sx, sy), zPlane.at(sx, sy)))
+          continue; // behind the replacement room
         Color16 &dst = dstRow[sx];
         if (maskCheck && (dst.raw & 0x8000))
           continue;

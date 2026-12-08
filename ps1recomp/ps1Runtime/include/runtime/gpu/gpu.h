@@ -651,6 +651,11 @@ private:
     bool precise = false, persp = false;
     int32_t px[3]{}, py[3]{};
     uint16_t fox[3]{}, z[3]{};
+    // 1/z of each vertex in GTE camera units (a room replacement is drawn:
+    // the polygon is tested against its depth), when every vertex's
+    // projection is known.
+    bool hasIz = false;
+    float iz[3]{};
     // Texture replacement (texture_replace.h): sampled instead of VRAM;
     // repU0/repV0 are the texel position of the source's corner in the page.
     const texrep::Replacement *rep = nullptr;
@@ -767,9 +772,25 @@ private:
   // character's polygons).
   void drawModel(const modelrep::Model &m, const ModelInst &inst,
                  const modelrep::gtecap::Snap &s, Color24 light, int blend = -1);
+  // `shared`: the model's z-buffer is kept there (a room; see roomZ_).
   void rasterModel(const modelrep::Model &m, const ModelInst &inst,
                    const modelrep::gtecap::Snap &s, Color24 light, const RasterTarget &t,
-                   bool squeezed, double xOff, double yOff, int blend);
+                   bool squeezed, double xOff, double yOff, int blend,
+                   modelrep::depth::Buffer *shared = nullptr);
+  // The replacement room's depth in each target it was drawn into (the N x
+  // shadow, the wide slots): later primitives of the same VBlank are tested
+  // against it, so a pillar replaced by the pack hides Ashley behind it and
+  // not the one in front. Only the shadows: 1x VRAM is the game's own.
+  std::vector<modelrep::depth::Buffer> roomZ_;
+  modelrep::depth::Buffer &roomZFor(const void *target);
+  const modelrep::depth::Buffer *roomZLive(const void *target) const;
+  bool roomZAny() const { // a room was drawn this VBlank
+    for (const auto &b : roomZ_)
+      if (b.vblank == vblanks_)
+        return true;
+    return false;
+  }
+  void primDepth(HiResTri &tri) const; // fills tri.iz from the GTE captures
   // A draw path is drawing texUse_.rep (counts the primitive once).
   void texRepDrawn() {
     if (!texUse_.drawn) {

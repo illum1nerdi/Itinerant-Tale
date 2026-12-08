@@ -685,4 +685,63 @@ void clear() {
 
 } // namespace gtecap
 
+namespace clip {
+int nearPlane(const Vert in[3], double nearZ, Vert out[4]) {
+  int n = 0;
+  for (int i = 0; i < 3; ++i) {
+    const Vert &p = in[i], &q = in[(i + 1) % 3];
+    const bool pin = p.c[2] >= nearZ, qin = q.c[2] >= nearZ;
+    if (pin)
+      out[n++] = p;
+    if (pin != qin) {
+      const double t = (nearZ - p.c[2]) / (q.c[2] - p.c[2]);
+      Vert &o = out[n++];
+      for (int k = 0; k < 3; ++k)
+        o.c[k] = p.c[k] + (q.c[k] - p.c[k]) * t;
+      o.c[2] = nearZ;
+      for (int k = 0; k < kAttrs; ++k)
+        o.a[k] = p.a[k] + (q.a[k] - p.a[k]) * t;
+    }
+  }
+  return n >= 3 ? n : 0;
+}
+} // namespace clip
+
+namespace depth {
+bool project(const gtecap::Snap &s, const int16_t v[3], double &sx, double &sy, double &z) {
+  double c[3];
+  for (int r = 0; r < 3; ++r)
+    c[r] = (s.r[r * 3] * double(v[0]) + s.r[r * 3 + 1] * double(v[1]) + s.r[r * 3 + 2] * double(v[2])) /
+               4096.0 +
+           s.tr[r];
+  if (c[2] < 1.0 || s.h == 0)
+    return false;
+  const double sq = s.sqDen ? static_cast<double>(s.sqNum) / s.sqDen : 1.0;
+  const double ofx = s.ofx / 65536.0, ofy = s.ofy / 65536.0;
+  sx = ofx + (s.h * c[0] / c[2]) * sq;
+  sy = ofy + s.h * c[1] / c[2];
+  z = c[2];
+  return true;
+}
+
+bool matches(const gtecap::Snap &s, const int16_t v[3], int px, int py, double tol, double &z) {
+  double sx, sy;
+  if (!project(s, v, sx, sy, z))
+    return false;
+  return std::abs(sx - px) <= tol && std::abs(sy - py) <= tol;
+}
+
+Plane planeOf(const double x[3], const double y[3], const double iz[3]) {
+  Plane p;
+  const double det = (x[1] - x[0]) * (y[2] - y[0]) - (x[2] - x[0]) * (y[1] - y[0]);
+  if (std::abs(det) < 1e-12)
+    return p;
+  p.a = ((iz[1] - iz[0]) * (y[2] - y[0]) - (iz[2] - iz[0]) * (y[1] - y[0])) / det;
+  p.b = ((iz[2] - iz[0]) * (x[1] - x[0]) - (iz[1] - iz[0]) * (x[2] - x[0])) / det;
+  p.c = iz[0] - p.a * x[0] - p.b * y[0];
+  p.ok = true;
+  return p;
+}
+} // namespace depth
+
 } // namespace ps1::gpu::modelrep

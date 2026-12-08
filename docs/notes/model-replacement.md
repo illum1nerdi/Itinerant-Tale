@@ -90,3 +90,9 @@ Measured on the disc; every WEP's face list parses to exactly the texture sectio
   - **Semi-transparency** (command bit 1) and animated UVs of the original are not applied to the replacement.
   - **Speed:** a 500-triangle room costs little; a room of tens of thousands of triangles needs tile binning or culling by the camera first (every triangle is projected and rastered each frame).
   - **Camera state:** the first room polygon's GTE state is taken for the whole frame; rooms drawn with more than one camera state (none seen) would need one per group.
+
+### Rooms: depth ordering and near-plane clip (increment 4)
+
+The replacement room keeps a 1/z buffer per display-only target (`GPU::roomZ_`, `modelrep::depth::Buffer`) over the draw area. Triangles the game draws later in the same VBlank get per-vertex 1/z from the GTE captures (`GPU::primDepth`: found by screen word, believed only if the capturing state reprojects the vector within 2 px, never a hit of the room's own camera state) and `rasterShadow` skips samples where the room is nearer (`depth::hidden`, 0.4% bias so flat shadows show). 1x VRAM is untouched. Replacement triangles are clipped to camera z >= 8 (`clip::nearPlane`) instead of dropped. `PS1_ROOM_LEGACY=1` restores the old drawing for A/B pictures.
+
+Left: replaced characters/weapons (`rasterModel` without `shared`) do not read the room buffer; primitives before the room's first polygon are still painted over; validity is per VBlank (a frame's lists split across a VBlank lose the test for that frame); sprites/rects get no depth test; the buffer is cleared in full each frame (about 20 MB at 8x).
