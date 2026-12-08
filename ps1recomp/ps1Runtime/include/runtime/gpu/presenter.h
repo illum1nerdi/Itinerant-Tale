@@ -1,7 +1,8 @@
 #pragma once
 
 // A presenter shows the PS1 display area in the host window. Two backends:
-// Vulkan (the default) and OpenGL 3.3 (the fallback). See makePresenter.
+// Vulkan (the default) and OpenGL (the fallback: desktop GL 3.3, or GLES 3.0
+// on Android). See makePresenter.
 
 #include "runtime/gpu/gpu.h"
 #include "runtime/gpu/screen_filter.h"
@@ -52,8 +53,8 @@ public:
   }
 };
 
-// Pick the backend: `requested` is "vulkan", "opengl" or "" (default:
-// Vulkan). Falls back to OpenGL, with a log line saying why, when Vulkan
+// Pick the backend: `requested` is "vulkan", "opengl" (also "gles") or ""
+// (then PS1_PRESENTER, or PS1_RENDERER; default: Vulkan). Falls back to OpenGL, with a log line saying why, when Vulkan
 // can't start. PS1_VULKAN_BLOCK=1 makes Vulkan fail on purpose (to test the
 // fallback). Returns nullptr only when no backend could start.
 std::unique_ptr<Presenter> makePresenter(GPU &gpu, const std::string &requested,

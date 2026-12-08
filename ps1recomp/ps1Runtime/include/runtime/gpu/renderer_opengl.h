@@ -4,6 +4,7 @@
 #include "runtime/gpu/gl_loader.h"
 #include "runtime/gpu/presenter.h"
 #include <SDL2/SDL.h>
+#include <atomic>
 #include <string>
 #include <vector>
 
@@ -26,7 +27,11 @@ public:
   // Cleanup
   void destroy() override;
 
+#if defined(PS1_GLES)
+  const char *name() const override { return "OpenGL ES"; }
+#else
   const char *name() const override { return "OpenGL"; }
+#endif
   SDL_Window *window() const override { return window_; }
   bool capture(const std::vector<FilterParams> &filters, uint32_t w, uint32_t h,
                std::vector<std::vector<uint8_t>> &images) override;
@@ -46,6 +51,12 @@ private:
   GLuint sigFbo_ = 0;
   std::vector<uint8_t> rgbBuf_;
   std::vector<Color16> snapVram_; // VRAM of the snapshot being presented
+#if defined(PS1_GLES)
+  std::vector<uint16_t> vram5551_; // snapVram_ as GLES's 5-5-5-1
+  // Set by an SDL event watch when the app is back in the foreground.
+  std::atomic<bool> foreground_{false};
+  static int onAppEvent(void *self, SDL_Event *e);
+#endif
 
   // Compile a shader stage
   GLuint compileShader(GLenum type, const char *source);
@@ -53,6 +64,7 @@ private:
   // Link the program
   bool linkProgram(GLuint vShader, GLuint fShader);
 
+  bool createResources();
   void setupGeometry();
   void setupTexture();
 

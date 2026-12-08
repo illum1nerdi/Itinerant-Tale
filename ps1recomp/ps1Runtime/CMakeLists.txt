@@ -156,12 +156,11 @@ target_link_libraries(ps1Runtime_lib
     PUBLIC ps1Disc_lib fmt::fmt SDL2::SDL2
     PRIVATE toml11::toml11 miniz
 )
-# Android presents through Vulkan only for now: the OpenGL presenter is
-# desktop GL 3.3 core (no GLES path yet).
+# Android presents through Vulkan, with the OpenGL presenter built against
+# GLES 3.0 (PS1_GLES) as the fallback.
 if(ANDROID)
-    get_target_property(_ps1_srcs ps1Runtime_lib SOURCES)
-    list(REMOVE_ITEM _ps1_srcs src/gpu/renderer_opengl.cpp)
-    set_target_properties(ps1Runtime_lib PROPERTIES SOURCES "${_ps1_srcs}")
+    target_compile_definitions(ps1Runtime_lib PUBLIC PS1_GLES=1)
+    target_link_libraries(ps1Runtime_lib PUBLIC GLESv3)
 endif()
 
 if(NOT TARGET miniz)

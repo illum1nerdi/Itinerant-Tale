@@ -2527,7 +2527,7 @@ int main(int argc, char *argv[]) {
   // the mounted disc's own boot EXE is preferred to it.
   bool exe_from_config = false;
   std::string config_path;
-  std::string renderer_name; // --renderer vulkan|opengl (default: Vulkan)
+  std::string renderer_name; // --renderer vulkan|opengl|gles (default: Vulkan)
   // --filter none|bilinear|scanlines|crt|lcd (default: controls.toml
   // [display] filter, else none); PS1_FILTER likewise, below --filter.
   std::string filter_name;

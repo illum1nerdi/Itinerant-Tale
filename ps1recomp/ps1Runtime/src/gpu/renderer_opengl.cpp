@@ -9,7 +9,7 @@
 #include <algorithm>
 #include <iostream>
 
-#if !defined(_WIN32)
+#if !defined(_WIN32) && !defined(PS1_GLES)
 // Desktop GL on Linux/macOS links the 3.x entry points directly.
 #ifndef GL_GLEXT_PROTOTYPES
 #define GL_GLEXT_PROTOTYPES 1
@@ -40,8 +40,26 @@ bool ps1::gpu::loadGLFunctions() {
 
 namespace ps1::gpu {
 
+// The shaders' first line: desktop GLSL 3.30, or GLSL ES 3.00 with explicit
+// precision (highp: the filters do pixel arithmetic on positions up to
+// 2304 texels and a 16-bit frame counter).
+#if defined(PS1_GLES)
+static const char *GLSL_VERSION = "#version 300 es\n"
+                                  "precision highp float;\n"
+                                  "precision highp int;\n"
+                                  "precision highp sampler2D;\n";
+#else
+static const char *GLSL_VERSION = "#version 330 core\n";
+#endif
+
+// How VRAM's 16-bit pixels are uploaded (into a GL_RGB5_A1 texture).
+#if defined(PS1_GLES)
+static constexpr GLenum kVramUploadType = GL_UNSIGNED_SHORT_5_5_5_1;
+#else
+static constexpr GLenum kVramUploadType = GL_UNSIGNED_SHORT_1_5_5_5_REV;
+#endif
+
 static const char *VERTEX_SHADER_SRC = R"(
-#version 330 core
 layout (location = 0) in vec2 aPos;
 layout (location = 1) in vec2 aTexCoord;
 
@@ -58,7 +76,6 @@ void main() {
 // build time as kScreenFiltersGlsl). The picture is the uSrcSize area at
 // uOrigin of a uTexSize texture (VRAM, or the composed 24-bit image).
 static const char *FRAGMENT_SHADER_HEAD = R"(
-#version 330 core
 out vec4 FragColor;
 in vec2 TexCoord;
 
@@ -115,9 +132,15 @@ bool RendererOpenGL::init(const std::string &windowTitle) {
     return false;
   }
 
+#if defined(PS1_GLES)
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+#else
   SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
   SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
   SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+#endif
 
   window_ = SDL_CreateWindow(
       windowTitle.c_str(), SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 800,
@@ -139,17 +162,42 @@ bool RendererOpenGL::init(const std::string &windowTitle) {
     fmt::print(stderr, "[RendererGL] OpenGL 3.3 entry points unavailable\n");
     return false;
   }
+#if defined(PS1_GLES)
+  if (const char *ver = reinterpret_cast<const char *>(glGetString(GL_VERSION)))
+    fmt::print("[RendererGL] {} ({})\n", ver,
+               reinterpret_cast<const char *>(glGetString(GL_RENDERER)));
+#endif
 
   // Not blocking on vsync: the host loop presents each new guest frame as soon
   // as it exists and polls input in between (main_host.cpp).  A Wayland
   // compositor still paces and tear-proofs what reaches the screen.
   SDL_GL_SetSwapInterval(0);
+#if defined(PS1_GLES)
+  SDL_AddEventWatch(&RendererOpenGL::onAppEvent, this);
+  GLint maxTex = 0;
+  glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxTex);
+  if (maxTex < static_cast<GLint>(GPU::kHiResMaxW))
+    fmt::print(stderr, "[RendererGL] max texture size {} < {}: internal resolutions above 1x "
+                       "may not show\n",
+               maxTex, GPU::kHiResMaxW);
+#endif
 
-  GLuint vs = compileShader(GL_VERTEX_SHADER, VERTEX_SHADER_SRC);
-  const std::string fragSrc =
-      std::string(FRAGMENT_SHADER_HEAD) + kScreenFiltersGlsl + FRAGMENT_SHADER_MAIN;
+  return createResources();
+}
+
+// Shaders, the quad and the textures, in the current context (init, and
+// again if Android hands back a new context after the app was away).
+bool RendererOpenGL::createResources() {
+  const std::string vertSrc = std::string(GLSL_VERSION) + VERTEX_SHADER_SRC;
+  GLuint vs = compileShader(GL_VERTEX_SHADER, vertSrc.c_str());
+  const std::string fragSrc = std::string(GLSL_VERSION) + FRAGMENT_SHADER_HEAD +
+                              kScreenFiltersGlsl + FRAGMENT_SHADER_MAIN;
   GLuint fs = compileShader(GL_FRAGMENT_SHADER, fragSrc.c_str());
   if (!linkProgram(vs, fs)) {
+    glDeleteShader(vs);
+    glDeleteShader(fs);
+    glDeleteProgram(shaderProgram_);
+    shaderProgram_ = 0;
     return false;
   }
   glDeleteShader(vs);
@@ -243,7 +291,7 @@ void RendererOpenGL::setupTexture() {
 
   // Allocate empty texture 1024x512
   glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB5_A1, GPU::VRAM_WIDTH, GPU::VRAM_HEIGHT,
-               0, GL_RGBA, GL_UNSIGNED_SHORT_1_5_5_5_REV, nullptr);
+               0, GL_RGBA, kVramUploadType, nullptr);
 
   // Same size, full 8 bits per channel, for the 24-bit display mode.
   glGenTextures(1, &rgbTexture_);
@@ -288,9 +336,22 @@ RendererOpenGL::Source RendererOpenGL::uploadSnapshot() {
   std::shared_ptr<const HiResFrame> hi;
   gpu_.copyDisplaySnapshot(snapVram_, ds, rgbBuf_, hi);
   glBindTexture(GL_TEXTURE_2D, vramTexture_);
-  glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, GPU::VRAM_WIDTH, GPU::VRAM_HEIGHT,
-                  GL_RGBA, GL_UNSIGNED_SHORT_1_5_5_5_REV,
-                  snapVram_.data());
+#if defined(PS1_GLES)
+  // GLES has no 1-5-5-5 REV type: reorder each pixel (PS1: A BBBBB GGGGG
+  // RRRRR, R in the low bits) into 5-5-5-1 (R in the high bits).
+  vram5551_.resize(snapVram_.size());
+  for (size_t i = 0; i < snapVram_.size(); ++i) {
+    const uint16_t c = snapVram_[i].raw;
+    vram5551_[i] = static_cast<uint16_t>(((c & 0x1F) << 11) | (((c >> 5) & 0x1F) << 6) |
+                                         (((c >> 10) & 0x1F) << 1) | (c >> 15));
+  }
+  const void *vramPixels = vram5551_.data();
+#else
+  const void *vramPixels = snapVram_.data();
+#endif
+  glPixelStorei(GL_UNPACK_ALIGNMENT, 2);
+  glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, GPU::VRAM_WIDTH, GPU::VRAM_HEIGHT, GL_RGBA,
+                  kVramUploadType, vramPixels);
 
   // The display area from GP1, as of the VRAM snapshot. Never auto-detect
   // the origin: the default (0,0) from reset is correct when the game doesn't
@@ -443,8 +504,34 @@ void RendererOpenGL::drawPicture(const Source &srcIn, int fbW, int fbH,
 void RendererOpenGL::renderFrame() {
   if (!window_)
     return;
+#if defined(PS1_GLES)
+  // Android: SDL drops the EGL surface while the app is in the background
+  // (home, an app switch, the file picker) and makes a new one, with the
+  // context current again, when it is back. Should the context itself have
+  // been lost, SDL makes a new one: everything in it is made again.
+  if (SDL_GLContext cur = SDL_GL_GetCurrentContext(); cur != glContext_) {
+    if (!cur)
+      return; // no surface yet
+    // (The old names belonged to the lost context: forget, don't delete.)
+    vao_ = vbo_ = ebo_ = shaderProgram_ = vramTexture_ = 0;
+    rgbTexture_ = sigTex_ = sigFbo_ = hiTexture_ = 0;
+    if (!createResources())
+      return; // tried again next frame (glContext_ still differs)
+    fmt::print("[RendererGL] GL context replaced: made its resources again\n");
+    glContext_ = cur;
+    SDL_GL_SetSwapInterval(0);
+  }
+  // A new EGL surface (after the app was away) may come back with the
+  // default swap interval (1): set ours again on the first frame back.
+  if (foreground_.exchange(false, std::memory_order_relaxed))
+    SDL_GL_SetSwapInterval(0);
+#endif
   int w, h;
   SDL_GL_GetDrawableSize(window_, &w, &h); // pixels, not points (HiDPI)
+#if defined(PS1_GLES)
+  if (w <= 0 || h <= 0)
+    return; // no surface
+#endif
   const Source src = uploadSnapshot();
   FilterParams params = filterSettings().params();
   // The subcarrier phase flips every emulated VBlank (field), so dot crawl
@@ -472,7 +559,8 @@ bool RendererOpenGL::capture(const std::vector<FilterParams> &filters, uint32_t 
 
   // One snapshot for every filter, so they all show the same frame.
   const Source src = uploadSnapshot();
-  std::vector<uint8_t> flipped(static_cast<size_t>(w) * h * 3);
+  // Read back as RGBA (the one format GLES guarantees), kept as RGB.
+  std::vector<uint8_t> flipped(static_cast<size_t>(w) * h * 4);
   const size_t row = static_cast<size_t>(w) * 3;
   glPixelStorei(GL_PACK_ALIGNMENT, 1);
   for (size_t i = 0; i < filters.size(); ++i) {
@@ -482,12 +570,16 @@ bool RendererOpenGL::capture(const std::vector<FilterParams> &filters, uint32_t 
       continue;
     drawPicture(src, static_cast<int>(w), static_cast<int>(h), filters[i]);
     // GL rows run bottom-up.
-    glReadPixels(0, 0, static_cast<GLsizei>(w), static_cast<GLsizei>(h), GL_RGB,
+    glReadPixels(0, 0, static_cast<GLsizei>(w), static_cast<GLsizei>(h), GL_RGBA,
                  GL_UNSIGNED_BYTE, flipped.data());
     auto &rgb = images[i];
-    rgb.resize(flipped.size());
-    for (uint32_t y = 0; y < h; ++y)
-      std::copy_n(&flipped[(h - 1 - y) * row], row, &rgb[y * row]);
+    rgb.resize(row * h);
+    for (uint32_t y = 0; y < h; ++y) {
+      const uint8_t *src = &flipped[static_cast<size_t>(h - 1 - y) * w * 4];
+      uint8_t *dst = &rgb[y * row];
+      for (uint32_t x = 0; x < w; ++x)
+        std::copy_n(src + x * 4, 3, dst + x * 3);
+    }
   }
 
   glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -506,7 +598,19 @@ bool RendererOpenGL::processEvents() {
   return true;
 }
 
+#if defined(PS1_GLES)
+// SDL event watch (any thread): note the return to the foreground.
+int RendererOpenGL::onAppEvent(void *self, SDL_Event *e) {
+  if (e->type == SDL_APP_DIDENTERFOREGROUND)
+    static_cast<RendererOpenGL *>(self)->foreground_.store(true, std::memory_order_relaxed);
+  return 0;
+}
+#endif
+
 void RendererOpenGL::destroy() {
+#if defined(PS1_GLES)
+  SDL_DelEventWatch(&RendererOpenGL::onAppEvent, this);
+#endif
   if (vao_) {
     glDeleteVertexArrays(1, &vao_);
     vao_ = 0;

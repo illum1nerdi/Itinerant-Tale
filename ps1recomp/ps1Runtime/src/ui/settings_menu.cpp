@@ -73,9 +73,13 @@ std::string SettingsMenu::chestHalf2Note() { return tr("settings.help.chest_half
 std::vector<Item> SettingsMenu::items() const {
   switch (category_) {
   case Category::Video:
-    return {Item::DisplayMode, Item::Scaling,    Item::Filter, Item::Scanlines,
-            Item::Signal,      Item::Curvature,  Item::Brightness, Item::Gamma,
-            Item::Dither,      Item::InternalRes, Item::Aspect};
+    return {
+#if !defined(__ANDROID__) // Android: always full screen, no window to choose
+        Item::DisplayMode,
+#endif
+        Item::Scaling,    Item::Filter, Item::Scanlines,  Item::Signal,
+        Item::Curvature,  Item::Brightness, Item::Gamma, Item::Dither,
+        Item::InternalRes, Item::Aspect};
   case Category::Audio: return {Item::Volume, Item::FastForwardAudio};
   case Category::Gameplay:
     return {Item::Confirm,    Item::Chest,   Item::ChestLimits, Item::SaveList,

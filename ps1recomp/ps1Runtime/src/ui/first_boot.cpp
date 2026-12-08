@@ -50,7 +50,8 @@ std::string tenths(float v, bool sign) {
 
 std::string FirstBootMenu::chestFootnote() { return tr("first_boot.chest.footnote"); }
 
-FirstBootMenu::FirstBootMenu(FirstBootChoices initial) : chosen_(initial), live_(initial) {
+FirstBootMenu::FirstBootMenu(FirstBootChoices initial, bool fixedScreen)
+    : chosen_(initial), live_(initial), fixedScreen_(fixedScreen) {
   enterPage(Page::Display, +1);
 }
 
@@ -116,7 +117,7 @@ void FirstBootMenu::enterPage(Page p, int /*dir*/) {
   live_ = chosen_;
   switch (p) {
   case Page::Display:
-    cursor_ = chosen_.windowMode == gpu::WindowMode::Fullscreen ? 0 : 1;
+    cursor_ = fixedScreen_ || chosen_.windowMode == gpu::WindowMode::Fullscreen ? 0 : 1;
     break;
   case Page::Scaling: cursor_ = chosen_.scaling == gpu::Scaling::Integer ? 0 : 1; break;
   case Page::Filter: cursor_ = chosen_.filter ? filterIndex(*chosen_.filter) : -1; break;
@@ -146,6 +147,8 @@ void FirstBootMenu::preview() {
 void FirstBootMenu::choose(int row) {
   switch (page_) {
   case Page::Display:
+    if (fixedScreen_)
+      return; // nothing to choose
     chosen_.windowMode = row == 0 ? gpu::WindowMode::Fullscreen : gpu::WindowMode::Windowed;
     break;
   case Page::Scaling: chosen_.scaling = row == 0 ? gpu::Scaling::Integer : gpu::Scaling::Fit; break;
@@ -184,6 +187,10 @@ std::vector<Row> FirstBootMenu::rows() const {
   };
   switch (page_) {
   case Page::Display:
+    if (fixedScreen_) {
+      action("common.continue");
+      break;
+    }
     choice("video.display.fullscreen", chosen_.windowMode == gpu::WindowMode::Fullscreen);
     choice("video.display.window", chosen_.windowMode == gpu::WindowMode::Windowed);
     break;
@@ -318,8 +325,9 @@ View FirstBootMenu::view(const FirstBootIcons &icons, const IconAtlas *atlas,
   };
   switch (page_) {
   case Page::Display:
-    v.heading = tr("first_boot.display.heading");
-    v.body = {tr("first_boot.display.body1"), tr("first_boot.display.body2")};
+    v.heading = tr(fixedScreen_ ? "first_boot.display.heading_fixed" : "first_boot.display.heading");
+    v.body = {tr("first_boot.display.body1"),
+              tr(fixedScreen_ ? "first_boot.display.body2_fixed" : "first_boot.display.body2")};
     break;
   case Page::Scaling:
     v.heading = tr("first_boot.scaling.heading");

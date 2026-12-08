@@ -155,6 +155,24 @@ TEST(FirstBoot, CursorPreviewsLiveAndBackRestores) {
   EXPECT_EQ(m.live().scaling, ps1::gpu::Scaling::Integer);
 }
 
+// Android: the first page only welcomes (no window choice, no F11 wording)
+// and leaves the window mode alone.
+TEST(FirstBoot, FixedScreenDisplayPageHasNoChoice) {
+  FirstBootChoices init;
+  init.windowMode = ps1::gpu::WindowMode::Windowed;
+  FirstBootMenu m(init, /*fixedScreen=*/true);
+  ASSERT_EQ(m.page(), Page::Display);
+  const View v = m.view({}, nullptr, "");
+  ASSERT_EQ(v.rows.size(), 1u);
+  EXPECT_EQ(v.rows[0].kind, Row::Kind::Action);
+  for (const std::string &b : v.body)
+    EXPECT_EQ(b.find("F11"), std::string::npos) << b;
+  EXPECT_EQ(m.cursor(), 0);
+  m.handle(Action::Confirm);
+  EXPECT_EQ(m.page(), Page::Scaling);
+  EXPECT_EQ(m.chosen().windowMode, ps1::gpu::WindowMode::Windowed);
+}
+
 TEST(FirstBoot, CurvatureOnlyWithCrt) {
   auto m = fresh();
   m.handle(Action::Confirm);

@@ -74,6 +74,9 @@ title = "FIRST BOOT"
 heading = "Display"
 body1 = "Welcome. A few choices before the game starts; each one applies at once, and all of them can be changed later in Settings."
 body2 = "Play in full screen or in a window? (In the game, F11 or Alt+Enter switches.)"
+# The same page where the game always fills the screen (Android): no choice.
+heading_fixed = "Welcome"
+body2_fixed = "On this device the game always fills the screen."
 
 [first_boot.scaling]
 heading = "Scaling"

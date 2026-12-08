@@ -33,15 +33,20 @@ Never commit an APK, the Android build folders or anything under
   Both flavours run at full speed there (60 VBlanks/s). Not yet tried on an
   arm64 device (the arm64 build compiles and links).
 - ABIs: `arm64-v8a` (handhelds) and `x86_64` (the emulator).
-- **Presenter: Vulkan only.** The OpenGL presenter is desktop GL 3.3 core;
-  a GLES 3 fallback needs its shaders and the 1-5-5-5 texture upload ported.
-  Devices without Vulkan 1.0 can't run the app yet.
+- **Presenter: Vulkan, with GLES 3.0 as the fallback.** The OpenGL
+  presenter also builds against GLES 3.0 (`PS1_GLES`): the same screen
+  filters and video signals (`#version 300 es`, highp), the N x internal
+  resolution, widescreen, the OSD and host menus. VRAM's 1-5-5-5 pixels are
+  reordered to 5-5-5-1 on upload (GLES has no REV type). It is used when
+  Vulkan fails to start; `PS1_PRESENTER=gles` (or `PS1_RENDERER`, or
+  `--renderer gles`) forces it. On the emulator it matches the Vulkan picture
+  (2x, CRT, 16:9: identical but for Ashley's idle animation).
 - Input: SDL's gamepad support works as on desktop, and on-screen touch
   buttons (below) are shown while no gamepad is connected. The button
   prompts show gamepad (PlayStation-shaped) icons, never keyboard keys;
   Android's Back acts as the menus' Back.
 - Fast forward: 2x, 3x or 4x (default 4x; the desktop also offers 8x).
-- Not yet: a GLES presenter. The caches keyed on the image's file name
+- The caches keyed on the image's file name
   (First Boot stills, the dump check) see `/proc/self/fd/<n>`: they are
   rebuilt if the descriptor number changes between launches.
 
@@ -125,10 +130,13 @@ and names only) is packed with the configs.
   second pick. Multi-file BIN/CUE dumps work. `.ccd`/`.mds` still don't
   (pick their image file, or convert to CHD).
 - **Screen:** landscape only, always full screen (`PS1_DISPLAY_MODE` is set
-  by the activity; a "windowed" choice is ignored). The Vulkan presenter
+  by the activity; a "windowed" choice is ignored, and neither First Boot's
+  first page nor Settings > Video offers one). The Vulkan presenter
   draws upright (identity pre-transform, the compositor rotates) and makes a
   new `VkSurface` when Android destroys the old one (app in the background,
-  the file picker in front).
+  the file picker in front). With GLES, SDL's event pump drops and remakes
+  the EGL surface and makes the context current again; the presenter
+  remakes its GL objects if the context itself was replaced.
 - **Background:** home, an app switch or the screen going off pause the game:
   SDL's `SDL_APP_WILLENTERBACKGROUND` (seen by an event watch as it is
   queued) holds the game thread at its next VBlank and the audio callback
