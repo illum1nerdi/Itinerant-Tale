@@ -362,6 +362,7 @@ Order matters here. Reach gameplay first, then do controller support **before an
   - Phase 3a: internal resolution scaling (2x/4x/native), with VRAM kept in sync for readbacks.
   - Phase 3b: optional texture filtering, and a dithering toggle (the F2 hook exists).
 - [ ] **Geometry precision: original wobble and PGXP-style de-wobbling (user goal).** A setting with two modes; the clean mode is the default.
+  - **Increment 1 merged 2026-12-08:** Clean/Original setting, 99% of 3D polygons precise in the Wine Cellar. Left: ½-px border gaps, the non-RTPS wall emitter, the user's in-motion check.
   - **Original:** reproduce the PS1 look exactly. Vertices snap to whole pixels (the GTE's integer screen X/Y), and textures map affinely with no perspective correction. That gives the familiar texture warping and polygon jitter.
   - **Clean (PGXP-style):** keep sub-pixel precision and depth for every vertex the GTE projects, carry it alongside the integer coordinates the game sees, and render with sub-pixel positions and perspective-correct texturing. That removes the jitter and the texture warping.
     - Our own implementation of the technique. The idea is described publicly (PGXP in Beetle PSX/DuckStation); check docs/references.md licences before reading any code.

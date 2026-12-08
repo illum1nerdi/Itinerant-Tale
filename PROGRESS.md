@@ -37,6 +37,18 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - The CRT mask, glow and brightness boost (1.25, which slightly clips highlights) are fixed for now: should they be settings like curvature?
 - **Dual-screen layout (asked 2026-12-05).** Which elements should move to the bottom screen by default? My proposal: the area map and HP/MP/RISK always; menus (equipment, inventory, workshop) open on the bottom screen while the game keeps running on top; the Chain/Defense gauges and target info stay on the top screen, because you watch them during combat timing. Not blocking: this needs the Android build, the hardware renderer and the HUD/UI work first.
 
+## Merge, 2026-12-08 (37): geometry precision increment 1 (Clean default)
+- **Precise vertices:** RTPS/RTPT keep a sub-pixel fraction and depth keyed by the SXY word value (works through register/scratchpad/$gp copies on both CPUs).
+- **Renderer:** only all-vertex matches get precise X/Y and perspective-correct UV in the N× shadow and the wide buffer; 1x VRAM unchanged.
+- **Setting:** Settings → Video "Geometry" Clean/Original; `PS1_PGXP`, `PS1_PGXP_AB` for A/B.
+- **Coverage and cost:** Wine Cellar at 3x: 99.1% of 3D polys precise; shadow pass 3.3 → 4.2 ms/VBlank.
+- **Evidence:** `C:\tmp\pgxp.png`. 1604 unit tests; regress 52/52 recomp and 52/52 interp.
+- **Left:**
+  - up to ½-px gaps at precise/whole-pixel polygon borders;
+  - near-camera wall quads from a non-RTPS emitter stay whole-pixel;
+  - untested: wide-buffer precise, frozen-packet reuse, winding swap;
+  - Clean is also the default for other games in the shared runtime.
+
 ## Merge, 2026-12-08 (36): save-state polish; Android touch layout
 - **FMV after load:** not stale (the frame matches the saved one).
 - **Save states:** the Select+L1/R1/Right chords are held back from the game; "PRESS AGAIN TO LOAD SLOT n" confirm (2 s; `PS1_STATE_CONFIRM=0` skips); the OSD moved to bottom centre.
