@@ -100,6 +100,44 @@ license = "GPL-3.0-or-later"
 created = 2026-12-07
 description = "English string table for the port's own text (menus, prompts, banners); embedded into the exe"
 
+[[asset]]
+path = "lang/fr.toml"
+origin = "original"
+author = "Itinerant-Tale project (machine translation by Claude, pending native review)"
+license = "GPL-3.0-or-later"
+created = 2026-12-08
+description = "French string table for the port's own text; own wording, no game text copied"
+
+[[asset]]
+path = "lang/it.toml"
+origin = "original"
+author = "Itinerant-Tale project (machine translation by Claude, pending native review)"
+license = "GPL-3.0-or-later"
+created = 2026-12-08
+description = "Italian string table for the port's own text; own wording, no game text copied"
+
+[[asset]]
+path = "lang/de.toml"
+origin = "original"
+author = "Itinerant-Tale project (machine translation by Claude, pending native review)"
+license = "GPL-3.0-or-later"
+created = 2026-12-08
+description = "German string table for the port's own text; own wording, no game text copied"
+
+[[asset]]
+path = "lang/es.toml"
+origin = "original"
+author = "Itinerant-Tale project (machine translation by Claude, pending native review)"
+license = "GPL-3.0-or-later"
+created = 2026-12-08
+description = "Spanish string table for the port's own text; own wording, no game text copied"
+
+# The accented Latin glyphs of the host menu font (accents, cedilla, sharp s,
+# inverted ! and ?) are hand-authored pixel art in ps1recomp/ps1Runtime/src/ui/menu.cpp
+# (kComposed and glyph()), same 5 px proportional grid as the ASCII glyphs, put
+# together from those; no game art. Origin: original, Itinerant-Tale project,
+# GPL-3.0-or-later, 2026-12-08. They are code, so they need no file entry.
+
 # BEGIN tools/make_test_texture_pack.py (generated; do not edit by hand)
 
 [[asset]]

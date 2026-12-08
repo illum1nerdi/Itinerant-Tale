@@ -15,6 +15,14 @@
 // Generated at configure time from assets/lang/en.toml (CMakeLists.txt).
 extern const unsigned char kEmbeddedEnToml[];
 extern const unsigned long kEmbeddedEnTomlSize;
+// The other languages (strings_lang_embedded.cpp, same place).
+struct EmbeddedLang {
+  const char *code;
+  const unsigned char *data;
+  unsigned long size;
+};
+extern const EmbeddedLang kEmbeddedLangs[];
+extern const int kEmbeddedLangCount;
 
 namespace ps1::ui {
 
@@ -25,6 +33,8 @@ using Table = std::map<std::string, std::string, std::less<>>;
 struct State {
   std::mutex mu;
   Table table;
+  Table lang;                // the active translation, over `table`
+  std::string langCode = "en";
   std::set<std::string> warned;
   bool loaded = false;
 };
@@ -71,6 +81,13 @@ bool lookup(std::string_view id, std::string &out) {
   State &s = state();
   std::lock_guard<std::mutex> lock(s.mu);
   ensureLoaded(s);
+  if (!s.lang.empty()) {
+    const auto lt = s.lang.find(id);
+    if (lt != s.lang.end()) {
+      out = lt->second;
+      return true;
+    }
+  }
   const auto it = s.table.find(id);
   if (it != s.table.end()) {
     out = it->second;
@@ -145,6 +162,8 @@ void reset() {
   State &s = state();
   std::lock_guard<std::mutex> lock(s.mu);
   s.table.clear();
+  s.lang.clear();
+  s.langCode = "en";
   s.warned.clear();
   s.loaded = false;
 }
@@ -156,6 +175,47 @@ std::vector<std::string> ids() {
   std::vector<std::string> out;
   for (const auto &kv : s.table)
     out.push_back(kv.first);
+  return out;
+}
+
+bool setLanguage(std::string_view code) {
+  State &s = state();
+  std::lock_guard<std::mutex> lock(s.mu);
+  ensureLoaded(s);
+  if (code == "en" || code.empty()) {
+    s.lang.clear();
+    s.langCode = "en";
+    return true;
+  }
+  for (int i = 0; i < kEmbeddedLangCount; ++i) {
+    if (code != kEmbeddedLangs[i].code)
+      continue;
+    Table add;
+    std::string err;
+    const std::string_view text(reinterpret_cast<const char *>(kEmbeddedLangs[i].data),
+                                static_cast<size_t>(kEmbeddedLangs[i].size));
+    if (!parseInto(text, add, err)) {
+      std::fprintf(stderr, "[strings] the embedded %s.toml does not parse: %s\n",
+                   kEmbeddedLangs[i].code, err.c_str());
+      return false;
+    }
+    s.lang = std::move(add);
+    s.langCode = std::string(code);
+    return true;
+  }
+  return false;
+}
+
+std::string language() {
+  State &s = state();
+  std::lock_guard<std::mutex> lock(s.mu);
+  return s.langCode;
+}
+
+std::vector<std::string> languages() {
+  std::vector<std::string> out{"en"};
+  for (int i = 0; i < kEmbeddedLangCount; ++i)
+    out.emplace_back(kEmbeddedLangs[i].code);
   return out;
 }
 

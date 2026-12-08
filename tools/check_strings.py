@@ -10,6 +10,10 @@ Checks, with plain text scanning (a heuristic, not a parser):
      in settings_menu.cpp, ternaries, ...).
   3. A literal that looks like an id (first part names a group of en.toml) but is
      not in en.toml is a typo.
+  5. Every translation (assets/lang/<code>.toml) has exactly the ids of en.toml
+     (plus a `review` flag), the same {placeholders} in each, and only
+     characters the host font draws; osd.* and chest.* (the game's upper-case
+     fonts) are plain ASCII.
   4. No raw English literal reaches a menu or draw call: Row/View labels,
      headings, footnotes, prompt labels, body paragraphs, drawText arguments,
      disc-check messages, OSD banners, the debug info lines.  Add
@@ -30,6 +34,12 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 EN = REPO / "assets" / "lang" / "en.toml"
+LANG_DIR = REPO / "assets" / "lang"
+LANGS = ["fr", "it", "de", "es"]  # the translations; ja comes later
+# Non-ASCII letters the host menu font (ui/menu.cpp) can draw.
+FONT_EXTRA = set("àáâäèéêëìíîïòóôöùúûüñçßÀÁÂÄÈÉÊËÌÍÎÏÒÓÔÖÙÚÛÜÑÇ¡¿")
+# The game's own upper-case fonts (the chest labels) and the banner font have no accents.
+ASCII_ONLY_GROUPS = {"osd", "chest"}
 SRC_ROOTS = [REPO / "ps1recomp" / "ps1Runtime" / "src", REPO / "ps1recomp" / "ps1Runtime" / "include"]
 # The strings module itself only mentions ids in comments and tests.
 SKIP = {"strings.cpp", "strings.h"}
@@ -98,6 +108,47 @@ def flatten(prefix: str, node, out: dict):
         out[prefix] = node
 
 
+def check_languages(en: dict) -> list:
+    """Every translation has every id, the same placeholders, and drawable text."""
+    problems = []
+
+    def ph(v: str) -> list:
+        return sorted(re.findall(r"\{([a-z_]+)\}", v.replace("{{", "").replace("}}", "")))
+
+    for code in LANGS:
+        path = LANG_DIR / f"{code}.toml"
+        if not path.exists():
+            problems.append(f"{path.name}: missing")
+            continue
+        with open(path, "rb") as f:
+            doc = tomllib.load(f)
+        if doc.get("review") not in ("machine", "native"):
+            problems.append(f'{path.name}: needs review = "machine" or "native" at the top')
+        doc.pop("review", None)
+        ids: dict = {}
+        flatten("", doc, ids)
+        for i in sorted(en):
+            if i not in ids:
+                problems.append(f"{path.name}: {i}: missing")
+            elif not set(ph(ids[i])) <= set(ph(en[i])):
+                # (a translation may leave one out when its wording doesn't need it)
+                problems.append(f"{path.name}: {i}: placeholders {ph(ids[i])} not in {ph(en[i])}")
+            elif not ids[i].strip():
+                problems.append(f"{path.name}: {i}: empty")
+        for i in sorted(ids):
+            if i not in en:
+                problems.append(f"{path.name}: {i}: not in en.toml")
+        for i, v in ids.items():
+            ascii_only = i.split(".")[0] in ASCII_ONLY_GROUPS
+            for ch in v:
+                if ord(ch) < 128:
+                    continue
+                if ascii_only or ch not in FONT_EXTRA:
+                    problems.append(f"{path.name}: {i}: {ch!r} cannot be drawn there")
+                    break
+    return problems
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--quiet", action="store_true")
@@ -161,6 +212,8 @@ def main() -> int:
                         problems.append(f"{rel}:{n}: {what} is a raw literal (use tr, or mark "
                                         f"`// {OK_MARK}`): {raw.strip()[:100]}")
                         break
+
+    problems += check_languages(ids)
 
     for i in sorted(ids):
         if i not in used:

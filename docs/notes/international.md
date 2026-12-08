@@ -289,8 +289,10 @@ Each increment lists what it must deliver ("Done when").
    - The exe holds USA plus a dummy second copy of USA under another prefix, and runs either one by profile. Regress passes on both.
 4. **Host string tables (English only).**
    - `tr()` and `en.toml` are in place, the literal scanner is clean, and output is unchanged.
+   - **EFIGS done (2026-12-08):** `fr it de es` in `assets/lang/` (`review = "machine"`), embedded at build; `strings::setLanguage`. The language is `PS1_LANG`, else settings.toml `[ui] language`, else the disc's (`release::languageOf`), else English; `auto` follows the disc. No Settings row yet (the title menu is being reworked). Japanese is still to do.
+   - `osd.*` and `chest.*` are drawn with the game's / banner upper-case fonts, which have no accents: those translations are plain ASCII (German AE/OE/UE). `tools/check_strings.py` enforces it, and that each language has every id and placeholder.
 5. **Fonts.**
-   - Accented Latin added to the hand font.
+   - Accented Latin added to the hand font (done: `menu.cpp` composes the accents from the plain glyphs; UTF-8 decoded).
    - Ark Pixel 12 px subset baked in, with the licence and MANIFEST entries.
    - The render test shows sample strings in all six languages.
 6. **Translations.**

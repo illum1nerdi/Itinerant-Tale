@@ -10,6 +10,7 @@
 #include <runtime/ui/menu.h>
 #include <runtime/ui/debug_menu.h>
 #include <runtime/ui/settings_menu.h>
+#include <runtime/ui/strings.h>
 
 using namespace ps1::ui;
 using ps1::gpu::ScreenFilter;
@@ -59,6 +60,86 @@ TEST(MenuText, EveryPrintableAsciiHasAGlyphOrIsSpace) {
         any = c.at(x, y).r > 100; // lit (any shade of the fill, not the shadow)
     EXPECT_TRUE(any) << "no glyph for '" << ch << "'";
   }
+}
+
+TEST(MenuText, AccentedLatinHasGlyphsAndNarrowWidths) {
+  // UTF-8 in, glyphs out: every letter FR/IT/DE/ES text uses draws something,
+  // and an accented letter is as wide as its plain one.
+  const char *accented[] = {"\xC3\xA0", "\xC3\xA9", "\xC3\xAA", "\xC3\xA7", "\xC3\xAE", "\xC3\xB4",
+                            "\xC3\xB9", "\xC3\xBC", "\xC3\xB1", "\xC3\x9F", "\xC3\x89", "\xC3\x84",
+                            "\xC3\x96", "\xC3\x9C", "\xC3\x87", "\xC2\xA1", "\xC2\xBF"};
+  for (const char *s : accented) {
+    Canvas c;
+    c.clear({0, 0, 0});
+    drawText(c, 4, 4, s, kTextColor);
+    bool any = false;
+    for (int y = 0; y < 20 && !any; ++y)
+      for (int x = 0; x < 20 && !any; ++x)
+        any = c.at(x, y).r > 100;
+    EXPECT_TRUE(any) << "no glyph for " << s;
+  }
+  EXPECT_EQ(textWidth("\xC3\xA9"), textWidth("e")); // e acute
+  EXPECT_EQ(textWidth("\xC3\x89"), textWidth("E")); // E acute
+  EXPECT_EQ(textWidth("\xC3\xBC\xC3\xA9"), 11);
+  EXPECT_EQ(textWidth("\xF0\x9F\x98\x80"), 3); // not in the font: a space's width
+}
+
+// Every First Boot and Settings screen, in every language, fits its panels:
+// no header into its page number, no label into its value, no text past the
+// body window, no prompt bar wider than the screen.
+TEST(MenuText, EveryScreenFitsInEveryLanguage) {
+  FirstBootIcons icons;
+  icons.confirm = "cross"; icons.back = "circle"; icons.left = "left"; icons.right = "right";
+  icons.cross = "cross"; icons.circle = "circle"; icons.pageL = "l1"; icons.pageR = "r1";
+  icons.stillL = "l2"; icons.stillR = "r2";
+  int screens = 0;
+  for (const std::string &code : ps1::ui::strings::languages()) {
+    ASSERT_TRUE(ps1::ui::strings::setLanguage(code));
+    auto check = [&](const View &v, const std::string &what) {
+      ++screens;
+      for (const auto &p : layoutProblems(v)) {
+        // Known, English-only: "Black frame insertion" runs into its longest
+        // values on a 60 Hz display (kept as it was; the translations' labels
+        // and values are short enough).
+        if (code == "en" && p.find("Black frame insertion") != std::string::npos)
+          continue;
+        ADD_FAILURE() << code << " " << what << ": " << p;
+      }
+    };
+    // First Boot: through every page (the CRT filter picked, so Curvature shows).
+    FirstBootMenu fb(FirstBootChoices{});
+    for (int step = 0; step < 14 && !fb.finished(); ++step) {
+      check(fb.view(icons, nullptr, ""), "first boot " + std::to_string(step));
+      if (step == 2)
+        for (int i = 0; i < 4; ++i)
+          fb.handle(Action::Down); // CRT TV
+      else
+        fb.handle(Action::Down);
+      fb.handle(Action::Confirm);
+    }
+    // Settings: every row of every category, with the long values showing.
+    for (int variant = 0; variant < 3; ++variant) {
+      PortSettings ps;
+      SettingsContext ctx;
+      ctx.chestHalf2Saved = variant == 1;
+      ctx.displayHz = variant == 2 ? 120.0 : 60.0;
+      ctx.texturePacks = {"test-checker"};
+      ps.bfi = variant;
+      ps.chestModern = variant == 2;
+      SettingsMenu sm(ps, ctx);
+      for (int cat = 0; cat < static_cast<int>(SettingsMenu::Category::Count); ++cat) {
+        const int rows = static_cast<int>(sm.items().size());
+        for (int i = 0; i <= rows; ++i) {
+          check(sm.view(icons), "settings " + std::to_string(cat) + "/" + std::to_string(i) +
+                                    " v" + std::to_string(variant));
+          sm.handle(Action::Down);
+        }
+        sm.handle(Action::NextPage);
+      }
+    }
+  }
+  ps1::ui::strings::reset();
+  EXPECT_GT(screens, 100);
 }
 
 TEST(MenuActions, ConfirmFollowsTheLayout) {

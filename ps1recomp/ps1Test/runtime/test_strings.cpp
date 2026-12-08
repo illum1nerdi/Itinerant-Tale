@@ -65,3 +65,32 @@ TEST_F(StringsTest, Utf8Survives) {
   ASSERT_TRUE(strings::loadText("[t]\nja = \"\xE8\xA8\xAD\xE5\xAE\x9A\"\n", err)) << err;
   EXPECT_EQ(tr("t.ja"), "\xE8\xA8\xAD\xE5\xAE\x9A");
 }
+
+TEST_F(StringsTest, EveryEmbeddedLanguageHasEveryEnglishId) {
+  const auto english = strings::ids();
+  const auto langs = strings::languages();
+  ASSERT_EQ(langs.front(), "en");
+  EXPECT_GE(langs.size(), 5u); // en fr it de es
+  for (const auto &code : langs) {
+    ASSERT_TRUE(strings::setLanguage(code)) << code;
+    EXPECT_EQ(strings::language(), code);
+    for (const auto &id : english) {
+      const std::string text = tr(id);
+      EXPECT_FALSE(text.empty()) << code << ' ' << id;
+    }
+  }
+}
+
+TEST_F(StringsTest, SettingTheLanguageSwitchesTheText) {
+  EXPECT_EQ(tr("settings.title"), "SETTINGS");
+  ASSERT_TRUE(strings::setLanguage("de"));
+  EXPECT_EQ(tr("settings.title"), "EINSTELLUNGEN");
+  EXPECT_EQ(trn("chest.kept", 1), "1 GEGENSTAND IN DER MODERNEN HAELFTE");
+  EXPECT_FALSE(strings::setLanguage("xx")); // unknown: nothing changes
+  EXPECT_EQ(strings::language(), "de");
+  ASSERT_TRUE(strings::setLanguage("en"));
+  EXPECT_EQ(tr("settings.title"), "SETTINGS");
+  strings::setLanguage("fr");
+  strings::reset();
+  EXPECT_EQ(strings::language(), "en");
+}

@@ -1,0 +1,338 @@
+# Itinerant Tale: the port's own player-visible text, French.
+# MACHINE TRANSLATION, pending review by a native speaker. The ids and the
+# {placeholders} are those of en.toml; see the header there. The on-screen
+# banners and chest labels use the game's upper-case fonts, which have no
+# accents, so those are written without them.
+review = "machine"
+
+[common]
+on = "Oui"
+off = "Non"
+classic = "Classique"
+modern = "Moderne"
+original = "Original"
+continue = "Continuer"
+brightness = "Luminosité"
+gamma = "Gamma"
+volume = "Volume"
+
+[prompt]
+category = "Catégorie"
+change = "Modifier"
+select = "Choisir"
+next = "Suivant"
+start = "Début"
+back = "Retour"
+scroll = "Défiler"
+up_folder = "Dossier parent"
+page = "Page"
+switch = "Changer"
+warp = "Aller"
+rooms = "Salles"
+run = "Lancer"
+zones = "Zones"
+close = "Fermer"
+
+[video.display]
+fullscreen = "Plein écran"
+window = "Fenêtre"
+
+[video.scaling]
+integer = "Entier"
+fill = "Remplir l'écran"
+
+[video.filter]
+none = "Pixels nets"
+bilinear = "Lissé"
+scanlines = "Lignes de balayage"
+crt = "TV cathodique"
+lcd = "LCD portable"
+
+[video.signal]
+rgb = "RVB"
+component = "Composante"
+svideo = "S-Vidéo"
+composite = "Composite"
+rf = "RF"
+
+[video.dither]
+original = "Original"
+highres = "Tramage haute rés."
+
+[video.geometry]
+clean = "Propre"
+original = "Original"
+
+[video.bfi]
+off = "Non"
+full = "Image entière"
+beam = "Simulation du faisceau"
+ratio_1_3 = "1 allumée + 3 noires"
+ratio_2_2 = "2 allumées + 2 noires"
+
+# --- First Boot -------------------------------------------------------------
+[first_boot]
+title = "PREMIER LANCEMENT"
+
+[first_boot.display]
+heading = "Affichage"
+body1 = "Bienvenue. Quelques choix avant de lancer le jeu ; chacun s'applique tout de suite et tous peuvent être modifiés plus tard dans les Réglages."
+body2 = "Jouer en plein écran ou dans une fenêtre ? (En jeu, F11 ou Alt+Entrée bascule.)"
+heading_fixed = "Bienvenue"
+body2_fixed = "Sur cet appareil, le jeu remplit toujours l'écran."
+
+[first_boot.scaling]
+heading = "Échelle"
+body1 = "Entier : l'image la plus nette, un multiple entier des pixels de la PS1, avec une bordure noire."
+body2 = "Remplir l'écran : l'image 4:3 aussi grande que l'écran le permet. Aucun des deux ne l'étire."
+
+[first_boot.filter]
+heading = "Filtre d'écran"
+body = "Quel aspect pour l'image ? Placez-vous sur chaque filtre pour le voir à l'écran, puis choisissez."
+
+[first_boot.signal]
+heading = "Signal vidéo"
+body = "Le câble entre la console et le téléviseur. RVB est le plus net ; Composite et RF ajoutent les bavures de couleur d'une vieille télé."
+
+[first_boot.curvature]
+heading = "Filtre d'écran : courbure"
+body = "La courbure de la vitre du téléviseur, de plate (0,0) à très bombée (1,0)."
+label = "Courbure"
+
+[first_boot.buttons]
+heading = "Confirmer et annuler"
+body = "Quel bouton confirme dans les menus ? Moderne : le bouton du bas. Original : le bouton de droite, comme sur la PS1. Seuls les menus changent ; les commandes en jeu restent les mêmes."
+ok = "OK"
+back = "Retour"
+
+[first_boot.chest]
+heading = "Coffre de stockage"
+body1 = "Classique : les limites de la PS1 (32 armes, 64 lames, 192 gemmes, 256 objets, ...)."
+body2 = "Moderne : deux fois plus de place. La seconde moitié est conservée dans son propre fichier à côté de la carte mémoire."
+footnote = "* Une sauvegarde avec un coffre Moderne ne peut pas être exportée vers d'autres versions du jeu."
+modern = "Moderne *"
+
+[first_boot.calibration]
+heading = "Luminosité"
+body = "Réglez jusqu'à ce que chaque symbole soit à peine visible : le sombre sur noir, le clair sur blanc."
+
+[first_boot.volume]
+heading = "Volume"
+body = "Le volume du jeu. Un son est émis quand le niveau change."
+
+[first_boot.done]
+heading = "Prêt"
+body = "Tout est réglé. Ces choix sont enregistrés et peuvent être modifiés plus tard dans les Réglages de l'écran titre."
+start_game = "Lancer le jeu"
+
+[game_files]
+heading = "Fichiers du jeu"
+the_game = "le jeu"
+intro = "Choisissez l'image disque de {game} (BIN/CUE, CHD, ECM, ISO, PBP, CCD, MDS, CSO ou CDI)."
+drives = "Lecteurs"
+open_dialog = "Ouvrir la boîte de dialogue..."
+choose_image = "Choisir l'image disque..."
+up_one = "../  (dossier parent)"
+quit = "Quitter"
+cant_open_folder = "Impossible d'ouvrir le dossier {path}."
+no_disc_found = "Aucune image disque trouvée. Copiez-la dans le dossier DISC ou choisissez-la ici."
+no_disc_android = "Choisissez votre image disque : le sélecteur affiche les fichiers et dossiers de l'appareil."
+picker_note = "Pour un BIN/CUE, choisissez le fichier .cue, puis autorisez l'accès au dossier qui le contient."
+not_found = "Introuvable : {path}"
+no_checker = "Pas de vérification"
+unknown_error = "erreur inconnue"
+
+[game_files.check]
+cant_open = "Impossible d'ouvrir {name} : {error}"
+not_ps1_disc = "{name} n'est pas un disque PlayStation ({missing} introuvable). Choisissez l'image disque de {game}."
+other_game = "{name} est un autre jeu ({serial}), pas {game}."
+cant_read_pvd = "Impossible de lire {name} (secteur 16). Le dump est peut-être abîmé."
+incomplete = "{name} est incomplet : le disque compte {volume} secteurs, l'image seulement {total}. Refaites le dump du disque."
+cant_read_end = "Impossible de lire {name} jusqu'à la fin (secteur {sector}). Le dump est peut-être abîmé."
+cooked = "{name} a des secteurs de 2048 octets : les films et les voix seront absents. Un BIN/CUE brut ou un CHD créé à partir de l'un d'eux les contient."
+cant_read = "Impossible de lire {name} : {error}"
+
+# --- Settings ---------------------------------------------------------------
+[settings]
+title = "RÉGLAGES"
+
+[settings.category]
+video = "Vidéo"
+audio = "Audio"
+gameplay = "Jeu"
+motion = "Mouvement"
+system = "Système"
+
+[settings.label]
+display = "Affichage"
+scaling = "Échelle"
+filter = "Filtre d'écran"
+scanlines = "Force des lignes"
+signal = "Signal vidéo"
+curvature = "Courbure CRT"
+glow = "Rémanence"
+overscan = "Surbalayage"
+dither = "Tramage"
+geometry = "Géométrie"
+internal_res = "Résolution interne"
+aspect = "Format d'image"
+texture_pack = "Pack de textures"
+classic_framerate = "Cadence classique"
+bfi = "Images noires (BFI)"
+bfi_ratio = "Allumé / noir à 240 Hz"
+bfi_boost = "Boost de luminosité BFI"
+bfi_warning = "Scintillement : risque pour les photosensibles"
+ff_audio = "Son en avance rapide"
+confirm = "Confirmer / annuler"
+chest = "Coffre de stockage"
+chest_limits = "Limites du coffre"
+save_list = "Liste des sauvegardes"
+list_paging = "Pagination (L2/R2)"
+forest_map = "Carte de la forêt"
+hold_map = "Maintenir menu : carte"
+hold_time = "Durée de pression"
+ff_speed = "Vitesse d'avance"
+touch = "Boutons tactiles"
+touch_opacity = "Opacité tactile"
+first_boot = "Relancer le premier lancement"
+back_to_title = "Retour au titre"
+
+[settings.value]
+ff_play = "Lecture"
+ff_mute = "Muet"
+chest_instant = "Instantané"
+chest_classic_hidden = "Classique (moitié 2 cachée)"
+chest_modern = "Moderne *"
+save_list_50 = "Liste de 50"
+percent = "{value} %"
+millis = "{value} ms"
+times = "{value}x"
+internal_res = "{value}x{note}"
+aspect = "{value}{note}"
+on_restart = " (au redémarrage)"
+texture_pack_none = "Aucun"
+bfi_needs_refresh = "Non (120 Hz, {hz} ici)"
+bfi_needs_refresh_classic = "Non (60/120 Hz, {hz} ici)"
+bfi_needs_fixed = "Non (pas en fréquence variable)"
+bfi_inactive = "{value} (inactif, {hz} Hz)"
+boost = "+{value} %"
+
+[settings.help]
+display = "Plein écran ou fenêtre. F11 ou Alt+Entrée bascule aussi."
+scaling = "Entier : le plus net, un multiple entier des pixels de la PS1. Remplir l'écran : l'image 4:3 aussi grande que possible. Jamais étirée."
+filter = "L'aspect de l'image une fois mise à l'échelle."
+scanlines = "L'obscurité des lignes entre les lignes de l'image (filtre Lignes de balayage)."
+signal = "Le câble vers la télé. RVB est le plus net ; Composite et RF ajoutent les bavures de couleur d'une vieille télé."
+curvature = "La courbure de la vitre du téléviseur (filtre TV cathodique)."
+glow = "La lumière vive déborde sur la vitre autour d'elle et s'estompe en quelques images, laissant une courte traînée derrière les objets lumineux en mouvement (filtre TV cathodique). 0 désactive."
+overscan = "Oui : masque la fine bordure que le cadre d'un téléviseur cachait et agrandit le reste pour remplir l'écran (sans étirer). En écran large, seulement le haut et le bas, et les côtés des scènes 4:3."
+brightness = "Appliquée en dernier, aux films aussi. 0 laisse l'image telle quelle."
+gamma = "Au-dessus de 1, les tons moyens s'éclaircissent ; en dessous, ils s'assombrissent."
+dither = "Original : le tramage 4x4 de la PS1 à sa taille de pixel. Tramage haute rés. : le même motif à la résolution interne."
+geometry = "Propre : la 3D reste stable et les textures gardent leur perspective (au-delà de 1x de résolution interne, ou en écran large). Original : les sommets qui tremblent et les textures déformées de la PS1."
+internal_res = "Dessine la 3D jusqu'à 4x la résolution de la PS1 : bords plus nets, même taille d'image. Pris en compte au prochain démarrage."
+aspect = "16:9, 16:10 et 21:9 montrent plus de la scène sur les côtés ; l'interface reste au centre 4:3, et les écrans 2D et les films ont des bandes noires. Jamais étiré. Pris en compte au prochain démarrage."
+texture_pack = "Textures de remplacement d'un dossier de texture_packs/. Visibles au-delà de 1x de résolution interne, et en 3D en écran large."
+classic_framerate = "Garde chaque image pendant deux rafraîchissements à 60 Hz, soit les 30 i/s d'origine, menus compris."
+bfi = "Du noir entre les images pour la netteté de mouvement d'un CRT ; demande un écran à un multiple de 60 Hz (120 Hz+, ou 60 Hz avec la cadence classique). La simulation du faisceau balaie une bande lumineuse sur l'écran comme le faisceau d'un CRT : moins de scintillement, demande 120 Hz+."
+bfi_ratio = "À 240 Hz : 1 allumée + 3 noires donne le mouvement le plus net, 2 + 2 est plus lumineux. Avec la cadence classique, chaque image est allumée pendant la moitié de ses rafraîchissements."
+bfi_boost = "Éclaircit les rafraîchissements allumés pour compenser les noirs. Les zones claires peuvent saturer."
+volume = "Le volume du jeu. Un son est émis quand il change."
+ff_audio = "Le son pendant que le bouton d'avance rapide est maintenu."
+confirm = "Moderne : le bouton du bas confirme. Original : le bouton de droite, comme sur la PS1. Seuls les menus changent."
+chest = "Instantané : les coffres s'ouvrent aussitôt et se sauvegardent à la fermeture. Classique : les écrans de carte d'origine."
+chest_half2 = "Les secondes moitiés de coffre de vos sauvegardes sont conservées, cachées, et suivent chaque sauvegarde ; repassez en Moderne pour les utiliser."
+save_list = "Liste de 50 : une seule liste d'emplacements sur dix fichiers de carte. Classique : le choix entre deux cartes."
+list_paging = "L2/R2 font défiler les listes d'objets des menus page par page."
+forest_map = "Moderne : les sorties de la forêt sur la carte et la minicarte affichent une lettre une fois empruntées (la même à l'autre bout), ? avant. Classique : aucune étiquette."
+hold_map = "Maintenir le bouton de menu sur le terrain ouvre la carte ; un appui bref ouvre toujours le menu."
+hold_time = "La durée de pression du bouton de menu pour ouvrir la carte."
+ff_speed = "La vitesse du jeu pendant l'avance rapide : 2x, 3x, 4x ou 8x."
+ff_speed_android = "La vitesse du jeu pendant l'avance rapide : 2x, 3x ou 4x."
+touch = "Les boutons dessinés à l'écran. Ils se cachent seuls quand une manette est branchée."
+touch_opacity = "L'opacité des boutons à l'écran."
+first_boot = "Affiche de nouveau les pages de configuration du premier lancement, depuis la première."
+back_to_title = "Ferme les Réglages. Chaque changement est déjà enregistré."
+
+# --- Debug menu (debug mode only) --------------------------------------------
+[debug]
+title = "DÉBOGAGE"
+
+[debug.page]
+cheats = "Triche"
+warp = "Téléport"
+warp_zone = "Téléport : zone"
+warp_zone_n = "Téléport : zone {zone}"
+actions = "Actions"
+info = "Infos"
+
+[debug.empty]
+cheats = "Aucune triche : la config du jeu n'en liste aucune ([[debug.cheats]])."
+rooms = "Aucune salle : les scènes de carte du disque (SMALL/SCEN*.ARM) n'ont pas pu être lues."
+actions = "Aucune action pour ce jeu."
+
+[debug.warp]
+zone_row = "Zone {zone}  {name}{more}"
+more = "  (+{count})"
+zones_note = "{count} zones. Gauche/Droite : une page à la fois. Le téléport s'applique quand le terrain est au repos."
+room_row = "{zone}:{map}  {name}"
+room_note = "Confirmer téléporte (par une porte dans la salle) et ferme le menu."
+
+[debug.action.fill_inventory]
+label = "Remplir l'inventaire"
+about = "Remplit les emplacements libres du sac : armes, lames, poignées, boucliers, armures, gemmes, clés, sceaux, objets, grimoires."
+
+[debug.action.texture_dump]
+label = "Exporter les textures : {state}"
+about = "Écrit chaque texture utilisée par le jeu dans game_assets/texture_dump/ en PNG, une fois par texture."
+
+[debug.action.max_level]
+label = "Niveau max"
+about = "PV/PM 999, FOR/INT/AGI 999, RISQUE 0 ; toutes les Techniques, Capacités de combat et sorts."
+
+[debug.info]
+zone_room = "Zone {zone}  salle {room}  {name}"
+vblank = "VBlank {count}"
+speed = "Vitesse {speed}x  (base {base}x, avance rapide {ff})"
+ff_held = "maintenue"
+ff_off = "non"
+control = "Mode de contrôle {mode}{free}"
+control_free = "  (Ashley libre)"
+menu = "Menu 0x{id}{none}  transition d'écran {transition}"
+menu_none = " (aucun)"
+ashley = "Ashley PV {hp}/{hp_max}  PM {mp}/{mp_max}  RISQUE {risk}  FOR {str}"
+ashley_unloaded = "Stats d'Ashley : non chargées"
+cheats_on = "Triches actives : {list}"
+cheats_none = "aucune"
+
+# --- On-screen banners (upper case, no accents: the banner font has neither) --
+[osd]
+report_saving = "ENREGISTREMENT DU RAPPORT"
+report_saved = "RAPPORT ENREGISTRE"
+report_failed = "ECHEC DU RAPPORT"
+report_busy = "RAPPORT OCCUPE"
+brightness = "LUMINOSITE {value}"
+gamma = "GAMMA {value}"
+state_saved = "ETAT {slot} SAUVE"
+state_loaded = "ETAT {slot} CHARGE"
+state_slot = "EMPLACEMENT {slot}"
+state_slot_used = "EMPLACEMENT {slot}  {when}"
+state_empty = "EMPLACEMENT {slot} VIDE"
+state_failed = "ETAT {slot} NON SAUVE"
+state_bad = "ETAT {slot} ENDOMMAGE"
+state_mismatch = "ETAT {slot} D'UNE AUTRE VERSION"
+state_needs_interp = "LES ETATS DEMANDENT L'INTERPRETEUR"
+state_waiting = "SAUVEGARDE DE L'ETAT {slot}..."
+state_confirm = "REAPPUYEZ POUR CHARGER {slot}"
+
+# --- Title screen -----------------------------------------------------------
+[title]
+settings_hint = "Réglages"
+
+# --- Labels the port adds to the game's own screens (upper case, no accents) ---
+[chest]
+expanded = "COFFRE : ETENDU"
+normal = "COFFRE : NORMAL"
+switch = "CHANGER"
+kept_one = "{count} OBJET GARDE DANS LA MOITIE MODERNE"
+kept_other = "{count} OBJETS GARDES DANS LA MOITIE MODERNE"

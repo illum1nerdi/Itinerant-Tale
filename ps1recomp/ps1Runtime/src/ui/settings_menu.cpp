@@ -527,6 +527,23 @@ View SettingsMenu::view(const FirstBootIcons &icons) const {
   v.cursor = cursor_;
   if (cursor_ >= 0 && cursor_ < static_cast<int>(its.size()))
     v.footnote = help(its[cursor_]);
+  // A long page (Video) scrolls: only as many rows as fit above the help
+  // text of the page's longest help, so the window doesn't jump as the
+  // cursor moves.
+  {
+    constexpr int kTextW = 284, kRowsTop = 46, kLimitNoNote = 208, kRowH = 13;
+    size_t worstLines = 0;
+    for (Item it : its)
+      worstLines = std::max(worstLines, wrapText(help(it), kTextW).size());
+    const int limit = kLimitNoNote - (worstLines ? static_cast<int>(worstLines) * kLineH + 4 : 0);
+    const int visible = std::max(4, (limit - kRowsTop) / kRowH);
+    const int n = static_cast<int>(v.rows.size());
+    if (n > visible) {
+      const int c = std::clamp(cursor_, 0, n - 1);
+      v.maxRows = visible;
+      v.firstRow = std::clamp(c - visible / 2, 0, n - visible);
+    }
+  }
   if (category_ == Category::Motion) {
     // A moving picture under the rows (the rows need the whole width).
     v.previewW = 1;

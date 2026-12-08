@@ -5,8 +5,10 @@
 #include "runtime/input/input.h"
 
 #include <algorithm>
+#include <array>
 #include <fstream>
 #include <iterator>
+#include <map>
 
 #include <toml.hpp>
 
@@ -174,27 +176,177 @@ constexpr Glyph kGlyphs[] = {
 // clang-format on
 constexpr int kSpaceW = 3;
 
-const Glyph *glyph(char c) {
-  for (const auto &g : kGlyphs)
-    if (g.c == c)
-      return &g;
-  return nullptr;
+// Decodes one UTF-8 code point at text[i] and advances i. A malformed byte
+// stands for itself (it will not be in the font and draws as a space).
+char32_t nextCodePoint(std::string_view t, size_t &i) {
+  const auto b = static_cast<uint8_t>(t[i++]);
+  if (b < 0xC0)
+    return b;
+  int extra = 1;
+  char32_t cp = b & 0x1F;
+  if (b >= 0xF0) {
+    extra = 3;
+    cp = b & 0x07;
+  } else if (b >= 0xE0) {
+    extra = 2;
+    cp = b & 0x0F;
+  }
+  for (int k = 0; k < extra; ++k) {
+    if (i >= t.size() || (static_cast<uint8_t>(t[i]) & 0xC0) != 0x80)
+      return b;
+    cp = (cp << 6) | (static_cast<uint8_t>(t[i++]) & 0x3F);
+  }
+  return cp;
 }
 
-int glyphWidth(const Glyph &g) {
-  int w = 0;
-  for (const char *row : g.rows)
-    w = std::max(w, static_cast<int>(std::string_view(row).size()));
+// A glyph as drawn: the nine rows, and one row above the cap line for the
+// accents on capitals (the lower-case accents sit in rows 0 and 1, above the
+// x-height, so nothing moves).
+struct GlyphData {
+  std::array<std::string, kGlyphH> rows;
+  std::string above;
+  int width = 0;
+};
+
+void setPx(std::string &row, int x) {
+  if (x < 0)
+    return;
+  if (static_cast<int>(row.size()) <= x)
+    row.resize(static_cast<size_t>(x) + 1, ' ');
+  row[static_cast<size_t>(x)] = '#';
+}
+
+// The accented Latin letters FR/IT/DE/ES need, put together from the plain
+// glyphs above: lower case gets a two-row mark over the x-height, capitals a
+// one-row mark above the cap line, a cedilla hangs under the c. Original
+// pixel work on the same proportional grid.
+struct Composed {
+  char32_t cp;
+  char base;
+  char mark; // a acute, g grave, c circumflex, d diaeresis, t tilde, z cedilla
+};
+// clang-format off
+constexpr Composed kComposed[] = {
+  {U'à','a','g'},{U'á','a','a'},{U'â','a','c'},{U'ä','a','d'},
+  {U'è','e','g'},{U'é','e','a'},{U'ê','e','c'},{U'ë','e','d'},
+  {U'ì','i','g'},{U'í','i','a'},{U'î','i','c'},{U'ï','i','d'},
+  {U'ò','o','g'},{U'ó','o','a'},{U'ô','o','c'},{U'ö','o','d'},
+  {U'ù','u','g'},{U'ú','u','a'},{U'û','u','c'},{U'ü','u','d'},
+  {U'ñ','n','t'},{U'ç','c','z'},
+  {U'À','A','g'},{U'Á','A','a'},{U'Â','A','c'},{U'Ä','A','d'},
+  {U'È','E','g'},{U'É','E','a'},{U'Ê','E','c'},{U'Ë','E','d'},
+  {U'Ì','I','g'},{U'Í','I','a'},{U'Î','I','c'},{U'Ï','I','d'},
+  {U'Ò','O','g'},{U'Ó','O','a'},{U'Ô','O','c'},{U'Ö','O','d'},
+  {U'Ù','U','g'},{U'Ú','U','a'},{U'Û','U','c'},{U'Ü','U','d'},
+  {U'Ñ','N','t'},{U'Ç','C','z'},
+};
+// clang-format on
+
+int rowsWidth(const GlyphData &g) {
+  int w = static_cast<int>(g.above.size());
+  for (const auto &r : g.rows)
+    w = std::max(w, static_cast<int>(r.size()));
   return w;
+}
+
+GlyphData fromBase(const Glyph &b) {
+  GlyphData g;
+  for (int i = 0; i < kGlyphH; ++i)
+    g.rows[i] = b.rows[i];
+  g.width = rowsWidth(g);
+  return g;
+}
+
+GlyphData compose(const Glyph &base, char mark) {
+  GlyphData g = fromBase(base);
+  const bool lower = base.c >= 'a' && base.c <= 'z';
+  if (base.c == 'i') { // the dot goes; a stem in the middle of a 3 px cell
+    for (int i = 0; i < kGlyphH; ++i)
+      g.rows[i] = i >= 2 && i <= 6 ? " # " : "";
+    g.width = 3;
+  }
+  const int c = (g.width - 1) / 2;
+  std::string &r0 = lower ? g.rows[0] : g.above;
+  std::string &r1 = lower ? g.rows[1] : g.above; // capitals: one row only
+  switch (mark) {
+  case 'a':
+    setPx(r0, c + 1);
+    if (lower)
+      setPx(r1, c);
+    break;
+  case 'g':
+    setPx(r0, c - 1);
+    if (lower)
+      setPx(r1, c);
+    break;
+  case 'c':
+    setPx(r0, c);
+    if (lower) {
+      setPx(r1, c - 1);
+      setPx(r1, c + 1);
+    }
+    break;
+  case 'd':
+    setPx(r1, c - 1);
+    setPx(r1, c + 1);
+    break;
+  case 't':
+    if (lower) { // a wave over two rows
+      setPx(r0, c - 1);
+      setPx(r0, c);
+      setPx(r0, c + 2);
+      setPx(r1, c - 2);
+      setPx(r1, c + 1);
+    } else {
+      setPx(r0, c - 1);
+      setPx(r0, c);
+      setPx(r0, c + 1);
+    }
+    break;
+  case 'z':
+    setPx(g.rows[7], c);
+    setPx(g.rows[8], c - 1);
+    break;
+  default: break;
+  }
+  g.width = rowsWidth(g);
+  return g;
+}
+
+const GlyphData *glyph(char32_t cp) {
+  static const std::map<char32_t, GlyphData> table = [] {
+    std::map<char32_t, GlyphData> t;
+    for (const auto &b : kGlyphs)
+      t[static_cast<char32_t>(static_cast<uint8_t>(b.c))] = fromBase(b);
+    for (const auto &k : kComposed)
+      for (const auto &b : kGlyphs)
+        if (b.c == k.base)
+          t[k.cp] = compose(b, k.mark);
+    GlyphData sharpS; // the German sharp s
+    sharpS.rows = {" ##  ", "#  # ", "#  # ", "# ## ", "#   #", "#   #", "# ## ", "", ""};
+    sharpS.width = 5;
+    t[U'ß'] = sharpS;
+    GlyphData invBang; // the Spanish inverted ! and ?
+    invBang.rows = {"#", " ", "#", "#", "#", "#", "#", "", ""};
+    invBang.width = 1;
+    t[U'¡'] = invBang;
+    GlyphData invQ;
+    invQ.rows = {"  #  ", "     ", "  #  ", " #   ", "#    ", "#   #", " ### ", "", ""};
+    invQ.width = 5;
+    t[U'¿'] = invQ;
+    return t;
+  }();
+  const auto it = table.find(cp);
+  return it == table.end() ? nullptr : &it->second;
 }
 
 } // namespace
 
 int textWidth(std::string_view text) {
   int w = 0;
-  for (const char ch : text) {
-    const Glyph *g = glyph(ch);
-    w += (g ? glyphWidth(*g) : kSpaceW) + 1;
+  for (size_t i = 0; i < text.size();) {
+    const GlyphData *g = glyph(nextCodePoint(text, i));
+    w += (g ? g->width : kSpaceW) + 1;
   }
   return w > 0 ? w - 1 : 0;
 }
@@ -206,16 +358,15 @@ int drawText(Canvas &c, int x, int y, std::string_view text, Rgb color) {
   const Rgb dark = mixRgb(color, {0, 0, 0}, 40);
   const Rgb shadow{12, 12, 24};
   int pen = x;
-  for (const char ch : text) {
-    const Glyph *g = glyph(ch);
+  for (size_t i = 0; i < text.size();) {
+    const GlyphData *g = glyph(nextCodePoint(text, i));
     if (!g) {
       pen += kSpaceW + 1;
       continue;
     }
     // Shadow first (1 px right and down), then the letter over it.
-    for (int pass = 0; pass < 2; ++pass)
-      for (int gy = 0; gy < kGlyphH; ++gy) {
-        const std::string_view row = g->rows[gy];
+    for (int pass = 0; pass < 2; ++pass) {
+      auto plot = [&](const std::string &row, int gy) {
         for (int gx = 0; gx < static_cast<int>(row.size()); ++gx) {
           if (row[gx] != '#')
             continue;
@@ -224,8 +375,12 @@ int drawText(Canvas &c, int x, int y, std::string_view text, Rgb color) {
           else
             c.put(pen + gx, y + gy, gy < 2 ? light : gy >= 5 ? dark : color);
         }
-      }
-    pen += glyphWidth(*g) + 1;
+      };
+      plot(g->above, -1);
+      for (int gy = 0; gy < kGlyphH; ++gy)
+        plot(g->rows[gy], gy);
+    }
+    pen += g->width + 1;
   }
   return pen > x ? pen - x - 1 : 0;
 }
@@ -504,10 +659,13 @@ void drawView(Canvas &c, const View &v, const IconAtlas &icons, const std::strin
   const int rowsW = textW - 8 - (side ? v.previewW + 8 : 0);
   constexpr int kRowH = 13;
   const int rowsTop = y;
-  for (size_t i = 0; i < v.rows.size(); ++i) {
+  const int shownRows = v.maxRows > 0 ? std::min<int>(v.maxRows, static_cast<int>(v.rows.size()))
+                                      : static_cast<int>(v.rows.size());
+  const int firstRow = std::clamp(v.firstRow, 0, static_cast<int>(v.rows.size()) - shownRows);
+  for (int i = firstRow; i < firstRow + shownRows; ++i) {
     const Row &r = v.rows[i];
-    const int ry = rowsTop + static_cast<int>(i) * kRowH;
-    if (static_cast<int>(i) == v.cursor) {
+    const int ry = rowsTop + (i - firstRow) * kRowH;
+    if (i == v.cursor) {
       drawHighlight(c, rowsX - 2, ry, rowsW + 2, kRowH - 1);
       drawCursor(c, rowsX - 3, ry + 2);
     }
@@ -525,7 +683,7 @@ void drawView(Canvas &c, const View &v, const IconAtlas &icons, const std::strin
   }
   if (v.preview && v.previewW > 0 && v.previewBelow) {
     // Under the rows, down to the footnote's first line.
-    const int py = rowsTop + static_cast<int>(v.rows.size()) * kRowH + 4;
+    const int py = rowsTop + shownRows * kRowH + 4;
     const int noteLines =
         v.footnote.empty() ? 0 : static_cast<int>(wrapText(v.footnote, textW).size());
     const int bottom = kBodyY + kBodyH - 6 - noteLines * kLineH - 4;
@@ -546,6 +704,61 @@ void drawView(Canvas &c, const View &v, const IconAtlas &icons, const std::strin
   }
 
   drawPromptBar(c, icons, family, v.prompts);
+}
+
+std::vector<std::string> layoutProblems(const View &v) {
+  std::vector<std::string> out;
+  // The same numbers as drawView.
+  constexpr int kBodyX = 8, kBodyY = 36, kBodyH = 176, kRowH = 13;
+  const int bodyW = kCanvasW - 16;
+  const int textX = kBodyX + 10, textW = bodyW - 20;
+
+  int hx = 16 + textWidth(v.title);
+  if (!v.heading.empty())
+    hx += 6 + textWidth(v.heading);
+  const int pageW = v.pageInfo.empty() ? 0 : 8 + textWidth(v.pageInfo);
+  if (hx + pageW > kCanvasW - 16)
+    out.push_back("header too wide: " + v.title + " " + v.heading);
+
+  int y = kBodyY + 8;
+  for (const auto &para : v.body)
+    y += static_cast<int>(wrapText(para, textW).size()) * kLineH + 4;
+  y += 2;
+  const int rowsX = textX + 8;
+  const bool side = v.previewW > 0 && !v.previewBelow;
+  const int rowsW = textW - 8 - (side ? v.previewW + 8 : 0);
+  for (const Row &r : v.rows) {
+    const int labelEnd = rowsX + 12 + textWidth(r.label);
+    if (r.kind == Row::Kind::Picker) {
+      const int leftArrow = rowsX + rowsW - 6 - 16 - textWidth(r.value);
+      if (labelEnd + 6 > leftArrow)
+        out.push_back("label runs into its value: " + r.label + " / " + r.value);
+    } else if (labelEnd > rowsX + rowsW) {
+      out.push_back("label too wide: " + r.label);
+    }
+  }
+  const int shownRows = v.maxRows > 0 ? std::min<int>(v.maxRows, static_cast<int>(v.rows.size()))
+                                      : static_cast<int>(v.rows.size());
+  const int rowsBottom = y + shownRows * kRowH;
+  const int noteLines =
+      v.footnote.empty() ? 0 : static_cast<int>(wrapText(v.footnote, textW).size());
+  const int limit = kBodyY + kBodyH - 6 - noteLines * kLineH - (noteLines ? 2 : -2);
+  if (rowsBottom > limit)
+    out.push_back("text and rows run " + std::to_string(rowsBottom - limit) +
+                  " px past the body window: " + v.heading);
+
+  int total = 0;
+  for (const auto &p : v.prompts) {
+    int w = 2 + textWidth(p.label);
+    for (const auto &name : p.icons)
+      w += (name.empty() ? 0 : 16) + 1;
+    total += w;
+  }
+  if (!v.prompts.empty())
+    total += 12 * (static_cast<int>(v.prompts.size()) - 1);
+  if (total > kCanvasW - 16)
+    out.push_back("prompt bar too wide (" + std::to_string(total) + " px): " + v.heading);
+  return out;
 }
 
 } // namespace ps1::ui

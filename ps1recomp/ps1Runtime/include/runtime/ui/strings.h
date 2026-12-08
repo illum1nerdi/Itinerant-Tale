@@ -51,6 +51,14 @@ bool loadText(std::string_view text, std::string &err);
 /// Merges the TOML file at `path` over the table. False when it is absent or
 /// invalid.
 bool loadFile(const std::string &path, std::string &err);
+/// Switches the text to a language ("en", "fr", "it", "de", "es": the embedded
+/// assets/lang/<code>.toml, over the English). An id a translation lacks falls
+/// back to English. False (nothing changed) for a code with no table.
+bool setLanguage(std::string_view code);
+/// The active language code ("en" until setLanguage).
+std::string language();
+/// The codes setLanguage accepts, "en" first.
+std::vector<std::string> languages();
 /// Drops merged tables and goes back to the embedded English (tests).
 void reset();
 /// Every id in the table (sorted), for tests and tools.

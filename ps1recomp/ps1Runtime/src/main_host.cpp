@@ -1928,6 +1928,51 @@ static bool runHostMenu(ps1::gpu::Presenter &renderer,
 // Empty without a readable disc: the menu shows its own procedural scene.
 // PS1_STILLS_ROOM=ZONEnnn:MAPnnn picks another room (measuring; not cached).
 static std::string g_firstBootDisc; // the image the guest will mount
+
+// The language of the port's own text (assets/lang/<code>.toml, strings.h).
+// PS1_LANG=fr or settings.toml [ui] language = "fr" wins; otherwise the disc's
+// language (the release the serial names: FR and DE discs show French and
+// German, the US and EU discs English); English when that has no table (yet).
+// "auto" or an empty value in either place means "follow the disc". Called
+// before First Boot and again when its game-files page takes a disc.
+static void chooseLanguage(const std::string &discPath) {
+  std::string want;
+  const char *how = "";
+  if (const char *e = std::getenv("PS1_LANG"); e && *e) {
+    want = e;
+    how = "PS1_LANG";
+  } else if (const std::string s = g_settings.getString("ui", "language", ""); !s.empty()) {
+    want = s;
+    how = "settings.toml [ui] language";
+  }
+  if (want == "auto")
+    want.clear();
+  if (want.empty() && !discPath.empty()) {
+    std::error_code ec;
+    if (std::filesystem::is_regular_file(discPath, ec)) {
+      try {
+        std::string err;
+        if (auto img = ps1::cdrom::DiscImage::open(discPath, &err)) {
+          const auto id = ps1::cdrom::identify(*img);
+          if (id.filesystem && !id.serial.empty())
+            want = ps1::release::languageOf(id.serial);
+          if (!want.empty())
+            how = "the disc";
+        }
+      } catch (const std::exception &) {
+      }
+    }
+  }
+  if (want.empty())
+    want = "en";
+  if (!ps1::ui::strings::setLanguage(want)) {
+    if (*how)
+      fmt::print("[lang] no text for '{}' ({}); English\n", want, how);
+    ps1::ui::strings::setLanguage("en");
+    return;
+  }
+  fmt::print("[lang] {}{}{}\n", ps1::ui::strings::language(), *how ? " from " : "", how);
+}
 static std::vector<ps1::ui::Still> firstBootStills(const std::string &discPath) {
   std::vector<ps1::ui::Still> stills;
   std::error_code ec;
@@ -2082,6 +2127,7 @@ static bool runFirstBoot(ps1::gpu::Presenter &renderer,
                  page->message().empty() ? "" : " -- ", page->message());
       g_settings.set("disc", "path", g_firstBootDisc);
       saveSettingsFile();
+      chooseLanguage(g_firstBootDisc);
       if (firstBoot) { // the setup pages, their previews from this disc
         stills = firstBootStills(g_firstBootDisc);
         fb.setStills(&stills);
@@ -4043,6 +4089,8 @@ int main(int argc, char *argv[]) {
       fmt::print("[disc] saved as settings.toml [disc] path\n");
     }
   }
+
+  chooseLanguage(disc.found ? g_firstBootDisc : std::string());
 
   // The First Boot menu, before the guest starts (so before any logo): on a
   // first run, or with --first-boot / PS1_FIRST_BOOT=1. Debug runs and

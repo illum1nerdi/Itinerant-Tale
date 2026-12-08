@@ -25,11 +25,44 @@ file(WRITE "${PS1_STRINGS_CPP}.tmp"
     "extern const unsigned long kEmbeddedEnTomlSize = sizeof(kEmbeddedEnToml) - 1;\n")
 file(COPY_FILE "${PS1_STRINGS_CPP}.tmp" "${PS1_STRINGS_CPP}" ONLY_IF_DIFFERENT)
 
+# The translations (assets/lang/<code>.toml), embedded the same way.
+set(PS1_LANG_CODES fr it de es CACHE STRING "Languages embedded besides English")
+set(PS1_LANG_CPP "${CMAKE_CURRENT_BINARY_DIR}/strings_lang_embedded.cpp")
+set(PS1_LANG_ARRAYS "")
+set(PS1_LANG_TABLE "")
+set(PS1_LANG_COUNT 0)
+foreach(code IN LISTS PS1_LANG_CODES)
+    set(f "${CMAKE_CURRENT_SOURCE_DIR}/../../assets/lang/${code}.toml")
+    if(EXISTS "${f}")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${f}")
+        file(READ "${f}" hex HEX)
+        string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," hex "${hex}")
+        string(APPEND PS1_LANG_ARRAYS "static const unsigned char kLang_${code}[] = {${hex}0};
+")
+        string(APPEND PS1_LANG_TABLE "  {\"${code}\", kLang_${code}, sizeof(kLang_${code}) - 1},
+")
+        math(EXPR PS1_LANG_COUNT "${PS1_LANG_COUNT} + 1")
+    else()
+        message(WARNING "${f} not found: that language is not available")
+    endif()
+endforeach()
+file(WRITE "${PS1_LANG_CPP}.tmp"
+    "struct EmbeddedLang { const char *code; const unsigned char *data; unsigned long size; };
+"
+    "${PS1_LANG_ARRAYS}"
+    "extern const EmbeddedLang kEmbeddedLangs[] = {
+${PS1_LANG_TABLE}  {nullptr, nullptr, 0}};
+"
+    "extern const int kEmbeddedLangCount = ${PS1_LANG_COUNT};
+")
+file(COPY_FILE "${PS1_LANG_CPP}.tmp" "${PS1_LANG_CPP}" ONLY_IF_DIFFERENT)
+
 # Disc images (every format), ISO 9660 and dump verification.  No SDL, so
 # command-line tools can use it.
 add_library(ps1Disc_lib STATIC
     src/ui/strings.cpp
     ${PS1_STRINGS_CPP}
+    ${PS1_LANG_CPP}
     src/cdrom/cue_parser.cpp
     src/cdrom/bin_reader.cpp
     src/cdrom/iso9660.cpp

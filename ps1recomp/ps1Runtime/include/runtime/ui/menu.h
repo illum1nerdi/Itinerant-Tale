@@ -172,6 +172,9 @@ struct View {
   std::vector<std::string> body; // paragraphs above the rows
   std::vector<Row> rows;
   int cursor = -1; // -1: nothing under the cursor yet
+  /// A page with more rows than fit shows `maxRows` of them from `firstRow`
+  /// (0: all); `cursor` stays an index into `rows`.
+  int firstRow = 0, maxRows = 0;
   /// Width reserved on the right of the rows for `preview` (0: none).
   int previewW = 0;
   /// Draws a live preview in the rect it is given.
@@ -188,6 +191,13 @@ struct View {
 /// Draws a whole menu screen: backdrop, header, body, rows, preview,
 /// footnote and prompt bar.
 void drawView(Canvas &c, const View &v, const IconAtlas &icons, const std::string &family);
+
+/// What drawView would draw outside its panels for `v`: a header that runs
+/// into the page number, a label that runs into its value, rows or wrapped
+/// paragraphs that spill past the body window or onto the footnote, a prompt
+/// bar wider than the screen (icons counted at 16 px). One line per problem;
+/// empty when everything fits. The translations are tested against it.
+std::vector<std::string> layoutProblems(const View &v);
 
 /// The Up/Down cursor over `rows`: skips disabled rows, wraps around; from -1
 /// (nothing yet) Down goes to the first row and Up to the last.
