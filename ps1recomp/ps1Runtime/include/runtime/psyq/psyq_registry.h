@@ -82,6 +82,9 @@ void vs_actions_request(const std::string &actions);
 void psyq_register_forestmap();
 void vs_forest_frame(recomp_context *ctx);
 void vs_forest_on_save(recomp_context *ctx);
+/// Vagrant Story translation packs (src/psyq/vs_text.cpp, PS1_TEXT_PACK):
+/// loads the pack and registers the text-box and menu-row hooks.
+void psyq_register_text();
 /// Vagrant Story L2/R2 list paging hook (src/psyq/vs_listpage.cpp).
 void psyq_register_listpage();
 /// Vagrant Story 50-slot save list hooks (src/psyq/vs_savelist.cpp).

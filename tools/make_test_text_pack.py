@@ -1,0 +1,64 @@
+#!/usr/bin/env python3
+"""Build the procedural test translation pack from a local text dump.
+
+    python -I tools/dump_text.py "ISO/Vagrant Story (USA).cue"
+    python -I tools/make_test_text_pack.py
+    PS1_TEXT_PACK=game_assets/text_packs/test  (then run the game)
+
+Every dialogue line becomes "[<n>] Tést line <n>" (keeping the line's leading
+position/font codes so the balloon sits where it did) and every item name
+"Item <n>". The pack holds only ids, match keys and these generated lines,
+no game text, but it is written to the ignored game_assets/ anyway: it is
+derived from the user's dump. The accented 'é' checks the font's Latin-1
+glyphs.
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import re
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import dump_text  # noqa: E402
+
+REPO = dump_text.REPO
+LEAD = re.compile(r'^((?:\{(?:font|space|speed|colour):\d+\})*)')
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('--dump', default=os.path.join(REPO, 'game_assets', 'text_dump', 'USA'))
+    ap.add_argument('--out', default=os.path.join(REPO, 'game_assets', 'text_packs', 'test'))
+    args = ap.parse_args(argv)
+
+    os.makedirs(args.out, exist_ok=True)
+    n_dlg = n_item = 0
+    lines = ["# Procedural test pack (tools/make_test_text_pack.py). No game text.", ""]
+    for root, _, names in sorted(os.walk(args.dump)):
+        for name in sorted(names):
+            if not name.endswith('.txt'):
+                continue
+            cat = os.path.basename(root)
+            for eid, fnv, orig, _, sp in dump_text.read_pack_file(os.path.join(root, name)):
+                if fnv is None or orig is None:
+                    continue
+                if cat == 'dialogue':
+                    n_dlg += 1
+                    lead = LEAD.match(orig).group(1)
+                    text = f"{lead}[{n_dlg}] Tést line {n_dlg}"
+                elif eid.startswith('ITEMNAME.BIN:rec:') and orig:
+                    n_item += 1
+                    text = f"Item {eid.rsplit(':', 1)[1]}"
+                else:
+                    continue
+                dump_text.encode(text, sp)  # must encode
+                lines += [f"@{eid} fnv={fnv:016x}" + (f" sp={sp}" if sp else ''), '>' + text, '']
+    with open(os.path.join(args.out, 'test_pack.txt'), 'w', encoding='utf-8', newline='\n') as f:
+        f.write('\n'.join(lines))
+    print(f"wrote {args.out}: {n_dlg} dialogue lines, {n_item} item names")
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

@@ -112,6 +112,7 @@ add_executable(ps1Runtime_tests
     runtime/test_cheats.cpp
     runtime/test_vs_rooms.cpp
     runtime/test_vs_items.cpp
+    runtime/test_vs_text_codec.cpp
     runtime/test_osd.cpp
     runtime/test_bug_report.cpp
     runtime/test_log_ring.cpp

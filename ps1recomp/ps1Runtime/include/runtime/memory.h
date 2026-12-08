@@ -29,6 +29,7 @@
 #include "runtime/spu/spu.h"
 #include "runtime/state_io.h"
 #include "runtime/timers/timers.h"
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <cstring>
@@ -58,6 +59,8 @@ public:
   static constexpr uint32_t RAM_BASE = 0x00000000;
   static constexpr uint32_t SCRATCHPAD_BASE = 0x1F800000;
   static constexpr uint32_t IO_BASE = 0x1F801000;
+  static constexpr uint32_t HOST_TEXT_BASE = 0x1F000000; // Expansion Region 1
+  static constexpr uint32_t HOST_TEXT_MAX = 0x00800000;
   static constexpr uint32_t BIOS_BASE = 0x1FC00000;
 
   Memory() { reset(); }
@@ -85,6 +88,10 @@ public:
     }
     if (phys >= BIOS_BASE && phys < BIOS_BASE + BIOS_SIZE) {
       return bios_[phys - BIOS_BASE];
+    }
+    // Host text (translation packs): read-only, in Expansion Region 1.
+    if (phys - HOST_TEXT_BASE < hostTextSize_) {
+      return hostText_[phys - HOST_TEXT_BASE];
     }
     // CD-ROM (byte-addressed reads)
     if (phys >= 0x1F801800 && phys < 0x1F801804) {
@@ -470,6 +477,15 @@ public:
   uint8_t *biosPtr() { return bios_; }
   const uint8_t *biosPtr() const { return bios_; }
 
+  /// Host-owned, read-only bytes the game sees at physical HOST_TEXT_BASE
+  /// (Expansion Region 1, unmapped on a retail console and never used by
+  /// Vagrant Story): translated strings (src/psyq/vs_text.cpp). `data` must
+  /// outlive the Memory and not change while the game runs.
+  void setHostText(const uint8_t *data, uint32_t size) {
+    hostText_ = data;
+    hostTextSize_ = data ? std::min<uint32_t>(size, HOST_TEXT_MAX) : 0;
+  }
+
   uint8_t *scratchpadPtr() { return scratchpad_; }
   const uint8_t *scratchpadPtr() const { return scratchpad_; }
 
@@ -557,6 +573,8 @@ private:
   uint8_t ram_[RAM_SIZE];
   uint8_t scratchpad_[SCRATCHPAD_SIZE];
   uint8_t bios_[BIOS_SIZE];
+  const uint8_t *hostText_ = nullptr;
+  uint32_t hostTextSize_ = 0;
 
   // Hardware device pointers (non-owning)
   ps1::gpu::GPU *gpu_ = nullptr;

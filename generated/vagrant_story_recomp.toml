@@ -8290,6 +8290,16 @@ name = "vs_forest_map_spread"
 address = "0x801060E0"
 module = "MENU5"
 
+[[entry_hooks]]
+name = "vs_text_box"
+address = "0x800C6BF0"
+module = "BATTLE"
+
+[[entry_hooks]]
+name = "vs_text_menu_item"
+address = "0x800C8E5C"
+module = "BATTLE"
+
 
 # From configs/patches.txt (tools/regen.py)
 [[patches]]

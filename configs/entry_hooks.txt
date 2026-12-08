@@ -53,3 +53,7 @@ MENU5:0x801082A8  vs_forest_map_labels  # renderMapLabels
 BATTLE:0x80098F8C vs_forest_minimap     # the field minimap (func_80098F8C)
 # Snowfly Forest map, Modern: the rooms spread apart on the map screen.
 MENU5:0x801060E0  vs_forest_map_spread  # scaleRoomVertices(scene, factor)
+# Translation packs (ps1Runtime src/psyq/vs_text.cpp, PS1_TEXT_PACK): swap a
+# string for its translation where the game hands it to the text code.
+BATTLE:0x800C6BF0  vs_text_box        # vs_battle_setTextBox(boxId, str): dialogue balloons
+BATTLE:0x800C8E5C  vs_text_menu_item  # vs_battle_setMenuItem(row, x, y, w, bgw, text): menu rows
