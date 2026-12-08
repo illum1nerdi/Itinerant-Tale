@@ -16,10 +16,14 @@ Code: `ps1recomp/ps1Runtime/include/runtime/interp/interpreter.h`,
     [runtime] cpu = "interp"       (configs/vagrant_story.toml; default recomp)
     [runtime] cpu_metadata = "..." (default generated/vagrant_story_recomp.toml)
 
-`python -I tools/regress.py --env PS1_CPU=interp` runs the whole suite on it;
+`python -I tools/regress.py --cpu interp` runs the whole suite on it (the same
+as `--env PS1_CPU=interp`; fixtures made in that run use it too);
 `tools/smoke.py --env PS1_CPU=interp` one run. `PS1_INTERP_STATS=1` prints the
 guest MIPS rate every 5 s; `PS1_INTERP_VERIFY=1` checks every block's words
 against RAM before it runs (finds a RAM write that bypassed invalidation).
+`PS1_INTERP_PROFILE=1` samples what the game thread is doing (below, "CPU
+benchmark"); `PS1_DIFF=N` runs the differential test against the recompiled
+code (below).
 
 ## How the recompiled path runs code
 
@@ -112,13 +116,22 @@ against RAM before it runs (finds a RAM write that bypassed invalidation).
   address, or 256 instructions, and a terminator kind (fall / branch / jump /
   jump-register / HLE / BIOS) with its yield.
 * **Lookup:** a direct-mapped table indexed by RAM word (2 MB / 4 entries) and
-  keyed by the virtual PC; each block keeps two successor links (fall-through,
-  taken) checked by a `valid` flag, so straight-line loops don't touch the
-  table.
+  keyed by the virtual PC; each block keeps three successor links
+  (fall-through, taken, and the last `jr`/`jalr` target) checked by a `valid`
+  flag and the PC, so loops and repeated returns don't touch the table.
+* **Executor:** one switch over the op kinds, inlined into the block loop.
+  Interrupts, the clock and callbacks are only looked at in the terminators
+  (the recompiled path's yield points), never per instruction. Scratchpad
+  loads and stores go straight to its buffer (VS keeps hot data there).
 * **Invalidation:** RAM is split into 256-byte pages; a byte per page says a
   cached block covers it, with a list of those blocks. Every CPU store checks
   the byte; on a hit, only blocks overlapping the written bytes are dropped
-  (data next to code doesn't evict it). Writes that bypass the CPU report
+  (data next to code doesn't evict it). A store to RAM is written directly
+  (memcpy, the same release fence as `Memory::write*`, then the page byte):
+  only a word under the BIOS's write watchpoint or the write log
+  (`Memory::ramStoreObserved`) and anything outside RAM go through `Memory`.
+  Loads and stores in the first 2 MB of KUSEG/KSEG0 take a one-test address
+  path; the rest uses `Memory::toPhysical`. Writes that bypass the CPU report
   themselves through `ps1_ram_written(phys, len)` (queued, any thread, drained
   at the next block): DMA to RAM (CD, MDEC, OTC; overlays load this way), the
   HLE CdRead copy, save-state loads. Dropped blocks stay allocated (one may
@@ -127,6 +140,50 @@ against RAM before it runs (finds a RAM write that bypassed invalidation).
 * **Cache isolation** (SR.IsC) isn't modelled by the recompiled path either:
   the BIOS cache flush is HLE, and stores to code are caught by the page check
   regardless.
+
+## Differential test (PS1_DIFF)
+
+    PS1_CPU=interp PS1_DIFF=3 [PS1_DIFF_EVERY=2000]
+
+Compares the two executors function by function in a normal run, so a CPU
+bug shows as the function and the first differing register or RAM word,
+not as a symptom minutes later. A whole-game lockstep from one save state
+isn't possible here: the recompiled path keeps guest call frames on the host
+stack, so it can't be snapshotted mid-game. Instead, at a guest call
+(`jal`/`jalr`) on the interpreter:
+
+1. snapshot the registers (GPRs, hi/lo, COP0, GTE), RAM and the scratchpad;
+2. run the callee on the interpreter in a sandbox: only RAM and the
+   scratchpad may be touched; I/O, an HLE or BIOS call, an entry hook, an idle
+   wait or more than 4 M instructions abort the test (counted by cause). Yield
+   points deliver nothing; `$ra` stays the real return address (the callee
+   saves it like the recompiled code would) and the run stops when execution
+   reaches it;
+3. roll back, run the recompiled function at that address
+   (`recomp_lookup`/`recomp_overlay_lookup`; `[[stubs]]` addresses skipped)
+   with `Bios::setYieldsSuspended`, so nothing is pumped or delivered;
+4. compare, roll back again (cached blocks on code pages the test changed are
+   dropped), and let the interpreter run the call for real.
+
+The first `N` calls of every function are tested, plus every `K`th call
+(`PS1_DIFF_EVERY`). Every 5 s: `[diff] calls= tests= compared= diverged=
+functions= ... skipped: io= hle= ...`; the first divergence per function:
+`[diff] DIVERGED at call #n of 0x...: r4: interp=... recomp=...; RAM ...`.
+The game runs several times slower meanwhile (2 MB copies per test).
+Unit tests: `InterpDiffTest.*` (a stand-in recompiled function, right and
+wrong; I/O in the callee; no recompiled function).
+
+## CPU benchmark
+
+`python -I tools/cpu_bench.py [--scene wine-cellar,battle] [--cpu interp,recomp]`
+loads a fixture, runs the scene at `--speed max` with `PS1_SPEED_REPORT` and,
+on the interpreter, `PS1_INTERP_PROFILE`: a sampler thread reads which zone
+the game thread is in (guest code, yield points, HLE, BIOS, I/O, decoding,
+hooks; the HLE function's name too). Drawing (the libgpu HLE calls: DrawOTag
+runs the software rasterizer on the game thread) is taken out to give the
+CPU-only ceiling, `fps / (1 - drawing share)`, and `--device-factor` scales
+it to a slower CPU for an estimate (Snapdragon 8 Gen 2 is about 0.40-0.50 of
+this PC's single core).
 
 ## Not done yet / known gaps
 
@@ -141,14 +198,50 @@ against RAM before it runs (finds a RAM write that bypassed invalidation).
 * Flagged patches are assumed to be plain ALU words (the four in VS are);
   a branch in one would end the block in the wrong place.
 
-## Status and speed (first increment)
+* Differential test limits: the recompiled side isn't sandboxed (if it
+  diverged into I/O or an HLE call, that isn't rolled back; into a polling
+  loop, it would hang with the yields suspended), and tests are skipped while
+  a write watchpoint or the write log is set. An overlay address shared by
+  several overlays with `verify_resident = false` binds the first candidate,
+  which could show as a false divergence (none seen).
 
-* Unit tests: `InterpTest.*` (20, plus `DISABLED_Throughput`, about
-  560 MIPS on a synthetic loop on an i9-14900K).
-* `regress.py --env PS1_CPU=interp`: 47/48. `past-the-dragon` misses its
-  deadline at `--speed max` (game time runs ahead of the VBlank-keyed input
-  script differently) but passes at `PS1_SPEED=4` on both executors.
-* In game (1x internal resolution, `--speed max`): field about 265 game
-  frames/s on both executors (8.8x; the renderer, not the CPU, is the
-  limit there), battle about 250 (interp) vs 330 (recomp) frames/s. The
-  interpreter runs 80-100 guest MIPS, about 2.5-3x a real R3000A at full load.
+## Status and speed (second increment, 2026-12-07)
+
+* Unit tests: 1575 (`InterpTest.*`, `InterpDiffTest.*`; `DISABLED_Throughput`
+  and `DISABLED_ThroughputCalls`, a call-heavy scratchpad loop).
+* Differential test, 0 divergences: Wine Cellar walking (8358 compared,
+  1050 functions), the first fight attacking (9822, 1541), boot to The
+  Faerie Circle by warp with its scenes (1565, 1208). The one early report,
+  VSyncCallback, is a dispatch-table stub, now skipped.
+* The 40:21 sweep difference was input timing, not the CPU: both executors
+  play the same ~20000-VBlank scene chain in the same wall time (about 20 s),
+  but at max speed the interpreter spends more VBlanks per game frame, so the
+  sweep's 20000-VBlank press window ran out mid-dialogue (recomp arrived at
+  19979). With `--advance-max` (default 100000) it arrives on interp in
+  24917 VBlanks; the differential test over the same route found nothing.
+* `past-the-dragon` starts from the `opening` fixture with relative input
+  (`repeat.cycles`) at speed 12: at max speed its fixed-VBlank presses and
+  holds were a few game frames on the interpreter (more VBlanks per frame),
+  and the dragon fight never ended (56 rounds in 600 s vs 11 on recomp).
+  Passes on both (142 s interp, 151 s recomp).
+* Speed (i9-14900K, 1x internal resolution, `--speed max`, `tools/cpu_bench.py`;
+  CPU-only = without the drawing share, 30 game frames/s = 1x):
+
+  | step | Wine Cellar fps | CPU-only | battle fps | CPU-only |
+  |---|---|---|---|---|
+  | increment 1 | 310 | 1082 (36x) | 329 | 791 (26x) |
+  | + RAM store/load fast path | 318 | 1141 (38x) | 334 | 829 (28x) |
+  | + scratchpad fast path | 326 | 1261 (42x) | 346 | 906 (30x) |
+  | + `jr` target link | 328 | 1270 (42x) | 346 | 905 (30x) |
+  | + executor inlined into the block loop | 333 | 1374 (46x) | 359 | 993 (33x) |
+
+  Tried and dropped (no gain in game): lui+load/store/addiu/ori
+  superinstructions (+1.6% / -0.7%, noise), threaded dispatch with GCC
+  labels-as-values (+0.5%, the same as the inlined switch; +17-32% on the
+  synthetic loop only). Register caching would need generated code per block
+  (a JIT), which the interpreter doesn't do. The game itself is bound by
+  drawing: DrawOTag (the software rasterizer, on the game thread) is 62-76%
+  of the time, so the whole game moves only from 310-329 to 333-359 frames/s.
+* Android estimate (Snapdragon 8 Gen 2 about 0.45 of this core): CPU-only
+  ~21x in the field and ~15x in battle, far above the 4x fast-forward target;
+  the renderer is what has to be fast there.

@@ -518,6 +518,16 @@ public:
     writeLogCb_ = std::move(cb);
     writeLogPhys_ = toPhysical(virtAddr) & ~3u;
   }
+  /// True when a CPU store to RAM at `phys` (< RAM_SIZE) must go through
+  /// write8/16/32 because the write watchpoint or the write log covers its
+  /// word. A fast path that writes RAM directly (the interpreter) asks first.
+  bool ramStoreObserved(uint32_t phys) const {
+    return ((phys ^ watchpointPhysAddr_) & ~3u) == 0 || phys - writeLogPhys_ + 3u < 7u;
+  }
+  /// A write watchpoint or the write log is set (stores may call back).
+  bool writeObserversArmed() const {
+    return watchpointPhysAddr_ != 0 || writeLogPhys_ != 0xFFFFFFF0u;
+  }
   void clearWriteWatchpoint() {
     watchpointPhysAddr_ = 0;
     watchpointCb_ = nullptr;

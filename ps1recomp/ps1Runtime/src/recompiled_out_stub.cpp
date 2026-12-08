@@ -17,3 +17,9 @@ void recomp_init_dispatch_table() {
 void recomp_dispatch(uint8_t* /*rdram*/, recomp_context* /*ctx*/, uint32_t /*addr*/) {
     // no-op: no game loaded
 }
+
+// The interpreter's differential test (PS1_DIFF) asks for recompiled
+// functions by address: there are none.
+using recomp_fn_ptr = void (*)(uint8_t *, recomp_context *);
+recomp_fn_ptr recomp_lookup(uint32_t /*addr*/) { return nullptr; }
+recomp_fn_ptr recomp_overlay_lookup(uint8_t * /*rdram*/, uint32_t /*addr*/) { return nullptr; }

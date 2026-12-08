@@ -10,6 +10,13 @@
 #include <runtime/ps1_runtime_macros.h>
 #include <runtime/psyq/psyq_registry.h>
 
+// The recompiled side of the differential test (PS1_DIFF): generated with the
+// game's code (recompiled_out.cpp), stubbed in builds without it.
+using recomp_fn_ptr = void (*)(uint8_t *, recomp_context *);
+recomp_fn_ptr recomp_lookup(uint32_t addr);
+recomp_fn_ptr recomp_overlay_lookup(uint8_t *rdram, uint32_t addr);
+void recomp_dispatch(uint8_t *rdram, recomp_context *ctx, uint32_t addr);
+
 #include <fmt/format.h>
 #include <toml.hpp>
 
@@ -23,6 +30,7 @@
 #include <filesystem>
 #include <fstream>
 #include <mutex>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -50,6 +58,32 @@ bool envOn(const char *name) {
   const char *e = std::getenv(name);
   return e && *e && std::strcmp(e, "0") != 0;
 }
+
+// PS1_INTERP_PROFILE: what the game thread is doing, sampled by a thread
+// (guest code vs the runtime's work behind it), so the CPU's own ceiling
+// shows apart from rendering, sound and the clock.
+enum Zone : uint8_t { kZOutside, kZGuest, kZYield, kZHle, kZBios, kZIo, kZCompile, kZHook, kZones };
+const char *const kZoneNames[kZones] = {"outside", "guest", "yield", "hle",
+                                         "bios",    "io",    "compile", "hook"};
+std::atomic<uint8_t> g_zone{kZOutside};
+std::atomic<const char *> g_hleName{nullptr}; // the HLE function running (profile)
+struct ZoneGuard {
+  uint8_t prev;
+  explicit ZoneGuard(uint8_t z) : prev(g_zone.load(std::memory_order_relaxed)) {
+    g_zone.store(z, std::memory_order_relaxed);
+  }
+  ~ZoneGuard() { g_zone.store(prev, std::memory_order_relaxed); }
+};
+
+// Thrown out of a sandboxed (differential-test) run when the function does
+// something that can't be rolled back or repeated: I/O, an HLE or BIOS call,
+// an entry hook, an idle wait, too many instructions.
+struct SandboxAbort {
+  int why;
+};
+enum AbortWhy { kAbIo, kAbHle, kAbBios, kAbHook, kAbIdle, kAbLimit, kAbException, kAbCount };
+const char *const kAbortNames[kAbCount] = {"io", "hle", "bios", "hook", "idle", "limit",
+                                           "exception"};
 
 } // namespace
 
@@ -216,7 +250,7 @@ struct Block {
   const HookInfo *hook;
   uint32_t nInstr;
   uint32_t nops;
-  Block *link[2]; // successor cache: [0] next/target of a jump, [1] taken
+  Block *link[3]; // successor cache: [0] next/target of a jump, [1] taken, [2] last jr target
   const uint32_t *words; // PS1_INTERP_VERIFY: the words decoded
   Op ops[1];
 };
@@ -225,12 +259,16 @@ struct Interpreter::Impl {
   recomp_context *ctx = nullptr;
   Memory *mem = nullptr;
   uint8_t *ram = nullptr;
+  uint8_t *scratch = nullptr;
   uint32_t *r = nullptr;
 
   // Latches between an op and its block's terminator (saved across nested calls).
   bool taken = false;
   uint32_t jtarget = 0;
   uint32_t ldVal = 0;
+  uint32_t retPc = kReturnSentinel; // where the innermost call() returns to
+  uint32_t retSp = 0;    // ... with this $sp (in-place calls only)
+  bool retInPlace = false;
 
   // Block cache.
   std::vector<Block *> table; // by RAM word index
@@ -258,6 +296,24 @@ struct Interpreter::Impl {
   bool verify = envOn("PS1_INTERP_VERIFY");
   bool statsOn = envOn("PS1_INTERP_STATS");
   bool permissive = envOn("PS1_DISPATCH_PERMISSIVE");
+
+  // Differential test (PS1_DIFF=N): see diffTest().
+  struct Diff {
+    bool on = false;
+    uint32_t perTarget = 0, every = 0;
+    uint64_t calls = 0, tests = 0, pure = 0, noRecomp = 0, diverged = 0, recompThrew = 0;
+    uint64_t aborted[kAbCount] = {};
+    std::unordered_map<uint32_t, uint32_t> tested; // target -> tests run
+    std::unordered_set<uint32_t> divergedAt;
+    std::unordered_set<uint32_t> stubs; // [[stubs]]: not comparable
+    std::vector<uint8_t> preRam, postRam;
+    uint8_t preScratch[1024], postScratch[1024];
+    recomp_context preCtx, postCtx;
+    std::chrono::steady_clock::time_point lastReport = std::chrono::steady_clock::now();
+    bool busy = false;
+  } diff;
+  bool sandbox = false;
+  uint64_t sandboxStart = 0;
   std::chrono::steady_clock::time_point lastReport = std::chrono::steady_clock::now();
   uint64_t lastReportInstr = 0;
 
@@ -265,6 +321,94 @@ struct Interpreter::Impl {
     table.assign(kRamSize / 4, nullptr);
     pageHasCode.assign(kPages, 0);
     pageBlocks.resize(kPages);
+    if (const char *e = std::getenv("PS1_DIFF"); e && *e && std::strcmp(e, "0") != 0) {
+      diff.on = true;
+      diff.perTarget = static_cast<uint32_t>(std::max(1L, std::strtol(e, nullptr, 0)));
+      if (const char *k = std::getenv("PS1_DIFF_EVERY"))
+        diff.every = static_cast<uint32_t>(std::strtoul(k, nullptr, 0));
+      fmt::print("[diff] differential test on: {} tests per function{}\n", diff.perTarget,
+                 diff.every ? fmt::format(", and every {}th call", diff.every) : std::string());
+    }
+    if (envOn("PS1_INTERP_PROFILE"))
+      startProfiler();
+  }
+
+  // PS1_INTERP_PROFILE=1: samples g_zone every 100 us (a thread that spins,
+  // yielding: OS sleeps are 1-15.6 ms coarse; a benchmark mode); every 5 s
+  // prints the share of the game thread's time in each zone.
+  static void startProfiler() {
+    std::thread([] {
+      uint64_t counts[kZones] = {};
+      uint64_t total = 0;
+      std::unordered_map<const char *, uint64_t> hle;
+      auto last = std::chrono::steady_clock::now();
+      for (;;) {
+        for (const auto t = std::chrono::steady_clock::now();
+             std::chrono::steady_clock::now() - t < std::chrono::microseconds(100);)
+          std::this_thread::yield();
+        const uint8_t z = g_zone.load(std::memory_order_relaxed);
+        ++counts[z];
+        ++total;
+        if (z == kZHle)
+          ++hle[g_hleName.load(std::memory_order_relaxed)];
+        const auto now = std::chrono::steady_clock::now();
+        if (now - last < std::chrono::seconds(5))
+          continue;
+        last = now;
+        std::string line;
+        for (int z = 0; z < kZones; ++z)
+          line += fmt::format(" {} {:.1f}%", kZoneNames[z], 100.0 * counts[z] / total);
+        std::vector<std::pair<uint64_t, const char *>> top;
+        for (auto &[name, c] : hle)
+          top.emplace_back(c, name);
+        std::sort(top.rbegin(), top.rend());
+        for (size_t i = 0; i < top.size() && i < 4; ++i)
+          line += fmt::format("{} {} {:.1f}%", i ? "," : "; hle:",
+                              top[i].second ? top[i].second : "?", 100.0 * top[i].first / total);
+        hle.clear();
+        fmt::print("[interp-prof]{} ({} samples)\n", line, total);
+        std::fill(std::begin(counts), std::end(counts), 0);
+        total = 0;
+      }
+    }).detach();
+  }
+
+  // Runs the guest function at `addr` until it returns (Interpreter::call).
+  // Nested calls (interrupts, callbacks, a store that runs one) come from
+  // inside an op or a terminator: keep the outer block's latches.
+  // `inPlace` (the differential test's sandbox): keep $ra and stop when
+  // execution reaches it, as the call from guest code would, so what the
+  // callee saves of $ra matches the recompiled run.
+  void callGuest(uint32_t addr, bool inPlace = false) {
+    struct Frame {
+      Impl &I;
+      bool taken;
+      uint32_t jtarget, ldVal, retPc, retSp;
+      bool retInPlace;
+      ~Frame() {
+        I.taken = taken;
+        I.jtarget = jtarget;
+        I.ldVal = ldVal;
+        I.retPc = retPc;
+        I.retSp = retSp;
+        I.retInPlace = retInPlace;
+        --I.depth;
+      }
+    } frame{*this, taken, jtarget, ldVal, retPc, retSp, retInPlace};
+    ZoneGuard zone(kZGuest);
+    ++depth;
+    if (inPlace) {
+      retPc = r[31];
+      retSp = r[29]; // a recursive call returning to the same address isn't this one
+      retInPlace = true;
+      run(addr, Via::Call);
+      return;
+    }
+    const uint32_t ra = r[31];
+    r[31] = retPc = kReturnSentinel;
+    retInPlace = false;
+    run(addr, Via::Call);
+    r[31] = ra;
   }
 
   void attach(recomp_context *c) {
@@ -273,6 +417,7 @@ struct Interpreter::Impl {
     if (mem != c->mem) {
       mem = c->mem;
       ram = mem->ramPtr();
+      scratch = mem->scratchpadPtr();
       // Never free blocks under a running outer block: flush at the top.
       if (depth > 0)
         requestFlush();
@@ -359,51 +504,94 @@ struct Interpreter::Impl {
   // ---- guest memory access ----------------------------------------------
 
   static uint32_t ramIndex(uint32_t a) { return Memory::toPhysical(a); }
+  // The first 2 MB of KUSEG/KSEG0 (where nearly every access goes): one test
+  // instead of Memory::toPhysical's chain. Anything else takes ramIndex.
+  static uint32_t ramIndexFast(uint32_t a) {
+    return (a & 0x7FE00000u) == 0 ? (a & 0x1FFFFFu) : ramIndex(a);
+  }
 
-  uint32_t rd32(uint32_t a) {
-    const uint32_t p = ramIndex(a);
-    if (p <= kRamSize - 4) [[likely]] {
-      uint32_t v;
-      std::memcpy(&v, ram + p, 4);
+  // Loads: RAM inline; the scratchpad (VS keeps hot data there) and I/O
+  // out of line.
+  template <typename T> T load(uint32_t a) {
+    const uint32_t p = ramIndexFast(a);
+    if (p <= kRamSize - sizeof(T)) [[likely]] {
+      T v;
+      std::memcpy(&v, ram + p, sizeof(T));
       return v;
     }
-    return mem->read32(a);
+    return loadSlow<T>(a, p);
   }
-  uint16_t rd16(uint32_t a) {
-    const uint32_t p = ramIndex(a);
-    if (p <= kRamSize - 2) [[likely]] {
-      uint16_t v;
-      std::memcpy(&v, ram + p, 2);
+  template <typename T> [[gnu::noinline]] T loadSlow(uint32_t a, uint32_t p) {
+    const uint32_t sp = p - Memory::SCRATCHPAD_BASE;
+    if (sp <= Memory::SCRATCHPAD_SIZE - sizeof(T)) {
+      T v;
+      std::memcpy(&v, scratch + sp, sizeof(T));
       return v;
     }
-    return mem->read16(a);
+    if (sandbox)
+      sandboxIo(a);
+    ZoneGuard z(kZIo);
+    if constexpr (sizeof(T) == 4)
+      return mem->read32(a);
+    else if constexpr (sizeof(T) == 2)
+      return mem->read16(a);
+    else
+      return mem->read8(a);
   }
-  uint8_t rd8(uint32_t a) {
+  uint32_t rd32(uint32_t a) { return load<uint32_t>(a); }
+  uint16_t rd16(uint32_t a) { return load<uint16_t>(a); }
+  uint8_t rd8(uint32_t a) { return load<uint8_t>(a); }
+  // In a sandboxed run only RAM and the scratchpad may be touched.
+  void sandboxIo(uint32_t a) {
     const uint32_t p = ramIndex(a);
-    if (p < kRamSize) [[likely]]
-      return ram[p];
-    return mem->read8(a);
+    if (p < 0x1F800000u || p >= 0x1F800400u)
+      throw SandboxAbort{kAbIo};
   }
-  // Stores go through Memory (write watchpoints, write logs, I/O), then drop
-  // any cached code they hit.
-  void stored(uint32_t a, uint32_t size) {
+  // Stores: RAM straight from here unless the write watchpoint or the write
+  // log covers the word (then Memory, as the recompiled path does: I/O,
+  // watchpoints, logs). Either way a store into cached code drops the blocks
+  // it hits; the page test is one byte load on the fast path.
+  template <typename T> void store(uint32_t a, T v) {
+    const uint32_t p = ramIndexFast(a);
+    if (p <= kRamSize - sizeof(T) && !mem->ramStoreObserved(p)) [[likely]] {
+      std::memcpy(ram + p, &v, sizeof(T));
+      std::atomic_thread_fence(std::memory_order_release); // as Memory::write*
+      if ((pageHasCode[p >> kPageShift] | pageHasCode[(p + sizeof(T) - 1) >> kPageShift]))
+          [[unlikely]]
+        invalidateRange(p, sizeof(T));
+      return;
+    }
+    storeSlow(a, v);
+  }
+  template <typename T> [[gnu::noinline]] void storeSlow(uint32_t a, T v) {
     const uint32_t p = ramIndex(a);
+    const uint32_t sp = p - Memory::SCRATCHPAD_BASE;
+    if (sp <= Memory::SCRATCHPAD_SIZE - sizeof(T)) {
+      std::memcpy(scratch + sp, &v, sizeof(T));
+      return;
+    }
+    // In a test, a watched or logged RAM word would fire host callbacks
+    // (the BIOS's INT2 watchpoint delivers an interrupt): not repeatable.
+    if (sandbox && p < kRamSize)
+      throw SandboxAbort{kAbIo};
+    if (sandbox)
+      sandboxIo(a);
+    {
+      ZoneGuard z(kZIo);
+      if constexpr (sizeof(T) == 4)
+        mem->write32(a, v);
+      else if constexpr (sizeof(T) == 2)
+        mem->write16(a, v);
+      else
+        mem->write8(a, v);
+    }
     if (p < kRamSize && (pageHasCode[p >> kPageShift] ||
-                         pageHasCode[std::min(kRamSize - 1, p + size - 1) >> kPageShift]))
-      invalidateRange(p, size);
+                         pageHasCode[std::min(kRamSize - 1, p + uint32_t(sizeof(T)) - 1) >> kPageShift]))
+      invalidateRange(p, sizeof(T));
   }
-  void wr32(uint32_t a, uint32_t v) {
-    mem->write32(a, v);
-    stored(a, 4);
-  }
-  void wr16(uint32_t a, uint16_t v) {
-    mem->write16(a, v);
-    stored(a, 2);
-  }
-  void wr8(uint32_t a, uint8_t v) {
-    mem->write8(a, v);
-    stored(a, 1);
-  }
+  void wr32(uint32_t a, uint32_t v) { store<uint32_t>(a, v); }
+  void wr16(uint32_t a, uint16_t v) { store<uint16_t>(a, v); }
+  void wr8(uint32_t a, uint8_t v) { store<uint8_t>(a, v); }
 
   // ---- decode -------------------------------------------------------------
 
@@ -421,6 +609,10 @@ struct Interpreter::Impl {
   Block *compile(uint32_t pc);
   void run(uint32_t pc, Via via);
   void runHooks(const Block *b);
+  void diffTest(uint32_t target);
+  void diffSnapshot(recomp_context &c, std::vector<uint8_t> &ramOut, uint8_t *scratchOut);
+  void diffRestore();
+  void diffReport(bool final);
   [[noreturn]] void fatalTarget(uint32_t pc);
   void report();
 };
@@ -633,11 +825,17 @@ H(h_flagpatch) {
 
 #undef H
 
-// The block executor: one switch, the handlers inlined into it.
-void execOps(Impl &I, uint32_t *r, const Op *op, uint32_t n) {
+// The block executor: one switch, the handlers inlined into it, itself inlined
+// into run() (measured: +8-10% CPU-only in game; a threaded-code form with
+// GCC labels-as-values measured the same in game, so the portable switch stays).
+#if defined(__GNUC__)
+[[gnu::always_inline]] inline
+#endif
+void execBlock(Impl &I, uint32_t *r, const Op *op, uint32_t n) {
   for (const Op *end = op + n; op != end; ++op) {
     const Op &o = *op;
     switch (o.fn) {
+    case op_none: // a flagged patch's j (block shape only): nothing to run
     case op_nop: h_nop(I, r, o); break;
     case op_sll: h_sll(I, r, o); break;
     case op_srl: h_srl(I, r, o); break;
@@ -738,10 +936,16 @@ void execOps(Impl &I, uint32_t *r, const Op *op, uint32_t n) {
     case op_load<kLW>: h_load<kLW>(I, r, o); break;
     case op_load_delayed<kLW>: h_load_delayed<kLW>(I, r, o); break;
     case op_load_discard<kLW>: h_load_discard<kLW>(I, r, o); break;
-    default: break;
+    default:
+#if defined(__GNUC__)
+      __builtin_unreachable(); // ops only ever hold the kinds above
+#endif
+      break;
     }
   }
 }
+
+void execOps(Impl &I, uint32_t *r, const Op *op, uint32_t n) { execBlock(I, r, op, n); }
 
 // What an instruction does to the GPRs (for the load-delay check) and to
 // control flow.
@@ -1254,13 +1458,19 @@ void Interpreter::Impl::run(uint32_t pc, Via via) {
   Block *prev = nullptr;
   int slot = 0;
   for (;;) {
-    if (pc == kReturnSentinel)
+    if (pc == retPc && (!retInPlace || r[29] == retSp))
       return;
     // Writes reported from outside (DMA...) and a pending flush: one check.
     if (attention.load(std::memory_order_acquire)) [[unlikely]] {
       // seq_cst exchange orders the clear before the drain's lock, so a
       // range reported concurrently is either drained now or re-flags us.
       attention.exchange(false, std::memory_order_seq_cst);
+      if (sandbox) {
+        // Looked at every block while a differential test runs.
+        attention.store(true, std::memory_order_relaxed);
+        if (st.instructions - sandboxStart > 4'000'000)
+          throw SandboxAbort{kAbLimit};
+      }
       drainExternal();
       if (flushPending) {
         if (depth == 1) {
@@ -1288,8 +1498,10 @@ void Interpreter::Impl::run(uint32_t pc, Via via) {
         continue;
       }
       b = table[phys >> 2];
-      if (!b || b->pc != pc)
+      if (!b || b->pc != pc) {
+        ZoneGuard z(kZCompile);
         b = compile(pc);
+      }
       if (prev && prev->valid)
         prev->link[slot] = b;
     }
@@ -1300,8 +1512,18 @@ void Interpreter::Impl::run(uint32_t pc, Via via) {
       report();
 
     if (b->special) [[unlikely]] {
+    if (sandbox) {
+      if (b->term == Term::Hle)
+        throw SandboxAbort{kAbHle};
+      if (b->term == Term::Bios)
+        throw SandboxAbort{kAbBios};
+      if (b->hook)
+        throw SandboxAbort{kAbHook};
+    }
     if (b->term == Term::Hle) {
       ++st.hleCalls;
+      ZoneGuard z(kZHle);
+      g_hleName.store(b->hook->hle.c_str(), std::memory_order_relaxed);
       psyq_dispatch(b->hook->hle.c_str(), ctx);
       pc = r[31];
       via = Via::Jump;
@@ -1310,6 +1532,7 @@ void Interpreter::Impl::run(uint32_t pc, Via via) {
     }
     if (b->term == Term::Bios) {
       bios::Bios *bi = ctx->bios;
+      ZoneGuard z(kZBios);
       switch (b->biosKind) {
       case kBiosNull: {
         static bool warned = false;
@@ -1336,8 +1559,10 @@ void Interpreter::Impl::run(uint32_t pc, Via via) {
       continue;
     }
 
-    if (b->hook && via != Via::BranchBack) [[unlikely]]
+    if (b->hook && via != Via::BranchBack) [[unlikely]] {
+      ZoneGuard z(kZHook);
       runHooks(b);
+    }
     if (b->words) [[unlikely]] {
       for (uint32_t i = 0; i < b->nInstr; ++i) {
         if (rd32(b->pc + i * 4) != b->words[i]) {
@@ -1357,7 +1582,7 @@ void Interpreter::Impl::run(uint32_t pc, Via via) {
     }
     }
 
-    execOps(*this, r, b->ops, b->nops);
+    execBlock(*this, r, b->ops, b->nops);
 
     switch (b->term) {
     case Term::Fall:
@@ -1369,6 +1594,13 @@ void Interpreter::Impl::run(uint32_t pc, Via via) {
     case Term::Branch: {
       const bool t = taken; // a yield below may run nested guest code
       if (b->yield && ctx->bios) {
+        if (sandbox) [[unlikely]] {
+          // No clock, no interrupts inside a test (the recompiled run has its
+          // yields suspended too); an idle wait would never end.
+          if (b->yield == kYieldIdle && t)
+            throw SandboxAbort{kAbIdle};
+        } else {
+        ZoneGuard z(kZYield);
         switch (b->yield) {
         case kYieldDrain: ctx->bios->drainPendingCallbacks(); break;
         case kYieldIdle:
@@ -1377,6 +1609,7 @@ void Interpreter::Impl::run(uint32_t pc, Via via) {
           break;
         case kYieldPump: ctx->bios->pumpOnly(); break;
         default: break;
+        }
         }
       }
       if (t) {
@@ -1396,17 +1629,199 @@ void Interpreter::Impl::run(uint32_t pc, Via via) {
       via = Via::Jump;
       prev = b;
       slot = 0;
+      // A call (jal: $ra is its return address): the differential test.
+      if (diff.on && r[31] == b->branchPc + 8) [[unlikely]]
+        diffTest(pc);
       break;
     case Term::JumpReg:
       pc = jtarget;
       via = Via::Jump;
-      prev = nullptr;
+      prev = b; // the last target, checked like the others
+      slot = 2;
+      if (diff.on && r[31] == b->branchPc + 8) [[unlikely]]
+        diffTest(pc);
       break;
     default:
       prev = nullptr;
       break;
     }
   }
+}
+
+// ---- differential test (PS1_DIFF) -----------------------------------------------
+//
+// At a guest call (jal/jalr) the interpreter runs the callee in a sandbox
+// (RAM and scratchpad only: I/O, HLE/BIOS calls, entry hooks and idle waits
+// abort the test), then rolls RAM, the scratchpad and the registers back and
+// runs the same function as recompiled code with the yield points suspended,
+// compares the two results (GPRs, hi/lo, COP0, GTE, RAM, scratchpad), rolls
+// back again and carries on as if nothing happened. The first divergence per
+// function is printed. See docs/notes/interpreter.md.
+
+void Interpreter::Impl::diffSnapshot(recomp_context &c, std::vector<uint8_t> &ramOut,
+                                     uint8_t *scratchOut) {
+  c = *ctx;
+  ramOut.assign(ram, ram + kRamSize);
+  std::memcpy(scratchOut, mem->scratchpadPtr(), Memory::SCRATCHPAD_SIZE);
+}
+
+void Interpreter::Impl::diffRestore() {
+  // Code pages the test changed: their cached blocks (decoded from the test's
+  // RAM, or still holding what the test overwrote) go.
+  for (uint32_t pg = 0; pg < kPages; ++pg) {
+    if (!pageHasCode[pg])
+      continue;
+    const uint32_t off = pg << kPageShift;
+    if (std::memcmp(ram + off, diff.preRam.data() + off, 1u << kPageShift) != 0)
+      invalidateRange(off, 1u << kPageShift);
+  }
+  std::memcpy(ram, diff.preRam.data(), kRamSize);
+  std::memcpy(mem->scratchpadPtr(), diff.preScratch, Memory::SCRATCHPAD_SIZE);
+  *ctx = diff.preCtx;
+}
+
+void Interpreter::Impl::diffReport(bool final) {
+  const auto now = std::chrono::steady_clock::now();
+  if (!final && now - diff.lastReport < std::chrono::seconds(5))
+    return;
+  diff.lastReport = now;
+  std::string ab;
+  for (int i = 0; i < kAbCount; ++i)
+    if (diff.aborted[i])
+      ab += fmt::format(" {}={}", kAbortNames[i], diff.aborted[i]);
+  fmt::print("[diff] calls={} tests={} compared={} diverged={} functions={} no-recomp={} "
+             "recomp-threw={} skipped:{}\n",
+             diff.calls, diff.tests, diff.pure, diff.diverged, diff.tested.size(), diff.noRecomp,
+             diff.recompThrew, ab.empty() ? " none" : ab);
+}
+
+void Interpreter::Impl::diffTest(uint32_t target) {
+  if (sandbox || diff.busy)
+    return;
+  ++diff.calls;
+  const uint32_t key = normAddr(target);
+  const uint32_t phys = Memory::toPhysical(target);
+  if (phys >= kRamSize)
+    return;
+  uint32_t &n = diff.tested[key];
+  if ((n >= diff.perTarget && !(diff.every && diff.calls % diff.every == 0)) ||
+      diff.stubs.count(key)) {
+    diffReport(false);
+    return;
+  }
+  ++n;
+  if (Block *b = table[phys >> 2]; b && b->pc == target && b->special && !b->words) {
+    ++diff.aborted[b->term == Term::Hle ? kAbHle : b->term == Term::Bios ? kAbBios : kAbHook];
+    return;
+  }
+  if (mem->writeObserversArmed()) { // the recompiled run would fire them
+    ++diff.aborted[kAbIo];
+    return;
+  }
+  recomp_fn_ptr fn = recomp_lookup(key);
+  if (!fn)
+    fn = recomp_overlay_lookup(ram, key);
+  if (!fn) {
+    ++diff.noRecomp;
+    return;
+  }
+  ++diff.tests;
+  diff.busy = true;
+  struct Busy {
+    bool &b;
+    ~Busy() { b = false; }
+  } busyGuard{diff.busy};
+
+  diffSnapshot(diff.preCtx, diff.preRam, diff.preScratch);
+
+  // 1. The interpreter, sandboxed.
+  int why = -1;
+  sandbox = true;
+  sandboxStart = st.instructions;
+  attention.store(true, std::memory_order_relaxed);
+  try {
+    callGuest(target, /*inPlace=*/true);
+  } catch (const SandboxAbort &a) {
+    why = a.why;
+  } catch (...) {
+    why = kAbException;
+  }
+  sandbox = false;
+  if (why >= 0) {
+    ++diff.aborted[why];
+    diffRestore();
+    diffReport(false);
+    return;
+  }
+  diffSnapshot(diff.postCtx, diff.postRam, diff.postScratch);
+  diffRestore();
+
+  // 2. The recompiled function, with nothing delivered meanwhile.
+  bool threw = false;
+  if (ctx->bios)
+    ctx->bios->setYieldsSuspended(true);
+  try {
+    fn(ram, ctx);
+  } catch (...) {
+    threw = true;
+  }
+  if (ctx->bios)
+    ctx->bios->setYieldsSuspended(false);
+  ++diff.pure;
+
+  // 3. Compare.
+  std::string what;
+  int shown = 0;
+  auto reg = [&](const char *name, int i, uint32_t a, uint32_t b) {
+    if (a != b && shown++ < 8)
+      what += fmt::format(" {}{}: interp=0x{:08X} recomp=0x{:08X};", name, i, a, b);
+    return a != b;
+  };
+  bool bad = threw;
+  if (threw)
+    what += " recompiled code threw;";
+  for (int i = 1; i < 32; ++i)
+    bad |= reg("r", i, diff.postCtx.r[i], ctx->r[i]);
+  bad |= reg("hi", 0, diff.postCtx.hi, ctx->hi);
+  bad |= reg("lo", 0, diff.postCtx.lo, ctx->lo);
+  for (int i = 0; i < 16; ++i)
+    bad |= reg("cop0_", i, diff.postCtx.cop0[i], ctx->cop0[i]);
+  for (int i = 0; i < 32; ++i)
+    bad |= reg("gte_d", i, diff.postCtx.cop2d[i], ctx->cop2d[i]);
+  for (int i = 0; i < 32; ++i)
+    bad |= reg("gte_c", i, diff.postCtx.cop2c[i], ctx->cop2c[i]);
+  if (std::memcmp(ram, diff.postRam.data(), kRamSize) != 0) {
+    uint32_t count = 0;
+    for (uint32_t i = 0; i < kRamSize; i += 4) {
+      uint32_t a, b, was;
+      std::memcpy(&a, diff.postRam.data() + i, 4);
+      std::memcpy(&b, ram + i, 4);
+      if (a != b && count++ < 3) {
+        std::memcpy(&was, diff.preRam.data() + i, 4);
+        what += fmt::format(" RAM 0x{:08X}: interp=0x{:08X} recomp=0x{:08X} (was 0x{:08X});",
+                            0x80000000u | i, a, b, was);
+      }
+    }
+    what += fmt::format(" {} RAM words differ;", count);
+    bad = true;
+  }
+  if (std::memcmp(mem->scratchpadPtr(), diff.postScratch, Memory::SCRATCHPAD_SIZE) != 0) {
+    what += " scratchpad differs;";
+    bad = true;
+  }
+  if (threw)
+    ++diff.recompThrew;
+  if (bad) {
+    ++diff.diverged;
+    if (diff.divergedAt.insert(key).second && diff.divergedAt.size() <= 64)
+      fmt::print("[diff] DIVERGED at call #{} of 0x{:08X} (RA=0x{:08X}, a0..a3 0x{:08X} 0x{:08X} "
+                 "0x{:08X} 0x{:08X}):{}\n",
+                 n, key, diff.preCtx.r[31], diff.preCtx.r[4], diff.preCtx.r[5], diff.preCtx.r[6],
+                 diff.preCtx.r[7], what);
+  }
+  // 4. Back to the state before the call; the interpreter now runs it for real.
+  diffRestore();
+  diffReport(false);
 }
 
 // ---- public -----------------------------------------------------------------
@@ -1423,24 +1838,7 @@ void Interpreter::call(recomp_context *ctx, uint32_t addr) {
   Impl &I = *p_;
   if (I.ctx != ctx || I.mem != ctx->mem)
     I.attach(ctx);
-  // Nested calls (interrupts, callbacks, a store that runs one) come from
-  // inside an op or a terminator: keep the outer block's latches.
-  struct Frame {
-    Impl &I;
-    bool taken;
-    uint32_t jtarget, ldVal;
-    ~Frame() {
-      I.taken = taken;
-      I.jtarget = jtarget;
-      I.ldVal = ldVal;
-      --I.depth;
-    }
-  } frame{I, I.taken, I.jtarget, I.ldVal};
-  ++I.depth;
-  const uint32_t ra = ctx->r[31];
-  ctx->r[31] = kReturnSentinel;
-  I.run(addr, Via::Call);
-  ctx->r[31] = ra;
+  I.callGuest(addr);
 }
 
 void Interpreter::noteExternalWrite(uint32_t phys, uint32_t len) {
@@ -1459,6 +1857,25 @@ void Interpreter::flushAll() {
 }
 
 Interpreter::Stats Interpreter::stats() const { return p_->st; }
+
+void Interpreter::setDifferential(uint32_t perTarget, uint32_t every) {
+  p_->diff.on = perTarget > 0;
+  p_->diff.perTarget = perTarget;
+  p_->diff.every = every;
+}
+
+Interpreter::DiffStats Interpreter::diffStats() const {
+  const auto &d = p_->diff;
+  DiffStats s;
+  s.calls = d.calls;
+  s.tests = d.tests;
+  s.compared = d.pure;
+  s.diverged = d.diverged;
+  for (uint64_t n : d.aborted)
+    s.skipped += n;
+  s.noRecomp = d.noRecomp;
+  return s;
+}
 size_t Interpreter::cachedBlocks() const { return p_->liveBlocks; }
 
 void Interpreter::addHle(uint32_t addr, const std::string &name) {
@@ -1565,6 +1982,10 @@ bool Interpreter::loadMetadata(const std::string &path, std::string &err) {
       I.idle.insert(normAddr(addrOf(x.at("address"))));
     for (const auto &x : arr("pump_only"))
       I.pump.insert(normAddr(addrOf(x.at("address"))));
+    // Dispatch-table stubs: the recompiled function looked up by address
+    // there isn't the game's code, so the differential test skips them.
+    for (const auto &x : arr("stubs"))
+      I.diff.stubs.insert(normAddr(addrOf(x.at("address"))));
     for (const auto &x : arr("patches")) {
       PatchInfo pt{addrOf(x.at("expected")), addrOf(x.at("replacement")),
                    x.contains("flag") ? toml::find<std::string>(x, "flag") : ""};

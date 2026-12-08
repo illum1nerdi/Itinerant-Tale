@@ -15,3 +15,12 @@ void recomp_dispatch(uint8_t * /*rdram*/, recomp_context *ctx, uint32_t addr) {
   if (g_testRecompDispatchHook)
     g_testRecompDispatchHook(ctx, addr);
 }
+
+// The interpreter's differential test looks recompiled functions up by
+// address; a test can stand in a function for one (null: none).
+using recomp_fn_ptr = void (*)(uint8_t *, recomp_context *);
+recomp_fn_ptr (*g_testRecompLookupHook)(uint32_t addr) = nullptr;
+recomp_fn_ptr recomp_lookup(uint32_t addr) {
+  return g_testRecompLookupHook ? g_testRecompLookupHook(addr) : nullptr;
+}
+recomp_fn_ptr recomp_overlay_lookup(uint8_t * /*rdram*/, uint32_t /*addr*/) { return nullptr; }

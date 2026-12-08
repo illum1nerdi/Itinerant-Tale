@@ -5,6 +5,7 @@
     python -I tools/regress.py --build         # rebuild the runtime first
     python -I tools/regress.py first-fight-menu every-submenu
     python -I tools/regress.py --list
+    python -I tools/regress.py --cpu interp    # the whole suite on the interpreter
 
 Checkpoints live in configs/regress.toml (format described there). A
 checkpoint with `from_save = "<fixture>"` starts from a memory-card save made
@@ -130,7 +131,18 @@ def script(cp):
     """
     parts = [cp["input"]] if cp.get("input") else []
     rep = cp.get("repeat")
-    if rep:
+    if rep and rep.get("cycles"):
+        # repeat = { cycles = N, every = 1200, steps = "..." } (no `from`):
+        # the cycles follow the previous step (a wait, say) with `+N` offsets,
+        # so the pattern starts from a game state, not a VBlank.
+        steps = [s.strip() for s in rep["steps"].split(",") if s.strip()]
+        offs = [(int(s.split(":", 1)[0]), s.split(":", 1)[1]) for s in steps]
+        at = 0  # where the previous step is, as an offset into the cycle
+        for c in range(rep["cycles"]):
+            for off, rest in offs:
+                parts.append(f"+{c * rep['every'] + off - at}:{rest}")
+                at = c * rep["every"] + off
+    elif rep:
         steps = [s.strip() for s in rep["steps"].split(",") if s.strip()]
         for start in range(rep["from"], rep["to"], rep["every"]):
             for st in steps:
@@ -350,7 +362,11 @@ def main():
     ap.add_argument("--env", action="append", default=[], metavar="KEY=VALUE",
                     help="extra environment for every run, repeatable; e.g. --env PS1_CPU=interp "
                          "runs the suite on the cached interpreter")
+    ap.add_argument("--cpu", choices=["recomp", "interp"],
+                    help="CPU executor for every run (PS1_CPU; default: the config's, recomp)")
     a = ap.parse_args()
+    if a.cpu:
+        EXTRA_ENV.append(f"PS1_CPU={a.cpu}")
     EXTRA_ENV.extend(a.env)
     cps = load(a.config)
     if a.list:

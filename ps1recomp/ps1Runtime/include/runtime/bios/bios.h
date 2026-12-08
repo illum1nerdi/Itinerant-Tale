@@ -184,6 +184,8 @@ public:
   // `drainPendingCallbacksSlow`.  Set `PS1_DRAIN_GATE=0` to bypass the gate
   // and always take the slow path (A/B measurement).
   void drainPendingCallbacks() {
+    if (yieldsSuspended_) [[unlikely]]
+      return;
     ++drainCalls_;
     if ((++pumpCounter_ & 0x3FFu) == 0)
       pumpVBlank();
@@ -243,6 +245,8 @@ public:
   // count complete but a pending run count, and its exit condition can then
   // never be met. So pump, check the stack, dispatch nothing.
   void pumpOnly() {
+    if (yieldsSuspended_) [[unlikely]]
+      return;
     ++drainCalls_;
     if ((++pumpCounter_ & 0x3FFu) == 0)
       pumpVBlank();
@@ -256,6 +260,10 @@ public:
   // recompiler config): the guest is only waiting for an interrupt to change
   // a counter. Let host time reach the next VBlank, tick it, then deliver.
   void idleWait();
+  // The CPU differential test (interp, PS1_DIFF) runs one guest function on
+  // the recompiled path and then rolls RAM back: while it runs, the yield
+  // points above must neither pump the clock nor deliver anything.
+  void setYieldsSuspended(bool on) { yieldsSuspended_ = on; }
   // True only inside idleWait's pump: the host tick may sleep until due.
   bool idleWaiting() const { return idleWaiting_; }
 
@@ -524,6 +532,7 @@ private:
   std::atomic<uint64_t> nativeIrqCount_{0}; // read by the main thread
   uint64_t idleWaits_ = 0;
   bool idleWaiting_ = false;
+  bool yieldsSuspended_ = false;
   bool nativeIrqEnabled() const;
   bool nativeIrqReady() const;
   void deliverNativeIrq();

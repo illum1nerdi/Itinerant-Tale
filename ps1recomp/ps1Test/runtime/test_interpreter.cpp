@@ -11,6 +11,7 @@
 
 #include <chrono>
 #include <cstdio>
+#include <cstring>
 #include <memory>
 #include <vector>
 
@@ -431,6 +432,31 @@ TEST_F(InterpTest, DISABLED_Throughput) {
   EXPECT_EQ(ctx.r[a1], 0x01000000u);
 }
 
+// Calls and the scratchpad: a loop calling a leaf that reads and writes
+// 0x1F800000 (VS keeps hot data there), returning by jr ra. Off by default.
+TEST_F(InterpTest, DISABLED_ThroughputCalls) {
+  const uint32_t leaf = kCode + 0x100;
+  put(leaf, {lui(t1, 0x1F80), lw(t2, 0, t1), addu(t2, t2, a0), sw(t2, 0, t1),
+             lhu(t3, 4, t1), sll(t3, t3, 1), jr(ra), sw(t3, 8, t1)});
+  put(kCode, {
+                 addiu(sp, sp, -8), sw(ra, 4, sp),
+                 lui(t0, 0x0080),                     // 8M calls
+                 jal(leaf), addiu(a0, a0, 1),         // loop:
+                 addiu(t0, t0, -1),
+                 bne(t0, zero, -4), nop,
+                 lw(ra, 4, sp), addiu(sp, sp, 8),
+                 jr(ra), nop,
+             });
+  const auto t0w = std::chrono::steady_clock::now();
+  run();
+  const double secs =
+      std::chrono::duration<double>(std::chrono::steady_clock::now() - t0w).count();
+  const double mips = static_cast<double>(interp.stats().instructions) / secs / 1e6;
+  std::printf("[bench-calls] %.0f M instructions in %.2f s: %.0f MIPS\n",
+              static_cast<double>(interp.stats().instructions) / 1e6, secs, mips);
+  EXPECT_EQ(ctx.r[a0], 0x00800000u);
+}
+
 TEST_F(InterpTest, BreakThrows) {
   put(kCode, {R(0x0D, 0, 0, 0), jr(ra), nop});
   EXPECT_THROW(run(), ps1::CpuException);
@@ -439,4 +465,117 @@ TEST_F(InterpTest, BreakThrows) {
   put(kCode + 0x40, {jr(ra), addiu(v0, zero, 5)});
   run(kCode + 0x40);
   EXPECT_EQ(ctx.r[v0], 5u);
+}
+
+TEST_F(InterpTest, StoreToWatchedWordGoesThroughMemory) {
+  // The RAM fast path must not skip the BIOS's write watchpoint.
+  uint32_t seen = 0;
+  mem->setWriteWatchpoint(kData + 8, [&](uint32_t v) { seen = v; });
+  ctx.r[a0] = kData;
+  put(kCode, {addiu(t0, zero, 0x55), sw(t0, 8, a0), sw(t0, 12, a0), jr(ra), nop});
+  run();
+  EXPECT_EQ(seen, 0x55u);
+  EXPECT_EQ(mem->read32(kData + 12), 0x55u);
+}
+
+// ---- differential test (PS1_DIFF) ---------------------------------------------
+using recomp_fn_ptr = void (*)(uint8_t *, recomp_context *);
+extern recomp_fn_ptr (*g_testRecompLookupHook)(uint32_t addr);
+
+namespace {
+constexpr uint32_t kFn = kCode + 0x400;
+// f(a0): v0 = a0 + 1; *(kData) = v0. Recompiled stand-ins, right and wrong.
+void recompRight(uint8_t *rdram, recomp_context *c) {
+  c->r[v0] = c->r[a0] + 1;
+  c->r[t0] = kData >> 16 << 16;
+  std::memcpy(rdram + (kData & 0x1FFFFF), &c->r[v0], 4);
+}
+void recompWrong(uint8_t *rdram, recomp_context *c) {
+  c->r[v0] = c->r[a0] + 2;
+  c->r[t0] = kData >> 16 << 16;
+  std::memcpy(rdram + (kData & 0x1FFFFF), &c->r[v0], 4);
+}
+recomp_fn_ptr g_standIn = nullptr;
+recomp_fn_ptr lookupStandIn(uint32_t addr) { return addr == kFn ? g_standIn : nullptr; }
+
+struct InterpDiffTest : InterpTest {
+  void SetUp() override {
+    InterpTest::SetUp();
+    g_testRecompLookupHook = lookupStandIn;
+    put(kFn, {lui(t0, static_cast<int32_t>(kData >> 16)), addiu(v0, a0, 1), jr(ra),
+              sw(v0, 0, t0)});
+    put(kCode, {addiu(sp, sp, -8), sw(ra, 4, sp), jal(kFn), addiu(a0, zero, 41),
+                lw(ra, 4, sp), addiu(sp, sp, 8), jr(ra), nop});
+    interp.setDifferential(4, 0);
+  }
+  void TearDown() override {
+    g_testRecompLookupHook = nullptr;
+    g_standIn = nullptr;
+  }
+};
+} // namespace
+
+TEST_F(InterpDiffTest, MatchingFunctionCompares) {
+  g_standIn = recompRight;
+  run();
+  EXPECT_EQ(ctx.r[v0], 42u);
+  EXPECT_EQ(mem->read32(kData), 42u);
+  const auto d = interp.diffStats();
+  EXPECT_EQ(d.compared, 1u);
+  EXPECT_EQ(d.diverged, 0u);
+}
+
+TEST_F(InterpDiffTest, DivergenceIsCountedAndRolledBack) {
+  g_standIn = recompWrong;
+  run();
+  // The game carries on with the interpreter's result.
+  EXPECT_EQ(ctx.r[v0], 42u);
+  EXPECT_EQ(mem->read32(kData), 42u);
+  EXPECT_EQ(interp.diffStats().diverged, 1u);
+}
+
+TEST_F(InterpDiffTest, IoInTheCalleeSkipsTheTest) {
+  g_standIn = recompWrong; // never run: the sandbox stops at the I/O store
+  put(kFn, {lui(t0, 0x1F80), jr(ra), sw(zero, 0x1074, t0)});
+  run();
+  const auto d = interp.diffStats();
+  EXPECT_EQ(d.tests, 1u);
+  EXPECT_EQ(d.skipped, 1u);
+  EXPECT_EQ(d.compared, 0u);
+}
+
+TEST_F(InterpDiffTest, RecursiveCalleeRunsToItsOwnReturn) {
+  // f(a0): if a0 != 0 { f(a0 - 1) } ; v0 += 1. Called with a0 = 3 from the
+  // same jal inside itself: the inner returns reach the test's return address
+  // with a deeper $sp, and must not end the sandboxed run.
+  put(kFn, {addiu(sp, sp, -8), sw(ra, 4, sp), beq(a0, zero, 4), addiu(v0, v0, 1),
+            addiu(a0, a0, -1), jal(kFn), nop, lw(ra, 4, sp), addiu(sp, sp, 8), jr(ra), nop});
+  g_standIn = [](uint8_t *rdram, recomp_context *c) {
+    // What the guest function leaves: v0 += a0 + 1, a0 = 0, and each level's
+    // saved $ra below the stack pointer (the caller's, then the recursive
+    // jal's return address).
+    const uint32_t levels = c->r[a0] + 1;
+    for (uint32_t i = 0; i < levels; ++i) {
+      const uint32_t ret = i == 0 ? c->r[ra] : kFn + 0x1C;
+      std::memcpy(rdram + ((c->r[sp] - 8 * (i + 1) + 4) & 0x1FFFFF), &ret, 4);
+    }
+    c->r[v0] += levels;
+    c->r[a0] = 0;
+    c->r[ra] = c->r[ra];
+  };
+  interp.setDifferential(1, 0);
+  ctx.r[v0] = 0;
+  put(kCode, {addiu(sp, sp, -8), sw(ra, 4, sp), jal(kFn), addiu(a0, zero, 3),
+              lw(ra, 4, sp), addiu(sp, sp, 8), jr(ra), nop});
+  run();
+  EXPECT_EQ(ctx.r[v0], 4u);
+  const auto d = interp.diffStats();
+  EXPECT_EQ(d.compared, 1u);
+  EXPECT_EQ(d.diverged, 0u);
+}
+
+TEST_F(InterpDiffTest, NoRecompiledFunction) {
+  run();
+  EXPECT_EQ(interp.diffStats().noRecomp, 1u);
+  EXPECT_EQ(ctx.r[v0], 42u);
 }
