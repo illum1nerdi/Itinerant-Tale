@@ -8,7 +8,7 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 - **Runner (changed 2026-12-08 ~20:50 UTC, user decision):** the scheduled task `itinerant-loop` is **paused**. The loop runs again as a single `/loop` in one main session that reports progress in its own thread (the user found per-run sessions too hard to follow). The main session holds `.git/itinerant-loop.lock` while it merges the last workers; any old run session woken by an agent finishing must only file the report and stop. After those merges, testing pauses until the user restarts the loop.
 - **Handoff to the next main session (2026-12-08 ~21:40 UTC).** Start it with `/loop` (single thread). Merges 58 and 59 are done here.
   - **Merged by the /loop session:** input replay (merge 60). Model-replacement WEP/SHP depth branch `worktree-agent-a714c08521d533f30` held, not merged (report in `merged/*.held.md`).
-  - **Dispatched by the /loop session:** rect/sprite 11-bit vertices (implementer, `C:\tmp\rect_sext.png`).
+  - **Merged by the /loop session:** rect/sprite 11-bit vertices (merge 61).
   - **Workers still running (dispatched by scheduled runs; each files its report when done):**
     - 16:9 state-load fallbacks (`C:\tmp\state16x9.png`);
     - SETTINGS as a title-menu entry (`C:\tmp\title_settings.png`);
@@ -55,6 +55,11 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - Should F3–F6 be rebindable in controls.toml?
   - The CRT mask, glow and brightness boost (1.25, which slightly clips highlights) are fixed for now: should they be settings like curvature?
 - **Dual-screen layout (asked 2026-12-05).** Which elements should move to the bottom screen by default? My proposal: the area map and HP/MP/RISK always; menus (equipment, inventory, workshop) open on the bottom screen while the game keeps running on top; the Chain/Defense gauges and target info stay on the top screen, because you watch them during combat timing. Not blocking: this needs the Android build, the hardware renderer and the HUD/UI work first.
+
+## Merge, 2026-12-08 (61): rect (sprite) vertices are 11-bit signed
+- **What:** `executeRect` uses `polyCoord()` (sign-extend from 11 bits, then the drawing offset), as merge 59 did for polygons; the draw-area classifier's vertex lambda was still int16 for polygons and rects and now uses it too. 3 new rasteriser tests (x=-8, word 0x07F0 -> -16, bits above 10 ignored). No fuzz hash changed. No reviewer pass: same helper the merge-59 reviewer checked.
+- **Evidence (main):** unit tests 1709 passed (binary 18:03:29 > merge 18:03:10). Full regress interp `-j 2`: 55/55 in 738 s; card fallbacks cutscene-16x9, map-field-button-16x9 (known). `C:\tmp\rect_sext.png` (local): title logo, menu and Settings badge in place.
+- **Cleanup:** worktrees of merges 60 and 61 removed with `tools/prune_worktree.ps1`; 162 GB free.
 
 ## Merge, 2026-12-08 (60): input replay in bug reports
 - **What:** a 5-minute RAM ring of per-VBlank pad words (`report_rings.h`, 18000 x 8 bytes, no allocation). Every F12 / L3+R3 / script / hang / crash report writes `inputs.txt`, a one-line `PS1_INPUT_SCRIPT`; summary.txt carries the replay command. Buttons only (no analog axes). 5 new unit tests.
