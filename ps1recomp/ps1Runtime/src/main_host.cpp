@@ -3893,12 +3893,13 @@ int main(int argc, char *argv[]) {
       // The hint alone isn't enough on Windows (seen 2026-12-08: the window
       // still became the foreground one): WS_EX_NOACTIVATE keeps it from ever
       // activating, by showing or by a click. Test windows take no real input.
+      // WS_EX_APPWINDOW keeps it on the taskbar (NOACTIVATE alone hides it).
       SDL_SysWMinfo wm;
       SDL_VERSION(&wm.version);
       if (SDL_GetWindowWMInfo(w, &wm)) {
         HWND hwnd = wm.info.win.window;
         SetWindowLongPtrW(hwnd, GWL_EXSTYLE,
-                          GetWindowLongPtrW(hwnd, GWL_EXSTYLE) | WS_EX_NOACTIVATE);
+                          GetWindowLongPtrW(hwnd, GWL_EXSTYLE) | WS_EX_NOACTIVATE | WS_EX_APPWINDOW);
       }
 #endif
       fmt::print("[display] no-focus: the window never takes focus (PS1_NO_FOCUS)\n");
