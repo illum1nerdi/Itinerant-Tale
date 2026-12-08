@@ -6,7 +6,7 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 
 ## Loop state (read first; updated by every loop run, see docs/loop-runbook.md)
 - **Runner:** local scheduled task `itinerant-loop`, every 20 min, a fresh session per run. Lock: `.git/itinerant-loop.lock`; agent reports: `.git/loop-reports/`.
-- **Held by the interactive session (2026-12-08 ~11:00)** until its merge queue empties: character models (merged locally, regress running), then game text (`worktree-agent-a6d98523bfb917cc3`), then save-state tests (`worktree-agent-a1f87433033ad59b0`).
+- **Held by the interactive session (2026-12-08 ~11:00)** until its merge queue empties: game text (`worktree-agent-a6d98523bfb917cc3`), then save-state tests (`worktree-agent-a1f87433033ad59b0`).
 - **In flight:** none besides the above.
 - **Next ROADMAP items:** Settings as a real title-menu entry (unblocked by the glow merge); recompiler archive (after the queue, plan in docs/notes/recomp-archive-plan.md); glow timing checks with the machine to itself.
 
@@ -43,6 +43,11 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - Should F3–F6 be rebindable in controls.toml?
   - The CRT mask, glow and brightness boost (1.25, which slightly clips highlights) are fixed for now: should they be settings like curvature?
 - **Dual-screen layout (asked 2026-12-05).** Which elements should move to the bottom screen by default? My proposal: the area map and HP/MP/RISK always; menus (equipment, inventory, workshop) open on the bottom screen while the game keeps running on top; the Chain/Defense gauges and target info stay on the top screen, because you watch them during combat timing. Not blocking: this needs the Android build, the hardware renderer and the HUD/UI work first.
+
+## Merge, 2026-12-08 (48): character (SHP) model replacement
+- **What:** glTF replacements matched by SHP content key and posed from the game's own bone GTE states; weapon 16:9 fix. The mannequin test pack is built locally from the user's dump by `tools/make_test_model.py` into ignored `game_assets/` (the first version committed dump-derived bone lengths; removed from history before merge). Reviewer: duplicate-draw on early-stopped walks fixed.
+- **Evidence:** unit tests 1659 passed; regress interp 52/52 (-j 2, 512 s). Contact sheet `C:\tmp\modelpack2.png` (local, interp): the mannequin replaces Ashley with a different pose per frame; enemies unchanged; without a pack the picture is the original.
+- **Open:** paused redraw isn't gated on "no GTE projection this VBlank" (could draw a stale character); normals can invert under a mirrored transform. The stopped agent's old branch `worktree-agent-a238d91364939e5b7` still holds a local, never-pushed commit with the dump-derived .gltf: delete it with the worktree cleanup.
 
 ## Merge, 2026-12-08 (47): Iron sigil app icon set; window title; taskbar fix
 - **Icons** (user picked concept A of three): `tools/make_app_icons.py` (procedural) writes `assets/app_icon/`: PNGs 16-512 (16/32 hand-tuned pixel art), a 9-size `.ico` embedded in the exe, a 64x64 SDL window icon, Android adaptive (flagstone background, safe-zone sigil, monochrome layer), legacy square/round and a 512 Play icon. Contact sheet `C:\tmp\app_icons.png` (local). Not checked: a Gradle build with the new res dir.
