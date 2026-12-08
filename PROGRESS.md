@@ -37,6 +37,14 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - The CRT mask, glow and brightness boost (1.25, which slightly clips highlights) are fixed for now: should they be settings like curvature?
 - **Dual-screen layout (asked 2026-12-05).** Which elements should move to the bottom screen by default? My proposal: the area map and HP/MP/RISK always; menus (equipment, inventory, workshop) open on the bottom screen while the game keeps running on top; the Chain/Defense gauges and target info stay on the top screen, because you watch them during combat timing. Not blocking: this needs the Android build, the hardware renderer and the HUD/UI work first.
 
+## Merge, 2026-12-08 (41): texture replacement increment 2
+- **Widescreen sprites** use replacements: every ready pack hit drawn (Wine Cellar 616797/616797, fight 1008336/1008336).
+- **Async loading:** pack index/decode on workers; entering the Wine Cellar with a 737-key 4x pack went from 116 ms worst frame to 41 ms (normal 30 fps rhythm), with 0.5 ms of pack work on the game thread. `PS1_TEXTURE_PACK_SYNC=1` restores the old path.
+- **Disc dumper:** WEP/SHP/ZUD/MPD textures with runtime-equal keys (Ashley `00.SHP`, Wine Cellar weapon `10.WEP`, 13/13 room keys); 421 MPDs parse exactly.
+- **Pack tools:** `tools/texture_pack.py` index/validate/procedural; `docs/texture-packs.md` author guide.
+- **Evidence:** `C:\tmp\texpack2.png`. 1623 unit tests; regress 52/52 recomp and 52/52 interp.
+- **Left:** model textures are keyed any-CLUT (weapon palettes are built at runtime); no weapon/character names in the index; decoded pictures stay resident; model (glTF) increment.
+
 ## Merge, 2026-12-08 (40): texture replacement increment 1
 - **Runtime dump:** `PS1_TEXTURE_DUMP=1` or the debug menu writes `game_assets/texture_dump/<tex>_<clut>.png`, keyed by content hash (upload rect + mode + CLUT), not address.
   - Keys are stable across runs and room reloads. Wine Cellar 57 keys; first fight 299; 94% of textured prims covered.
