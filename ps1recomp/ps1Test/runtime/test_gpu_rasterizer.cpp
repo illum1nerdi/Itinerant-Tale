@@ -127,3 +127,34 @@ TEST_F(GpuRasterizerTest, QuadDropsOnlyOversizedHalf) {
   EXPECT_EQ(vram[2 * GPU::VRAM_WIDTH + 2].raw, kGreen);
   EXPECT_EQ(vram[9 * GPU::VRAM_WIDTH + 500].raw, 0);
 }
+
+// Polygon vertices are 11-bit signed (psx-spx): bits above bit 10 are ignored
+// and bit 10 is the sign, applied before the drawing offset.
+TEST_F(GpuRasterizerTest, PolygonVertexBitsAboveBit10Ignored) {
+  gpu.writeGP0(0x2000FF00);
+  gpu.writeGP0((0xF800u << 16) | 0x1800u); // (0,0) plus junk above bit 10
+  gpu.writeGP0(0x8000u | 100);             // (100,0) plus junk
+  gpu.writeGP0((100u << 16) | 0);
+  EXPECT_EQ(gpu.getVRAM()[10 * GPU::VRAM_WIDTH + 10].raw, kGreen);
+}
+
+TEST_F(GpuRasterizerTest, PolygonNegativeVertexSignExtendedFrom11Bits) {
+  // x = -5 as 11 bits (0x7FB). Read as 16-bit it is 2043: a 2000+ px span that
+  // would be dropped as oversized.
+  gpu.writeGP0(0x2000FF00);
+  gpu.writeGP0(0x7FB);
+  gpu.writeGP0(100);
+  gpu.writeGP0(100u << 16);
+  EXPECT_EQ(gpu.getVRAM()[10 * GPU::VRAM_WIDTH + 10].raw, kGreen);
+}
+
+TEST_F(GpuRasterizerTest, PolygonNegativeVertexExtendsBeforeDrawOffset) {
+  gpu.writeGP0(0xE5000000 | 50); // draw offset x=50, y=0
+  gpu.writeGP0(0x2000FF00);
+  gpu.writeGP0(0x7FB); // -5 + 50 = 45
+  gpu.writeGP0(100);
+  gpu.writeGP0(100u << 16);
+  const Color16 *vram = gpu.getVRAM();
+  EXPECT_EQ(vram[10 * GPU::VRAM_WIDTH + 52].raw, kGreen);
+  EXPECT_EQ(vram[10 * GPU::VRAM_WIDTH + 40].raw, 0);
+}

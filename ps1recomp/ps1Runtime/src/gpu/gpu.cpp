@@ -3091,7 +3091,7 @@ void GPU::executeGP0Command() {
       uint32_t words[4];
       for (int i = 0; i < verts; ++i)
         words[i] = commandQueue_[1 + i * stride];
-      classify(words, verts, false, cmdAddr_);
+      classify(words, verts, true, cmdAddr_); // 11-bit, as the rasteriser
       // PS1_PGXP_MISS=<n> (diagnostic): the first n polygons drawn without
       // sub-pixel data for every vertex, with their packet address and each
       // vertex's gtetag::state, for finding what Clean geometry misses.
@@ -3427,6 +3427,12 @@ void GPU::executeTextureWindow() {
   texWindowOffsetY_ = ((cmd >> 15) & 0x1F) * 8;
 }
 
+// Polygon vertex coordinates are 11-bit signed (psx-spx); bits above bit 10
+// are ignored. Applied before the drawing offset, as for lines.
+static inline int polyCoord(uint32_t v) {
+  return (static_cast<int32_t>(v << 21)) >> 21;
+}
+
 void GPU::executeMonochromePoly3() {
   uint32_t c = commandQueue_[0] & 0xFFFFFF;
   Color16 c16;
@@ -3435,8 +3441,8 @@ void GPU::executeMonochromePoly3() {
 
   Vertex v[3];
   for (int i = 0; i < 3; i++) {
-    int16_t x = commandQueue_[1 + i] & 0xFFFF;
-    int16_t y = commandQueue_[1 + i] >> 16;
+    const int x = polyCoord(commandQueue_[1 + i] & 0xFFFF);
+    const int y = polyCoord(commandQueue_[1 + i] >> 16);
     v[i].x = x + drawOffsetX_;
     v[i].y = y + drawOffsetY_;
   }
@@ -3454,8 +3460,8 @@ void GPU::executeMonochromePoly4() {
 
   Vertex v[4];
   for (int i = 0; i < 4; i++) {
-    int16_t x = commandQueue_[1 + i] & 0xFFFF;
-    int16_t y = commandQueue_[1 + i] >> 16;
+    const int x = polyCoord(commandQueue_[1 + i] & 0xFFFF);
+    const int y = polyCoord(commandQueue_[1 + i] >> 16);
     v[i].x = x + drawOffsetX_;
     v[i].y = y + drawOffsetY_;
   }
@@ -3476,20 +3482,20 @@ void GPU::executeTexturedPoly3() {
   TexCoord t[3];
   uint16_t clut, tpage;
 
-  v[0].x = (int16_t)(commandQueue_[1] & 0xFFFF) + drawOffsetX_;
-  v[0].y = (int16_t)(commandQueue_[1] >> 16) + drawOffsetY_;
+  v[0].x = polyCoord(commandQueue_[1] & 0xFFFF) + drawOffsetX_;
+  v[0].y = polyCoord(commandQueue_[1] >> 16) + drawOffsetY_;
   t[0].u = commandQueue_[2] & 0xFF;
   t[0].v = (commandQueue_[2] >> 8) & 0xFF;
   clut = (commandQueue_[2] >> 16) & 0xFFFF;
 
-  v[1].x = (int16_t)(commandQueue_[3] & 0xFFFF) + drawOffsetX_;
-  v[1].y = (int16_t)(commandQueue_[3] >> 16) + drawOffsetY_;
+  v[1].x = polyCoord(commandQueue_[3] & 0xFFFF) + drawOffsetX_;
+  v[1].y = polyCoord(commandQueue_[3] >> 16) + drawOffsetY_;
   t[1].u = commandQueue_[4] & 0xFF;
   t[1].v = (commandQueue_[4] >> 8) & 0xFF;
   tpage = (commandQueue_[4] >> 16) & 0xFFFF;
 
-  v[2].x = (int16_t)(commandQueue_[5] & 0xFFFF) + drawOffsetX_;
-  v[2].y = (int16_t)(commandQueue_[5] >> 16) + drawOffsetY_;
+  v[2].x = polyCoord(commandQueue_[5] & 0xFFFF) + drawOffsetX_;
+  v[2].y = polyCoord(commandQueue_[5] >> 16) + drawOffsetY_;
   t[2].u = commandQueue_[6] & 0xFF;
   t[2].v = (commandQueue_[6] >> 8) & 0xFF;
 
@@ -3508,25 +3514,25 @@ void GPU::executeTexturedPoly4() {
   TexCoord t[4];
   uint16_t clut, tpage;
 
-  v[0].x = (int16_t)(commandQueue_[1] & 0xFFFF) + drawOffsetX_;
-  v[0].y = (int16_t)(commandQueue_[1] >> 16) + drawOffsetY_;
+  v[0].x = polyCoord(commandQueue_[1] & 0xFFFF) + drawOffsetX_;
+  v[0].y = polyCoord(commandQueue_[1] >> 16) + drawOffsetY_;
   t[0].u = commandQueue_[2] & 0xFF;
   t[0].v = (commandQueue_[2] >> 8) & 0xFF;
   clut = (commandQueue_[2] >> 16) & 0xFFFF;
 
-  v[1].x = (int16_t)(commandQueue_[3] & 0xFFFF) + drawOffsetX_;
-  v[1].y = (int16_t)(commandQueue_[3] >> 16) + drawOffsetY_;
+  v[1].x = polyCoord(commandQueue_[3] & 0xFFFF) + drawOffsetX_;
+  v[1].y = polyCoord(commandQueue_[3] >> 16) + drawOffsetY_;
   t[1].u = commandQueue_[4] & 0xFF;
   t[1].v = (commandQueue_[4] >> 8) & 0xFF;
   tpage = (commandQueue_[4] >> 16) & 0xFFFF;
 
-  v[2].x = (int16_t)(commandQueue_[5] & 0xFFFF) + drawOffsetX_;
-  v[2].y = (int16_t)(commandQueue_[5] >> 16) + drawOffsetY_;
+  v[2].x = polyCoord(commandQueue_[5] & 0xFFFF) + drawOffsetX_;
+  v[2].y = polyCoord(commandQueue_[5] >> 16) + drawOffsetY_;
   t[2].u = commandQueue_[6] & 0xFF;
   t[2].v = (commandQueue_[6] >> 8) & 0xFF;
 
-  v[3].x = (int16_t)(commandQueue_[7] & 0xFFFF) + drawOffsetX_;
-  v[3].y = (int16_t)(commandQueue_[7] >> 16) + drawOffsetY_;
+  v[3].x = polyCoord(commandQueue_[7] & 0xFFFF) + drawOffsetX_;
+  v[3].y = polyCoord(commandQueue_[7] >> 16) + drawOffsetY_;
   t[3].u = commandQueue_[8] & 0xFF;
   t[3].v = (commandQueue_[8] >> 8) & 0xFF;
 
@@ -4401,14 +4407,14 @@ void GPU::executeGouraudPoly3() {
   Color24 c[3];
   Vertex v[3];
   c[0] = extractColor24(commandQueue_[0]);
-  v[0].x = (int16_t)(commandQueue_[1] & 0xFFFF) + drawOffsetX_;
-  v[0].y = (int16_t)(commandQueue_[1] >> 16) + drawOffsetY_;
+  v[0].x = polyCoord(commandQueue_[1] & 0xFFFF) + drawOffsetX_;
+  v[0].y = polyCoord(commandQueue_[1] >> 16) + drawOffsetY_;
   c[1] = extractColor24(commandQueue_[2]);
-  v[1].x = (int16_t)(commandQueue_[3] & 0xFFFF) + drawOffsetX_;
-  v[1].y = (int16_t)(commandQueue_[3] >> 16) + drawOffsetY_;
+  v[1].x = polyCoord(commandQueue_[3] & 0xFFFF) + drawOffsetX_;
+  v[1].y = polyCoord(commandQueue_[3] >> 16) + drawOffsetY_;
   c[2] = extractColor24(commandQueue_[4]);
-  v[2].x = (int16_t)(commandQueue_[5] & 0xFFFF) + drawOffsetX_;
-  v[2].y = (int16_t)(commandQueue_[5] >> 16) + drawOffsetY_;
+  v[2].x = polyCoord(commandQueue_[5] & 0xFFFF) + drawOffsetX_;
+  v[2].y = polyCoord(commandQueue_[5] >> 16) + drawOffsetY_;
 
   uint32_t opcode = commandQueue_[0] >> 24;
   bool isBlend = (opcode & 2) != 0;
@@ -4462,17 +4468,17 @@ void GPU::executeGouraudPoly4() {
   Color24 c[4];
   Vertex v[4];
   c[0] = extractColor24(commandQueue_[0]);
-  v[0].x = (int16_t)(commandQueue_[1] & 0xFFFF) + drawOffsetX_;
-  v[0].y = (int16_t)(commandQueue_[1] >> 16) + drawOffsetY_;
+  v[0].x = polyCoord(commandQueue_[1] & 0xFFFF) + drawOffsetX_;
+  v[0].y = polyCoord(commandQueue_[1] >> 16) + drawOffsetY_;
   c[1] = extractColor24(commandQueue_[2]);
-  v[1].x = (int16_t)(commandQueue_[3] & 0xFFFF) + drawOffsetX_;
-  v[1].y = (int16_t)(commandQueue_[3] >> 16) + drawOffsetY_;
+  v[1].x = polyCoord(commandQueue_[3] & 0xFFFF) + drawOffsetX_;
+  v[1].y = polyCoord(commandQueue_[3] >> 16) + drawOffsetY_;
   c[2] = extractColor24(commandQueue_[4]);
-  v[2].x = (int16_t)(commandQueue_[5] & 0xFFFF) + drawOffsetX_;
-  v[2].y = (int16_t)(commandQueue_[5] >> 16) + drawOffsetY_;
+  v[2].x = polyCoord(commandQueue_[5] & 0xFFFF) + drawOffsetX_;
+  v[2].y = polyCoord(commandQueue_[5] >> 16) + drawOffsetY_;
   c[3] = extractColor24(commandQueue_[6]);
-  v[3].x = (int16_t)(commandQueue_[7] & 0xFFFF) + drawOffsetX_;
-  v[3].y = (int16_t)(commandQueue_[7] >> 16) + drawOffsetY_;
+  v[3].x = polyCoord(commandQueue_[7] & 0xFFFF) + drawOffsetX_;
+  v[3].y = polyCoord(commandQueue_[7] >> 16) + drawOffsetY_;
 
   uint32_t opcode = commandQueue_[0] >> 24;
   bool isBlend = (opcode & 2) != 0;
@@ -4489,22 +4495,22 @@ void GPU::executeGouraudTexturedPoly3() {
   uint16_t clut, tpage;
 
   c[0] = extractColor24(commandQueue_[0]);
-  v[0].x = (int16_t)(commandQueue_[1] & 0xFFFF) + drawOffsetX_;
-  v[0].y = (int16_t)(commandQueue_[1] >> 16) + drawOffsetY_;
+  v[0].x = polyCoord(commandQueue_[1] & 0xFFFF) + drawOffsetX_;
+  v[0].y = polyCoord(commandQueue_[1] >> 16) + drawOffsetY_;
   t[0].u = commandQueue_[2] & 0xFF;
   t[0].v = (commandQueue_[2] >> 8) & 0xFF;
   clut = (commandQueue_[2] >> 16) & 0xFFFF;
 
   c[1] = extractColor24(commandQueue_[3]);
-  v[1].x = (int16_t)(commandQueue_[4] & 0xFFFF) + drawOffsetX_;
-  v[1].y = (int16_t)(commandQueue_[4] >> 16) + drawOffsetY_;
+  v[1].x = polyCoord(commandQueue_[4] & 0xFFFF) + drawOffsetX_;
+  v[1].y = polyCoord(commandQueue_[4] >> 16) + drawOffsetY_;
   t[1].u = commandQueue_[5] & 0xFF;
   t[1].v = (commandQueue_[5] >> 8) & 0xFF;
   tpage = (commandQueue_[5] >> 16) & 0xFFFF;
 
   c[2] = extractColor24(commandQueue_[6]);
-  v[2].x = (int16_t)(commandQueue_[7] & 0xFFFF) + drawOffsetX_;
-  v[2].y = (int16_t)(commandQueue_[7] >> 16) + drawOffsetY_;
+  v[2].x = polyCoord(commandQueue_[7] & 0xFFFF) + drawOffsetX_;
+  v[2].y = polyCoord(commandQueue_[7] >> 16) + drawOffsetY_;
   t[2].u = commandQueue_[8] & 0xFF;
   t[2].v = (commandQueue_[8] >> 8) & 0xFF;
 
@@ -4526,28 +4532,28 @@ void GPU::executeGouraudTexturedPoly4() {
   uint16_t clut, tpage;
 
   c[0] = extractColor24(commandQueue_[0]);
-  v[0].x = (int16_t)(commandQueue_[1] & 0xFFFF) + drawOffsetX_;
-  v[0].y = (int16_t)(commandQueue_[1] >> 16) + drawOffsetY_;
+  v[0].x = polyCoord(commandQueue_[1] & 0xFFFF) + drawOffsetX_;
+  v[0].y = polyCoord(commandQueue_[1] >> 16) + drawOffsetY_;
   t[0].u = commandQueue_[2] & 0xFF;
   t[0].v = (commandQueue_[2] >> 8) & 0xFF;
   clut = (commandQueue_[2] >> 16) & 0xFFFF;
 
   c[1] = extractColor24(commandQueue_[3]);
-  v[1].x = (int16_t)(commandQueue_[4] & 0xFFFF) + drawOffsetX_;
-  v[1].y = (int16_t)(commandQueue_[4] >> 16) + drawOffsetY_;
+  v[1].x = polyCoord(commandQueue_[4] & 0xFFFF) + drawOffsetX_;
+  v[1].y = polyCoord(commandQueue_[4] >> 16) + drawOffsetY_;
   t[1].u = commandQueue_[5] & 0xFF;
   t[1].v = (commandQueue_[5] >> 8) & 0xFF;
   tpage = (commandQueue_[5] >> 16) & 0xFFFF;
 
   c[2] = extractColor24(commandQueue_[6]);
-  v[2].x = (int16_t)(commandQueue_[7] & 0xFFFF) + drawOffsetX_;
-  v[2].y = (int16_t)(commandQueue_[7] >> 16) + drawOffsetY_;
+  v[2].x = polyCoord(commandQueue_[7] & 0xFFFF) + drawOffsetX_;
+  v[2].y = polyCoord(commandQueue_[7] >> 16) + drawOffsetY_;
   t[2].u = commandQueue_[8] & 0xFF;
   t[2].v = (commandQueue_[8] >> 8) & 0xFF;
 
   c[3] = extractColor24(commandQueue_[9]);
-  v[3].x = (int16_t)(commandQueue_[10] & 0xFFFF) + drawOffsetX_;
-  v[3].y = (int16_t)(commandQueue_[10] >> 16) + drawOffsetY_;
+  v[3].x = polyCoord(commandQueue_[10] & 0xFFFF) + drawOffsetX_;
+  v[3].y = polyCoord(commandQueue_[10] >> 16) + drawOffsetY_;
   t[3].u = commandQueue_[11] & 0xFF;
   t[3].v = (commandQueue_[11] >> 8) & 0xFF;
 
@@ -4855,7 +4861,8 @@ void GPU::classify(const uint32_t *words, int count, bool sext11, uint32_t addr)
     primSqueezed_ = false;
   }
   // Clean geometry: a polygon whose every vertex has its sub-pixel data. The
-  // word must be the GTE's own (a copy masked to 11 bits draws elsewhere).
+  // word must be the GTE's own (a copy masked to 11 bits draws in the same
+  // place but carries no sub-pixel data, so it is left out).
   const bool pgxp = count >= 3 && pgxp_.load(std::memory_order_relaxed);
   auto exactWord = [](uint32_t w) {
     const int x = static_cast<int16_t>(w & 0xFFFF), y = static_cast<int16_t>(w >> 16);
@@ -4902,8 +4909,8 @@ void GPU::classify(const uint32_t *words, int count, bool sext11, uint32_t addr)
       }
       if (p.z)
         ++nPrecise;
-      precMap_[precMapN_++] = {static_cast<int16_t>(words[i] & 0xFFFF) + drawOffsetX_,
-                               static_cast<int16_t>(words[i] >> 16) + drawOffsetY_, p};
+      precMap_[precMapN_++] = {polyCoord(words[i] & 0xFFFF) + drawOffsetX_,
+                               polyCoord(words[i] >> 16) + drawOffsetY_, p};
     }
     // PS1_PGXP_LEGACY=1 (diagnostic, A/B against increment 1): all vertices
     // with a single point or the whole polygon whole-pixel.
