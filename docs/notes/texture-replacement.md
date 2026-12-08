@@ -1,6 +1,6 @@
 # Texture dump and replacement
 
-ROADMAP "Texture and model replacement, with dumpers", increments 1 and 2 (textures). Pack author guide: [../texture-packs.md](../texture-packs.md). Code: `runtime/gpu/texture_replace.h` / `src/gpu/texture_replace.cpp` (keys, PNG, packs, the dump writer), the hooks in `src/gpu/gpu.cpp` (`texSource`, `texDrawCheck`, `texLookup`, `RepSampler`, `shadowSpriteRep`), `tools/dump_textures.py` (disc dumper), `tools/texture_pack.py` (index, validate, procedural test packs), `tools/make_test_texture_pack.py` (the committed test pack). Tests: `ps1Test/runtime/test_texture_replace.cpp`.
+ROADMAP "Texture and model replacement, with dumpers", increments 1 and 2 (textures). Models: [model-replacement.md](model-replacement.md). Pack author guide: [../texture-packs.md](../texture-packs.md). Code: `runtime/gpu/texture_replace.h` / `src/gpu/texture_replace.cpp` (keys, PNG, packs, the dump writer), the hooks in `src/gpu/gpu.cpp` (`texSource`, `texDrawCheck`, `texLookup`, `RepSampler`, `shadowSpriteRep`), `tools/dump_textures.py` (disc dumper), `tools/texture_pack.py` (index, validate, procedural test packs), `tools/make_test_texture_pack.py` (the committed test pack). Tests: `ps1Test/runtime/test_texture_replace.cpp`.
 
 Dumps and packs made from the disc are the user's own and stay out of the repo: the runtime dumps to `game_assets/` and players' packs go in `texture_packs/` (both ignored). The only pack in the repo is the procedurally drawn `assets/texture_packs/test-checker/`.
 

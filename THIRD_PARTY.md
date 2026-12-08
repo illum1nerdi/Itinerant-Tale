@@ -36,6 +36,7 @@ This file lists all code in this repository that came from other projects, and t
 | GoogleTest | https://github.com/google/googletest | BSD 3-Clause ([LICENSE](ps1recomp/third_party/googletest/LICENSE)) |
 | Vulkan-Headers (v1.4.370; headers only, for the Vulkan presenter) | https://github.com/KhronosGroup/Vulkan-Headers | Apache-2.0 or MIT, per file ([LICENSE.md](ps1recomp/third_party/Vulkan-Headers/LICENSE.md)) |
 | libchdr (commit 72db197; reads CHD disc images; its bundled LZMA SDK, miniz, zstd and dr_flac come with it) | https://github.com/rtissera/libchdr | BSD 3-Clause ([LICENSE.txt](ps1recomp/third_party/libchdr/LICENSE.txt)); bundled: LZMA SDK public domain, miniz MIT, zstd BSD (dual BSD/GPLv2), dr_flac public domain / MIT-0. All GPL-3.0-compatible. miniz's inflate also reads PBP and CSO images. |
+| cgltf (v1.14, a single header copied into `ps1recomp/third_party/cgltf/`, not a submodule; reads model packs' glTF files) | https://github.com/jkuhlmann/cgltf | MIT ([LICENSE](ps1recomp/third_party/cgltf/LICENSE)) |
 
 ### Linked at build time (not vendored)
 

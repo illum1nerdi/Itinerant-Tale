@@ -156,7 +156,7 @@ def gltf_of(w: Wep, key: str):
 
     for two_sided, tris in sorted(groups.items()):
         # Unshared vertices: each corner its own UV and the face's normal.
-        pos, uvs, nrm = [], [], []
+        pos, uvs, nrm, jnt = [], [], [], []
         for tri in tris:
             ps = [mv[v] for v, _ in tri]
             g = [(x * SCALE, -y * SCALE, -z * SCALE) for x, y, z in ps]
@@ -169,6 +169,7 @@ def gltf_of(w: Wep, key: str):
                 pos.append(p)
                 uvs.append((u / tw, vv / th))
                 nrm.append(n)
+                jnt.append(w.verts[v][3])
         cnt = len(pos)
         mn = [min(p[i] for p in pos) for i in range(3)]
         mx = [max(p[i] for p in pos) for i in range(3)]
@@ -178,8 +179,32 @@ def gltf_of(w: Wep, key: str):
                   "VEC3")
         iuv = add(struct.pack(f"<{2 * cnt}f", *[c for p in uvs for c in p]), 34962, 5126, cnt,
                   "VEC2")
-        prims.append({"attributes": {"POSITION": ia, "NORMAL": ina, "TEXCOORD_0": iuv},
+        # Each corner on its bone's joint (joint i is bone i), weight 1.
+        ij = add(struct.pack(f"<{4 * cnt}B", *[c for j in jnt for c in (j, 0, 0, 0)]), 34962, 5121,
+                 cnt, "VEC4")
+        iw = add(struct.pack(f"<{4 * cnt}f", *[c for _ in jnt for c in (1.0, 0.0, 0.0, 0.0)]), 34962,
+                 5126, cnt, "VEC4")
+        prims.append({"attributes": {"POSITION": ia, "NORMAL": ina, "TEXCOORD_0": iuv,
+                                     "JOINTS_0": ij, "WEIGHTS_0": iw},
                       "material": 1 if two_sided else 0, "mode": 4})
+    # The skeleton: a joint per bone, "bone<N>", at its origin; the bind
+    # pose is the model space (each inverse bind matrix undoes the origin).
+    nb = len(w.bones)
+    org = [tuple(c * k for c, k in zip(w.origin(b), (SCALE, -SCALE, -SCALE))) for b in range(nb)]
+    joints = []
+    for b in range(nb):
+        parent = w.bones[b][1]
+        po = org[parent] if 0 <= parent < nb else (0.0, 0.0, 0.0)
+        node = {"name": f"bone{b}", "translation": [org[b][i] - po[i] for i in range(3)]}
+        kids = [1 + c for c in range(nb) if w.bones[c][1] == b and c != b]
+        if kids:
+            node["children"] = kids
+        joints.append(node)
+    roots = [1 + b for b in range(nb) if not (0 <= w.bones[b][1] < nb) or w.bones[b][1] == b]
+    ibm = []
+    for b in range(nb):
+        ibm += [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -org[b][0], -org[b][1], -org[b][2], 1]
+    iibm = add(struct.pack(f"<{len(ibm)}f", *ibm), None, 5126, nb, "MAT4")
     mat = lambda name, ds: {  # noqa: E731
         "name": name, "doubleSided": ds,
         "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}, "metallicFactor": 0.0,
@@ -188,8 +213,10 @@ def gltf_of(w: Wep, key: str):
     g = {
         "asset": {"version": "2.0", "generator": "Itinerant-Tale tools/dump_models.py"},
         "scene": 0,
-        "scenes": [{"nodes": [0]}],
-        "nodes": [{"name": f"weapon_{key}", "mesh": 0}],
+        "scenes": [{"nodes": [0] + roots}],
+        "nodes": [{"name": f"weapon_{key}", "mesh": 0, "skin": 0}] + joints,
+        "skins": [{"joints": [1 + b for b in range(nb)], "inverseBindMatrices": iibm,
+                   "skeleton": roots[0] if roots else 1}],
         "meshes": [{"name": key, "primitives": prims}],
         "materials": [mat("one_sided", False), mat("two_sided", True)],
         "textures": [{"source": 0, "sampler": 0}],

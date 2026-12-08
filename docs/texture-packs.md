@@ -47,6 +47,16 @@ This lists errors (a name that is not a key, a size that is not a whole multiple
 - **Memory:** every decoded picture stays in memory until you change packs (RGBA: a 1024x1024 picture is 4 MB).
 - **Not replaced:** effects that draw the screen back into itself (the map fade, the glow, the menu crossfade): they sample pictures the game drew, not textures it loaded.
 
+## 5. Weapon models (glTF)
+
+A pack can also replace a weapon's 3D model (characters and rooms are later increments). Design: [notes/model-replacement.md](notes/model-replacement.md).
+
+1. **Dump the weapons:** `python -I tools/dump_models.py "<your disc image>"` writes every weapon (the `OBJ/*.WEP` files and the blades and shields inside each `MAP/*.ZUD`) to `game_assets/model_dump/` as `<key>.gltf` + `.bin` + `<key>.png`, with `index.tsv` saying which file each came from. `<key>` is the weapon texture's key, the same name the texture dump uses.
+2. **Model:** open the dump in Blender (or any glTF editor) and model your weapon over it. 1 game unit is 1 cm; the hand holds the weapon at the origin and the blade runs along +X. The dump is skinned to joints `bone0`, `bone1`, ... (the game's bones): the game poses each bone separately (the first sword's blade is turned about 15 degrees from its grip), so weight your blade to the blade's joint and your grip to the grip's. An unskinned mesh follows the first bone with geometry (the grip). Any poly count; your own textures (PNG), any size.
+3. **Export** glTF 2.0 (`.gltf` with its `.bin` and PNGs beside it, or `.glb`) as `models/<key>.gltf` inside your pack folder. Files under a `models/` folder are never taken as texture replacements, so the model's textures can have any names.
+
+In game the model is drawn where the game draws the weapon, with the game's colour for it (a bit darker where the surface turns away from the eye), in the same display-only passes as textures: internal resolution 2x and up, and widescreen. 1x VRAM keeps the original. The test pack's `models/95860e76b39dec9f.gltf` (made by `tools/make_test_model.py`) replaces the first sword with a lathed broadsword.
+
 ## Environment variables (testing)
 
 | Variable | What it does |
@@ -56,3 +66,4 @@ This lists errors (a name that is not a key, a size that is not a whole multiple
 | `PS1_TEXTURE_DUMP=1`, `PS1_TEXTURE_DUMP_DIR=<folder>` | dump textures as they are drawn |
 | `PS1_TEXTURE_PACK_SYNC=1` | decode on the game thread at first use (comparisons only: it hitches) |
 | `PS1_FRAME_TIMES=1` | log each VBlank's game-thread time and the part spent on pack work |
+| `PS1_MODEL_LOG=1` | log each model instance drawn (its bones' transforms) and failed WEP searches |

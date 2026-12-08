@@ -1,6 +1,7 @@
 // ps1Runtime -- texture dumping and replacement; see runtime/gpu/texture_replace.h.
 
 #include <runtime/gpu/texture_replace.h>
+#include <runtime/gpu/model_replace.h>
 
 #include <SDL.h>
 #include <fmt/format.h>
@@ -482,7 +483,22 @@ std::unique_ptr<Controller::Index> Controller::indexPack(const std::string &name
   }
   auto ix = std::make_unique<Index>();
   for (const auto &e : fs::recursive_directory_iterator(dir, ec)) {
-    if (!e.is_regular_file(ec) || e.path().extension() != ".png")
+    if (!e.is_regular_file(ec))
+      continue;
+    // models/<tex>.gltf (model_replace.h); a model's own textures (in a
+    // models folder) are not texture replacements.
+    bool inModels = false;
+    for (const fs::path &part : fs::relative(e.path(), dir, ec).parent_path())
+      inModels = inModels || part == "models";
+    const fs::path ext = e.path().extension();
+    if (inModels && (ext == ".gltf" || ext == ".glb")) {
+      Key k;
+      bool any = false;
+      if (parseKeyName(e.path().stem().string(), k, any) && any)
+        ix->models[k.tex] = e.path().string();
+      continue;
+    }
+    if (inModels || ext != ".png")
       continue;
     Key k;
     bool any = false;
@@ -495,8 +511,8 @@ std::unique_ptr<Controller::Index> Controller::indexPack(const std::string &name
       ix->files[k] = path;
     ix->byTex[k.tex].push_back(path);
   }
-  fmt::print(stderr, "[texpack] pack '{}' ({}): {} textures, {} for any CLUT\n", name,
-             dir.string(), ix->files.size(), ix->anyClut.size());
+  fmt::print(stderr, "[texpack] pack '{}' ({}): {} textures, {} for any CLUT, {} models\n", name,
+             dir.string(), ix->files.size(), ix->anyClut.size(), ix->models.size());
   return ix;
 }
 
@@ -546,6 +562,9 @@ void Controller::reindex() {
   loaded_.clear();
   byPath_.clear();
   pending_.clear();
+  models_.clear();
+  modelPending_.clear();
+  modelsChanged();
   const std::string name = pack();
   if (name.empty())
     return;
@@ -553,6 +572,7 @@ void Controller::reindex() {
     index_ = indexPack(name);
     if (!index_)
       index_ = std::make_unique<Index>();
+    modelsChanged();
     return;
   }
   // Indexing walks the pack folder: a worker does it, and lookups find
@@ -591,6 +611,12 @@ void Controller::takeResults() {
       continue; // for a pack since switched away from
     if (r.index) {
       index_ = std::move(r.index);
+      modelsChanged();
+      continue;
+    }
+    if (r.modelKey) {
+      modelPending_.erase(r.modelKey);
+      models_[r.modelKey] = std::move(r.model);
       continue;
     }
     pending_.erase(r.path);
@@ -685,6 +711,63 @@ const Replacement *Controller::find(const Key &k, int texW, int texH, bool *cove
   if (it == byPath_.end())
     return nullptr; // decoding: the original draws until it is ready
   return loaded_[k] = it->second.get(); // null: failed (logged once)
+}
+
+void Controller::modelsChanged() { modelrep::gtecap::g_on = hasModels(); }
+
+namespace {
+std::unique_ptr<modelrep::Model> loadModelFile(const std::string &path) {
+  auto m = std::make_unique<modelrep::Model>();
+  std::string err;
+  if (!modelrep::loadModel(path, *m, err)) {
+    fmt::print(stderr, "[modelpack] {}: {}\n", path, err);
+    return nullptr;
+  }
+  fmt::print(stderr, "[modelpack] ready {} ({} triangles, {} textures){}{}\n",
+             fs::path(path).filename().string(), m->triangles, m->images.size(),
+             err.empty() ? "" : "; ", err);
+  return m;
+}
+} // namespace
+
+const modelrep::Model *Controller::findModel(uint64_t tex) {
+  // No reindex()/takeResults() here: the caller's find() for this primitive
+  // just did both, and a reindex now would free the Replacement it returned.
+  if (!packOn_.load(std::memory_order_relaxed) || !index_)
+    return nullptr;
+  const auto f = index_->models.find(tex);
+  if (f == index_->models.end())
+    return nullptr;
+  if (const auto it = models_.find(tex); it != models_.end())
+    return it->second.get(); // null: failed (logged once)
+  if (modelPending_.count(tex))
+    return nullptr;
+  const std::string path = f->second;
+  if (!async()) {
+    NsTimer t{packNs_};
+    return (models_[tex] = loadModelFile(path)).get();
+  }
+  modelPending_.insert(tex);
+  const uint64_t gen = packGen_;
+  inFlight_.fetch_add(1);
+  decoder_->push([this, gen, path, tex] {
+    if (gen != curGen_.load()) {
+      inFlight_.fetch_sub(1);
+      return;
+    }
+    Result r;
+    r.gen = gen;
+    r.path = path;
+    r.modelKey = tex;
+    r.model = loadModelFile(path);
+    if (gen == curGen_.load()) {
+      std::lock_guard<std::mutex> lk(resMu_);
+      results_.push_back(std::move(r));
+      resReady_.store(true);
+    }
+    inFlight_.fetch_sub(1);
+  });
+  return nullptr;
 }
 
 void Controller::waitDecoded(int timeoutMs) {

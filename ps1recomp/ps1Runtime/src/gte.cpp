@@ -6,6 +6,7 @@
 #include <cstring>
 #include <runtime/gte.h>
 #include <runtime/gpu/widescreen.h>
+#include <runtime/gpu/model_replace.h>
 
 namespace ps1 {
 
@@ -449,6 +450,16 @@ void GTE::doRTPS(CPUContext *ctx, uint8_t vecIdx, bool sf, bool lm,
                              precise ? &p : nullptr);
   } else {
     pushSXY(ctx, static_cast<int32_t>(sx >> 16), static_cast<int32_t>(sy >> 16));
+  }
+  if (ps1::gpu::modelrep::gtecap::g_on) {
+    // Model replacement (runtime/gpu/model_replace.h): the word with its
+    // input vector and the state that projected it.
+    const bool sq = ps1::gpu::gtetag::on();
+    ps1::gpu::modelrep::gtecap::record(
+        ctx->cop2d[GTE_SXY2], ctx->cop2c, static_cast<int16_t>(ctx->cop2d[vecIdx * 2]),
+        static_cast<int16_t>(ctx->cop2d[vecIdx * 2] >> 16),
+        static_cast<int16_t>(ctx->cop2d[vecIdx * 2 + 1]), sq ? ps1::gpu::gtetag::g_squeezeNum : 1,
+        sq ? ps1::gpu::gtetag::g_squeezeDen : 1);
   }
 
   if (lastVertex) {

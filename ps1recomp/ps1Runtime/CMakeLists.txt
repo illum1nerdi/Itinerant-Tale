@@ -83,6 +83,7 @@ add_library(ps1Runtime_lib STATIC
     src/gpu/vram_dump.cpp
     src/gpu/icon_swap.cpp
     src/gpu/texture_replace.cpp
+    src/gpu/model_replace.cpp
     src/gpu/osd.cpp
     src/gpu/host_screen.cpp
     src/gpu/screen_filter.cpp
@@ -151,6 +152,8 @@ target_include_directories(ps1Runtime_lib
     # miniz (libchdr's copy, deflate on: see ../CMakeLists.txt) for the PNGs
     # in bug reports.
     PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/libchdr/deps/miniz-3.1.2
+    # cgltf (MIT, single header) for model packs' glTF files.
+    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/cgltf
 )
 
 target_link_libraries(ps1Runtime_lib

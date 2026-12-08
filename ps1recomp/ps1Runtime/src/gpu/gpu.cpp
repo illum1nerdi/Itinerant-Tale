@@ -2,6 +2,9 @@
 #include "runtime/gpu/vram_dump.h"
 #include "runtime/gpu/screen_filter.h"
 #include "runtime/gpu/widescreen.h"
+#include "runtime/gpu/model_replace.h"
+#include "runtime/emuptr.h"
+#include <cmath>
 #include <runtime/platform_compat.h>
 #include <cstdlib>
 #include "runtime/metrics.h"
@@ -497,6 +500,11 @@ void GPU::texLookup(uint16_t tpage, uint16_t clut, int uLo, int uHi, int vLo, in
     pal[i] = vram_[clutRow + (clutX + i) % VRAM_WIDTH].raw;
   texrep::Key k;
   k.tex = texrep::texKey(s->hash, depth);
+  texUse_.tex = k.tex;
+  texUse_.sx = s->x;
+  texUse_.sy = s->y;
+  texUse_.sw = s->w;
+  texUse_.sh = s->h;
   k.clut = nPal ? static_cast<uint32_t>(texrep::hashWords(pal, nPal, 0)) : 0;
   const int texW = s->w * ppw, texH = s->h;
   // A source partly overwritten since its upload is not dumped: the picture
@@ -528,7 +536,9 @@ void GPU::texLookup(uint16_t tpage, uint16_t clut, int uLo, int uHi, int vLo, in
   texCovered_ += covered;
   if (r) {
     ++texHit_;
-    texUse_ = {r, (s->x - tpX) * ppw, s->y - tpY, false};
+    texUse_.rep = r;
+    texUse_.u0 = (s->x - tpX) * ppw;
+    texUse_.v0 = s->y - tpY;
   }
 }
 
@@ -595,6 +605,8 @@ void GPU::shadowTriangle(const HiResTri &in) {
   // A vertex without data sits on its whole pixel (fraction one half, which
   // the raster's half-pixel shift puts exactly there), and the triangle then
   // maps its texture affinely (persp off).
+  if (in.textured && texUse_.tex && modelrep::gtecap::g_on && modelPoly(in))
+    return; // a replaced model's polygon: the replacement draws instead
   HiResTri tri = in;
   if (tri.textured && texUse_.rep) {
     tri.rep = texUse_.rep;
@@ -645,6 +657,405 @@ void GPU::shadowTriangle(const HiResTri &in) {
     hiResTriangle(tri);
   if (wideActive())
     wideTriangle(tri);
+}
+
+bool GPU::modelPoly(const HiResTri &in) {
+  // PS1_MODEL_LOG=1: the WEP search, each new instance and polygons left
+  // without a transform (diagnostics).
+  static const bool log = [] {
+    const char *e = std::getenv("PS1_MODEL_LOG");
+    return e && *e && *e != '0';
+  }();
+  const uint64_t key = texUse_.tex;
+  const modelrep::Model *model = texrep::controller().findModel(key);
+  if (!model)
+    return false; // not in the pack, or still loading
+  WepCache &wc = wepCache_[key];
+  for (int i = 0; i < 3; ++i) {
+    // The vertex's GP0 word (before the draw offset) and the projection
+    // that made it: its input vector says which bone it is on.
+    const uint32_t word =
+        (static_cast<uint32_t>(static_cast<uint16_t>(in.v[i].y - drawOffsetY_)) << 16) |
+        static_cast<uint16_t>(in.v[i].x - drawOffsetX_);
+    modelrep::gtecap::Hit h;
+    if (!modelrep::gtecap::lookup(word, h))
+      continue;
+    if (!wc.wep) {
+      // The weapon's WEP block in RAM, found by this vertex (once per key;
+      // again a second later if it is not found).
+      if (h.v[0] == 0 && h.v[1] == 0 && h.v[2] == 0)
+        continue; // (matches all over free RAM: try another vertex)
+      if (vblanks_ < wc.retry)
+        break;
+      wc.retry = vblanks_ + 60;
+      auto w = std::make_shared<modelrep::Wep>();
+      if (!modelrep::findWep(ps1::detail::g_emuptr_ram, 0x200000, h.v, *w)) {
+        if (log)
+          fmt::print(stderr, "[modelrep] {:016x}: no WEP block in RAM holds vertex ({},{},{})\n", key,
+                     h.v[0], h.v[1], h.v[2]);
+        continue;
+      }
+      fmt::print(stderr, "[modelrep] {:016x}: WEP at RAM {:#x} ({} vertices, {} bones)\n", key,
+                 w->addr, w->verts.size(), w->origin.size());
+      wc.wep = std::move(w);
+    }
+    const modelrep::Wep &wep = *wc.wep;
+    const int nb = static_cast<int>(wep.origin.size());
+    int bone = -1;
+    bool ambiguous = false;
+    for (const auto &v : wep.verts)
+      if (v[0] == h.v[0] && v[1] == h.v[1] && v[2] == h.v[2]) {
+        ambiguous = ambiguous || (bone >= 0 && bone != v[3]);
+        bone = v[3];
+      }
+    if (bone < 0 || ambiguous || bone >= nb)
+      continue;
+    // The same instance (another polygon of it) is drawn once per ordering
+    // table: its bone was projected with the same GTE state.
+    // A bone an instance could not resolve (it follows the anchor) takes
+    // the first state seen for it, so its polygons don't draw the model again.
+    bool known = false;
+    for (const ModelInst &d : modelDrawn_)
+      known = known || (d.key == key && d.bones[bone].snap == h.snap.id);
+    for (ModelInst &d : modelDrawn_)
+      if (!known && d.key == key && !d.bones[bone].ok && !d.bones[bone].claimed) {
+        d.bones[bone].snap = h.snap.id;
+        d.bones[bone].claimed = known = true;
+      }
+    if (!known) {
+      // Each bone's transform, model space -> camera: R * (m - origin) /
+      // 4096 + TR with the GTE state its vertices were projected with this
+      // frame (this vertex's for its bone; the others' by their vertices'
+      // input vectors, the state most of them had).
+      ModelInst inst;
+      inst.key = key;
+      inst.bones.resize(nb);
+      auto setBone = [&](int b, const modelrep::gtecap::Snap &sn) {
+        ModelInst::Bone &mb = inst.bones[b];
+        const auto &o = wep.origin[b];
+        for (int k = 0; k < 9; ++k)
+          mb.r[k] = sn.r[k] / 4096.0;
+        for (int r = 0; r < 3; ++r)
+          mb.t[r] = sn.tr[r] - (mb.r[r * 3] * o[0] + mb.r[r * 3 + 1] * o[1] + mb.r[r * 3 + 2] * o[2]);
+        mb.snap = sn.id;
+        mb.ok = true;
+      };
+      setBone(bone, h.snap);
+      for (int b = 0; b < nb; ++b) {
+        if (b == bone)
+          continue;
+        struct Vote {
+          int n = 0;
+          modelrep::gtecap::Snap snap;
+        };
+        std::vector<std::pair<uint64_t, Vote>> votes;
+        int nv = 0;
+        for (const auto &v : wep.verts) {
+          if (v[3] != b)
+            continue;
+          ++nv;
+          modelrep::gtecap::Hit hv;
+          if (!modelrep::gtecap::lookupVector(v.data(), hv))
+            continue;
+          auto it = std::find_if(votes.begin(), votes.end(),
+                                 [&](const auto &p) { return p.first == hv.snap.id; });
+          if (it == votes.end())
+            votes.push_back({hv.snap.id, {1, hv.snap}});
+          else
+            ++it->second.n;
+        }
+        const auto best = std::max_element(votes.begin(), votes.end(), [](const auto &x, const auto &y) {
+          return x.second.n < y.second.n;
+        });
+        if (best == votes.end() || best->second.n * 2 < nv)
+          continue;
+        // (Same screen state, and the bone near the one we know: a bone of
+        // this weapon, not another model's vertices at the same place.)
+        const modelrep::gtecap::Snap &sb = best->second.snap;
+        if (sb.h != h.snap.h || sb.ofx != h.snap.ofx || sb.ofy != h.snap.ofy)
+          continue;
+        setBone(b, sb);
+        double e = 0;
+        for (int r = 0; r < 3; ++r)
+          e = std::max(e, std::abs(inst.bones[b].t[r] - inst.bones[bone].t[r]));
+        if (e > 64.0)
+          inst.bones[b].ok = false;
+      }
+      // Rigid meshes (and joints without a transform) follow the first bone
+      // with geometry that has one: the grip, which the hand holds.
+      inst.anchor = bone;
+      for (int b = 0; b < nb; ++b)
+        if (inst.bones[b].ok && std::any_of(wep.verts.begin(), wep.verts.end(),
+                                            [&](const auto &v) { return v[3] == b; })) {
+          inst.anchor = b;
+          break;
+        }
+      for (ModelInst::Bone &mb : inst.bones)
+        if (!mb.ok) {
+          const uint64_t snap = mb.snap;
+          mb = inst.bones[inst.anchor];
+          mb.ok = false;
+          mb.snap = snap;
+        }
+      Color24 light{128, 128, 128};
+      if (!in.raw)
+        light = {static_cast<uint8_t>((in.c[0].r + in.c[1].r + in.c[2].r) / 3),
+                 static_cast<uint8_t>((in.c[0].g + in.c[1].g + in.c[2].g) / 3),
+                 static_cast<uint8_t>((in.c[0].b + in.c[1].b + in.c[2].b) / 3)};
+      drawModel(*model, inst, h.snap, light);
+      ++modelInst_;
+      if (log && modelInst_ <= 40) {
+        std::string bs;
+        for (int b = 0; b < nb; ++b)
+          bs += fmt::format(" b{}{}[{:.3f} {:.3f} {:.3f}/{:.3f} {:.3f} {:.3f}/{:.3f} {:.3f} {:.3f} "
+                            "t {:.1f} {:.1f} {:.1f}]",
+                            b, inst.bones[b].ok ? "" : "(anchor's)", inst.bones[b].r[0],
+                            inst.bones[b].r[1], inst.bones[b].r[2], inst.bones[b].r[3],
+                            inst.bones[b].r[4], inst.bones[b].r[5], inst.bones[b].r[6],
+                            inst.bones[b].r[7], inst.bones[b].r[8], inst.bones[b].t[0],
+                            inst.bones[b].t[1], inst.bones[b].t[2]);
+        fmt::print(stderr, "[modelrep] vblank {} instance {:016x} from bone {} anchor {}:{}\n",
+                   vblanks_, key, bone, inst.anchor, bs);
+      }
+      modelDrawn_.push_back(std::move(inst));
+    }
+    return suppressModelPoly(in);
+  }
+  // No vertex found its transform (e.g. a squeezed word that collides with
+  // another vertex's): if the model is already drawn this ordering table,
+  // leave the original out anyway rather than draw it over the replacement.
+  ++modelMiss_;
+  if (std::any_of(modelDrawn_.begin(), modelDrawn_.end(),
+                  [&](const ModelInst &d) { return d.key == key; }))
+    return suppressModelPoly(in);
+  return false;
+}
+
+bool GPU::suppressModelPoly(const HiResTri &in) {
+  {
+    // The original stays in 1x VRAM only. Its blocks in the N x shadow are
+    // made current first (the 1x pixel there, i.e. what is under it), so
+    // its 1x pass re-tags them instead of showing its own pixels.
+    ++modelPolys_;
+    hrRetagCheck_ = true;
+    if (hiResActive()) {
+      HiResTri f = in;
+      f.precise = f.persp = false;
+      f.textured = f.gouraud = false;
+      f.rep = nullptr;
+      hrMaterializeOnly_ = true;
+      hiResTriangle(f);
+      hrMaterializeOnly_ = false;
+    }
+    if (wideActive()) {
+      const int s = currentSlot();
+      if (s >= 0) {
+        wide_[s].p43.store(pillarbox_, std::memory_order_relaxed);
+        if (prim3D_ && primSqueezed_)
+          wide_[s].n3d.fetch_add(1, std::memory_order_relaxed);
+      }
+    }
+  }
+  return true;
+}
+
+void GPU::drawModel(const modelrep::Model &m, const ModelInst &inst,
+                    const modelrep::gtecap::Snap &s, Color24 light) {
+  const int n = hrScale_;
+  if (hiResActive()) // the VRAM-shaped shadow: squeezed X, as the GTE drew
+    rasterModel(m, inst, s, light,
+                {hrVram_.data(), static_cast<size_t>(VRAM_WIDTH) * n,
+                 static_cast<size_t>(VRAM_HEIGHT) * n, drawAreaX1_ * n, drawAreaY1_ * n,
+                 drawAreaX2_ * n + n - 1, drawAreaY2_ * n + n - 1, true, 0, 0},
+                true, drawOffsetX_, drawOffsetY_);
+  if (wideActive()) { // the wide buffer: the unsqueezed X
+    const int sl = currentSlot();
+    if (sl < 0)
+      return;
+    const RasterTarget t = wideTarget(sl);
+    rasterModel(m, inst, s, light, t, false, drawOffsetX_ - t.dOffX + primShift(sl),
+                drawOffsetY_ - t.dOffY);
+  }
+}
+
+void GPU::rasterModel(const modelrep::Model &m, const ModelInst &inst,
+                      const modelrep::gtecap::Snap &s, Color24 light, const RasterTarget &t,
+                      bool squeezed, double xOff, double yOff) {
+  const int n = hrScale_;
+  const double ofx = s.ofx / 65536.0, ofy = s.ofy / 65536.0, H = s.h;
+  const double sq = squeezed && s.sqDen ? static_cast<double>(s.sqNum) / s.sqDen : 1.0;
+  const bool bilinear = filterSettings().current() == ScreenFilter::Bilinear;
+  struct PV {
+    double x, y, iz;
+    float shade;
+    bool ok;
+  };
+  // The target region the model covers: its own z-buffer (nearer wins).
+  const int cx0 = std::max(0, t.clipX0), cy0 = std::max(0, t.clipY0);
+  const int cx1 = std::min(static_cast<int>(t.stride) - 1, t.clipX1);
+  const int cy1 = std::min(static_cast<int>(t.rows) - 1, t.clipY1);
+  if (cx0 > cx1 || cy0 > cy1)
+    return;
+  std::vector<std::vector<PV>> pvs(m.meshes.size());
+  double bx0 = 1e18, by0 = 1e18, bx1 = -1e18, by1 = -1e18;
+  for (size_t mi = 0; mi < m.meshes.size(); ++mi) {
+    const modelrep::Mesh &me = m.meshes[mi];
+    const size_t nv = me.pos.size() / 3;
+    std::vector<PV> &pv = pvs[mi];
+    pv.resize(nv);
+    for (size_t i = 0; i < nv; ++i) {
+      const float *p = &me.pos[i * 3];
+      // The vertex's transform: its bones' blended (skinned), else the
+      // anchor bone's.
+      double R[9], T[3];
+      if (me.bones.empty()) {
+        const ModelInst::Bone &mb = inst.bones[inst.anchor];
+        std::copy_n(mb.r, 9, R);
+        std::copy_n(mb.t, 3, T);
+      } else {
+        std::fill_n(R, 9, 0.0);
+        std::fill_n(T, 3, 0.0);
+        for (int k = 0; k < 4; ++k) {
+          const double w = me.weights[i][k];
+          if (w <= 0)
+            continue;
+          const int b = me.bones[i][k];
+          const ModelInst::Bone &mb =
+              inst.bones[b < static_cast<int>(inst.bones.size()) ? b : inst.anchor];
+          for (int j = 0; j < 9; ++j)
+            R[j] += w * mb.r[j];
+          for (int j = 0; j < 3; ++j)
+            T[j] += w * mb.t[j];
+        }
+      }
+      double c[3];
+      for (int r = 0; r < 3; ++r)
+        c[r] = R[r * 3] * p[0] + R[r * 3 + 1] * p[1] + R[r * 3 + 2] * p[2] + T[r];
+      PV &v = pv[i];
+      v.ok = c[2] >= 1.0;
+      if (!v.ok)
+        continue;
+      double sx = ofx + H * c[0] / c[2];
+      sx = ofx + (sx - ofx) * sq;
+      const double sy = ofy + H * c[1] / c[2];
+      v.x = (sx + xOff - 0.5) * n;
+      v.y = (sy + yOff - 0.5) * n;
+      v.iz = 1.0 / c[2];
+      // Shading: the game's colour for the weapon, darker where the surface
+      // turns away from the eye.
+      const float *q = &me.nrm[i * 3];
+      double nc[3];
+      for (int r = 0; r < 3; ++r)
+        nc[r] = R[r * 3] * q[0] + R[r * 3 + 1] * q[1] + R[r * 3 + 2] * q[2];
+      const double nl = std::sqrt(nc[0] * nc[0] + nc[1] * nc[1] + nc[2] * nc[2]);
+      const double cl = std::sqrt(c[0] * c[0] + c[1] * c[1] + c[2] * c[2]);
+      v.shade = nl > 0 ? static_cast<float>(
+                             0.55 + 0.45 * std::abs(nc[0] * c[0] + nc[1] * c[1] + nc[2] * c[2]) /
+                                        (nl * cl))
+                       : 1.0f;
+      bx0 = std::min(bx0, v.x);
+      by0 = std::min(by0, v.y);
+      bx1 = std::max(bx1, v.x);
+      by1 = std::max(by1, v.y);
+    }
+  }
+  const int zx0 = std::max<int>(cx0, static_cast<int>(std::floor(std::max(bx0, -1e6)))),
+            zy0 = std::max<int>(cy0, static_cast<int>(std::floor(std::max(by0, -1e6))));
+  const int zx1 = std::min<int>(cx1, static_cast<int>(std::ceil(std::min(bx1, 1e6)))),
+            zy1 = std::min<int>(cy1, static_cast<int>(std::ceil(std::min(by1, 1e6))));
+  if (zx0 > zx1 || zy0 > zy1)
+    return;
+  const int zw = zx1 - zx0 + 1, zh = zy1 - zy0 + 1;
+  if (static_cast<int64_t>(zw) * zh > (int64_t{1} << 24))
+    return; // (a model filling the whole screen many times over: skip)
+  std::vector<float> zb(static_cast<size_t>(zw) * zh, 0.0f);
+  const bool maskCheck = maskCheck_;
+  const uint16_t maskSet = maskSet_;
+  for (size_t mi = 0; mi < m.meshes.size(); ++mi) {
+    const modelrep::Mesh &me = m.meshes[mi];
+    const std::vector<PV> &pv = pvs[mi];
+    const texrep::RgbaImage *img =
+        me.image >= 0 && me.image < static_cast<int>(m.images.size()) ? &m.images[me.image] : nullptr;
+    const float kr = me.color[0] * light.r / 128.0f, kg = me.color[1] * light.g / 128.0f,
+                kb = me.color[2] * light.b / 128.0f;
+    auto texel = [&](double u, double v, float out[4]) {
+      if (!img || img->w <= 0 || img->h <= 0) {
+        out[0] = out[1] = out[2] = out[3] = 255.0f;
+        return;
+      }
+      const int W = img->w, Hh = img->h;
+      auto at = [&](int x, int y) {
+        x = ((x % W) + W) % W; // glTF's default sampler repeats
+        y = ((y % Hh) + Hh) % Hh;
+        return &img->rgba[(static_cast<size_t>(y) * W + x) * 4];
+      };
+      const double X = u * W, Y = v * Hh;
+      if (!bilinear) {
+        const uint8_t *p = at(static_cast<int>(std::floor(X)), static_cast<int>(std::floor(Y)));
+        for (int k = 0; k < 4; ++k)
+          out[k] = p[k];
+        return;
+      }
+      const double fx0 = std::floor(X - 0.5), fy0 = std::floor(Y - 0.5);
+      const float fx = static_cast<float>(X - 0.5 - fx0), fy = static_cast<float>(Y - 0.5 - fy0);
+      const int ix = static_cast<int>(fx0), iy = static_cast<int>(fy0);
+      const uint8_t *a = at(ix, iy), *b = at(ix + 1, iy), *c = at(ix, iy + 1),
+                    *d = at(ix + 1, iy + 1);
+      for (int k = 0; k < 4; ++k)
+        out[k] = (a[k] * (1 - fx) + b[k] * fx) * (1 - fy) + (c[k] * (1 - fx) + d[k] * fx) * fy;
+    };
+    for (size_t ti = 0; ti + 2 < me.idx.size(); ti += 3) {
+      const uint32_t i0 = me.idx[ti], i1 = me.idx[ti + 1], i2 = me.idx[ti + 2];
+      const PV &a = pv[i0], &b = pv[i1], &c = pv[i2];
+      if (!a.ok || !b.ok || !c.ok)
+        continue; // behind the eye (no near-plane clipping)
+      const double area = (c.x - a.x) * (b.y - a.y) - (c.y - a.y) * (b.x - a.x);
+      if (std::abs(area) < 1e-9)
+        continue;
+      const double inv = 1.0 / area;
+      const int x0 = std::max(zx0, static_cast<int>(std::ceil(std::min({a.x, b.x, c.x})))),
+                x1 = std::min(zx1, static_cast<int>(std::floor(std::max({a.x, b.x, c.x})))),
+                y0 = std::max(zy0, static_cast<int>(std::ceil(std::min({a.y, b.y, c.y})))),
+                y1 = std::min(zy1, static_cast<int>(std::floor(std::max({a.y, b.y, c.y}))));
+      const double u0 = me.uv[i0 * 2] * a.iz, v0 = me.uv[i0 * 2 + 1] * a.iz;
+      const double u1 = me.uv[i1 * 2] * b.iz, v1 = me.uv[i1 * 2 + 1] * b.iz;
+      const double u2 = me.uv[i2 * 2] * c.iz, v2 = me.uv[i2 * 2 + 1] * c.iz;
+      for (int sy = y0; sy <= y1; ++sy) {
+        const size_t rowIdx = static_cast<size_t>(sy % static_cast<int>(t.rows)) * t.stride;
+        const uint32_t pixRow = static_cast<uint32_t>((sy / n) % VRAM_HEIGHT) * VRAM_WIDTH;
+        for (int sx = x0; sx <= x1; ++sx) {
+          // Barycentric weights (each edge function over the area).
+          const double l0 = ((sx - b.x) * (c.y - b.y) - (sy - b.y) * (c.x - b.x)) * inv;
+          const double l1 = ((sx - c.x) * (a.y - c.y) - (sy - c.y) * (a.x - c.x)) * inv;
+          const double l2 = 1.0 - l0 - l1;
+          if (l0 < 0 || l1 < 0 || l2 < 0)
+            continue;
+          const double iz = l0 * a.iz + l1 * b.iz + l2 * c.iz;
+          float &z = zb[static_cast<size_t>(sy - zy0) * zw + (sx - zx0)];
+          if (iz <= z)
+            continue;
+          float tx[4];
+          texel((l0 * u0 + l1 * u1 + l2 * u2) / iz, (l0 * v0 + l1 * v1 + l2 * v2) / iz, tx);
+          if (tx[3] < 128.0f)
+            continue; // a hole
+          z = static_cast<float>(iz);
+          const float sh = static_cast<float>(l0 * a.shade + l1 * b.shade + l2 * c.shade);
+          const int r = std::clamp(static_cast<int>(tx[0] * kr * sh), 0, 255);
+          const int g = std::clamp(static_cast<int>(tx[1] * kg * sh), 0, 255);
+          const int bl = std::clamp(static_cast<int>(tx[2] * kb * sh), 0, 255);
+          if (t.tags) {
+            const uint32_t idx = pixRow + static_cast<uint32_t>((sx / n) % VRAM_WIDTH);
+            if (hrTag_[idx] != vram_[idx].raw)
+              materializeHiRes(idx);
+          }
+          Color16 &dst = t.pix[rowIdx + static_cast<size_t>(sx)];
+          if (maskCheck && (dst.raw & 0x8000))
+            continue;
+          dst.raw = static_cast<uint16_t>((r >> 3) | ((g >> 3) << 5) | ((bl >> 3) << 10) | maskSet);
+        }
+      }
+    }
+  }
 }
 
 void GPU::swapWinding(HiResTri &t) {
@@ -801,6 +1212,7 @@ void GPU::rasterShadow(const HiResTri &in, const RasterTarget &t) {
               texWindowOffsetY_);
     // Locals: stores through the shadow row could otherwise alias them.
     const bool raw = tri.raw, blend = tri.blend, maskCheck = maskCheck_;
+    const bool matOnly = hrMaterializeOnly_;
     const uint16_t flat = tri.flat.raw, maskSet = maskSet_;
     auto dNum = [&](int q0, int q1, int q2) {
       return e[0].ey * q0 + e[1].ey * q1 + e[2].ey * q2;
@@ -1002,6 +1414,8 @@ void GPU::rasterShadow(const HiResTri &in, const RasterTarget &t) {
             materializeHiRes(idx);
           lastIdx = idx;
         }
+        if (matOnly)
+          continue; // (a replaced model's polygon: its 1x pass re-tags)
         Color16 &dst = dstRow[sx];
         if (maskCheck && (dst.raw & 0x8000))
           continue;
@@ -1433,6 +1847,13 @@ void GPU::onVBlank() {
   ++vblanks_;
   if (tagging_)
     gtetag::tick();
+  modelrep::gtecap::tick();
+  modelDrawn_.clear();
+  if (vblanks_ % 600 == 0 && modelrep::gtecap::g_on)
+    fmt::print(stderr,
+               "[modelrep] vblank {}: {} model instances drawn, {} original polygons left out, "
+               "{} polygons without a transform\n",
+               vblanks_, modelInst_, modelPolys_, modelMiss_);
   if (vblanks_ % 600 == 0 && texrep::controller().active())
     fmt::print(stderr,
                "[texrep] vblank {}: {} sources; textured primitives {} looked up, {} in a "
@@ -1979,6 +2400,7 @@ void GPU::writeGP1(uint32_t val) {
 }
 
 void GPU::processLinkedList(uint32_t startAddr, const uint8_t *ram) {
+  modelDrawn_.clear(); // model replacement: one instance per ordering table
   uint32_t currentAddr = startAddr & 0x1FFFFC;
   uint32_t maxNodes = 0x10000; // safety net to prevent infinite loops
   static int llCallCount = 0;

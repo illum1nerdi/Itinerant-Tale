@@ -134,3 +134,22 @@ license = "GPL-3.0-or-later"
 created = 2026-12-08
 description = "Test texture pack: checkerboard with its key printed, 3x of 128x128 texels; replaces Ashley's texture, any CLUT"
 # END tools/make_test_texture_pack.py
+
+# BEGIN tools/make_test_model.py (generated; do not edit by hand)
+
+[[asset]]
+path = "texture_packs/test-checker/models/95860e76b39dec9f.gltf"
+origin = "original"
+author = "Itinerant-Tale project (procedural, tools/make_test_model.py)"
+license = "GPL-3.0-or-later"
+created = 2026-12-08
+description = "Test model pack: a procedurally lathed broadsword (glTF 2.0, 1084 triangles); replaces the Wine Cellar's sword, OBJ/10.WEP"
+
+[[asset]]
+path = "texture_packs/test-checker/models/test_sword.png"
+origin = "original"
+author = "Itinerant-Tale project (procedural, tools/make_test_model.py)"
+license = "GPL-3.0-or-later"
+created = 2026-12-08
+description = "Test model pack: a procedurally lathed broadsword: its texture atlas (steel with the key printed, leather, gold), 256x256"
+# END tools/make_test_model.py
