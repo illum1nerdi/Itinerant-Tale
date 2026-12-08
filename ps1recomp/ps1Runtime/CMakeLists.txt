@@ -137,6 +137,7 @@ add_library(ps1Runtime_lib STATIC
     src/psyq/vs_savelist.cpp
     src/psyq/vs_text.cpp
     src/psyq/vs_text_codec.cpp
+    src/psyq/vs_text_wrap.cpp
     src/psyq/psyq_libcd.cpp
     src/psyq/psyq_libetc.cpp
     src/psyq/psyq_libgte.cpp
