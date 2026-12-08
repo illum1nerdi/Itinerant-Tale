@@ -58,6 +58,7 @@ The user wants the loop to be cheap. Measured 2026-12-08: parallel Opus worktree
   - Up to **8 Sonnet agents** (`implementer`, `smoke-runner`) at once, each on an independent ROADMAP item in different files.
   - At most **2 Opus agents** (`general-purpose` opus, `mips-analyst`, `reviewer`) at once, and they count toward the 8.
   - With many agents running, regress runs inside agents should use `-j 2`, because heavy load causes timing flakes (seen 2026-12-08). Re-run a failing checkpoint alone before believing it.
+  - Framerate-dependent tests (frame pacing, BFI, afterglow, perf timings, 60 fps, latency) need at most 1-2 game copies running on the whole machine (user, 2026-12-08: four at once made the PC stutter). Agents skip those measurements while others run; the main session does them alone after merging.
   - Merge and run the full regress in the main session one branch at a time.
 - **The escalation ladder for dispatch:**
   1. **Inline (main session):** a grep, a short read, a single `smoke.py` run, merging, logging, small doc edits. Don't spawn for a few tool calls.
