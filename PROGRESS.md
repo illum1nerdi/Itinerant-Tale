@@ -37,6 +37,30 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - The CRT mask, glow and brightness boost (1.25, which slightly clips highlights) are fixed for now: should they be settings like curvature?
 - **Dual-screen layout (asked 2026-12-05).** Which elements should move to the bottom screen by default? My proposal: the area map and HP/MP/RISK always; menus (equipment, inventory, workshop) open on the bottom screen while the game keeps running on top; the Chain/Defense gauges and target info stay on the top screen, because you watch them during combat timing. Not blocking: this needs the Android build, the hardware renderer and the HUD/UI work first.
 
+## Merge, 2026-12-08 (43): display pacing, Classic Framerate, black frame insertion, latency probe
+- **New Settings → Motion page (4/5):**
+  - Classic Framerate;
+  - Black frame insertion: Off / Full frame / Beam simulation;
+  - lit/black ratio at 240 Hz;
+  - BFI brightness boost;
+  - photosensitivity line.
+- **Pacing:** presents are paced to the display only when a Motion option is on; the unpaced path is unchanged.
+- **Guest clock:** the VBlank pump uses a high-resolution timer locked 5 ms ahead of each 60 Hz period while paced. This fixes beating against Windows' 15.6 ms tick.
+- **Soak (Full frame, Vulkan, 120 Hz, 10 min):**
+  - 73,239 refreshes, 0 cadence violations;
+  - 4 missed refreshes in 3 events, 2 at load and 1 in the field at 525 s (one doubled lit frame).
+- **Classic + Full frame:** 2 lit + 2 black, 30 pictures/s.
+- **Simulated only:** 60/180/240 Hz (unit tests).
+- **Latency:** guest VBlank → photon about 12.8 ms median paced; at most one frame queued.
+- **Evidence:** `C:\tmp\bfi.png` (viewed: Motion page, cadence rows per mode, beam sub-frame), `C:\tmp\present_soak_full.log`.
+- **Tests:** 1643 unit tests; regress 52/52 recomp and 52/52 interp.
+- **Left:**
+  - real 60/240 Hz displays;
+  - VRR detection (heuristic + `PS1_VRR=1`);
+  - regress latency check;
+  - frame counters count per refresh when paced (nit);
+  - `PS1_SHOT_WINDOW` stalls paced runs.
+
 ## Merge, 2026-12-08 (42): model replacement increment 1 (weapons)
 - `tools/dump_models.py`: WEP → skinned glTF (joints `bone<N>`) into ignored `game_assets/model_dump/`; all 418 WEPs reload identically (106 texture keys).
 - Runtime `model_replace.{h,cpp}` (cgltf v1.14, MIT, in THIRD_PARTY.md):
