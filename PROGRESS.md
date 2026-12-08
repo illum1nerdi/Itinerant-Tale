@@ -37,6 +37,16 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - The CRT mask, glow and brightness boost (1.25, which slightly clips highlights) are fixed for now: should they be settings like curvature?
 - **Dual-screen layout (asked 2026-12-05).** Which elements should move to the bottom screen by default? My proposal: the area map and HP/MP/RISK always; menus (equipment, inventory, workshop) open on the bottom screen while the game keeps running on top; the Chain/Defense gauges and target info stay on the top screen, because you watch them during combat timing. Not blocking: this needs the Android build, the hardware renderer and the HUD/UI work first.
 
+## Handoff, 2026-12-08: in-flight worktree branches (for the next loop session)
+These agents were started from session 71ce67eb and report only to it.
+- If that session has ended, check each branch, merge it (`--no-ff`), run the unit tests plus `regress.py --build` and `--cpu interp`, then log and push. Or delete the branch if it has no commits beyond main.
+- `worktree-agent-a008c6e314ba9985a`: phosphor glow / afterglow, overscan toggle, Motion page live preview. Contact sheet `C:\tmp\crt2.png`.
+- `worktree-agent-a238d91364939e5b7`: character (SHP) model replacement, plus the 16:9 weapon swing. Contact sheet `C:\tmp\modelpack2.png`.
+- `worktree-agent-a66a00a8839ef0560`: game text dumper / rebuilder / translation loader. Contact sheet `C:\tmp\textpack.png`.
+- `worktree-agent-abb61d4cb306cf2c6`: international releases increment 1 (detection, hook gating, bring-up). `C:\tmp\intl.png`.
+- **Next, after glow merges** (same settings code): ROADMAP "Settings as a real title-menu entry and an in-game main-menu bar".
+- **Token rule from now on:** at most 1-2 agents at a time, sonnet by default (see the token-budget memory).
+
 ## Merge, 2026-12-08 (44): release packaging (no releases published)
 - **Interp-only build:** `-DITINERANT_GAME_CODE=OFF`, 9.6 MB exe.
 - **`tools/check_no_game_code.py`:**
