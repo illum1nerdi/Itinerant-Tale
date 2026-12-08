@@ -219,6 +219,8 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - pages: Cheats (live), Warp (zone → room, names from the disc), Info;
     - `PS1_DEBUG_MENU_SCRIPT` for scripted runs; checkpoints for the menu warp and cheat, plus debug-menu-off.
     - **Save states merged 2026-12-08** (interp saves/loads; recomp loads by switching to interp). Left: FMV frame after load, Select+L1/R1 leaking into the game, load confirmation, OSD placement.
+    - [ ] **Tests start from a save state (user request, 2026-12-08).** `from_save` checkpoints skip the title → CONTINUE → load walk: regress.py makes one state per build from the card fixture (states load only into the build that made them) and each checkpoint loads it at VBlank 1 (`PS1_STATE_LOAD`). Keep a few checkpoints on the card path so title/CONTINUE/load stay covered. *Done when:* interp regress passes with the same results and its wall time is measured before/after.
+    - [ ] **Recomp resumes natively after a state load (design; Opus).** Today a load on the recomp CPU hands over to the interpreter for the rest of the run, so state-started recomp checkpoints would quietly test the interpreter. Until this lands, recomp regress keeps the card path.
   - **Debug actions merged 2026-12-07** (`psyq/vs_actions.cpp`, `debug/vs_items.cpp`, `docs/notes/debug-actions.md`):
     - Fill inventory: real item records from the disc's enemy equipment; the bag ends full (gems 39/48, the disc's total).
     - Max level: 999 stats; all Break Arts, abilities and spells.
