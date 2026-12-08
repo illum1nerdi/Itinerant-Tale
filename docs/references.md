@@ -19,7 +19,7 @@ Clones live in `external/<name>/`. That folder is gitignored and read-only: we n
 | [grumpycoders/pcsx-redux](https://github.com/grumpycoders/pcsx-redux) | GPL-2.0 | PSX emulator with Lua scripting, a GDB server and GPU logging | Reference for hardware behaviour and a ground truth to compare against (run the user's disc locally). Check each file's header for "or later" before copying any code. |
 | [libretro/beetle-psx-libretro](https://github.com/libretro/beetle-psx-libretro) | GPL-2.0 (Mednafen) | Accurate PSX emulator | Hardware reference; same "or later" check before copying. |
 | [libretro/swanstation](https://github.com/libretro/swanstation) | GPL-3.0 | Fork of DuckStation from before its licence change | Code reuse OK (same licence) |
-| [stenzek/duckstation](https://github.com/stenzek/duckstation) | **CC BY-NC-ND 4.0** | Very accurate PSX emulator | **Visual comparison and ideas only.** Never copy code. |
+| [stenzek/duckstation](https://github.com/stenzek/duckstation) | **CC BY-NC-ND 4.0** | Very accurate PSX emulator | **Run the installed program as a reference only** (tools/ds_ref.py, tools/sfx_compare.py). Its repo carries an AGENTS.md asking AI tools not to work on it: agents must not read its source. Use SwanStation (GPL-3.0) for code-level questions. |
 
 Before copying anything from an MIT or GPL repo, add an entry to `THIRD_PARTY.md` with the source, license and commit.
 
