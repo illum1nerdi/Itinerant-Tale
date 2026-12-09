@@ -11,7 +11,6 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - **Merged by the /loop session:** rect/sprite 11-bit vertices (merge 61).
   - **Workers from scheduled runs (all finished by 18:40 without filing reports; merged from git one at a time; 16:9 fallbacks = merge 62):**
     - SETTINGS as a title-menu entry (`C:\tmp\title_settings.png`);
-    - text-pack auto-wrap (`C:\tmp\textwrap.png`);
     - bad-dump notice at boot (`worktree-agent-a416e5cd756822b56`, `C:\tmp\bad_dump_notice.png`).
   - **Unit tests:** build them with `cmake --build build/tests --target ps1Runtime_tests` (not `build`). Before running, check that the binary is newer than the merge.
 - **Merge note:** pull with `git pull --rebase=merges --autostash origin main` after merging (plain `--rebase` flattened merge 51). Merges 53-55 (rumble, player position + disc errors, ECM lazy open) landed 2026-12-08 ~19:00-20:10 UTC; Merge 56 (runtime MPD rooms) 2026-12-08 ~20:35 UTC; merge 57 (MPD depth + near clip) ~21:45 UTC: its worktree `agent-a9284b6b22f4b2962` has its junctions removed but is still locked by a live claude.exe (pid 51944); remove it and delete its branch on a later run. Worktrees of merges 53-56 unregistered and branches deleted; empty dirs `.claude/worktrees/agent-a33fc1912fe986dad` and `agent-ae64424ddc3b9c2cd` were still busy on the next run too (held by a process): retry later.
@@ -22,6 +21,7 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 - *(none yet)*
 
 ## Questions for the user
+- **Text-pack auto-wrap overflow (2026-12-08; `C:\tmp\textwrap.png`, local, last frame):** when a translated line wraps to more rows than its balloon holds, the extra row now falls below the balloon (with a warning; `tools/text_wrap.py check` flags it). Should the runtime move the overflow onto a new page (an extra button press the original script never had), or keep it as the pack author\'s job to shorten?
 - *Answered (disk, 2026-12-08):* prune merged and stale worktrees and old runs routinely, not urgently; check free space before dispatching (now in docs/loop-runbook.md step 2).
 - **Sound (2026-12-07):** please listen to `C:\tmp\sfx_compare\` (README.txt). Do the fight and Wine Cellar "after" clips fix the glitches and wrong effects you heard?
 - *Answered (releases):* a cached interpreter on every platform; no game code ships. Fast forward is capped at 8x.
@@ -54,6 +54,10 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - Should F3–F6 be rebindable in controls.toml?
   - The CRT mask, glow and brightness boost (1.25, which slightly clips highlights) are fixed for now: should they be settings like curvature?
 - **Dual-screen layout (asked 2026-12-05).** Which elements should move to the bottom screen by default? My proposal: the area map and HP/MP/RISK always; menus (equipment, inventory, workshop) open on the bottom screen while the game keeps running on top; the Chain/Defense gauges and target info stay on the top screen, because you watch them during combat timing. Not blocking: this needs the Android build, the hardware renderer and the HUD/UI work first.
+
+## Merge, 2026-12-08 (63): text-pack auto-wrap for speech balloons
+- **What:** `tools/text_wrap.py` checks (and can pre-wrap) pack lines against each balloon's width, read from event-script opcodes and the game's glyph widths on the disc. At run time `PS1_TEXT_WRAP=1` or `#autowrap` in a pack re-flows pack strings per balloon at word boundaries (`vs_text_wrap.cpp`; docs/notes/text-packs.md). 8 new unit tests. (Worker `worktree-agent-a9caedadd0c5e8fc6`, committed 12:31, no report; merged from git.)
+- **Evidence (main):** unit tests 1717 passed (binary 18:51:43 > merge 18:51:21). Full regress interp `-j 2`: 55/55 in 615 s, no card fallbacks. `C:\tmp\textwrap.png` (local): top row unwrapped lines run out of the balloons; bottom row wrapped lines fit. In the small two-row balloon ([763]) the third wrapped line falls below the balloon: documented behaviour (never adds pages; warns, and the checker flags it). Parked as a question.
 
 ## Merge, 2026-12-08 (62): 16:9 checkpoints pass from the save state
 - **What:** `[script] vsync=` button lines now use the script clock over a state load, as waits and shot names already did, so regress maps pixel windows to the right shots (map-field-button-16x9). cutscene-16x9 starts from a state made at the load cinematic; a loaded state logs a cutscene already on. map-field-no-trails drops `no_state`. (Worker `worktree-agent-a223771dcb8b9c424`, committed 11:50, never filed a report; merged from git.)
