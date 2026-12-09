@@ -62,6 +62,7 @@ constexpr uint32_t kAnim = 0x800F4CC0;           // D_800F4CC0: < 0 while the ro
 constexpr uint32_t kButtonRepeat = 0x8005DFDC;   // vs_main_buttonRepeat
 constexpr uint32_t kButtonsPressed = 0x8005E1D0; // vs_main_buttonsPressed.all
 
+constexpr uint32_t kMenuLoading = 0x800F51C3;    // vs_battle_menuState.loading
 constexpr uint32_t kItemSize = 64;
 enum ItemField { kState = 0, kBgWidth = 2, kAnimStep = 3, kSelected = 6, kUnselectable = 7,
                  kX = 20, kY = 22, kText = 28 };
@@ -87,12 +88,7 @@ int rowsOn(uint16_t flags) {
 // Done here rather than by a guest call because this runs while MAINMENU may
 // still be loading under the interpreter's feet.
 void placeBar(recomp_context *ctx, uint32_t item, int rows, int step) {
-  static const std::vector<uint8_t> label = [] {
-    std::vector<uint8_t> v;
-    vs_text::encode("SETTINGS", 0, v); // capitals, as every COMMAND label
-    v.push_back(0xFF); // vs_char_terminator
-    return v;
-  }();
+  static const std::vector<uint8_t> label = vs_menubar_label(); // packs load before the game runs
   const int x = 194 + rd8(ctx, kRowSteps + step); // the steps are unsigned bytes
   wr8(ctx, item + kState, 1);
   wr8(ctx, item + 1, 126);
@@ -103,6 +99,12 @@ void placeBar(recomp_context *ctx, uint32_t item, int rows, int step) {
   wr16(ctx, item + kY, static_cast<uint16_t>(rows * 16 + 18));
   for (size_t i = 0; i < label.size(); ++i)
     wr8(ctx, item + kText + static_cast<uint32_t>(i), label[i]);
+}
+
+bool menuLoading(recomp_context *ctx) {
+  // vs_battle_menuState.loading: MAINMENU is still being read. The game then
+  // renders only items 0-9, so the bar isn't on screen yet.
+  return rd8(ctx, kMenuLoading) != 0;
 }
 
 bool itemsValid(uint32_t base) { return base >= 0x80000000u && base < 0x80200000u; }
@@ -134,6 +136,12 @@ void hook_menubar(recomp_context *ctx) {
   }
   if (rd8(ctx, bar + kState) == 0)
     placeBar(ctx, bar, rows, 0); // no slide-in seen (a state loaded mid-way): in place
+
+  if (menuLoading(ctx)) {
+    // Invisible for now: no selecting it, no wrapping onto it.
+    wr8(ctx, bar + kSelected, 0);
+    return;
+  }
 
   BarIn in;
   in.flags = flags;
@@ -243,6 +251,19 @@ BarStep vs_menubar_step(const BarIn &in) {
     out.change = true;
   }
   return out;
+}
+
+std::vector<uint8_t> vs_menubar_label() {
+  std::vector<uint8_t> v;
+  vs_text::encode("SETTINGS", 0, v); // capitals, as every COMMAND label
+  std::vector<uint8_t> tr;
+  if (vs_text_translate(v.data(), v.size(), tr) && !tr.empty()) {
+    if (tr.size() > 30)
+      tr.resize(30);
+    v = std::move(tr);
+  }
+  v.push_back(0xFF); // vs_char_terminator
+  return v;
 }
 
 void psyq_register_menubar() {

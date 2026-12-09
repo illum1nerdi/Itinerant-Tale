@@ -309,6 +309,31 @@ void hook_menu_item(recomp_context *ctx) {
 
 } // namespace
 
+bool vs_text_translate(const uint8_t *orig, size_t n, std::vector<uint8_t> &out) {
+  if (!g_pack.loaded || !orig || n == 0 || n >= kMaxString)
+    return false;
+  const auto it = g_pack.where.find(vs_text::fnv64(orig, n));
+  if (it == g_pack.where.end())
+    return false;
+  size_t off = it->second - kHostTextGuest;
+  out.clear();
+  while (off < g_pack.region.size() && g_pack.region[off] != vs_text::kTerminator)
+    out.push_back(g_pack.region[off++]);
+  return true;
+}
+
+void vs_text_install_test_pack(
+    const std::vector<std::pair<std::vector<uint8_t>, std::vector<uint8_t>>> &pairs) {
+  g_pack = Pack{};
+  for (const auto &[orig, tr] : pairs) {
+    g_pack.where[vs_text::fnv64(orig.data(), orig.size())] =
+        kHostTextGuest + static_cast<uint32_t>(g_pack.region.size());
+    g_pack.region.insert(g_pack.region.end(), tr.begin(), tr.end());
+    g_pack.region.push_back(vs_text::kTerminator);
+  }
+  g_pack.loaded = !pairs.empty();
+}
+
 void psyq_register_text() {
   loadPack();
   psyq_register_arg_hook("vs_text_box", &hook_text_box);
