@@ -16,6 +16,7 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 - **Next ROADMAP items (2026-12-09):** most open items wait on the user (above). Loop-able: widescreen leftovers in its audit line, BFI/Classic Framerate regress pacing check (needs a quiet machine), glow weapon-trail in motion and GL/GLES smoke, handheld performance numbers.
 
 ## Feedback from the user (loop runs read this first; newest first)
+- **2026-12-09 ~11:10: weekdays 07:00-16:00 are unattended too.** "I'm at work from 7-4pm so you can treat those hours as free to maximize workers and heavily tax the resources" (every weekday). Recorded in CLAUDE.md with the weeknight window.
 - **2026-12-09 ~07:45: Linux build added to ROADMAP, on hold.** "Add it to the roadmap but put it on hold until I say so." Item at the end of Phase 2 (WSL build/test, real-hardware check, AppImage and CI proposed). Don't dispatch any part of it.
 - **2026-12-09 ~07:15: Fast Forward in the Controls list; R3 remappable; no fast forward in Settings.** "Add Fast Forward to the remappable controls list. Make R3 able to be remapped (and disable fast forward on the whole settings menu, nobody needs to FF during that menu)." Dispatched.
 - **2026-12-09 ~07:00: filter preview background.** "HUD doesn't have to be hidden but it would be nice to hide the menu." Use a copy of the framebuffer taken before the COMMAND menu opens as the preview's background. Dispatched.
