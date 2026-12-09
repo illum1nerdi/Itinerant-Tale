@@ -50,6 +50,7 @@ add_executable(ps1Runtime_tests
     runtime/test_gpu_widescreen.cpp
     runtime/test_gpu_pgxp.cpp
     runtime/test_gpu_texfilter.cpp
+    runtime/test_gpu_shadow_thread.cpp
     runtime/test_gpu_texture_window.cpp
     runtime/test_gpu_blend.cpp
     runtime/test_gpu_display.cpp

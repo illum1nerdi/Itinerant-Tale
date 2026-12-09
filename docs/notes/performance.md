@@ -62,3 +62,33 @@ Top two hotspots:
 
 - Handheld-class CPU numbers (the profile line is the tool; run `perf-*` there).
 - A fight with spell effects and a movie (`mdec`) are not in the baseline.
+
+## Shadow worker (increment 2, 2026-12-09)
+
+At scale 2x-4x the N x shadow pass of polygons runs on one worker thread (`PS1_SHADOW_THREAD=0` keeps the inline path; default on). Stage columns changed: `shadow` is now the **worker's** time (no longer part of `gpu`), and a new `swait` column is game-thread time blocked on the worker (a full queue, a snapshot or a join; it is counted inside `gpu` or `snapshot`).
+
+How it works (`GPU::ShadowQ` in `gpu.cpp`):
+
+- The game thread queues each polygon's shadow pass as a job: the `HiResTri` plus a copy of every draw-state field the pass reads (mask bits, dither, blend mode, texture window, texture-filter and hi-res-dither settings, clip). Settings are captured at submission, so a setting change needs no join.
+- Textures: the worker owns `wv_`, its own copy of 1x VRAM. Every 1x VRAM write (`plot()`, `forgetHiRes()`) is logged as (index, old word, new word, how to re-tag) and shipped, in order, between the polygons, so a texture or CLUT fetch sees VRAM exactly as it was when the polygon was submitted. (Chosen over snapshotting texture pages per job: it needs no knowledge of which texels a polygon reads, and VRAM writes are already one funnel.) The tags and the shadow samples are the worker's alone.
+- The snapshot (`buildHiResFrame`) waits only for jobs whose rectangle can touch the display area (jobs after the last such one cannot), then copies the display area's tags, samples and words from the worker's VRAM. Draws into the other buffer of a double-buffered game therefore overlap the snapshot. A join (`shadowJoin`) waits for everything: internal-res switch (`applyInternalRes` joins before its snapshot handshake, `setInternalRes` again before swapping buffers), load state / `loadVram` / `reset` / true-colour switch (`resetHiResTags`, which then re-copies VRAM), shutdown.
+- Inline fallbacks (join first, then the old code on the game thread): texture replacement, model/room replacement packs, the PS1_PGXP_PROBE fill. They read or write the shadow buffers directly.
+
+Checks: `ps1Runtime_tests` `GpuShadowThread.*` renders one random GP0 stream (flat, Gouraud, textured 4/8/15-bit, semi-transparency, mask bits, dither, sprites, fills, copies, uploads, double buffering, draws into the shown buffer, Clean geometry, texture filtering, live scale switches, whole-VRAM loads) inline and threaded and compares the 1x VRAM, the live N x picture and the snapshot frame every frame (a mutant that skips the snapshot wait fails it). `tools/gpu_replay --shadow-thread 0|1 --internal-res 2|4 --hires-hash --snapshot-hash` on two game recordings (Wine Cellar, 21911 VBlanks; first fight, 31122): every `hires` and `snap` hash and the final VRAM hash are identical, inline vs worker, at 2x (cellar) and 4x (both).
+
+### Before / after at 4x (this PC, one game copy at a time, nothing else running)
+
+avg ms per VBlank, last 5 s window (`runs/20261209-0246*` worker, `-0247*..-0249*` inline):
+
+| Scene | Speed | Path | wall | gpu (game) | shadow | swait | snapshot (game) | idle |
+|---|---|---|---|---|---|---|---|---|
+| Wine Cellar | 1 | inline | 16.68 | 10.35 | 9.46 (game) | 0 | 0.21 | 5.80 |
+| Wine Cellar | 1 | worker | 16.69 | 1.37 | 10.77 (worker) | 2.09 | 2.27 | 12.66 |
+| Wine Cellar | max | inline | 7.85 (x2.1) | 7.41 | 6.78 | 0 | 0.22 | 0 |
+| Wine Cellar | max | worker | 7.40 (x2.3) | 0.83 | 6.79 (worker) | 6.13 | 6.34 | 0 |
+| Fight | 1 | inline | 16.67 | 8.74 | 7.89 | 0 | 0.22 | 7.27 |
+| Fight | 1 | worker | 16.67 | 1.20 | 8.05 (worker) | 0.98 | 1.14 | 13.87 |
+| Fight | max | inline | 4.44 (x3.8) | 3.94 | 3.56 | 0 | 0.24 | 0 |
+| Fight | max | worker | 4.02 (x4.1) | 0.50 | 3.56 (worker) | 3.05 | 3.25 | 0 |
+
+Reading it: the game thread's draw cost falls from 8-10 ms to about 1 ms and the freed time is idle (13 ms of 16.7). The throughput ceiling at max speed barely moves (x2.1 to x2.3, x3.8 to x4.1) because the game flips to the buffer it has just drawn, so the VBlank snapshot waits for that picture's shadow work (`swait` 3-6 ms avg, 20-40 ms on a drawing VBlank): one worker is now the bottleneck, and the shadow pass is as long as before. The p95 of the game-thread frame no longer includes the shadow pass, but the snapshot wait on a drawing VBlank does. Next: band-split big triangles over more workers (the queue and the display-rect wait already allow it: only the job split and a per-band join are new).

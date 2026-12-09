@@ -15,7 +15,9 @@ namespace ps1::prof {
 
 enum Stage : int {
   Gpu,      // game thread: GP0 command execution (rasterising at 1x, incl. Shadow)
-  Shadow,   // part of Gpu: the N x shadow pass (filled by onVBlank from the GPU's counter)
+  Shadow,   // the N x shadow pass (filled by onVBlank from the GPU's counter); with the
+            // shadow worker it is the worker's time, not part of Gpu
+  ShadowWait, // game thread: blocked on the shadow worker (a full queue, a snapshot or join)
   Mdec,     // game thread: MDEC command / slice decode
   Snapshot, // game thread: display-buffer snapshot at VBlank
   Idle,     // game thread: sleeping for the next VBlank (real-time pacing)

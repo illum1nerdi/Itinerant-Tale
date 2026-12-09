@@ -24,6 +24,12 @@
 //   --hires-hash                         per VBlank, also a hash of the
 //                                        live N x display picture
 //   --hires-shot <vblank> <out.ppm>      write that N x picture then
+//   --snapshot-hash                      per VBlank, also a hash of the
+//                                        VBlank snapshot's N x frame (the
+//                                        presenters' path)
+//   --shadow-thread 0|1                  the shadow worker off (the inline
+//                                        pass) or on (default: on, as the game);
+//                                        the hashes must not change
 // Shots of one recording with different options show the very same frame.
 // The replay's wall time goes to stderr at the end (a benchmark of the
 // rasterizer on the game's real command stream).
@@ -81,16 +87,25 @@ int main(int argc, char **argv) {
   }
   static GPU gpu;
   std::map<uint64_t, std::string> shots, hiShots;
-  bool hiHash = false;
+  bool hiHash = false, snapHash = false;
+  int internalRes = 0;
   for (int i = 2; i < argc; ++i) {
     const std::string a = argv[i];
 #ifdef GPU_REPLAY_OPTIONS
     if (a == "--internal-res" && i + 1 < argc) {
-      gpu.setInternalRes(std::atoi(argv[++i]));
+      internalRes = std::atoi(argv[++i]); // after the options (--shadow-thread comes first)
       continue;
     }
     if (a == "--hires-hash") {
       hiHash = true;
+      continue;
+    }
+    if (a == "--snapshot-hash") {
+      snapHash = true;
+      continue;
+    }
+    if (a == "--shadow-thread" && i + 1 < argc) {
+      gpu.setShadowThread(std::atoi(argv[++i]) != 0);
       continue;
     }
     if (a == "--hires-shot" && i + 2 < argc) {
@@ -117,6 +132,8 @@ int main(int argc, char **argv) {
     std::fprintf(stderr, "unknown option %s\n", a.c_str());
     return 2;
   }
+  if (internalRes)
+    gpu.setInternalRes(internalRes);
   uint64_t frames = 0, gp0 = 0;
   std::vector<uint8_t> buf, rgb;
   const auto t0 = std::chrono::steady_clock::now();
@@ -154,6 +171,16 @@ int main(int argc, char **argv) {
         gpu.snapshotDisplayBuffer();
         if (!ps1::gpu::writeDisplaySnapshotPpm(gpu, s->second.c_str()))
           std::fprintf(stderr, "cannot write %s\n", s->second.c_str());
+      }
+      if (snapHash) {
+        gpu.snapshotDisplayBuffer();
+        uint32_t sw = 0, sh = 0;
+        if (gpu.copyHiResSnapshot(rgb, sw, sh)) {
+          uint64_t h = 0x9E3779B97F4A7C15ull;
+          for (uint8_t b : rgb)
+            h = (h ^ b) * 0x100000001B3ull;
+          std::printf("snap %" PRIu64 " %ux%u %016" PRIx64 "\n", frames, sw, sh, h);
+        }
       }
       const auto hs = hiShots.find(frames);
       uint32_t hw = 0, hh = 0;
