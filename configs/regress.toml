@@ -969,6 +969,29 @@ expect = ['\[settings\] Settings menu opened', '\[controls\] Controls screen ope
 forbid = ['\[controls\] Controls screen closed \(window closed\)',
           '\[settings\] Settings menu closed \(window closed\)']
 
+# Unbinding (Delete / Square on a cell). Start's controller cell refuses to
+# clear (the menus need it: "must keep a controller button"); its keyboard cell
+# clears; Square's controller cell clears and shows "None" (dimmed). The file
+# gets "none" lines. Shots (before, the refusal, after) go to
+# C:/tmp/controls_unbind/ for the contact sheet.
+[[checkpoint]]
+name = "controls-clear"
+seconds = 30
+shots = 0
+input = "900:settings,wait:0x800EFDF8=1/3000"
+env = ["PS1_SETTINGS_SCRIPT=r1,r1,r1,r1,down,down,down,down,confirm,back",
+       "PS1_CONTROLS_SHOTS=C:/tmp/controls_unbind",
+       "PS1_CONTROLS_SCRIPT=down,down,down,down,down,down,down,down,down,down,down,down,down,down,shot:before,left,clear,shot:refused,right,clear,up,up,up,up,up,up,up,up,left,clear,shot:after,back"]
+expect = ['\[controls\] Controls screen opened',
+          '\[controls\] clear: Start must keep a controller button',
+          '\[controls\] clear: Start cleared\.',
+          '\[controls\] start: pad start, key none',
+          '\[controls\] clear: Square cleared\.',
+          '\[controls\] square: pad none, key A',
+          '\[controls\] file: Return = "none"', '\[controls\] file: x = "none"',
+          '\[controls\] Controls screen closed(?! \()']
+forbid = ['\[controls\] Controls screen closed \(window closed\)']
+
 # Fast forward as a Controls row, R3 on the right-stick click, and no fast
 # forward in a menu. A scripted `ff` is held as Settings opens: "fast forward
 # off while the menu is open" (and held again once it closes). Controls: R3's

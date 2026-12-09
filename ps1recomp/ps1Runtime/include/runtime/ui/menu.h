@@ -138,6 +138,7 @@ void drawPromptBar(Canvas &c, const IconAtlas &icons, const std::string &family,
 enum class Action {
   None, Up, Down, Left, Right, Confirm, Back, PrevPage, NextPage,
   PrevStill, NextStill, // L2 / R2: the preview's picture (First Boot)
+  Clear, // Delete / Square: unbind the highlighted input (Controls screen only)
 };
 
 /// The action for a PS1 pad button (runtime/input/input.h BTN_*). `modern`:

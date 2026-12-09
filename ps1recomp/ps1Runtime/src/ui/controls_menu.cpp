@@ -94,6 +94,7 @@ std::string ControlsMenu::reservedText(Bindings::Reserved why) const {
   case Bindings::Reserved::BugReport: return tr("controls.reserved.bug_report");
   case Bindings::Reserved::DebugMenu: return tr("controls.reserved.debug_menu");
   case Bindings::Reserved::Guide: return tr("controls.reserved.system");
+  case Bindings::Reserved::Clear: return tr("controls.reserved.clear");
   default: return "";
   }
 }
@@ -160,7 +161,34 @@ void ControlsMenu::handle(Action a) {
     }
     return;
   case Action::Back: finished_ = true; return;
+  case Action::Clear: clearCell(); return;
   default: return;
+  }
+}
+
+void ControlsMenu::clearCell() {
+  if (!isBindingRow(cursor_))
+    return;
+  const bool ff = cursor_ == kRowFastForward;
+  const uint16_t b = ff ? 0 : kOrder[cursor_];
+  const std::string name = rowName(cursor_);
+  if (column_ == Column::Pad) {
+    if (b == BTN_L2 || b == BTN_R2) {
+      status_ = tr("controls.status.triggers");
+      return;
+    }
+    if (!ff && Bindings::isMenuEssential(b)) {
+      status_ = tr("controls.status.keep_pad", {{"button", name}});
+      return;
+    }
+  }
+  const bool did = column_ == Column::Pad ? (ff ? bindings_.clearFastForwardPad() : bindings_.clearPad(b))
+                                          : (ff ? bindings_.clearFastForwardKey() : bindings_.clearKey(b));
+  if (did) {
+    changed_ = true;
+    status_ = tr("controls.status.cleared", {{"button", name}});
+  } else {
+    status_ = tr("controls.status.already_none", {{"button", name}});
   }
 }
 
@@ -327,6 +355,8 @@ View ControlsMenu::view(const FirstBootIcons &icons) const {
     if (isBindingRow(cursor_))
       v.prompts.push_back({{icons.left, icons.right}, tr("prompt.column")});
     v.prompts.push_back({{icons.confirm}, tr(isBindingRow(cursor_) ? "prompt.rebind" : "prompt.select")});
+    if (isBindingRow(cursor_))
+      v.prompts.push_back({{}, tr("controls.prompt.clear")});
     v.prompts.push_back({{icons.back}, tr("prompt.back")});
   }
   return v;

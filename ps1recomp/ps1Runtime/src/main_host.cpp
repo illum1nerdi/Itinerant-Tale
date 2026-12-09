@@ -1915,6 +1915,11 @@ static bool runHostMenu(ps1::gpu::Presenter &renderer,
             press(Action::Back);
           break;
         }
+        if (k == SDLK_DELETE) { // fixed: the Controls screen's clear (no binding can take it)
+          if (!ev.key.repeat)
+            press(Action::Clear);
+          break;
+        }
         Action a = k == SDLK_UP ? Action::Up : k == SDLK_DOWN ? Action::Down
                  : k == SDLK_LEFT ? Action::Left : k == SDLK_RIGHT ? Action::Right
                  : k == SDLK_PAGEUP ? Action::PrevPage : k == SDLK_PAGEDOWN ? Action::NextPage
@@ -1946,7 +1951,10 @@ static bool runHostMenu(ps1::gpu::Presenter &renderer,
             press(Action::Confirm);
           break;
         }
-        const Action a = ps1::ui::actionForButton(psBtn, modernNow);
+        // Square clears a binding on the Controls screen (and does nothing elsewhere).
+        const Action a = psBtn == ps1::input::BTN_SQUARE && std::string_view(menu.tag) == "controls"
+                             ? Action::Clear
+                             : ps1::ui::actionForButton(psBtn, modernNow);
         if (isDir(a))
           hold(a);
         else
@@ -2061,6 +2069,7 @@ static bool runHostMenu(ps1::gpu::Presenter &renderer,
       else if (verb == "right") press(Action::Right);
       else if (verb == "confirm") press(Action::Confirm);
       else if (verb == "back") press(Action::Back);
+      else if (verb == "clear") press(Action::Clear);
       else if (verb == "l1") press(Action::PrevPage);
       else if (verb == "r1") press(Action::NextPage);
       else if (verb == "l2") press(Action::PrevStill);
@@ -3485,7 +3494,11 @@ static bool runControlsMenu(ps1::gpu::Presenter &renderer,
   menu.shotsEnv = "PS1_CONTROLS_SHOTS";
   menu.shotPrefix = "controls";
   menu.writesSettings = false;
-  menu.handle = [&](ps1::ui::Action a) { cm.handle(a); };
+  menu.handle = [&](ps1::ui::Action a) {
+    cm.handle(a);
+    if (a == ps1::ui::Action::Clear) // the result of a clear, or why not (captures log it)
+      fmt::print("[controls] clear: {}\n", cm.status());
+  };
   menu.finished = [&] { return cm.finished(); };
   menu.confirmModern = [] { return g_bindings.confirmSwap; };
   menu.capturesRaw = [&] { return cm.capturing(); };

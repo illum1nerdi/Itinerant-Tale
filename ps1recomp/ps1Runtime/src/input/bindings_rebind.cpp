@@ -3,6 +3,7 @@
 // Bindings, and the controls.toml text that holds them.
 
 #include <runtime/input/bindings.h>
+#include <runtime/input/input.h>
 
 #include <SDL2/SDL_keyboard.h>
 #include <fmt/format.h>
@@ -85,6 +86,8 @@ Bindings::Reserved Bindings::reservedKey(SDL_Keycode key) const {
     return Reserved::Modifier;
   if (key == SDLK_UNKNOWN)
     return Reserved::None;
+  if (key == SDLK_DELETE) // the Controls screen's clear key
+    return Reserved::Clear;
   if (key == mapKey)
     return Reserved::Map;
   if (key == bugReportKey)
@@ -322,6 +325,41 @@ Bindings::RebindOutcome Bindings::rebindKey(uint16_t button, SDL_Keycode key) {
     keys_.insert(keys_.begin() + (first - keys_.begin()), k);
   }
   return out;
+}
+
+bool Bindings::clearPad(uint16_t button) {
+  bool any = false;
+  if (!button)
+    return false;
+  for (auto &p : pad_)
+    if (p == button) {
+      p = 0;
+      any = true;
+    }
+  return any;
+}
+
+bool Bindings::clearKey(uint16_t button) {
+  if (!button)
+    return false;
+  return std::erase_if(keys_, [&](const Key &k) { return k.button == button; }) > 0;
+}
+
+bool Bindings::clearFastForwardPad() {
+  const bool had = fastForwardButton >= 0;
+  fastForwardButton = -1;
+  return had;
+}
+
+bool Bindings::clearFastForwardKey() {
+  const bool had = fastForwardKey != SDLK_UNKNOWN;
+  fastForwardKey = SDLK_UNKNOWN;
+  return had;
+}
+
+bool Bindings::isMenuEssential(uint16_t b) {
+  return b == BTN_UP || b == BTN_DOWN || b == BTN_LEFT || b == BTN_RIGHT || b == BTN_CROSS ||
+         b == BTN_CIRCLE || b == BTN_START;
 }
 
 void Bindings::resetLayout(const Bindings &baseline) {
