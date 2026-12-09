@@ -5580,6 +5580,11 @@ int GPU::hudShift(int slot, int x0, int y0, int x1, int y1, bool corners) const 
   const int ax = static_cast<int>(k & 0x3FF), ay = static_cast<int>((k >> 16) & 0x1FF);
   if (x1 - x0 >= 160 || pillarbox_) // a full-screen menu shows its own 4:3
     return 0;
+  // A cinematic has no HUD: the 2D pieces near its top corners are the
+  // backdrop's (the sky's mosaic of 32 px tiles), and moving them apart left
+  // black holes between the tiles (docs/notes/widescreen-cutscenes.md, D1).
+  if (cutscene_.load(std::memory_order_relaxed))
+    return 0;
   const int cx = (x0 + x1) / 2 - ax, cy = (y0 + y1) / 2 - ay;
   // HP / MP / RISK (rows 11-30, left); the mode label BATTLE MODE / MENU /
   // COMMAND (rows 9-16, right). The COMMAND menu's entries start at row 21
