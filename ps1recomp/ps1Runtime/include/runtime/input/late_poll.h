@@ -25,8 +25,19 @@ namespace ps1::input {
 /// frame. Returns 0 (drain now) when there is no prediction, the target is
 /// already past, or the target is more than `horizonNs` away (the loop would
 /// have to sit idle longer than one presenter step; drain normally).
+/// `limitNs` (0: none) is the latest time the wait may end (the next refresh
+/// minus a margin, so the presenter still makes it): a later target is
+/// clamped to it. A slow drain that overruns the lead is not compensated
+/// (the press just waits a frame, as it would have).
 int64_t latePollWaitNs(int64_t nowNs, int64_t lastVBlankNs, int64_t periodNs, int64_t leadNs,
-                       int64_t horizonNs);
+                       int64_t horizonNs, int64_t limitNs = 0);
+
+/// Whether the host loop may sleep for a late poll at all: only while the
+/// guest VBlank is locked to the display (`locked`) and runs at 1x speed
+/// (`speed`; load turbo and fast forward move VBlanks off the predicted
+/// schedule), and the presenter acquires its image at the refresh
+/// (`presenterOk`, Vulkan): elsewhere the frame is rendered after the sleep.
+bool latePollAllowed(bool locked, double speed, bool presenterOk);
 
 /// The measurement: for each pad latch, how long a button press waits for it.
 /// A press lands at a uniformly random time in the frame before the latch

@@ -46,6 +46,35 @@ TEST(LatePoll, JustAfterVBlankTargetsTheNextOne) {
   EXPECT_EQ(1000 + 1 + w, 1000 + kP - 1500000);
 }
 
+TEST(LatePoll, ClampedToTheNextRefresh) {
+  // Target at ~15.17 ms, but the next refresh minus margin is at 10 ms.
+  EXPECT_EQ(latePollWaitNs(2 * kMs, 1, kP, 1500000, 20 * kMs, 10 * kMs), 8 * kMs);
+  // A limit past the target changes nothing.
+  EXPECT_EQ(latePollWaitNs(2 * kMs, 1, kP, 1500000, 20 * kMs, 30 * kMs),
+            1 + kP - 1500000 - 2 * kMs);
+  // A limit already passed: drain now.
+  EXPECT_EQ(latePollWaitNs(12 * kMs, 1, kP, 1500000, 20 * kMs, 10 * kMs), 0);
+}
+
+TEST(LatePoll, AllowedOnlyLockedAtUnitSpeedOnVulkan) {
+  EXPECT_TRUE(latePollAllowed(true, 1.0, true));
+  EXPECT_FALSE(latePollAllowed(false, 1.0, true)); // lock not settled / off
+  EXPECT_FALSE(latePollAllowed(true, 4.0, true));  // fast forward
+  EXPECT_FALSE(latePollAllowed(true, 8.0, true));  // load turbo
+  EXPECT_FALSE(latePollAllowed(true, 0.5, true));  // slow motion
+  EXPECT_FALSE(latePollAllowed(true, 1.0, false)); // GL / GLES
+}
+
+TEST(PollProbe, NoNegativeDrainToLatch) {
+  PollProbe p;
+  p.noteLatch(100 * kMs);
+  p.noteDrain(116 * kMs + 100000); // noted just after the latch's timestamp
+  p.noteLatch(116 * kMs);
+  auto s = p.take();
+  ASSERT_EQ(s.size(), 1u);
+  EXPECT_GE(s[0].drainToLatchMs, 0.0);
+}
+
 TEST(PollProbe, DelayFromLastDrain) {
   PollProbe p;
   p.noteLatch(100 * kMs); // the first latch: no period yet

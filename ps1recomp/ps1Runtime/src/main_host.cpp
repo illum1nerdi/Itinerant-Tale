@@ -2534,14 +2534,26 @@ public:
   // what arrived while the loop waited. Unpaced the loop already drains every
   // millisecond; nothing to gain, nothing done.
   void latePollWait(ps1::gpu::Presenter &r) {
-    if (!latePoll_ || !r.paced() || fastForwardActive())
+    if (!latePoll_)
+      return;
+    if (!latePollChecked_) { // only a presenter that acquires at the refresh
+      latePollChecked_ = true;
+      if (std::strcmp(r.name(), "Vulkan") != 0) {
+        latePoll_ = false;
+        fmt::print("[input] late poll: unsupported on {}\n", r.name());
+        return;
+      }
+    }
+    if (!r.paced() || fastForwardActive() || wakeNs_ == 0 ||
+        !ps1::input::latePollAllowed(
+            ps1::gpu::pacingShared().lock.load(std::memory_order_relaxed), currentSpeed(), true))
       return;
     const int64_t now = ps1::gpu::steadyNowNs();
     const uint32_t v = ps1::psyq::psyq_state().vsyncCounter.load(std::memory_order_acquire);
     const int64_t wait = ps1::input::latePollWaitNs(
         now, ps1::gpu::vblankTime(v),
         ps1::gpu::pacingShared().slotPeriodNs.load(std::memory_order_relaxed), g_latePollLeadNs,
-        clock_.periodNs());
+        clock_.periodNs(), wakeNs_ + clock_.periodNs() - kLatePollMarginNs);
     if (wait > 0)
       preciseSleepUntil(std::chrono::steady_clock::time_point(std::chrono::nanoseconds(now + wait)));
   }
@@ -2834,6 +2846,8 @@ private:
   double sdlHz_ = 60.0;
   uint64_t queriedMs_ = 0;
   bool vrr_ = false, forceVrr_ = false, latency_ = false, latePoll_ = false;
+  bool latePollChecked_ = false;
+  static constexpr int64_t kLatePollMarginNs = 2'000'000; // the wait ends this long before a refresh
   int64_t wakeNs_ = 0;
   uint32_t elapsed_ = 1;
   uint32_t lastV_ = 0, lastX_ = 0xFFFFFFFF, lastY_ = 0xFFFFFFFF, lastLatencyV_ = 0;
