@@ -498,6 +498,8 @@ def run(cp, build, fixtures, make=False):
         problems += check_pixels(run_dir, log, chk)
     if cp.get("latency"):
         problems += check_latency(log, cp["latency"])
+    if cp.get("framecap"):
+        problems += check_framecap(log, cp["framecap"])
     if problems and not EARLY.get(run_dir) and not cp.get("run_full"):
         # Never got to its expects: say where the script got stuck.
         stuck = [l for l in lines  # less the `allow`ed lines
@@ -533,6 +535,43 @@ def check_latency(log, lim):
             bound = lim.get(name + "_max")
             if bound is not None and float(val) > bound:
                 problems.append(f"latency report {n}: {name} {val} ms > {bound} ms")
+    return problems
+
+
+def check_framecap(log, lim):
+    """A `framecap` check (PS1_FRAME_CAP, fast forward held so the guest offers
+    more pictures than the cap): every `[framecap] 10 s: cap C Hz, N presents
+    (R Hz measured), guest M VBlanks (G Hz)` line (one per 10 s) must show
+    R <= C * (1 + tol), and where the guest offered at least C * 1.15 (a
+    saturated window) R >= C * (1 - tol): the present rate sits on the cap.
+    `skip_first` drops the first window, `floor_tolerance` is the floor's own
+    tolerance (default `tolerance`). `floor = false` checks the ceiling only (a cap above what the host can
+    present). `cap` pins C (the limiter's effective cap, i.e. the display clamp did not
+    lower it), `min_saturated` is how many saturated windows are required."""
+    tol = lim.get("tolerance", 0.05)  # the ceiling
+    ftol = lim.get("floor_tolerance", tol)  # the floor
+    rows = re.findall(r"\[framecap\] 10 s: cap (\d+) Hz, \d+ presents \(([\d.]+) Hz measured\), "
+                      r"guest \d+ VBlanks \(([\d.]+) Hz\)", log)
+    problems = []
+    if len(rows) < lim.get("min_lines", 1):
+        problems.append(f"framecap: {len(rows)} report(s), wanted {lim.get('min_lines', 1)}")
+    saturated = 0
+    if lim.get("skip_first"):  # the first window includes the run-up to fast forward
+        rows = rows[1:]
+    for n, (cap, rate, guest) in enumerate(rows, 1):
+        cap, rate, guest = float(cap), float(rate), float(guest)
+        if "cap" in lim and cap != lim["cap"]:
+            problems.append(f"framecap report {n}: cap {cap:.0f} Hz, wanted {lim['cap']}")
+        if rate > cap * (1 + tol):
+            problems.append(f"framecap report {n}: {rate} Hz presented > cap {cap:.0f} Hz")
+        if guest >= cap * 1.15:
+            saturated += 1
+            if lim.get("floor", True) and rate < cap * (1 - ftol):
+                problems.append(f"framecap report {n}: {rate} Hz presented < cap {cap:.0f} Hz "
+                                f"with the guest at {guest} Hz")
+    if saturated < lim.get("min_saturated", 0):
+        problems.append(f"framecap: {saturated} window(s) with the guest over the cap, wanted "
+                        f"{lim.get('min_saturated')}")
     return problems
 
 
@@ -620,6 +659,10 @@ def main():
     ap.add_argument("--no-state", action="store_true",
                     help="start every from_save checkpoint from the memory card's load script "
                          "(default: from a save state, cached per build, card and load script)")
+    ap.add_argument("--framerate", action="store_true",
+                    help="also run the checkpoints tagged `framerate = true` (frame-rate "
+                         "dependent: frame-cap-*, latency-paced; they need a quiet machine, "
+                         "at most 1-2 game copies). Skipped by default; naming one runs it")
     ap.add_argument("--strict-state", action="store_true",
                     help="a checkpoint that failed from its save state and passed only "
                          "from the card counts as a failure")
@@ -647,6 +690,12 @@ def main():
                      or byname[n]["from_report"])
                 want.add(n)
         cps = [c for c in cps if c["name"] in want]
+    elif not a.framerate:
+        skipped = [c["name"] for c in cps if c.get("framerate")]
+        cps = [c for c in cps if not c.get("framerate")]
+        if skipped:
+            print(f"skipping {len(skipped)} framerate checkpoint(s) (--framerate): "
+                  + ", ".join(skipped))
     # The port's own text: every id used exists and every literal goes through tr()
     # (tools/check_strings.py). Cheap, so it runs first.
     r = subprocess.run([sys.executable, "-I", os.path.join(REPO, "tools", "check_strings.py"),

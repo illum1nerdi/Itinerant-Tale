@@ -264,4 +264,48 @@ int64_t steadyNowNs() {
       .count();
 }
 
+int snapFrameCap(int v) {
+  for (int c : kFrameCaps)
+    if (c == v)
+      return v;
+  return 0;
+}
+
+double effectiveFrameCap(int cap, double displayHz) {
+  cap = snapFrameCap(cap);
+  if (cap == 0)
+    return 0;
+  double c = cap;
+  if (displayHz > 1.0 && displayHz < c)
+    c = displayHz;
+  return c;
+}
+
+void FrameLimiter::configure(double capHz) {
+  if (capHz == capHz_)
+    return;
+  capHz_ = capHz > 0 ? capHz : 0;
+  periodNs_ = capHz_ > 0 ? static_cast<int64_t>(1e9 / capHz_) : 0;
+  slackNs_ = periodNs_ / 4;
+  started_ = false;
+}
+
+bool FrameLimiter::admit(int64_t nowNs) {
+  if (capHz_ <= 0)
+    return true;
+  if (!started_) {
+    started_ = true;
+    nextNs_ = nowNs + periodNs_;
+    ++presents_;
+    return true;
+  }
+  if (nowNs < nextNs_ - slackNs_)
+    return false;
+  nextNs_ += periodNs_;
+  if (nextNs_ <= nowNs) // behind by a period or more: re-sync, no catch-up burst
+    nextNs_ = nowNs + periodNs_;
+  ++presents_;
+  return true;
+}
+
 } // namespace ps1::gpu

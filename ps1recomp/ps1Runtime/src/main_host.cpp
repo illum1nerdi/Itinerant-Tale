@@ -2534,6 +2534,9 @@ public:
     ps1::gpu::pacingShared().latency.store(latency_, std::memory_order_relaxed);
     const char *vrr = std::getenv("PS1_VRR");
     forceVrr_ = vrr && *vrr && std::strcmp(vrr, "0") != 0;
+    // PS1_FRAME_CAP_UNCLAMPED=1: a test hook, the cap is not clamped to the display.
+    if (const char *u = std::getenv("PS1_FRAME_CAP_UNCLAMPED"))
+      capUnclamped_ = *u && std::strcmp(u, "0") != 0;
     if (const char *p = std::getenv("PS1_PRESENT_LOG"))
       logPath_ = p;
   }
@@ -2585,6 +2588,19 @@ public:
     }
     cadence_.configure(o, want ? k : 0, want && g::bfiUsable(o.bfi, k, o.classic, vrr));
     ps.lock.store(want, std::memory_order_relaxed);
+    // The frame-rate cap limits the unpaced path only (BFI / Classic
+    // Framerate hold the display's rate), clamped to a known display refresh.
+    const int cap = g::snapFrameCap(fs.frameCap.load(std::memory_order_relaxed));
+    const double eff = (want || lockstep) ? 0.0 : g::effectiveFrameCap(cap, capUnclamped_ ? 0.0 : sdlHz_);
+    if (eff != limiter_.capHz()) {
+      limiter_.configure(eff);
+      uPresents_ = uGuest_ = uWaited_ = 0;
+      uStartNs_ = 0;
+      fmt::print("[framecap] cap {} (display {:.2f} Hz, {})\n",
+                 cap == 0 ? std::string("display") : fmt::format("{} Hz", cap), sdlHz_,
+                 want ? "ignored: paced by BFI / Classic Framerate"
+                      : (eff > 0 ? fmt::format("limit {:.0f} Hz", eff) : std::string("no limit")));
+    }
     return want;
   }
 
@@ -2663,6 +2679,24 @@ public:
     elapsed_ = el;
   }
 
+  // Frame-rate cap, unpaced: wait until a present is due (the newest guest
+  // frame is shown then). True when it waited, so the caller re-reads the
+  // guest's VBlank. Costs nothing at cap off.
+  bool limitUnpaced() {
+    if (limiter_.capHz() <= 0)
+      return false;
+    bool waited = false;
+    // Loop: an early timer wake must not turn into a second present.
+    while (!limiter_.admit(ps1::gpu::steadyNowNs())) {
+      preciseSleepUntil(std::chrono::steady_clock::time_point(
+          std::chrono::nanoseconds(limiter_.dueNs())));
+      waited = true;
+    }
+    if (waited)
+      ++uWaited_;
+    return waited;
+  }
+
   // Classic Framerate, unpaced: true to keep the picture on screen (no
   // present) for this new guest VBlank.
   bool holdUnpaced(uint32_t v, uint32_t presented, ps1::gpu::GPU &gpu) {
@@ -2695,7 +2729,26 @@ public:
       if (!logPath_.empty())
         log_.push_back({wakeNs_, done, plan_.refresh, elapsed_, plan_.lit, plan_.newPicture,
                         plan_.vblank, plan_.beam ? plan_.beamPhase : -1, vbAgeNs_});
-    } else if (latency_ && vblank != lastLatencyV_) {
+    } else if (limiter_.capHz() > 0) {
+      // The cap's numbers: presents against the guest's VBlanks.
+      if (uStartNs_ == 0) {
+        uStartNs_ = done;
+        uLastV_ = vblank;
+      } else {
+        ++uPresents_;
+        uGuest_ += vblank - uLastV_;
+        uLastV_ = vblank;
+        if (done - uStartNs_ >= 10'000'000'000LL) {
+          const double s = static_cast<double>(done - uStartNs_) / 1e9;
+          fmt::print("[framecap] 10 s: cap {:.0f} Hz, {} presents ({:.1f} Hz measured), guest {} "
+                     "VBlanks ({:.1f} Hz), waited {}\n",
+                     limiter_.capHz(), uPresents_, uPresents_ / s, uGuest_, uGuest_ / s, uWaited_);
+          uStartNs_ = done;
+          uPresents_ = uGuest_ = uWaited_ = 0;
+        }
+      }
+    }
+    if (!r.paced() && latency_ && vblank != lastLatencyV_) {
       lastLatencyV_ = vblank;
       if (const int64_t vt = ps1::gpu::vblankTime(vblank))
         noteLatency(done - vt);
@@ -2793,6 +2846,11 @@ private:
   }
 
   ps1::gpu::Cadence cadence_;
+  ps1::gpu::FrameLimiter limiter_;
+  bool capUnclamped_ = false;
+  uint64_t uPresents_ = 0, uGuest_ = 0, uWaited_ = 0;
+  int64_t uStartNs_ = 0;
+  uint32_t uLastV_ = 0;
   ps1::gpu::RefreshClock clock_;
   ps1::gpu::RefreshPlan plan_;
   double sdlHz_ = 60.0;
@@ -2861,6 +2919,7 @@ static ps1::ui::PortSettings currentPortSettings() {
   s.bfi = fs.bfi.load(std::memory_order_relaxed);
   s.bfiLit240 = fs.bfiLit240.load(std::memory_order_relaxed);
   s.bfiBoost = fs.bfiBoost.load(std::memory_order_relaxed);
+  s.frameCap = fs.frameCap.load(std::memory_order_relaxed);
   s.volumePercent =
       std::clamp(static_cast<int>(std::lround(g_volume.load() * 10.0 / 256.0)) * 10, 0, 100);
   s.fastForwardMute = g_fastForwardMute.load(std::memory_order_relaxed);
@@ -3041,6 +3100,10 @@ static void applyPortSettings(const ps1::ui::PortSettings &s, const ps1::ui::Por
   if (s.bfiLit240 != was.bfiLit240) {
     fs.bfiLit240.store(s.bfiLit240, std::memory_order_relaxed);
     put("display", "bfi_ratio", std::string(s.bfiLit240 == 2 ? "2+2" : "1+3"));
+  }
+  if (s.frameCap != was.frameCap) {
+    fs.frameCap.store(ps1::gpu::snapFrameCap(s.frameCap), std::memory_order_relaxed);
+    put("display", "frame_cap", static_cast<int64_t>(ps1::gpu::snapFrameCap(s.frameCap)));
   }
   if (s.bfiBoost != was.bfiBoost) {
     fs.bfiBoost.store(s.bfiBoost, std::memory_order_relaxed);
@@ -4079,6 +4142,14 @@ int main(int argc, char *argv[]) {
     if (const char *e = std::getenv("PS1_BFI_BOOST")) {
       const int b = std::atoi(e);
       fs.bfiBoost.store(b == 25 || b == 50 ? b : 0, std::memory_order_relaxed);
+    }
+    // PS1_FRAME_CAP=display|60|90|120|144|240 overrides frame_cap.
+    if (const char *e = std::getenv("PS1_FRAME_CAP")) {
+      const int c = std::strcmp(e, "display") == 0 ? 0 : std::atoi(e);
+      if (c == 0 && std::strcmp(e, "display") != 0 && std::strcmp(e, "0") != 0)
+        fmt::print(stderr, "[display] PS1_FRAME_CAP: expected display, 60, 90, 120, 144 or 240, got '{}'\n", e);
+      else
+        fs.frameCap.store(ps1::gpu::snapFrameCap(c), std::memory_order_relaxed);
     }
     if (const char *e = std::getenv("PS1_CLASSIC_FRAMERATE"))
       fs.classicFramerate.store(*e && std::strcmp(e, "0") != 0, std::memory_order_relaxed);
@@ -7753,7 +7824,7 @@ int main(int argc, char *argv[]) {
     const bool pacedNow = paced.update(renderer, static_cast<bool>(step));
     if (pacedNow)
       paced.beforeRender(renderer, gpu);
-    const uint32_t vblankNow =
+    uint32_t vblankNow =
         ps1::psyq::psyq_state().vsyncCounter.load(std::memory_order_acquire);
     if (!pacedNow && vblankNow == presentedVBlank && !g_shutdown_requested &&
         !gameFinished.load(std::memory_order_acquire))
@@ -7766,6 +7837,8 @@ int main(int argc, char *argv[]) {
       presentedVBlank = vblankNow;
       continue;
     }
+    if (!pacedNow && paced.limitUnpaced()) // frame-rate cap: show the newest frame, on time
+      vblankNow = ps1::psyq::psyq_state().vsyncCounter.load(std::memory_order_acquire);
     presentedVBlank = vblankNow;
     if (!renderer.processEvents()) {
       running = false;

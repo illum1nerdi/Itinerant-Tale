@@ -121,6 +121,46 @@ private:
   uint32_t realigns_ = 0;
 };
 
+/// Frame-rate cap (Settings -> Motion "Frame-rate cap", ROADMAP "Frame-rate
+/// cap setting"): the most pictures per second the host presents, in the
+/// unpaced path only. 0 = "Display" (no cap of its own: the display's rate).
+/// Guest timing is untouched: the cap only decides which of the guest's new
+/// frames the host shows (always the newest) and when. Today the guest makes
+/// at most 60 pictures a second, so a cap of 60 or more changes nothing at
+/// normal speed; it bites while fast forwarding, and bounds frame generation
+/// later. BFI and Classic Framerate hold the display's rate (paced path) and
+/// ignore it.
+constexpr int kFrameCaps[] = {0, 60, 90, 120, 144, 240};
+constexpr int kFrameCapCount = 6;
+/// Snap `v` to a valid cap value (0 for anything else).
+int snapFrameCap(int v);
+/// The cap in force: `cap` (0 = none) clamped to a known display refresh
+/// (`displayHz` 0 = unknown: not clamped). Returns Hz as a double, 0 = none.
+double effectiveFrameCap(int cap, double displayHz);
+
+/// The host's present limiter for a cap. admit(now) answers "may a picture
+/// be presented now"; when it says no, dueNs() is when it can. Presents ride
+/// a grid of the cap's period that re-syncs when the host falls behind, so a
+/// cap at the guest's own 60 Hz never drops a frame to jitter: a present up
+/// to a quarter period early still passes.
+class FrameLimiter {
+public:
+  /// `capHz` 0: off (admit always true).
+  void configure(double capHz);
+  double capHz() const { return capHz_; }
+  bool admit(int64_t nowNs);
+  /// When the next present is allowed (valid after admit() said no).
+  int64_t dueNs() const { return nextNs_ - slackNs_; }
+  /// Presents admitted since configure().
+  uint64_t presents() const { return presents_; }
+
+private:
+  double capHz_ = 0;
+  int64_t periodNs_ = 0, slackNs_ = 0, nextNs_ = 0;
+  bool started_ = false;
+  uint64_t presents_ = 0;
+};
+
 /// A display-refresh clock fed with the time each refresh began (the
 /// presenter's wake-up after the flip): a phase-locked estimate of the
 /// period, the refreshes elapsed between wake-ups, and the misses.

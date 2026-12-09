@@ -5,6 +5,7 @@
 
 #include <gtest/gtest.h>
 #include <runtime/gpu/frame_pacing.h>
+#include <runtime/gpu/screen_filter.h>
 
 #include <cstdlib>
 #include <string>
@@ -293,4 +294,82 @@ TEST(FramePacing, VBlankTimes) {
   noteVBlankTime(5 + 64, 456);
   EXPECT_EQ(vblankTime(5), 0); // overwritten
   EXPECT_EQ(vblankTime(69), 456);
+}
+
+// --- Frame-rate cap ---------------------------------------------------------
+
+TEST(FrameCap, SnapAndEffective) {
+  for (int c : kFrameCaps)
+    EXPECT_EQ(snapFrameCap(c), c);
+  EXPECT_EQ(snapFrameCap(75), 0);
+  EXPECT_EQ(snapFrameCap(-1), 0);
+  EXPECT_EQ(effectiveFrameCap(0, 144.0), 0.0); // Display: no limit of its own
+  EXPECT_EQ(effectiveFrameCap(240, 144.0), 144.0); // clamped to the display
+  EXPECT_EQ(effectiveFrameCap(90, 144.0), 90.0);
+  EXPECT_EQ(effectiveFrameCap(120, 0.0), 120.0); // unknown display: not clamped
+  EXPECT_EQ(effectiveFrameCap(100, 240.0), 0.0); // not a valid cap
+}
+
+// Offered `offered` Hz of guest frames for `seconds`: the rate the limiter
+// admits them at.
+static double limiterRate(int cap, double offered, double seconds, double jitterNs = 0) {
+  FrameLimiter lim;
+  lim.configure(cap);
+  const int64_t step = static_cast<int64_t>(1e9 / offered);
+  uint64_t admitted = 0;
+  uint32_t rng = 12345;
+  for (int64_t t = 0; t < static_cast<int64_t>(seconds * 1e9); t += step) {
+    rng = rng * 1664525u + 1013904223u;
+    const int64_t j =
+        static_cast<int64_t>((static_cast<double>(rng >> 8) / 16777216.0 - 0.5) * 2 * jitterNs);
+    if (lim.admit(t + j))
+      ++admitted;
+  }
+  return static_cast<double>(admitted) / seconds;
+}
+
+TEST(FrameCap, LimiterHoldsEachCap) {
+  for (int cap : {60, 90, 120, 144, 240}) {
+    // Fast forward: the guest offers far more than the cap.
+    EXPECT_NEAR(limiterRate(cap, 480.0, 10), cap, cap * 0.05) << cap;
+  }
+}
+
+TEST(FrameCap, NoFrameDroppedAtOrBelowCap) {
+  // The guest's own 60 Hz with +-1 ms of VBlank jitter: a cap of 60 or more
+  // changes nothing.
+  for (int cap : {60, 90, 120, 144, 240})
+    EXPECT_NEAR(limiterRate(cap, 60.0, 10, 1e6), 60.0, 0.3) << cap;
+  EXPECT_NEAR(limiterRate(60, 30.0, 10, 1e6), 30.0, 0.2); // 30 fps offered: all pass
+}
+
+TEST(FrameCap, OffAdmitsEverything) {
+  EXPECT_NEAR(limiterRate(0, 480.0, 2), 480.0, 1.0);
+}
+
+TEST(FrameCap, ResyncsAfterStall) {
+  FrameLimiter lim;
+  lim.configure(120.0);
+  const int64_t p = 8333333;
+  EXPECT_TRUE(lim.admit(0));
+  EXPECT_FALSE(lim.admit(p / 2));
+  EXPECT_TRUE(lim.admit(p));
+  // A stall of a full second: one present, not a catch-up burst.
+  EXPECT_TRUE(lim.admit(1'000'000'000));
+  EXPECT_FALSE(lim.admit(1'000'000'000 + p / 2));
+  EXPECT_TRUE(lim.admit(1'000'000'000 + p));
+  EXPECT_GT(lim.dueNs(), 1'000'000'000);
+}
+
+TEST(FrameCap, ParsedFromDisplayToml) {
+  FilterSettings fs;
+  std::vector<std::string> errors;
+  EXPECT_EQ(applyDisplayToml("[display]\nframe_cap = 144\n", fs, errors), 1);
+  EXPECT_EQ(fs.frameCap.load(), 144);
+  EXPECT_EQ(applyDisplayToml("[display]\nframe_cap = \"display\"\n", fs, errors), 1);
+  EXPECT_EQ(fs.frameCap.load(), 0);
+  errors.clear();
+  EXPECT_EQ(applyDisplayToml("[display]\nframe_cap = 100\n", fs, errors), 0);
+  EXPECT_EQ(fs.frameCap.load(), 0);
+  EXPECT_EQ(errors.size(), 1u);
 }
