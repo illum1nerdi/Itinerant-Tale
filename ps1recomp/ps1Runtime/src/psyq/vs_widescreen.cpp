@@ -102,6 +102,7 @@ void vs_widescreen_frame(recomp_context *ctx) {
     fmt::print(stderr, "[display] vsync={} cutscene {}: {}\n", now, cur ? "started" : "ended",
                cur ? "4:3" : "wide");
   }
+  gpu->setCutscene(cur);
   // Every frame: the VBlank's menu poll may have set it in between.
   // The detection above keeps running with the setting off, so switching it
   // on mid-cutscene cuts to 4:3 at once.

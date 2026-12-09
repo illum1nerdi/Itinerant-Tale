@@ -393,6 +393,35 @@ repeat = { cycles = 600, every = 1200, steps = """\
 env = ["PS1_CD_TRACE=100000", "PS1_DEBUG=1", "PS1_CHEATS=invincible,strong"]
 expect = ['\[CD-TRACE\].*target=2846\b']
 
+# Widened black pages (docs/notes/widescreen-cutscenes.md, D2): the same walk
+# as past-the-dragon at 16:9 with 4:3 cutscenes off. The prologue's credits
+# (names pages, "Produced & Directed", the title, the Lea Monde text pages)
+# are black screens with glyphs; before the fix the wide picture showed the
+# previous room in the side margins and the backdrop strip's stale tiles.
+# Every shot whose 4:3 picture is >= 85% pure black must have black margins
+# (`pages`, tools/regress.py check_pages), and at least 10 such shots exist.
+# About 5-7 minutes: the fight's length varies.
+[[checkpoint]]
+name = "credits-pages-16x9"
+no_state = true
+speed = "12"
+seconds = 700
+shots = 400
+from_save = "opening"
+repeat = { cycles = 600, every = 1200, steps = """\
+0:down/30,0:right/30,60:circle,110:circle,160:circle,210:circle,260:circle,\
+300:up/30,300:left/30,360:circle,410:circle,460:circle,510:circle,560:circle,\
+600:down/30,600:left/30,660:circle,710:circle,760:circle,810:circle,860:circle,\
+900:up/30,900:right/30,960:circle,1010:circle,1060:circle,1110:circle,1160:circle""" }
+env = ["PS1_ASPECT=16:9", "PS1_CUTSCENES_43=0", "PS1_CD_TRACE=100000", "PS1_DEBUG=1",
+       "PS1_CHEATS=invincible,strong"]
+expect = ['\[CD-TRACE\].*target=2846\b']
+[[checkpoint.pages]]
+name = "black pages stay black beside the picture"
+min_pages = 10
+black = 85
+max_lit = 20
+
 # Sound keeps playing at high speed: in the first fight the sound driver keeps
 # keying notes on (at least 100 key-ons in one second of PS1_SPU_STATS; about
 # 120-340 at 8x, 300-1000 at max, 60-170 at 4x). Fast forward at 8x and up

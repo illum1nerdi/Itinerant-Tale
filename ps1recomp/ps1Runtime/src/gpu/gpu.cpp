@@ -6088,7 +6088,49 @@ void GPU::buildWideFrame(const DisplayState &ds, int slot, HiResFrame &f) const 
   f.w = static_cast<uint32_t>(wsW_);
   const size_t count = static_cast<size_t>(f.w) * n * dh * n;
   f.pix.resize(count);
+  // Scan VRAM first: it is the freshest, the slot copy follows.
+  const bool page = blackPage(ds, static_cast<int>(dh));
   std::memcpy(f.pix.data(), wide_[slot].pix.data(), count * 2);
+  if (page)
+    blackPageMargins(f);
+}
+
+bool GPU::blackPage(const DisplayState &ds, int rows) const {
+  // Credits and text pages are a black screen with a few glyphs. The game
+  // builds them in place (the display never flips), a full-screen clear and
+  // then the backdrop's tile mosaic (14 x 7 gouraud tiles of 32 px, 448 px
+  // wide, textured from a VRAM strip it only blackens under the 4:3 window)
+  // and the glyph quads, all squeezed 3D primitives. The wide pass widens the
+  // mosaic, so its outer tiles show that strip's stale pixels (the previous
+  // room) in the margins; at 4:3 the window never shows them. In a cinematic
+  // (no HUD there), a frame whose 4:3 picture is at least 85% black is such a
+  // page: its margins go black. Only the margin columns are touched: the
+  // centre of the wide picture is unsqueezed, so the squeezed 4:3 positions
+  // say nothing about it. (Textured black is 0x8000: the opaque bit is not
+  // colour.)
+  if (!cutscene_.load(std::memory_order_relaxed) || rows <= 0 || ds.x0 + 320 > VRAM_WIDTH ||
+      ds.y0 + rows > VRAM_HEIGHT)
+    return false;
+  int64_t black = 0;
+  for (int y = 0; y < rows; ++y) {
+    const Color16 *row = &vram_[static_cast<size_t>(ds.y0 + y) * VRAM_WIDTH + ds.x0];
+    for (int x = 0; x < 320; ++x)
+      black += (row[x].raw & 0x7FFF) == 0;
+  }
+  // (pages measure 89..100%, dark rooms up to 65%)
+  return black * 100 >= static_cast<int64_t>(320) * rows * 85;
+}
+
+void GPU::blackPageMargins(HiResFrame &f) const {
+  const int rows = static_cast<int>(f.h);
+  const int n = static_cast<int>(f.n), W = static_cast<int>(f.w) * n;
+  const int left = wsM_ * n, right = (wsM_ + 320) * n;
+  for (int Y = 0; Y < rows * n; ++Y) {
+    uint16_t *row = f.pix.data() + static_cast<size_t>(Y) * W;
+    std::fill(row, row + std::min(left, W), uint16_t{0});
+    if (right < W)
+      std::fill(row + right, row + W, uint16_t{0});
+  }
 }
 
 void GPU::tintOverlay(const DisplayState &ds) {

@@ -6484,6 +6484,8 @@ int main(int argc, char *argv[]) {
               memory.read32(bw0) == ps1::release::addr("load_turbo.module_word0.value", 0x3C071F80u) &&
               memory.read32(bw1) == ps1::release::addr("load_turbo.module_word1.value", 0x27BDFFD8u);
           gpu.setPillarbox(menu || vs_cutscene_43(battle));
+          if (!battle)
+            gpu.setCutscene(false); // BATTLE gone (ending, title): no cinematic
         }
         auto grab = [&](ps1::debug::BugReportFrame &f) {
           ps1::gpu::DisplayState ds;

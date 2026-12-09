@@ -171,6 +171,54 @@ TEST_F(GpuWidescreenTest, TwoDStaysCentredAndThreeDUnsqueezes) {
   EXPECT_EQ(gpu.getVRAM()[51 * 1024 + 95].raw, 0u);
 }
 
+// A black credits or text page (docs/notes/widescreen-cutscenes.md, D2): in a
+// cinematic, a frame whose 4:3 picture is almost all black shows only what the
+// 4:3 picture shows, so 3D that lands in the margins (the backdrop strip's
+// stale tiles) is black, and the glyphs stay.
+TEST_F(GpuWidescreenTest, BlackCinematicPageKeepsBlackMargins) {
+  start();
+  gtetag::setOn(true);
+  gpu.writeGP0(0x02000000); // the clear
+  gpu.writeGP0(xy(0, 0));
+  gpu.writeGP0(xy(320, 240));
+  // 3D whose unsqueezed X (-30..-10) is in the left margin: the 4:3 picture
+  // has only the squeezed sliver at x 4..14.
+  gtetag::record(xy(4, 50), -30);
+  gtetag::record(xy(14, 50), -10);
+  gtetag::record(xy(4, 70), -30);
+  flatTri(gpu, 0x0000F8, xy(4, 50), xy(14, 50), xy(4, 70));
+  EXPECT_TRUE(gpu.lastPrimitiveWas3D());
+  // 3D whose unsqueezed X is in the centre but whose squeezed 4:3 words are
+  // elsewhere: the centre of a black cinematic frame is left alone.
+  gtetag::record(xy(30, 150), 150);
+  gtetag::record(xy(40, 150), 170);
+  gtetag::record(xy(30, 160), 150);
+  flatTri(gpu, 0x0000F8, xy(30, 150), xy(40, 150), xy(30, 160));
+  flatRect(gpu, 0x00F800, 140, 120, 20, 10); // a "glyph" in the middle
+  flip();
+  const int m = (428 - 320) / 2;
+  gpu.snapshotDisplayBuffer();
+  EXPECT_EQ(wideAt(gpu, 28, 52), kRed); // not a cinematic: the margin keeps it
+  gpu.setCutscene(true);
+  gpu.snapshotDisplayBuffer();
+  EXPECT_EQ(wideAt(gpu, 28, 52), 0u);
+  EXPECT_EQ(wideAt(gpu, 150 + m, 125), kGreen);
+  EXPECT_EQ(wideAt(gpu, 152 + m, 151), kRed);
+  // A frame that is not mostly black keeps its margins in a cinematic too.
+  gpu.writeGP1(0x05000000 | (256 << 10));
+  drawArea(gpu, 0, 0, 320, 240);
+  gpu.writeGP0(0x02000000 | 0x404040);
+  gpu.writeGP0(xy(0, 0));
+  gpu.writeGP0(xy(320, 240));
+  gtetag::record(xy(4, 50), -30);
+  gtetag::record(xy(14, 50), -10);
+  gtetag::record(xy(4, 70), -30);
+  flatTri(gpu, 0x0000F8, xy(4, 50), xy(14, 50), xy(4, 70));
+  flip();
+  gpu.snapshotDisplayBuffer();
+  EXPECT_EQ(wideAt(gpu, 28, 52), kRed);
+}
+
 TEST_F(GpuWidescreenTest, AFrameWithoutThreeDIsFourThree) {
   start();
   gtetag::setOn(true);
