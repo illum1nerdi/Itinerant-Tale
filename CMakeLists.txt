@@ -14,9 +14,6 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
 endif()
 
-# The stub is the only game-code provider (no translated game code is linked).
-set(PS1RECOMP_USE_STUB ON CACHE BOOL "" FORCE)
-
 # Vagrant Story never uses GOOL (Crash Bandicoot's scripting engine).
 set(PS1RECOMP_GOOL OFF CACHE BOOL "" FORCE)
 option(PS1RECOMP_BUILD_TESTS "Build ps1-recomp tests" OFF)

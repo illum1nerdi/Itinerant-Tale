@@ -234,14 +234,14 @@ TEST_F(PsyqGpuTest, DwsDispatchesLikeLoadImageAndReturnsZero) {
 
 // Installs a stand-in for the dispatched device routine so these tests can see
 // what exec receives and prove _addque2 discards what exec returns.
-extern void (*g_testRecompDispatchHook)(recomp_context *, uint32_t);
+extern void (*g_testGuestCallHook)(recomp_context *, uint32_t);
 
 namespace {
 struct ScopedDispatchHook {
   explicit ScopedDispatchHook(void (*fn)(recomp_context *, uint32_t)) {
-    g_testRecompDispatchHook = fn;
+    g_testGuestCallHook = fn;
   }
-  ~ScopedDispatchHook() { g_testRecompDispatchHook = nullptr; }
+  ~ScopedDispatchHook() { g_testGuestCallHook = nullptr; }
 };
 
 // Observations recorded by the stand-in exec.

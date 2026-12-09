@@ -386,7 +386,7 @@ TEST_F(InterpTest, PlainPatchReplacesWord) {
 }
 
 TEST_F(InterpTest, NullAndBiosTargetsReturnToCaller) {
-  // jalr to 0 is a no-op call (recomp_dispatch's null guard); a jump to the
+  // jalr to 0 is a no-op call (the null guard in Interpreter::call); a jump to the
   // B0 vector without a BIOS attached returns too.
   put(kCode, {
                  addiu(sp, sp, -8), sw(ra, 4, sp),
@@ -478,104 +478,3 @@ TEST_F(InterpTest, StoreToWatchedWordGoesThroughMemory) {
   EXPECT_EQ(mem->read32(kData + 12), 0x55u);
 }
 
-// ---- differential test (PS1_DIFF) ---------------------------------------------
-using recomp_fn_ptr = void (*)(uint8_t *, recomp_context *);
-extern recomp_fn_ptr (*g_testRecompLookupHook)(uint32_t addr);
-
-namespace {
-constexpr uint32_t kFn = kCode + 0x400;
-// f(a0): v0 = a0 + 1; *(kData) = v0. Recompiled stand-ins, right and wrong.
-void recompRight(uint8_t *rdram, recomp_context *c) {
-  c->r[v0] = c->r[a0] + 1;
-  c->r[t0] = kData >> 16 << 16;
-  std::memcpy(rdram + (kData & 0x1FFFFF), &c->r[v0], 4);
-}
-void recompWrong(uint8_t *rdram, recomp_context *c) {
-  c->r[v0] = c->r[a0] + 2;
-  c->r[t0] = kData >> 16 << 16;
-  std::memcpy(rdram + (kData & 0x1FFFFF), &c->r[v0], 4);
-}
-recomp_fn_ptr g_standIn = nullptr;
-recomp_fn_ptr lookupStandIn(uint32_t addr) { return addr == kFn ? g_standIn : nullptr; }
-
-struct InterpDiffTest : InterpTest {
-  void SetUp() override {
-    InterpTest::SetUp();
-    g_testRecompLookupHook = lookupStandIn;
-    put(kFn, {lui(t0, static_cast<int32_t>(kData >> 16)), addiu(v0, a0, 1), jr(ra),
-              sw(v0, 0, t0)});
-    put(kCode, {addiu(sp, sp, -8), sw(ra, 4, sp), jal(kFn), addiu(a0, zero, 41),
-                lw(ra, 4, sp), addiu(sp, sp, 8), jr(ra), nop});
-    interp.setDifferential(4, 0);
-  }
-  void TearDown() override {
-    g_testRecompLookupHook = nullptr;
-    g_standIn = nullptr;
-  }
-};
-} // namespace
-
-TEST_F(InterpDiffTest, MatchingFunctionCompares) {
-  g_standIn = recompRight;
-  run();
-  EXPECT_EQ(ctx.r[v0], 42u);
-  EXPECT_EQ(mem->read32(kData), 42u);
-  const auto d = interp.diffStats();
-  EXPECT_EQ(d.compared, 1u);
-  EXPECT_EQ(d.diverged, 0u);
-}
-
-TEST_F(InterpDiffTest, DivergenceIsCountedAndRolledBack) {
-  g_standIn = recompWrong;
-  run();
-  // The game carries on with the interpreter's result.
-  EXPECT_EQ(ctx.r[v0], 42u);
-  EXPECT_EQ(mem->read32(kData), 42u);
-  EXPECT_EQ(interp.diffStats().diverged, 1u);
-}
-
-TEST_F(InterpDiffTest, IoInTheCalleeSkipsTheTest) {
-  g_standIn = recompWrong; // never run: the sandbox stops at the I/O store
-  put(kFn, {lui(t0, 0x1F80), jr(ra), sw(zero, 0x1074, t0)});
-  run();
-  const auto d = interp.diffStats();
-  EXPECT_EQ(d.tests, 1u);
-  EXPECT_EQ(d.skipped, 1u);
-  EXPECT_EQ(d.compared, 0u);
-}
-
-TEST_F(InterpDiffTest, RecursiveCalleeRunsToItsOwnReturn) {
-  // f(a0): if a0 != 0 { f(a0 - 1) } ; v0 += 1. Called with a0 = 3 from the
-  // same jal inside itself: the inner returns reach the test's return address
-  // with a deeper $sp, and must not end the sandboxed run.
-  put(kFn, {addiu(sp, sp, -8), sw(ra, 4, sp), beq(a0, zero, 4), addiu(v0, v0, 1),
-            addiu(a0, a0, -1), jal(kFn), nop, lw(ra, 4, sp), addiu(sp, sp, 8), jr(ra), nop});
-  g_standIn = [](uint8_t *rdram, recomp_context *c) {
-    // What the guest function leaves: v0 += a0 + 1, a0 = 0, and each level's
-    // saved $ra below the stack pointer (the caller's, then the recursive
-    // jal's return address).
-    const uint32_t levels = c->r[a0] + 1;
-    for (uint32_t i = 0; i < levels; ++i) {
-      const uint32_t ret = i == 0 ? c->r[ra] : kFn + 0x1C;
-      std::memcpy(rdram + ((c->r[sp] - 8 * (i + 1) + 4) & 0x1FFFFF), &ret, 4);
-    }
-    c->r[v0] += levels;
-    c->r[a0] = 0;
-    c->r[ra] = c->r[ra];
-  };
-  interp.setDifferential(1, 0);
-  ctx.r[v0] = 0;
-  put(kCode, {addiu(sp, sp, -8), sw(ra, 4, sp), jal(kFn), addiu(a0, zero, 3),
-              lw(ra, 4, sp), addiu(sp, sp, 8), jr(ra), nop});
-  run();
-  EXPECT_EQ(ctx.r[v0], 4u);
-  const auto d = interp.diffStats();
-  EXPECT_EQ(d.compared, 1u);
-  EXPECT_EQ(d.diverged, 0u);
-}
-
-TEST_F(InterpDiffTest, NoRecompiledFunction) {
-  run();
-  EXPECT_EQ(interp.diffStats().noRecomp, 1u);
-  EXPECT_EQ(ctx.r[v0], 42u);
-}

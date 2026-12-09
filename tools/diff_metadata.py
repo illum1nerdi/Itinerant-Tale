@@ -29,7 +29,6 @@ READ = {
     "idle_loops": ("address",),
     "pump_only": ("address",),
     "patches": ("address", "expected", "replacement", "flag"),
-    "stubs": ("address",),
     "overlays": ("name", "ram_base", "binary_path"),
 }
 

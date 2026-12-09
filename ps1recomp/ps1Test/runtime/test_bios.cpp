@@ -139,7 +139,7 @@ TEST_F(BiosTest, MemsetFillsBytes) {
 // Here the dispatch hook stands in for that callback: it bumps the VSync
 // counter (so the interrupt tick would re-queue) and re-enters the drain.
 // Without the guard this recurses until the stack gives out.
-extern void (*g_testRecompDispatchHook)(recomp_context *ctx, uint32_t addr);
+extern void (*g_testGuestCallHook)(recomp_context *ctx, uint32_t addr);
 
 namespace {
 Bios *g_reentryBios = nullptr;
@@ -161,11 +161,11 @@ TEST_F(BiosTest, DrainPendingCallbacksRefusesToReenter) {
 
   g_reentryBios = bios.get();
   g_reentryDispatches = 0;
-  g_testRecompDispatchHook = &reentrantHook;
+  g_testGuestCallHook = &reentrantHook;
 
   bios->drainPendingCallbacks();
 
-  g_testRecompDispatchHook = nullptr;
+  g_testGuestCallHook = nullptr;
   g_reentryBios = nullptr;
 
   EXPECT_EQ(g_reentryDispatches, 1)
@@ -194,12 +194,12 @@ TEST_F(BiosTest, DrainTicksVBlankLineCallbackOncePerFrame) {
   st.intrCallback[0] = 0x8004B828;
   st.vsyncCounter.store(1, std::memory_order_release);
   g_dispatched.clear();
-  g_testRecompDispatchHook = &recordingHook;
+  g_testGuestCallHook = &recordingHook;
 
   bios->drainPendingCallbacks();
   bios->drainPendingCallbacks(); // same frame: no second tick
 
-  g_testRecompDispatchHook = nullptr;
+  g_testGuestCallHook = nullptr;
   ASSERT_EQ(g_dispatched.size(), 1u);
   EXPECT_EQ(g_dispatched[0], 0x8004B828u);
   st.reset();
@@ -216,7 +216,7 @@ TEST_F(BiosTest, DrainDeliversDmaCallbackOnlyForCompletedChannel) {
   st.dmaCallback[4] = 0x800466A0;
   st.dmaCallback[6] = 0x80001000;
   g_dispatched.clear();
-  g_testRecompDispatchHook = &recordingHook;
+  g_testGuestCallHook = &recordingHook;
 
   st.vsyncCounter.store(1, std::memory_order_release);
   bios->drainPendingCallbacks(); // nothing transferred yet
@@ -232,7 +232,7 @@ TEST_F(BiosTest, DrainDeliversDmaCallbackOnlyForCompletedChannel) {
   st.vsyncCounter.store(3, std::memory_order_release);
   bios->drainPendingCallbacks(); // already delivered
 
-  g_testRecompDispatchHook = nullptr;
+  g_testGuestCallHook = nullptr;
   bios->setDma(nullptr);
   ASSERT_EQ(g_dispatched.size(), 1u);
   EXPECT_EQ(g_dispatched[0], 0x80001000u);
@@ -257,12 +257,12 @@ TEST_F(BiosTest, CallbacksRunOnTheInterruptStack) {
   st.intrCallback[0] = 0x8004B828;
   st.vsyncCounter.store(1, std::memory_order_release);
   g_callbackSp = 0;
-  g_testRecompDispatchHook = &spRecordingHook;
+  g_testGuestCallHook = &spRecordingHook;
 
   const uint32_t interruptedSp = ctx.r29;
   bios->drainPendingCallbacks();
 
-  g_testRecompDispatchHook = nullptr;
+  g_testGuestCallHook = nullptr;
   EXPECT_EQ(g_callbackSp, 0x8005494Cu);
   EXPECT_EQ(ctx.r29, interruptedSp) << "interrupted $sp not restored";
   st.reset();
@@ -282,7 +282,7 @@ TEST_F(BiosTest, DrainDefersWhileGuestHasNoStack) {
 
   g_reentryBios = bios.get();
   g_reentryDispatches = 0;
-  g_testRecompDispatchHook = &reentrantHook;
+  g_testGuestCallHook = &reentrantHook;
 
   const uint32_t savedSp = ctx.r29;
   ctx.r29 = 0x0905A8E4; // a GTE operand, not an address
@@ -298,7 +298,7 @@ TEST_F(BiosTest, DrainDefersWhileGuestHasNoStack) {
   bios->drainPendingCallbacks();
   EXPECT_EQ(g_reentryDispatches, 1) << "deferred callback was never delivered";
 
-  g_testRecompDispatchHook = nullptr;
+  g_testGuestCallHook = nullptr;
   g_reentryBios = nullptr;
   ctx.r29 = savedSp;
   st.reset();
@@ -690,13 +690,13 @@ TEST_F(BiosTest, CdCallbacksRunOnTheInterruptStack) {
   ps1::cdrom::CdromController cdrom;
   bios->setCdromController(&cdrom);
   g_callbackSp = 0;
-  g_testRecompDispatchHook = &spRecordingHook;
+  g_testGuestCallHook = &spRecordingHook;
 
   const uint32_t interruptedSp = ctx.r29;
   bios->queueCdromEvent(1); // INT1, data ready
   bios->drainPendingCallbacks();
 
-  g_testRecompDispatchHook = nullptr;
+  g_testGuestCallHook = nullptr;
   bios->setCdromController(nullptr);
   EXPECT_EQ(g_callbackSp, 0x8005494Cu);
   EXPECT_EQ(ctx.r29, interruptedSp);
@@ -976,14 +976,14 @@ TEST_F(BiosTest, PumpOnlyAdvancesTheClockButDispatchesNothing) {
   st.intrCallback[0] = 0x8004B828;
   st.vsyncCounter.store(1, std::memory_order_release);
   g_dispatched.clear();
-  g_testRecompDispatchHook = &recordingHook;
+  g_testGuestCallHook = &recordingHook;
   int pumps = 0;
   bios->setVBlankPump([&](bool) { ++pumps; });
 
   for (int i = 0; i < 1024; ++i)
     bios->pumpOnly();
 
-  g_testRecompDispatchHook = nullptr;
+  g_testGuestCallHook = nullptr;
   EXPECT_EQ(pumps, 1);
   EXPECT_TRUE(g_dispatched.empty());
   st.reset();

@@ -10,7 +10,6 @@ only these tables, and this writes only these:
 
   [[hle_functions]]  configs/psyq_matches.toml (frozen PsyQ matches), with
                      configs/hle_disable.txt turned off and configs/hle_enable.txt added
-  [[stubs]]          configs/psyq_matches.toml (PS1_DIFF differential test only)
   [[entry_hooks]]    configs/entry_hooks.txt
   [[patches]]        configs/patches.txt
   [[idle_loops]]     configs/idle_loops.txt
@@ -72,19 +71,18 @@ def registered(pattern):
 
 
 def frozen_blocks():
-    """The frozen [[hle_functions]] and [[stubs]] blocks, as text, in file order."""
+    """The frozen [[hle_functions]] blocks, as text, in file order."""
     with open(FROZEN, encoding="utf-8") as f:
         text = f.read()
     blocks = [b.strip() for b in re.split(r"\n(?=\[\[)", text) if b.startswith("[[")]
     hle = [b for b in blocks if b.startswith("[[hle_functions]]")]
-    stubs = [b for b in blocks if b.startswith("[[stubs]]")]
-    if len(hle) + len(stubs) != len(blocks):
-        sys.exit(f"{FROZEN}: only [[hle_functions]] and [[stubs]] belong here")
-    return hle, stubs
+    if len(hle) != len(blocks):
+        sys.exit(f"{FROZEN}: only [[hle_functions]] belong here")
+    return hle
 
 
 def hle_tables():
-    hle, stubs = frozen_blocks()
+    hle = frozen_blocks()
     want = set(addr_list(HLE_OFF))
     hit, out = set(), []
     for b in hle:
@@ -113,7 +111,7 @@ def hle_tables():
         lib = name.split("_")[0]
         enable.append(f'[[hle_functions]]\nhle = true\nlibrary = "{lib}"\n'
                       f'name = "{name}"\naddress = "0x{addr:08X}"')
-    return out, enable, stubs, n_off
+    return out, enable, n_off
 
 
 def entry_hooks():
@@ -212,7 +210,7 @@ def main():
     a = ap.parse_args()
 
     out_dir = os.path.dirname(os.path.abspath(a.out))
-    hle, enable, stubs, n_off = hle_tables()
+    hle, enable, n_off = hle_tables()
     hooks = entry_hooks()
     pt, enabled = patches([x for x in a.patches.split(",") if x])
     idle, pump = addr_list(IDLE), addr_list(PUMP_ONLY)
@@ -231,7 +229,6 @@ def main():
         sec("configs/patches.txt", pt),
         sec("configs/idle_loops.txt", [f'[[idle_loops]]\naddress = "0x{x:08X}"' for x in idle]),
         sec("configs/pump_only.txt", [f'[[pump_only]]\naddress = "0x{x:08X}"' for x in pump]),
-        sec("PS1_DIFF differential test only (configs/psyq_matches.toml)", stubs),
         sec("configs/overlays.txt (tools/vsmap.py)", ovl),
     ]
     os.makedirs(out_dir, exist_ok=True)
@@ -239,7 +236,7 @@ def main():
         f.write("\n".join(p for p in parts if p))
     print(f"hle_functions: {len(hle) + len(enable)} ({n_off} turned off, {len(enable)} enabled)")
     print(f"entry_hooks: {len(hooks)}, patches: {len(pt)} (sets: {', '.join(sorted(enabled))}), "
-          f"idle_loops: {len(idle)}, pump_only: {len(pump)}, stubs: {len(stubs)}, "
+          f"idle_loops: {len(idle)}, pump_only: {len(pump)}, "
           f"overlays: {len(ovl)}")
     print(f"wrote {os.path.relpath(a.out, REPO)}")
 

@@ -10,9 +10,6 @@
 #include <fmt/format.h>
 #include <unordered_set>
 
-// Declared by the generated recompiled_out.cpp (and the stub build).
-void recomp_dispatch(uint8_t *rdram, recomp_context *ctx, uint32_t addr);
-
 namespace ps1::psyq {
 
 namespace {

@@ -651,8 +651,8 @@ TEST_F(BiosSyscallTest, ClearedCustomExitIsNotFired) {
 
 } // namespace
 
-// Callbacks dispatched from the drain (test_stubs.cpp routes recomp_dispatch).
-extern void (*g_testRecompDispatchHook)(recomp_context *, uint32_t);
+// Callbacks dispatched from the drain (g_testGuestCallHook stands in for them).
+extern void (*g_testGuestCallHook)(recomp_context *, uint32_t);
 
 namespace {
 uint32_t g_lastDispatch = 0;
@@ -676,10 +676,10 @@ struct ScopedHook {
     g_lastDispatch = 0;
     g_lastA0 = 0;
     g_dispatchCount = 0;
-    g_testRecompDispatchHook = &recordDispatch;
+    g_testGuestCallHook = &recordDispatch;
   }
   ~ScopedHook() {
-    g_testRecompDispatchHook = nullptr;
+    g_testGuestCallHook = nullptr;
     g_readingCd = nullptr;
   }
 };

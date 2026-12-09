@@ -8,9 +8,6 @@
 # the generator applies that list on top). configs/hle_enable.txt adds matches the
 # analyzer missed.
 #
-# [[stubs]] are read only by the PS1_DIFF differential test (dead once the
-# recompiled CPU is removed).
-
 [[hle_functions]]
 subsystem = "GTE"
 hle = false
@@ -1098,81 +1095,3 @@ stub_type = "recompile"
 library = "libgte"
 name = "libgte_DpqColor"
 address = "0x80041A00"
-
-[[stubs]]
-subsystem = "VSync"
-library = "libetc"
-address = "0x8001F964"
-name = "VSyncCallback"
-
-[[stubs]]
-subsystem = "CD-ROM"
-library = "libcd"
-address = "0x80020560"
-name = "CdControl"
-
-[[stubs]]
-subsystem = "VSync"
-library = "libapi"
-address = "0x80026A04"
-name = "ChangeClearPAD"
-
-[[stubs]]
-subsystem = "Graphics"
-library = "libgpu"
-address = "0x80027894"
-name = "FntLoad"
-
-[[stubs]]
-subsystem = "Graphics"
-library = "libgpu"
-address = "0x80027934"
-name = "FntOpen"
-
-[[stubs]]
-subsystem = "Graphics"
-library = "libgpu"
-address = "0x80027BEC"
-name = "FntFlush"
-
-[[stubs]]
-subsystem = "Graphics"
-library = "libgpu"
-address = "0x800282D4"
-name = "ResetGraph"
-
-[[stubs]]
-subsystem = "Graphics"
-library = "libgpu"
-address = "0x800285B8"
-name = "SetDispMask"
-
-[[stubs]]
-subsystem = "Graphics"
-library = "libgpu"
-address = "0x800289BC"
-name = "MoveImage"
-
-[[stubs]]
-subsystem = "Graphics"
-library = "libgpu"
-address = "0x80028BE8"
-name = "DrawPrim"
-
-[[stubs]]
-subsystem = "Graphics"
-library = "libgpu"
-address = "0x80028C44"
-name = "DrawOTag"
-
-[[stubs]]
-subsystem = "Graphics"
-library = "libgpu"
-address = "0x80028CB4"
-name = "PutDrawEnv"
-
-[[stubs]]
-subsystem = "Graphics"
-library = "libgpu"
-address = "0x80028E80"
-name = "PutDispEnv"

@@ -145,8 +145,8 @@ TEST_F(EventSystemTest, DisabledEventIgnoresNewDeliveriesUntilReEnabled) {
 }
 
 // Callback events (mode 1000h) run their function from the game thread's
-// yield point; test_stubs.cpp routes recomp_dispatch through this hook.
-extern void (*g_testRecompDispatchHook)(recomp_context *ctx, uint32_t addr);
+// yield point; ps1_guest_call routes to this hook.
+extern void (*g_testGuestCallHook)(recomp_context *ctx, uint32_t addr);
 
 namespace {
 std::vector<uint32_t> g_evtPcs;
@@ -165,9 +165,9 @@ protected:
     ctx.r[29] = 0x801FFF00;
     g_evtPcs.clear();
     g_evtArgs.clear();
-    g_testRecompDispatchHook = &evtRecord;
+    g_testGuestCallHook = &evtRecord;
   }
-  void TearDown() override { g_testRecompDispatchHook = nullptr; }
+  void TearDown() override { g_testGuestCallHook = nullptr; }
   ps1::Memory mem;
 };
 } // namespace

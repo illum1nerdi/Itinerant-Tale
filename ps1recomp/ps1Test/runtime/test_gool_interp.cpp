@@ -11,7 +11,7 @@
 //     field first, so its "L" operand is field B (bits 11-0) and "R" is A.
 //
 // Callouts to native code (rand, sin, ChangeObjectState, CreateObject, event
-// senders, NS paging) are observed through the recomp_dispatch test hook.
+// senders, NS paging) are observed through the guest-call test hook.
 
 #include "runtime/cpu_context.h"
 #include "runtime/emuptr.h"
@@ -27,7 +27,7 @@
 #include <string>
 #include <vector>
 
-extern void (*g_testRecompDispatchHook)(recomp_context *, uint32_t);
+extern void (*g_testGuestCallHook)(recomp_context *, uint32_t);
 
 namespace {
 
@@ -164,7 +164,7 @@ protected:
     g_calls.clear();
     g_returns.clear();
     g_sideEffect = nullptr;
-    g_testRecompDispatchHook = recordCall;
+    g_testGuestCallHook = recordCall;
 
     // nsentry: magic,id,type,itemcount then items[] at +16.
     mem.write32(kLocal + 16 + 1 * 4, kCode);
@@ -184,7 +184,7 @@ protected:
   }
 
   void TearDown() override {
-    g_testRecompDispatchHook = nullptr;
+    g_testGuestCallHook = nullptr;
     g_sideEffect = nullptr;
     ps1::emuptr_set_ram(nullptr);
   }
@@ -1080,7 +1080,7 @@ protected:
   }
   void TearDown() override {
     ps1::gool::emu_unbind();
-    g_testRecompDispatchHook = nullptr;
+    g_testGuestCallHook = nullptr;
     ps1::emuptr_set_ram(nullptr);
   }
 };
@@ -1137,7 +1137,7 @@ TEST_F(EmuCompatTest, InvokePlacesFifthArgumentOnStackAndRestoresSpRa) {
   ctx.r[29] = 0x801F0000;
   ctx.r[31] = 0x80001234;
   static uint32_t seenStackArg = 0;
-  g_testRecompDispatchHook = [](recomp_context *c, uint32_t) {
+  g_testGuestCallHook = [](recomp_context *c, uint32_t) {
     seenStackArg = c->mem->read32(c->r[29] + 16);
     c->r[31] = 0; // callee clobbers RA
     c->r[2] = 0x99;

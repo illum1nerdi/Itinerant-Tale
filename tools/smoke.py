@@ -195,9 +195,6 @@ def main():
     env.setdefault("PS1_CONFIRM", "original")
     # Never the First Boot setup menu: test runs start the game at once.
     env.setdefault("PS1_FIRST_BOOT", "0")
-    # The recompiled build is mothballed (2026-12-08): runs use the
-    # interpreter unless PS1_CPU says otherwise.
-    env.setdefault("PS1_CPU", "interp")
     # ...and never the player's own settings.toml (menu choices): each run
     # gets its own, so only what the run sets applies.
     env.setdefault("PS1_SETTINGS", os.path.join(out, "settings.toml"))

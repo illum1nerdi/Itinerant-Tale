@@ -25,8 +25,6 @@
 #include <string>
 #include <vector>
 
-extern void recomp_dispatch(uint8_t *rdram, recomp_context *ctx, uint32_t addr);
-
 namespace ps1::psyq {
 namespace {
 

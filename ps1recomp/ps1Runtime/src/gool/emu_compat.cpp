@@ -4,7 +4,7 @@
  *
  * See `runtime/gool/emu_compat.h` for the rationale. Reads and writes go
  * through `Memory` so scratchpad / MMIO behave; native callouts go
- * through `recomp_dispatch`, which (unlike the c1c interpreter) returns
+ * through `ps1_guest_call`, which (unlike the c1c interpreter) returns
  * normally because each recompiled function is a real C++ function.
  */
 
@@ -18,9 +18,6 @@
 #include <cassert>
 #include <cstdio>
 #include <cstdlib>
-
-// Declared by the generated recompiled_out.cpp (and the stub build).
-void recomp_dispatch(uint8_t *rdram, recomp_context *ctx, uint32_t addr);
 
 namespace ps1::gool {
 
