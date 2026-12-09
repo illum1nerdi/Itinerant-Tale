@@ -1,4 +1,5 @@
 #include "runtime/gpu/gpu.h"
+#include "runtime/profile.h"
 #include "runtime/gpu/vram_dump.h"
 #include "runtime/gpu/screen_filter.h"
 #include "runtime/gpu/widescreen.h"
@@ -2564,6 +2565,7 @@ void GPU::onVBlank() {
   if (recording())
     record('V', nullptr, 0); // a frame marker for the replay's checkpoints
   ++vblanks_;
+  ps1::prof::onVBlank(vblanks_, hrNanos_.load(std::memory_order_relaxed), hrScale_);
   if (tagging_)
     gtetag::tick();
   modelrep::gtecap::tick();
@@ -2985,7 +2987,10 @@ void GPU::writeGP0(uint32_t val) {
   }
 
   if (commandQueue_.size() >= expectedCommandWords_) {
-    executeGP0Command();
+    {
+      ps1::prof::Scope prof_(ps1::prof::Gpu);
+      executeGP0Command();
+    }
     commandQueue_.clear();
     isCommandExecuting_ = false;
   }

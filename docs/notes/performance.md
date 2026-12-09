@@ -1,0 +1,64 @@
+# Performance profile and baseline
+
+`PS1_PROFILE=1` logs one line every `PS1_PROFILE_SECS` (default 5) seconds to stderr (the RAM log ring), from the game thread's VBlank:
+
+```
+[profile] v=602 res=4x n=301 wall 16.66/25.18/29.15 (x1.0 real time) | guest 0.35/0.77/1.25 2% | gpu 10.32/24.68/28.72 62% | shadow ... | idle ... | spu ... | present ...  (ms avg/p95/max, % of 16.67 ms)
+```
+
+Each stage is ms **per guest VBlank** as avg/p95/max over the window, then the share of the 16.67 ms frame budget (of the average). `x1.0 real time` is 16.67 / average wall time per VBlank, so it shows the speed the run reached.
+
+| Stage | Thread | What is timed |
+|---|---|---|
+| `wall` | game | time between two VBlanks |
+| `guest` | game | `wall` minus gpu, mdec, snapshot and idle: the interpreter plus the small rest (timers, CD, DMA, pad) |
+| `gpu` | game | `executeGP0Command` (rasterising into 1x VRAM, and the N× shadow pass inside it). CPU-to-VRAM pixel writes are not included (they are cheap) |
+| `shadow` | game | part of `gpu`: the N× shadow pass (the GPU's own counter; turning the profile on also turns that counter on) |
+| `mdec` | game | command and slice decode |
+| `snapshot` | game | the display-buffer snapshot at VBlank |
+| `idle` | game | sleeping for the next VBlank (real-time pacing only; 0 at max speed) |
+| `spu` | audio callback | `generateSamples` (the game thread in lockstep) |
+| `present` | main | `renderFrame`: compose, upload, draw, swap |
+
+`spu` and `present` run on other threads, so they are not part of `wall`. Off, a `Scope` is one load of an inline `bool`; no clock is read (`ps1recomp/ps1Runtime/include/runtime/profile.h`).
+
+Reading p95/max: Vagrant Story renders a new picture every other VBlank, so per-VBlank GPU times are two-humped (about 0 and about 2x the average); p95 is the cost of a drawing VBlank.
+
+## Baseline (2026-12-09, this PC)
+
+Setup: the four `perf-*` checkpoints in `configs/regress.toml` (`python -I tools/regress.py -j 1 --env PS1_INTERNAL_RES=<1|4> perf-field perf-field-max perf-fight perf-fight-max`), Release build, Vulkan window, interpreter, saved states for the fixtures (Wine Cellar field with the menu closed; the first fight, COMMAND menu open, enemies idle). One game copy at a time (one unrelated ItinerantTale.exe from another session was idling on the machine the whole time). Values are avg ms per VBlank from the last 5 s window; "real time" rows are at speed 1, "max" rows at `--speed max`.
+
+| Scene | Res | Speed | wall avg | guest | gpu | of which shadow | snapshot | present (main) | idle | Run |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Wine Cellar | 1x | 1 | 16.66 | 0.34 | 0.96 | 0 | 0.06 | 0.29 | 15.3 | 20261209-013916-regress-perf-field |
+| Wine Cellar | 1x | max | 0.89 (x18.7) | 0.20 | 0.66 | 0 | 0.03 | 0.13 | 0 | 20261209-013941-regress-perf-field-max |
+| Fight | 1x | 1 | 16.67 | 0.40 | 0.77 | 0 | 0.06 | 0.29 | 15.4 | 20261209-014017-regress-perf-fight |
+| Fight | 1x | max | 0.68 (x24.4) | 0.28 | 0.37 | 0 | 0.03 | 0.12 | 0 | 20261209-014043-regress-perf-fight-max |
+| Wine Cellar | 4x | 1 | 16.70 | 0.35 | 10.3 | 9.5 | 0.27 | 2.0 | 5.7 | 20261209-014108-regress-perf-field |
+| Wine Cellar | 4x | max | 7.86 (x2.1) | 0.23 | 7.35 | 6.74 | 0.28 | 1.2 | 0 | 20261209-014144-regress-perf-field-max |
+| Fight | 4x | 1 | 16.67 | 0.45 | 8.84 | 8.00 | 0.23 | 2.2 | 7.2 | 20261209-014209-regress-perf-fight |
+| Fight | 4x | max | 4.41 (x3.8) | 0.28 | 3.87 | 3.51 | 0.26 | 0.92 | 0 | 20261209-014235-regress-perf-fight-max |
+
+(Run dirs are under `runs/`, ignored; each `run.log` holds every window.) The fight is an idle first-fight view, lighter than a fight with spell effects or many models: treat it as a floor, not the worst case.
+
+Findings:
+
+- **At 1x the whole emulation is small:** about 1.3 ms of game-thread time per VBlank in the field (guest 0.34 + gpu 0.96), 1.1 ms in the fight. The headroom at max speed is x19 (field) and x24 (fight). The guest CPU (interpreter) is only 0.2-0.4 ms per VBlank (2% of the frame).
+- **At 4x the N× shadow pass is the cost:** 9.5 of 10.3 ms of `gpu` in the field (57% of the frame budget on the game thread), 8.0 of 8.8 ms in the fight. Everything else on the game thread is under 1.5 ms. Max-speed headroom falls to x2.1 (field) and x3.8 (fight): a 60 fps display would be fine at 4x on this PC, but a slower CPU would not. On a drawing VBlank the game thread spends ~20-25 ms (p95 `gpu` 24.7 ms), which only fits because the game draws every other VBlank; a CPU several times slower than this one would miss it (not measured).
+- **Presenter (main thread):** 0.3 ms at 1x, 2 ms at 4x; not a bottleneck but it grows with N².
+
+Top two hotspots:
+
+1. **The N× shadow pass** (inside `gpu`, game thread): 6.7-9.5 ms per VBlank at 4x, about 90% of all game-thread time there.
+2. **The 1x rasteriser** (rest of `gpu`): 0.4-1.0 ms per VBlank; after that the interpreter at 0.2-0.4 ms. At 1x there is no real hotspot.
+
+## What a multi-core split would target first
+
+1. Move the shadow pass off the game thread. It only writes the display-only N× buffer, which is read at VBlank (the snapshot), never by the guest, so it needs no synchronisation on VRAM reads: queue the draw (the already-built `HiResTri`s) and render in a worker, joining at VBlank. The worker prototype in `hardware-renderer.md` matched the inline hashes; this would take 4x from ~10 ms to ~0.5 ms of game-thread time. Band-split large triangles across workers if one worker is not enough (8 ms of shadow work over 4 workers is 2 ms).
+2. After that, the 1x rasteriser (about 1 ms): threading it needs the DuckStation-style command queue with syncs on VRAM reads and GPUSTAT; worth it only if handheld measurements (Steam Deck / ROG Ally, still to do) show the 1x game thread near budget. They are not measured yet; this PC has x19-x24 headroom at 1x.
+3. SPU, MDEC and CD are each below 0.2 ms per VBlank here (MDEC is 0 outside movies; not measured during a movie), so threading them gains nothing yet; re-measure `mdec` in a movie before deciding.
+
+## Open
+
+- Handheld-class CPU numbers (the profile line is the tool; run `perf-*` there).
+- A fight with spell effects and a movie (`mdec`) are not in the baseline.

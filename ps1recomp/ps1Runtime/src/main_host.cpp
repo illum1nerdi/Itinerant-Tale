@@ -4,6 +4,7 @@
 
 #include "runtime/cpu_exec.h"
 #include "runtime/interp/interpreter.h"
+#include "runtime/profile.h"
 #include "runtime/ps1_runtime_macros.h"
 #define SDL_MAIN_HANDLED // we own main(); no SDL2main shim needed
 #include <SDL2/SDL.h>
@@ -3922,6 +3923,9 @@ int main(int argc, char *argv[]) {
       gpu.setInternalRes(n);
       fmt::print(stderr, "[display] internal resolution {}x\n", n);
     }
+    ps1::prof::init();
+    if (ps1::prof::on())
+      gpu.setHiResTiming(true); // the shadow pass's own counter feeds PS1_PROFILE
     if (const char *e = std::getenv("PS1_PRESENT_TIMING"); e && *e && std::strcmp(e, "0") != 0)
       gpu.setHiResTiming(true);
     // Geometry (settings.toml [display] geometry = "clean" | "original", or
@@ -5554,15 +5558,18 @@ int main(int argc, char *argv[]) {
             lastReads = r;
             lastTakenAt = now;
           }
-          if (cdromCtrl.fastReading() && now - lastTakenAt < milliseconds(100))
-            std::this_thread::yield();
-          else if (ps1::gpu::pacingShared().lock.load(std::memory_order_relaxed))
-            // Paced presentation: the VBlank must land on its slot, not on
-            // the OS timer tick (15.6 ms on Windows when the 1 ms request
-            // isn't granted), which beats against 60 Hz.
-            preciseSleepUntil(std::min(next, now + microseconds(1000)));
-          else
-            std::this_thread::sleep_until(std::min(next, now + microseconds(1000)));
+          {
+            ps1::prof::Scope profIdle_(ps1::prof::Idle);
+            if (cdromCtrl.fastReading() && now - lastTakenAt < milliseconds(100))
+              std::this_thread::yield();
+            else if (ps1::gpu::pacingShared().lock.load(std::memory_order_relaxed))
+              // Paced presentation: the VBlank must land on its slot, not on
+              // the OS timer tick (15.6 ms on Windows when the 1 ms request
+              // isn't granted), which beats against 60 Hz.
+              preciseSleepUntil(std::min(next, now + microseconds(1000)));
+            else
+              std::this_thread::sleep_until(std::min(next, now + microseconds(1000)));
+          }
           cdSlice();
           if (rootCounterEvents(frameFrac(), false, startNs, periodNs))
             return;
@@ -5665,7 +5672,10 @@ int main(int argc, char *argv[]) {
         return e && *e && std::strcmp(e, "0") != 0;
       }();
       const auto t0 = std::chrono::steady_clock::now();
-      gpu.snapshotDisplayBuffer();
+      {
+        ps1::prof::Scope prof_(ps1::prof::Snapshot);
+        gpu.snapshotDisplayBuffer();
+      }
       if (snapTiming) {
         static double sum = 0, worst = 0;
         static int n = 0;
@@ -7393,7 +7403,10 @@ int main(int argc, char *argv[]) {
       return e && *e && std::strcmp(e, "0") != 0;
     }();
     const auto presentStart = std::chrono::steady_clock::now();
-    renderer.renderFrame();
+    {
+      ps1::prof::Scope prof_(ps1::prof::Present);
+      renderer.renderFrame();
+    }
     paced.afterRender(renderer, vblankNow);
     if (presentTiming) {
       static double sum = 0, worst = 0;

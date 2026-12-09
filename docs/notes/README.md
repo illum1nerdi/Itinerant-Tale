@@ -15,3 +15,4 @@ Write findings in our own words. Never paste disassembly spans, game code or gam
 - [international.md](international.md): design for the Japanese and European releases (detection, per-release recompilation and address tables, LibCrypt and 50 Hz, game-text differences) and for translating the port's own text (string tables, fonts, workflow).
 - [hardware-renderer.md](hardware-renderer.md): design for internal resolution, texture filtering, widescreen and 4:3 cutscenes (hybrid: 1x VRAM authoritative plus an N× display shadow), with the order of work.
 - [model-replacement.md](model-replacement.md): weapon model dump (WEP to glTF) and replacement (finding the WEP in RAM, per-bone GTE capture, drawing a glTF in the display-only passes).
+- [performance.md](performance.md): `PS1_PROFILE=1` per-frame host timings (stages, how to read), the 1x/4x baseline and what a multi-core split targets first.

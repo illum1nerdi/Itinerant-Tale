@@ -96,6 +96,7 @@ endif()
 add_library(ps1Runtime_lib STATIC
     src/gte.cpp
     src/metrics.cpp
+    src/profile.cpp
     src/gool/emu_compat.cpp
     src/gool/gool_interp.cpp
     src/cdrom/virtual_fs.cpp

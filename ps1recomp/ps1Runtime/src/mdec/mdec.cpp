@@ -1,4 +1,5 @@
 #include "runtime/mdec/mdec.h"
+#include "runtime/profile.h"
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
@@ -144,7 +145,10 @@ void MDEC::writeCommand(uint32_t val) {
     inputBuffer_.push_back((val >> 16) & 0xFFFF);
     remainingWords_--;
     if (remainingWords_ == 0) {
-      decodeSlice();
+      {
+        ps1::prof::Scope prof_(ps1::prof::Mdec);
+        decodeSlice();
+      }
       state_ = State::Idle;
       busy_ = false;
       idleWords_ = 0xFFFF;
@@ -215,6 +219,7 @@ uint32_t MDEC::dmaOutRead() { return readData(); }
 // Command Processing
 
 void MDEC::processCommand(uint32_t cmd) {
+  ps1::prof::Scope prof_(ps1::prof::Mdec);
   uint8_t opcode = (cmd >> 29) & 0x7;
   currentCommand_ = cmd;
   // psx-spx: every command copies its bits 28-25 to status bits 26-23

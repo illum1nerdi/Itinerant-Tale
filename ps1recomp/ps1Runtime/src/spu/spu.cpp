@@ -1,4 +1,5 @@
 #include "runtime/spu/spu.h"
+#include "runtime/profile.h"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -1254,6 +1255,7 @@ void SPU::processVoice(uint32_t voiceIdx, int32_t &outL, int32_t &outR,
 
 
 void SPU::generateSamples(int16_t *outputBuffer, uint32_t numSamples) {
+  ps1::prof::Scope prof_(ps1::prof::Spu);
   std::lock_guard<std::mutex> lock(mutex_);
 
   // Replay the queued register writes in order. In real-time mode each one
