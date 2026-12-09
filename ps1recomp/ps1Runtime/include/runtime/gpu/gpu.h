@@ -1099,7 +1099,8 @@ private:
   int wideShown(const DisplayState &ds) const;
   void buildWideFrame(const DisplayState &ds, int slot, HiResFrame &f) const;
   // A black 2D page (credits, text) keeps the side margins black: see .cpp.
-  void blackPageMargins(const DisplayState &ds, HiResFrame &f) const;
+  bool blackPage(const DisplayState &ds, int rows) const;
+  void blackPageMargins(HiResFrame &f) const;
   void tintOverlay(const DisplayState &ds);
 
   bool maskCheck_ = false;

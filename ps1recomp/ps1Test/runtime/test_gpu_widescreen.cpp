@@ -188,6 +188,12 @@ TEST_F(GpuWidescreenTest, BlackCinematicPageKeepsBlackMargins) {
   gtetag::record(xy(4, 70), -30);
   flatTri(gpu, 0x0000F8, xy(4, 50), xy(14, 50), xy(4, 70));
   EXPECT_TRUE(gpu.lastPrimitiveWas3D());
+  // 3D whose unsqueezed X is in the centre but whose squeezed 4:3 words are
+  // elsewhere: the centre of a black cinematic frame is left alone.
+  gtetag::record(xy(30, 150), 150);
+  gtetag::record(xy(40, 150), 170);
+  gtetag::record(xy(30, 160), 150);
+  flatTri(gpu, 0x0000F8, xy(30, 150), xy(40, 150), xy(30, 160));
   flatRect(gpu, 0x00F800, 140, 120, 20, 10); // a "glyph" in the middle
   flip();
   const int m = (428 - 320) / 2;
@@ -197,6 +203,7 @@ TEST_F(GpuWidescreenTest, BlackCinematicPageKeepsBlackMargins) {
   gpu.snapshotDisplayBuffer();
   EXPECT_EQ(wideAt(gpu, 28, 52), 0u);
   EXPECT_EQ(wideAt(gpu, 150 + m, 125), kGreen);
+  EXPECT_EQ(wideAt(gpu, 152 + m, 151), kRed);
   // A frame that is not mostly black keeps its margins in a cinematic too.
   gpu.writeGP1(0x05000000 | (256 << 10));
   drawArea(gpu, 0, 0, 320, 240);
