@@ -302,14 +302,14 @@ Order matters here. Reach gameplay first, then do controller support **before an
   - **Layout:** the speech balloons size themselves from the text, so longer translations must fit; check line widths and offer automatic wrapping.
   - *Done when:* a dumped and re-imported English pack round-trips byte-identically, and a test pack with changed lines and accented characters shows in-game.
 - [x] **GPU accuracy: drop oversized polygons (found 2026-12-07).** **Done 2026-12-07:** all four triangle rasterizers; each quad half checked separately; 6 unit tests; regress unchanged. Left: polygon vertices aren't sign-extended to 11 bits as lines are (matters only for hand-built primitives). Real hardware skips triangles/quads wider than 1023 or taller than 511 pixels; `gpu.cpp` drops only such lines. Match hardware, with a unit test; check no regress screenshot changes.
-- [ ] **Smooth gradients and a dithering toggle (user request, 2026-12-05).** The PS1 draws Gouraud shading and blending in 15-bit colour, with a 4×4 dither to hide the banding.
+- [x] **Smooth gradients and a dithering toggle (user request, 2026-12-05).** The PS1 draws Gouraud shading and blending in 15-bit colour, with a 4×4 dither to hide the banding.
   - **High-precision colour:** an option to shade, blend and store colour at 8 bits per channel (or more) in the hardware renderer, so gradients (sky, fog, lighting, the red gradient backgrounds) are smooth.
   - **Original dithering:** a toggle for the PS1 dither pattern, default on until we've compared how both look (user's call). Off in high-precision mode unless chosen.
   - *Done when:* both options work in the Settings menu and a gradient scene shows the difference.
 
   - **Merged 2026-12-06:**
     - **Done:** true colour (8 bits per channel through the software renderer), a dither setting (auto/on/off; F2), the GPU recorder + `tools/gpu_replay` for A/B checks, and the flat-textured modulation accuracy fix.
-    - **Still open:** the Settings-menu entries (Settings menu item), and the user questions in PROGRESS.md.
+    - **Settings entry done (verified 2026-12-08):** Video > Dithering (Original / High-res dither), persisted as `[display] dithering`, applied live; the user questions are in PROGRESS.md.
   - **User decision (2026-12-07): one "Dithering" setting with three choices**, replacing on/off/auto and colour depth:
     1. **Original:** the PS1 4×4 dither at its original pixel size, even at high internal resolution.
     2. **High-res dither:** the same pattern at the output's pixel size (finer at 2x/3x/4x).
@@ -696,13 +696,13 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - the list scrolls across all 50 slots and shows the S# labels;
     - the toggle hides the labels;
     - Classic works.
-- [ ] **Map shortcut (user decision, 2026-12-06).** Open the map screen directly from the field, skipping the menu.
+- [x] **Map shortcut (user decision, 2026-12-06).** Open the map screen directly from the field, skipping the menu.
   - **Merged 2026-12-07:**
     - hold △ 0.5 s / touchpad / M request the map where the game's MAP entry is selectable;
     - `hold_menu_for_map(_ms)`;
     - checkpoints map-tap-menu, map-hold-triangle, map-button.
   - **Proven 2026-12-07:** from a local `wine-cellar` fixture, hold △ / the map button open the real MAP screen and ✕ returns to the field (checkpoints map-field-hold-triangle, map-field-button, map-field-tap-menu).
-  - **Still open:** the Settings toggle.
+  - **Settings toggle done (verified 2026-12-08):** Gameplay > Hold menu for map (on/off) and Hold time (100-3000 ms, default 500), persisted as `[game] hold_menu_for_map(_ms)`, applied live.
   - **Hold Triangle (the menu button) on by default.** It works on every controller and is a must for Xbox and Switch pads.
     - A tap opens the menu as before.
     - A deliberate hold of 0.5 s opens the map (user decision: long enough that accidental holds never skip the menu; tunable).

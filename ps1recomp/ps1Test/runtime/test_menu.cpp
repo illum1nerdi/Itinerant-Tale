@@ -690,6 +690,29 @@ TEST(SettingsMenu, GameplayRowsAndBack) {
   EXPECT_TRUE(m.finished());
 }
 
+TEST(SettingsMenu, HoldMapTimeSteps) {
+  SettingsMenu m(PortSettings{}, SettingsContext{});
+  m.handle(Action::NextPage);
+  m.handle(Action::NextPage);
+  ASSERT_EQ(m.category(), Cat::Gameplay);
+  const auto its = m.items();
+  const int hold =
+      static_cast<int>(std::find(its.begin(), its.end(), Item::HoldMapMs) - its.begin());
+  for (int i = 0; i < hold; ++i)
+    m.handle(Action::Down);
+  ASSERT_EQ(m.items()[m.cursor()], Item::HoldMapMs);
+  EXPECT_EQ(m.values().holdMenuForMapMs, 500); // 0.5 s default
+  m.handle(Action::Right);
+  EXPECT_EQ(m.values().holdMenuForMapMs, 600);
+  m.handle(Action::Left);
+  m.handle(Action::Left);
+  EXPECT_EQ(m.values().holdMenuForMapMs, 400);
+  for (int i = 0; i < 40; ++i)
+    m.handle(Action::Left);
+  EXPECT_EQ(m.values().holdMenuForMapMs, 100); // lower bound
+  EXPECT_TRUE(m.values().holdMenuForMap);      // default on
+}
+
 TEST(SettingsMenu, ChestLimitsWarnWhenASaveUsesHalf2) {
   PortSettings s;
   s.chestModern = true;
