@@ -308,20 +308,6 @@ else()
 endif()
 target_include_directories(ps1Runtime_lib PRIVATE ${PS1_SPV_DIR} ${PS1_SHADER_OUT})
 
-# Recompiled output generation (manual; see CONTRIBUTING.md)
-# Auto-generation from spinningCube is disabled when using custom game configs.
-# To regenerate manually:
-#   cd build && ./ps1Recomp/ps1Recomp crash_config.toml ../ps1Runtime/src/recompiled_out.cpp
-#
-# add_custom_command(
-#     OUTPUT ${CMAKE_CURRENT_SOURCE_DIR}/src/recompiled_out.cpp
-#     COMMAND ps1Analyzer ${CMAKE_SOURCE_DIR}/test_roms/example08_spinningCube.elf config.toml
-#     COMMAND ps1Recomp config.toml ${CMAKE_CURRENT_SOURCE_DIR}/src/recompiled_out.cpp
-#     DEPENDS ps1Analyzer ps1Recomp ${CMAKE_SOURCE_DIR}/test_roms/example08_spinningCube.elf
-#     WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-#     COMMENT "Auto-generating recompiled_out.cpp via ps1Analyzer and ps1Recomp"
-# )
-
 # Runtime executable
 # PS1RECOMP_USE_STUB: the stub game-code provider (no recompiled game). The
 # root CMakeLists forces it ON; the recompiler was archived (see
@@ -368,6 +354,7 @@ target_link_libraries(ps1Runtime
         fmt::fmt
         SDL2::SDL2
         ps1Analyzer_lib
+        toml11::toml11
 )
 # Without the translated game code only the cached interpreter can run the
 # game (docs/notes/interpreter.md): main_host defaults to it. This is the
