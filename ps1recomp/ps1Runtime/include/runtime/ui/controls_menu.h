@@ -1,8 +1,8 @@
 #pragma once
 // The Controls screen (ROADMAP "rebindable controls"): Settings > Controller >
-// Controls. One row for each PS1 button, with the controller button and the
-// key that press it, drawn as the prompt icons; the player picks a row and
-// presses the new input. Built on the menu toolkit (runtime/ui/menu.h).
+// Controls. One row for each PS1 button, then Fast Forward, with the
+// controller button and the key that press it, drawn as the prompt icons; the
+// player picks a row and presses the new input. Built on the menu toolkit (runtime/ui/menu.h).
 //
 // This is the screen's logic only. The host feeds it the menu Actions (Up,
 // Down, Left/Right to pick the controller or keyboard cell, Confirm, Back)
@@ -29,8 +29,12 @@ public:
   /// The PS1 buttons the rows show, in order (input.h BTN_*).
   static constexpr int kButtons = 16;
   static const uint16_t kOrder[kButtons];
-  /// Rows: the buttons, then "Reset to defaults" and "Back".
-  static constexpr int kRowReset = kButtons, kRowBack = kButtons + 1, kRows = kButtons + 2;
+  /// Rows: the buttons, Fast Forward (a host action, bound like the buttons),
+  /// then "Reset to defaults" and "Back".
+  static constexpr int kRowFastForward = kButtons, kRowReset = kButtons + 1,
+                       kRowBack = kButtons + 2, kRows = kButtons + 3;
+  /// True for a row that holds a binding (a button or Fast Forward).
+  static constexpr bool isBindingRow(int row) { return row >= 0 && row <= kRowFastForward; }
   /// How long the screen waits for a press, in 60 Hz ticks (5 s).
   static constexpr uint32_t kTimeoutTicks = 300;
 
@@ -72,8 +76,10 @@ private:
   Row row(int index) const;
   void startCapture();
   void cancelCapture(const std::string &why);
-  void finishRebind(const input::Bindings::RebindOutcome &o, uint16_t button);
+  void finishRebind(const input::Bindings::RebindOutcome &o, const std::string &name);
   std::string buttonName(uint16_t button) const;
+  /// The name of row `index` (a button's, or "Fast Forward").
+  std::string rowName(int index) const;
   std::string reservedText(input::Bindings::Reserved why) const;
 
   input::Bindings bindings_, baseline_;

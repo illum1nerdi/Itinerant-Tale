@@ -913,6 +913,39 @@ expect = ['\[settings\] Settings menu opened', '\[controls\] Controls screen ope
 forbid = ['\[controls\] Controls screen closed \(window closed\)',
           '\[settings\] Settings menu closed \(window closed\)']
 
+# Fast forward as a Controls row, R3 on the right-stick click, and no fast
+# forward in a menu. A scripted `ff` is held as Settings opens: "fast forward
+# off while the menu is open" (and held again once it closes). Controls: R3's
+# controller cell (Down x13, Left, Confirm) takes the right-stick click, which
+# swaps with fast forward (it moves to the L3 click, R3's old button); then the
+# Fast Forward row (Down x3) takes the key G. Back in Settings, the new key
+# and button are pressed: "fast forward ignored". Back at the title, the
+# right-stick click is R3 for the game ("[pad] rightstick -> r3", never fast
+# forward), the L3 click and G are fast forward ("[input] fast forward on").
+[[checkpoint]]
+name = "controls-ff"
+seconds = 40
+shots = 0
+input = "900:ff/6000,+5:settings,wait:0x800EFDF8=1/3000,+300:pad=rightstick/8,+30:pad=leftstick/40,+60:key=g/40"
+env = ["PS1_SETTINGS_SCRIPT=r1,r1,r1,r1,down,down,down,down,confirm,key:g,pad:leftstick,back",
+       "PS1_CONTROLS_SCRIPT=down,down,down,down,down,down,down,down,down,down,down,down,down,left,confirm,pad:rightstick,down,down,down,right,confirm,key:g,back"]
+expect = ['\[settings\] fast forward off while the menu is open',
+          '\[controls\] Controls screen opened',
+          '\[controls\] r3: pad rightstick, key V',
+          '\[controls\] fast forward: pad leftstick, key Tab',
+          '\[controls\] fast forward: pad leftstick, key G',
+          '\[controls\] file: fast_forward = "leftstick"', '\[controls\] file: fast_forward = "G"',
+          '\[controls\] file: rightstick = "r3"', '\[controls\] file: leftstick = "none"',
+          '\[settings\] fast forward ignored \(key G\)',
+          '\[settings\] fast forward ignored \(pad leftstick\)',
+          '\[settings\] menu closed: a scripted fast forward is held again',
+          '\[pad\] rightstick -> r3',
+          '\[input\] fast forward on \(pad leftstick\)', '\[input\] fast forward off \(pad leftstick\)',
+          '\[input\] fast forward on \(key G\)', '\[input\] fast forward off \(key G\)',
+          '\[settings\] Settings menu closed(?! \()']
+forbid = ['fast forward on \(pad rightstick\)',
+          '\[settings\] Settings menu closed \(window closed\)']
+
 # A fresh run with the settings.toml that one saved: list paging stays off.
 [[checkpoint]]
 name = "settings-title-reload"
