@@ -218,7 +218,7 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - opened with backquote or Select+L3, debug mode only; it pauses the game anywhere;
     - pages: Cheats (live), Warp (zone → room, names from the disc), Info;
     - `PS1_DEBUG_MENU_SCRIPT` for scripted runs; checkpoints for the menu warp and cheat, plus debug-menu-off.
-    - **Save states merged 2026-12-08** (interp saves/loads; recomp loads by switching to interp). Left: FMV frame after load, Select+L1/R1 leaking into the game, load confirmation, OSD placement.
+    - **Save states merged 2026-12-08** (interp saves/loads; recomp loads by switching to interp). Chord masking, load confirmation (press again within 2 s, unit-tested) and OSD placement done (7fcaf1f). Left: FMV frame after load.
     - [ ] **Tests start from a save state (user request, 2026-12-08).** `from_save` checkpoints skip the title → CONTINUE → load walk: regress.py makes one state per build from the card fixture (states load only into the build that made them) and each checkpoint loads it at VBlank 1 (`PS1_STATE_LOAD`). Keep a few checkpoints on the card path so title/CONTINUE/load stay covered. *Done when:* interp regress passes with the same results and its wall time is measured before/after.
     - ~~Recomp resumes natively after a state load~~: dropped, the recompiled build is mothballed (below).
   - **Debug actions merged 2026-12-07** (`psyq/vs_actions.cpp`, `debug/vs_items.cpp`, `docs/notes/debug-actions.md`):

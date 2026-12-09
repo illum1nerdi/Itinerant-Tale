@@ -59,6 +59,7 @@
 #include <runtime/input/input_script.h>
 #include <runtime/debug/bug_report.h>
 #include <runtime/input/menu_hold.h>
+#include <runtime/input/load_confirm.h>
 #include <runtime/input/state_chord.h>
 #include <runtime/debug/log_level.h>
 #include <runtime/debug/log_ring.h>
@@ -540,17 +541,12 @@ static void requestStateLoad(const char *why) {
   }();
   const bool interactive = std::string(why) == "F7" || std::string(why) == "controller";
   if (interactive && !skipAll) {
-    static int armedSlot = -1;
-    static uint32_t armedAt = 0;
-    const uint32_t now = SDL_GetTicks();
-    if (armedSlot != slot || now - armedAt > 2000) {
-      armedSlot = slot;
-      armedAt = now;
-      showStateSlot(ps1::gpu::OsdBanner::StateConfirm, slot, 2000);
+    static ps1::input::LoadConfirm confirm;
+    if (!confirm.press(slot, SDL_GetTicks())) {
+      showStateSlot(ps1::gpu::OsdBanner::StateConfirm, slot, ps1::input::LoadConfirm::kWindowMs);
       fmt::print("[state] load from slot {}: press again to confirm ({})\n", slot, why);
       return;
     }
-    armedSlot = -1;
   }
   g_stateLoadRequest.store(slot, std::memory_order_release);
   fmt::print("[state] load from slot {} requested ({})\n", slot, why);
