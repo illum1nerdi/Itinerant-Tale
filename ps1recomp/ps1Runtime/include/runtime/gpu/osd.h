@@ -65,6 +65,24 @@ struct Osd {
     return !out.rgba.empty();
   }
 
+  /// A notice at the top centre (a bad disc dump): `p` is opaque and drawn
+  /// as is, until hideNotice(). Never takes input; the host decides when to
+  /// hide it.
+  void showNotice(OsdPicture p) {
+    std::lock_guard<std::mutex> lock(hintMu_);
+    notice_ = std::move(p);
+    noticeOn_.store(!notice_.rgba.empty(), std::memory_order_release);
+  }
+  void hideNotice() { noticeOn_.store(false, std::memory_order_release); }
+  bool noticeShown() const { return noticeOn_.load(std::memory_order_acquire); }
+  bool notice(OsdPicture &out) const {
+    if (!noticeShown())
+      return false;
+    std::lock_guard<std::mutex> lock(hintMu_);
+    out = notice_;
+    return !out.rgba.empty();
+  }
+
   /// Shows `banner` for `ms` milliseconds of wall time (replacing any other).
   void showBanner(OsdBanner banner, uint32_t ms);
   /// Shows a Brightness or Gamma banner with `tenths` (tenths of the setting).
@@ -106,7 +124,8 @@ private:
   std::atomic<int> valueTenths_{0};
   std::atomic<int64_t> bannerUntilMs_{0};
   mutable std::mutex hintMu_;
-  OsdPicture hint_;
+  OsdPicture hint_, notice_;
+  std::atomic<bool> noticeOn_{false};
   std::string detail_;
   std::vector<uint8_t> thumb_;
   int thumbW_ = 0, thumbH_ = 0;

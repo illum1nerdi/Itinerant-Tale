@@ -578,6 +578,32 @@ std::optional<VerifyReport> verifyImageNow(const fs::path &image, const DumpDb &
   }
 }
 
+bool noticeDismissed(const fs::path &noticeFile, const std::string &key) {
+  std::ifstream in(noticeFile);
+  for (std::string line; std::getline(in, line);)
+    if (line == key)
+      return true;
+  return false;
+}
+
+void dismissNotice(const fs::path &noticeFile, const std::string &key) {
+  if (noticeDismissed(noticeFile, key))
+    return;
+  std::error_code ec;
+  if (!noticeFile.parent_path().empty())
+    fs::create_directories(noticeFile.parent_path(), ec);
+  std::ofstream out(noticeFile, std::ios::app);
+  if (out)
+    out << key << '\n';
+}
+
+std::optional<BackgroundVerifier::Outcome> BackgroundVerifier::takeOutcome() {
+  std::lock_guard<std::mutex> lock(outMu_);
+  auto o = std::move(outcome_);
+  outcome_.reset();
+  return o;
+}
+
 BackgroundVerifier::~BackgroundVerifier() {
   stop_ = true;
   if (thread_.joinable())
@@ -613,6 +639,8 @@ void BackgroundVerifier::run(const fs::path &image, const DumpDb &db,
     const std::string key = imageCacheKey(*disc, image);
     if (auto cached = readCachedVerdict(cacheFile, key)) {
       printReport(*cached, true);
+      std::lock_guard<std::mutex> lock(outMu_);
+      outcome_ = Outcome{cached->verdict, cached->summary, key};
       return;
     }
     VerifyOptions opt;
@@ -623,6 +651,8 @@ void BackgroundVerifier::run(const fs::path &image, const DumpDb &db,
       return;
     printReport(r, false);
     writeCachedVerdict(cacheFile, key, r);
+    std::lock_guard<std::mutex> lock(outMu_);
+    outcome_ = Outcome{r.verdict, r.summary, key};
   }
 }
 

@@ -24,6 +24,7 @@
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <thread>
@@ -141,9 +142,25 @@ std::optional<VerifyReport> verifyImageNow(const std::filesystem::path &image, c
 // Verifies an image on a background thread with its own file handles,
 // remembering verdicts per (path, size, mtime) in `cacheFile` so each image
 // is hashed once.  Prints the result; the destructor waits for it.
+// What the player is told about a verdict: only a bad dump gets a notice, and
+// only until it has been dismissed for this exact image (one line in
+// `noticeFile` per dismissed image key, so a changed image asks again).
+bool noticeDismissed(const std::filesystem::path &noticeFile, const std::string &key);
+void dismissNotice(const std::filesystem::path &noticeFile, const std::string &key);
+// True when `v` warrants a notice (a bad dump; a good or unknown one doesn't).
+inline bool verdictNeedsNotice(Verdict v) { return v == Verdict::BadDump; }
+
 class BackgroundVerifier {
 public:
+  /// The verdict, once it is known (a cached one or the finished hash).
+  struct Outcome {
+    Verdict verdict = Verdict::UnknownRelease;
+    std::string summary;
+    std::string key; // imageCacheKey of the image, for dismissing
+  };
   ~BackgroundVerifier();
+  /// Hands out the outcome once (nullopt until it arrives, and afterwards).
+  std::optional<Outcome> takeOutcome();
   void start(const std::filesystem::path &image, DumpDb db,
              const std::filesystem::path &cacheFile);
   bool done() const { return done_.load(); }
@@ -152,6 +169,8 @@ private:
   void run(const std::filesystem::path &image, const DumpDb &db,
            const std::filesystem::path &cacheFile);
   std::thread thread_;
+  std::mutex outMu_;
+  std::optional<Outcome> outcome_;
   std::atomic<bool> stop_{false};
   std::atomic<bool> done_{false};
 };

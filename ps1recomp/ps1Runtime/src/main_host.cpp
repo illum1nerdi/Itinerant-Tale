@@ -2914,6 +2914,68 @@ static ps1::gpu::OsdPicture makeTitleHint(int promptIcons) {
   return pic;
 }
 
+// The bad-dump notice (top centre, over the game, until a key or button is
+// pressed): a framed box of wrapped text in the menus' font. `name`: the
+// image's file name; `game`: the game's name.
+static ps1::gpu::OsdPicture makeDumpNotice(const std::string &name, const std::string &game) {
+  constexpr int kMaxTextW = 262, kPad = 8;
+  std::vector<std::string> lines;
+  lines.push_back(ps1::ui::tr("notice.dump_title"));
+  for (auto &l : ps1::ui::wrapText(
+           ps1::ui::tr("game_files.check.bad_dump", {{"name", name}, {"game", game}}), kMaxTextW))
+    lines.push_back(std::move(l));
+  const size_t bodyEnd = lines.size();
+  for (auto &l : ps1::ui::wrapText(ps1::ui::tr("notice.dump_dismiss"), kMaxTextW))
+    lines.push_back(std::move(l));
+  int tw = 0;
+  for (const auto &l : lines)
+    tw = std::max(tw, ps1::ui::textWidth(l));
+  ps1::ui::Canvas c;
+  c.w = tw + 2 * kPad;
+  c.h = static_cast<int>(lines.size()) * ps1::ui::kLineH + 2 * kPad + 4;
+  c.rgb.assign(static_cast<size_t>(c.w) * c.h * 3, 0);
+  c.clear({0, 0, 0});
+  ps1::ui::drawWindow(c, 0, 0, c.w, c.h);
+  int y = kPad;
+  for (size_t i = 0; i < lines.size(); ++i) {
+    if (i == bodyEnd)
+      y += 4;
+    ps1::ui::drawText(c, kPad, y, lines[i],
+                      i == 0 ? ps1::ui::kNoteColor
+                             : i >= bodyEnd ? ps1::ui::kDimColor : ps1::ui::kTextColor);
+    y += ps1::ui::kLineH;
+  }
+  ps1::gpu::OsdPicture pic;
+  pic.w = c.w;
+  pic.h = c.h;
+  pic.rgba.resize(static_cast<size_t>(c.w) * c.h * 4);
+  for (size_t i = 0; i < static_cast<size_t>(c.w) * c.h; ++i) {
+    pic.rgba[i * 4 + 0] = c.rgb[i * 3 + 0];
+    pic.rgba[i * 4 + 1] = c.rgb[i * 3 + 1];
+    pic.rgba[i * 4 + 2] = c.rgb[i * 3 + 2];
+    pic.rgba[i * 4 + 3] = 255;
+  }
+  return pic;
+}
+
+// The notice on show for the mounted image: the key its dismissal is
+// remembered under (empty: none shown), set by the main loop, cleared by
+// the first key or button press.
+static std::string g_dumpNoticeKey;
+static std::string g_dumpNoticeGame, g_dumpNoticeImage; // set when the disc is checked
+static const std::filesystem::path kDumpNoticeFile =
+    std::filesystem::path("game_assets") / "disc_notice.txt";
+
+// A key or button press dismisses the notice (the press still reaches the
+// game) and it is remembered for this image.
+static void dismissDumpNotice() {
+  if (g_dumpNoticeKey.empty())
+    return;
+  ps1::gpu::osd().hideNotice();
+  ps1::cdrom::dismissNotice(kDumpNoticeFile, g_dumpNoticeKey);
+  g_dumpNoticeKey.clear();
+}
+
 // Asks for the Settings menu from the title screen (F1, Triangle, the input
 // script's `settings`): honoured at the wheel's next frame.
 static void requestTitleSettings(const char *why, uint32_t forVblanks) {
@@ -4364,6 +4426,8 @@ int main(int argc, char *argv[]) {
                  "movie sectors are missing. Use a raw BIN/CUE or a CHD made "
                  "from one\n",
                  imagePath, db->game);
+    g_dumpNoticeGame = db->game;
+    g_dumpNoticeImage = std::filesystem::path(imagePath).filename().string();
     if (verify && known && !fs.image()->cooked())
       discVerifier.start(imagePath, std::move(*db),
                          std::filesystem::path("game_assets") / "disc_verify.txt");
@@ -5663,6 +5727,7 @@ int main(int argc, char *argv[]) {
               fmt::print(stderr, "[script] vsync={} bug report\n", scriptVsync);
             }
           } else if (e.down) {
+            dismissDumpNotice(); // a scripted press counts as the player's
             input.press(e.button, 0);
             fmt::print(stderr, "[script] vsync={} down {}\n", scriptVsync,
                        ps1::input::padButtonName(e.button));
@@ -6670,6 +6735,8 @@ int main(int argc, char *argv[]) {
         }
         break;
       case SDL_KEYDOWN:
+        if (!event.key.repeat)
+          dismissDumpNotice();
         if (!event.key.repeat && event.key.keysym.sym != SDLK_AC_BACK)
           notePromptChange(promptDevice.onKeyPress(eventMs));
         if (event.key.keysym.sym == SDLK_ESCAPE) {
@@ -6805,6 +6872,8 @@ int main(int argc, char *argv[]) {
         break;
       case SDL_CONTROLLERBUTTONDOWN:
       case SDL_CONTROLLERBUTTONUP:
+        if (event.type == SDL_CONTROLLERBUTTONDOWN)
+          dismissDumpNotice();
         if (event.type == SDL_CONTROLLERBUTTONDOWN)
           notePromptChange(
               promptDevice.onPadButton(padFamilyOf(event.cbutton.which), eventMs));
@@ -6942,6 +7011,17 @@ int main(int argc, char *argv[]) {
     // velocity -- lost up to a third of their rate and the game moved in slow
     // motion, worse the more there was to draw.  It now rides the game
     // thread's own 60 Hz pump; see vblankTick.
+
+    // The dump check's verdict, once it arrives (a cached one at once, a
+    // fresh hash some seconds in): a bad dump gets a notice until a key or
+    // button is pressed, then it is not shown again for this image.
+    if (auto o = discVerifier.takeOutcome();
+        o && ps1::cdrom::verdictNeedsNotice(o->verdict) &&
+        !ps1::cdrom::noticeDismissed(kDumpNoticeFile, o->key)) {
+      g_dumpNoticeKey = o->key;
+      ps1::gpu::osd().showNotice(makeDumpNotice(g_dumpNoticeImage, g_dumpNoticeGame));
+      fmt::print("[disc] showing the bad-dump notice\n");
+    }
 
     // The title screen's "Settings" hint, while the wheel waits for input.
     {

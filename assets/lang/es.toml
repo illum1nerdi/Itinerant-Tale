@@ -331,6 +331,10 @@ state_confirm = "PULSA OTRA VEZ PARA CARGAR {slot}"
 [title]
 settings_hint = "Ajustes"
 
+[notice]
+dump_title = "AVISO"
+dump_dismiss = "Pulsa una tecla o un boton para cerrar."
+
 # --- Labels the port adds to the game's own screens (upper case, no accents) ---
 [chest]
 expanded = "BAUL: AMPLIADO"
