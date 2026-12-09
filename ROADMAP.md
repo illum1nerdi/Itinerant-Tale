@@ -125,7 +125,8 @@ Order matters here. Reach gameplay first, then do controller support **before an
 - [ ] **Gameplay bug reports (user request, 2026-12-05).** Once the game looks finished, the user plays it and finds bugs; they need a way to hand over what happened. Design in `docs/notes/bug-reports.md`.
   - **Ready for playtest (2026-12-07):** F12 / L3+R3 reports include `summary.txt`, the RAM log tail, a 5-minute `state.csv` (zone/room/menu/mode/HP/MP) and `events.log` (warnings, errors, CD reads with file names).
     - Crashes write the state/event rings; a 20 s hang writes a report automatically.
-    - **Left:** player position (no verified address); input replay (lockstep port); save states.
+    - **Done since (audit 2026-12-09):** player position (merge 54: `vs_battle_actors[0]`+0x44, in state.csv and summary.txt), input replay (merge 60: `inputs.txt`, a one-line `PS1_INPUT_SCRIPT`), save states (merge 35).
+    - **Left:** the user's playtest (the item stays open until they have used it); replay from a mid-game save state; analog axes in the replay (merge 60).
 - [x] **Fast forward (user request, 2026-12-05; moved up because it speeds up every test run).**
   - **Closed 2026-12-07:**
     - 8×, 16× and max keep starting notes (KON 120–1060/s); checkpoints sound-at-8x and sound-at-max.
@@ -194,7 +195,8 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - A small accidental mouse bump while playing on a pad does **not** change the prompts.
     - Screenshots of the menu ring, a tutorial prompt and the battle HUD show the right glyphs for each device.
     - Bindings persist across restarts.
-- [ ] **Debug tools (user request: early, once in-game).** Needed to test the rest of the game without replaying it. Behind a `--debug` flag or a hidden settings switch, off in normal play.
+  - **Audit 2026-12-09:** done: device tracking and sticky switching, Settings > Controller "Button prompts follow" and "Button icons" rows (merge 76), the icon set, the in-game icon swap (12 slots), rebinding through `controls.toml`. **Still open:** an in-game rebinding UI (Settings has no key or button rows); the icon-swap items (b) inline glyphs with other CLUTs, (c) yellow, (d) d-pad and Start/Select pills; the "Prompts everywhere" screen-by-screen check; the per-device screenshots of the done-when. Left: user check with real Xbox, PS5 and Switch pads (hot-plug and the Nintendo swap are untested on hardware).
+- [x] **Debug tools (user request: early, once in-game).** Needed to test the rest of the game without replaying it. Behind a `--debug` flag or a hidden settings switch, off in normal play.
   - **Debug menu:** an overlay opened with a hotkey, drawn by the host (for example Dear ImGui, MIT), never by the game.
   - **Warp:** jump to any map and room (zone/room ID list, named where rood-reverse names them), and to an event or boss fight where that's practical.
   - **Fill inventory:** all weapons, blades, grips, gems, armour, items, keys, sigils and grimoires, written into the game's inventory tables.
@@ -218,8 +220,9 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - opened with backquote or Select+L3, debug mode only; it pauses the game anywhere;
     - pages: Cheats (live), Warp (zone → room, names from the disc), Info;
     - `PS1_DEBUG_MENU_SCRIPT` for scripted runs; checkpoints for the menu warp and cheat, plus debug-menu-off.
-    - **Save states merged 2026-12-08** (interp saves/loads; recomp loads by switching to interp). Chord masking, load confirmation (press again within 2 s, unit-tested) and OSD placement done (7fcaf1f). Left: FMV frame after load.
-    - [ ] **Tests start from a save state (user request, 2026-12-08).** `from_save` checkpoints skip the title → CONTINUE → load walk: regress.py makes one state per build from the card fixture (states load only into the build that made them) and each checkpoint loads it at VBlank 1 (`PS1_STATE_LOAD`). Keep a few checkpoints on the card path so title/CONTINUE/load stay covered. *Done when:* interp regress passes with the same results and its wall time is measured before/after.
+    - **Save states merged 2026-12-08** (interp saves/loads; recomp loads by switching to interp). Chord masking, load confirmation (press again within 2 s, unit-tested) and OSD placement done (7fcaf1f). FMV frame after load checked: not stale, the frame matches the saved one (merge 36).
+    - **Ticked 2026-12-09:** the *Done when* is met: the debug menu does warp, fill inventory, max level and cheats (merges 4, 7, 8), and a save state survives a save, change and load round-trip (merge 35, `state-field`).
+    - [x] **Tests start from a save state (user request, 2026-12-08).** `from_save` checkpoints skip the title → CONTINUE → load walk: regress.py makes one state per build from the card fixture (states load only into the build that made them) and each checkpoint loads it at VBlank 1 (`PS1_STATE_LOAD`). Keep a few checkpoints on the card path so title/CONTINUE/load stay covered. *Done when:* interp regress passes with the same results and its wall time is measured before/after. **Done 2026-12-08 (merge 50):** per checkpoint 9.7 → 3.0 s (first-fight-menu) and 12.0 → 5.1 s (every-submenu); the 16:9 checkpoints were fixed in merge 62; interp regress 59/59 (merge 80), and `--strict-state` fails card fallbacks.
     - ~~Recomp resumes natively after a state load~~: dropped, the recompiled build is mothballed (below).
   - **Debug actions merged 2026-12-07** (`psyq/vs_actions.cpp`, `debug/vs_items.cpp`, `docs/notes/debug-actions.md`):
     - Fill inventory: real item records from the disc's enemy equipment; the bag ends full (gems 39/48, the disc's total).
@@ -273,6 +276,7 @@ Order matters here. Reach gameplay first, then do controller support **before an
 - [ ] **Texture and model replacement, with dumpers (user request, 2026-12-05).** Let users supply HD textures and higher-quality 3D models.
   - **Texture increment 1 merged 2026-12-08:** runtime dump + packs + TIM/ZND disc dumper + procedural test pack (`docs/notes/texture-replacement.md`). Left: widescreen sprites, WEP/SHP/MPD textures, async PNG decode, models.
   - **Texture increment 2 merged 2026-12-08:** widescreen sprites, async pack loading, WEP/SHP/ZUD/MPD dumper, pack tools + author guide. Model replacement is **on hold**: see the last Phase 3 item.
+  - **Audit 2026-12-09:** the texture half of the *Done when* is met (procedural test-checker pack; dumpers round-trip 784 TIMs, 418 WEPs, 657 SHPs, 421 MPDs). The "Left" list of increment 1 (widescreen sprites, WEP/SHP/MPD textures, async PNG decode) was done in increment 2. The item stays open for the on-hold model half. Left in the texture half: enabling and *ordering* packs (Settings → Video "Texture pack" picks one pack).
   - **Dumpers:** command-line tools that read the user's disc image (any format above) and export the game's textures (TIM, and the textures inside MPD/ZND/WEP/SHP files, with their CLUTs) to PNG, and models (WEP weapons, SHP characters, MPD rooms) to glTF, each named by a stable content hash. Output stays on the user's machine, never in this repo.
   - **Texture replacement at runtime:** the renderer identifies a texture by hashing its VRAM page region and CLUT when it's uploaded (as DuckStation and Beetle do), and draws the user's PNG (any resolution) instead. Needs the hardware renderer.
   - **Packs:** a folder per pack with a manifest; enable and order packs in the Settings menu.
@@ -323,7 +327,7 @@ Order matters here. Reach gameplay first, then do controller support **before an
   - [x] Gaussian interpolation (Loop 24).
   - [x] Reverb (Loop 24), and the noise generator rewritten to spec.
   - [x] Register writes replayed in order at their sample position (Loop 24): voice settings no longer reach the old sound before its key-on, and short notes keep their length.
-  - [ ] User listening test. First play test (2026-12-06, build of 10:55): "Pretty good so far", but **sound effects sound like they play too slow and/or reverb for much longer than they should**. **Fixed (2026-12-06):** the sound driver ran at 45% tempo because root-counter-2 ticks merged, and the SPU itself matched DuckStation. Our output now tracks a DuckStation recording of the opening cutscene (correlation 0.97, level within 1 dB). Needs the user's next listen; music is faster now too.
+  - [ ] User listening test. First play test (2026-12-06, build of 10:55): "Pretty good so far", but **sound effects sound like they play too slow and/or reverb for much longer than they should**. **Fixed (2026-12-06):** the sound driver ran at 45% tempo because root-counter-2 ticks merged, and the SPU itself matched DuckStation. Our output now tracks a DuckStation recording of the opening cutscene (correlation 0.97, level within 1 dB). Needs the user's next listen; music is faster now too. Merge 34 (2026-12-07) then fixed tick timing, voice stealing and sample end/loop handling. **Left: user check, a listen to `C:\tmp\sfx_compare\` (PROGRESS question).**
 - [ ] **Framebuffer effects as the original showed them (user request, 2026-12-06: next after sound).** Make the game's own screen effects look as they did on a PS1.
   - **Audit done 2026-12-07** (`docs/notes/framebuffer-effects.md`):
     - The map tracers (fixed by bea34a9, E6 mask) and the border-only minimap (fixed by adcd35f, ResetGraph env) are confirmed fixed on screen; regress `map-field-no-trails` (pixel-count check).
@@ -365,21 +369,23 @@ Order matters here. Reach gameplay first, then do controller support **before an
     4. **CD reads and image decoding** (CHD/ECM) prefetched on a worker.
   - **Keep determinism:** lockstep, regress and save states must give identical results with threading on and off. Every worker change needs a `reviewer` pass (threading).
   - *Done when:* the profile is logged; there is a measured speed-up from the threaded GPU on the desktop and on a handheld-class CPU; and regress gives identical results threaded and unthreaded.
+  - **Audit 2026-12-09:** not started as an item. Profiling exists for the CPU only (`PS1_INTERP_PROFILE`, `tools/cpu_bench.py`) plus `PS1_PRESENT_TIMING` / `PS1_FRAME_TIMES`; there is no `PS1_PROFILE` per-frame breakdown and no threaded GPU/SPU/MDEC/CD. A worker prototype for the N× shadow pass matched the inline hashes but was not merged (`docs/notes/hardware-renderer.md`). Measured so far: CPU 46x field / 33x battle real time (merge 30); N× shadow pass 5.7/10.1/11.8 ms at 2x/3x/4x before the rasterizer speed-up, 2.6/5.4/8.4 after (merge 19).
 - [ ] **Hardware renderer.** Replace the VRAM-upload presenter with a GPU renderer that consumes GP0 primitives directly. This is required for widescreen and internal resolution scaling. Vulkan first, OpenGL as the fallback (see the Vulkan presenter item in Phase 1).
   - **Design 2026-12-07:** `docs/notes/hardware-renderer.md`, a hybrid: 1x VRAM stays authoritative, polygons also draw into an N× display buffer; nine increments.
     - **Increment 1 merged:** `PS1_INTERNAL_RES=2..4`, off by default, filmstrip shots only; 7 tests; regress 45/45.
-    - **Next:** increment 2, the GL/Vulkan presenters show the N× picture.
+    - **Audit 2026-12-09:** increments 1, 2 (presenters at N×, merges 12-14), 6, 7, 8 and 9 are done (table in `docs/notes/hardware-renderer.md`). Open: 3 (switching live: Internal resolution is a restart setting), 4 (GPU replay), 5 (texture filtering).
   - Phase 3a: internal resolution scaling (2x/4x/native), with VRAM kept in sync for readbacks.
   - Phase 3b: optional texture filtering, and a dithering toggle (the F2 hook exists).
 - [ ] **Geometry precision: original wobble and PGXP-style de-wobbling (user goal).** A setting with two modes; the clean mode is the default.
   - **Increment 1 merged 2026-12-08:** Clean/Original setting, 99% of 3D polygons precise in the Wine Cellar. Left: ½-px border gaps, the non-RTPS wall emitter, the user's in-motion check.
+  - **Increment 2 merged 2026-12-08 (merge 38):** the "non-RTPS wall emitter" was RTPT output around an ambiguous word and is tagged now; Wine Cellar, Snowfly and map 3D 100% precise, fight 99.7%; cracks per frame fight 40.4 → 0.2, cellar 5.7 → 1.2. **Left:** the user's in-motion check; untested: wide-buffer precise, frozen-packet reuse, winding swap (merge 37).
   - **Original:** reproduce the PS1 look exactly. Vertices snap to whole pixels (the GTE's integer screen X/Y), and textures map affinely with no perspective correction. That gives the familiar texture warping and polygon jitter.
   - **Clean (PGXP-style):** keep sub-pixel precision and depth for every vertex the GTE projects, carry it alongside the integer coordinates the game sees, and render with sub-pixel positions and perspective-correct texturing. That removes the jitter and the texture warping.
     - Our own implementation of the technique. The idea is described publicly (PGXP in Beetle PSX/DuckStation); check docs/references.md licences before reading any code.
     - Track precise values through the GTE (RTPS/RTPT results, SXY FIFO), the GTE register moves and the loads/stores that copy them into GPU packets. Then match each GP0 vertex back to its precise value, and fall back to the integer vertex when there's no match, so 2D/UI primitives stay pixel-exact.
     - Needs the hardware renderer above. Watch for Vagrant Story's hand-written asm in BATTLE: it packs GTE results through the scratchpad and `$gp`/`$fp`, so tracking must follow those copies or fall back cleanly.
   - *Done when:* the same scene captured in both modes shows the original's texture warping on large floor and wall polygons, and none in the clean mode. UI and text are identical in both. The setting can be switched at runtime.
-- [ ] **Title screen and other 2D screens in widescreen (user decision, 2026-12-06):**
+- [x] **Title screen and other 2D screens in widescreen (user decision, 2026-12-06):** **Done 2026-12-07 (merge 24, increment 7):** the title is pillarboxed in widescreen with scale match 1.0, and full-screen menus are pillarboxed too (merge 26).
   - The 512×448 title stays stretched to a 4:3 frame, like a real TV and the same as gameplay; this is the current behaviour, so keep it.
   - In widescreen it is pillarboxed (black bars at the sides), never stretched to fill. This applies to the title and other fixed 2D screens until a later item gives them widened art.
 - [ ] **Widescreen (16:9 / 21:9).** **Hard rule (user, 2026-12-06):** this is true widescreen, never a stretch.
@@ -393,6 +399,7 @@ Order matters here. Reach gameplay first, then do controller support **before an
       - **Switching:** a hard cut into and out of 4:3, with no easing.
     - FMV movies are always 4:3 (pillarboxed) whatever the toggle says.
     - With the toggle off, test widened cutscenes. If they break, say so in the Settings text; don't hide the option. Patch the game's GTE projection (H register / screen offset) and field-of-view culling, and widen the 2D layers. Needs mips-analyst work on the camera setup in BATTLE.PRG.
+  - **Audit 2026-12-09:** done: GTE squeeze with a wide shadow target, culling (increment 8, no patch needed), Snowfly fog margins, 4:3 cutscenes with a hard cut (increment 9, checkpoint `cutscene-16x9`), Settings → Video "Aspect ratio" 4:3/16:9/16:10/21:9 (applied on restart). **Open:** an on/off setting for 4:3 cutscenes (none found in Settings; always on), testing widened cutscenes, the battle sphere squeeze, the dragon cutscene at 16:9.
 - [ ] **Screen filters (user goal).** Selectable output filters, applied to the final image after scaling:
   - **Bilinear** (smooth scaling).
   - **Scanlines** (simple dark-line overlay, adjustable strength).
@@ -414,29 +421,31 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - **Captures:** `PS1_SHOT_FILTERS` / `PS1_SHOT_SIGNALS` render one frame through every combination (e.g. `runs/20261206-115654-sig-field`).
     - **Review:** three reviewer passes, with the fixes applied (shader compile errors fail the build; Vulkan 1.0 SPIR-V). The CRT warp credits Lottes (public domain), and the noise hash credits Wellons (public domain).
     - **On main:** 1350 tests, regress 5/5.
-    - **Still open:** the settings-menu UI with live preview, and the user's questions in PROGRESS.
-- [ ] **Black frame insertion (user request, 2026-12-08).** Motion clarity like a CRT: show each game frame, then black for the rest of the refresh. ✅ increment 1 merged 2026-12-08 (Settings → Motion; 10-min 120 Hz soak: 1 doubled lit frame in the field). Left: real 60/240 Hz test, VRR detection.
+    - **Audit 2026-12-09:** Settings → Video has live Filter, Scanlines, Signal, Curvature, Glow, Brightness and Gamma rows (glow: merge 45); First Boot has its own previews. **Still open:** the in-game live-preview panel for Filter and Signal (only the Motion page has an in-Settings preview), and the user's questions in PROGRESS.
+- [ ] **Black frame insertion (user request, 2026-12-08).** Motion clarity like a CRT: show each game frame, then black for the rest of the refresh. ✅ increment 1 merged 2026-12-08 (Settings → Motion; 10-min 120 Hz soak: 1 doubled lit frame in the field). VRR: a heuristic (unsteady present cadence) and `PS1_VRR=1` exist and grey BFI out (`ctx_.displayVrr`); an OS-level VRR query is not done. Left: user check on real 60/180/240 Hz displays (only 120 Hz was soaked; the rest is unit-tested simulation); a regress pacing check.
   - Needs a display refresh that is a whole multiple of 60 Hz (120 → 1 lit + 1 black; 180 → 1+2; 240 → 1+3 or 2+2). The presenter must pace presents to the display (FIFO / swap interval 1), not "present when a new guest frame exists" as now.
   - Settings → Video "Black frame insertion": **Off (default) / Full frame / Beam simulation** (user decision, 2026-12-08), plus a lit-to-black ratio at 240 Hz for Full frame.
   - **Beam simulation (rolling scan):** a bright band sweeps down the screen over each refresh, like a CRT's electron beam, instead of flashing the whole picture. Same motion clarity as Full frame with less flicker and dimming. Needs 120 Hz+. Technique published by Blur Busters / Timothy Lottes with MIT-licensed reference code: reuse with attribution in THIRD_PARTY.md. Works with Classic Framerate (the beam sweeps once per refresh; the game picture changes every other 60 Hz period). Greyed out with a hint when the refresh isn't a multiple of 60, or with VRR active.
   - Optional brightness boost to offset the dimming. A warning line for photosensitive players.
   - *Done when:* at 120 Hz every other refresh is black with no frame drops or doubled lit frames over 10 minutes (measured with present timestamps), and Off is unchanged.
-- [ ] **"Classic Framerate" video setting (user request, 2026-12-08).** Caps the game's pictures to 30 fps, the original's 3D rate. ✅ increment 1 merged 2026-12-08 (Settings → Motion; 10-min 120 Hz soak: 1 doubled lit frame in the field). Left: real 60/240 Hz test, VRR detection.
+- [ ] **"Classic Framerate" video setting (user request, 2026-12-08).** Caps the game's pictures to 30 fps, the original's 3D rate. ✅ increment 1 merged 2026-12-08 (Settings → Motion; 10-min 120 Hz soak: 1 doubled lit frame in the field). VRR: a heuristic (unsteady present cadence) and `PS1_VRR=1` exist and grey BFI out (`ctx_.displayVrr`); an OS-level VRR query is not done. Left: user check on real 60/180/240 Hz displays (only 120 Hz was soaked; the rest is unit-tested simulation); a regress pacing check.
   - Today VS already draws 3D at 30 (two VBlanks per picture). The cap matters once the 60 fps / frame generation items add pictures: Classic Framerate turns those off and holds 30.
   - **With black frame insertion (user design):** on a 60 Hz display each game picture shows for one refresh, then black for one, so 60 Hz output carries 30 game pictures and 30 black frames. **Even split on faster displays (user decision, 2026-12-08):** each 30 fps game picture is lit for half its refreshes and black for the other half: 120 Hz → 2 lit + 2 black; 180 Hz → 3 + 3; 240 Hz → 4 + 4. Never 1 lit + 3 black, which dims the picture much more. Classic Framerate + BFI ignores the BFI ratio setting.
   - **Caveat:** 30 Hz light pulses flicker strongly on most displays, much more than BFI at 120 Hz. Keep the photosensitivity warning on this combination, and test how it looks before making it a recommended preset.
   - Menus/2D screens that update at 60 (unmeasured) are capped to 30 too while it's on; the field is unaffected (already 30).
-- [ ] **Phosphor glow / afterglow (user request, 2026-12-08).** An adjustable setting under the CRT TV filter (row appears with Curvature): bright pixels bloom into their neighbours and fade over a few frames instead of switching off at once. 0 = off, default a light value; slider adjusts live. Afterglow keeps a decaying history buffer per output pixel (presenter side; Vulkan + GL + GLES). *Done when:* torchlit Wine Cellar shows a soft glow and a short trail behind a swinging weapon at the default, none at 0, with under 0.5 ms added at 4K.
+- [ ] **Phosphor glow / afterglow (user request, 2026-12-08).** An adjustable setting under the CRT TV filter (row appears with Curvature): bright pixels bloom into their neighbours and fade over a few frames instead of switching off at once. 0 = off, default a light value; slider adjusts live. Afterglow keeps a decaying history buffer per output pixel (presenter side; Vulkan + GL + GLES). *Done when:* torchlit Wine Cellar shows a soft glow and a short trail behind a swinging weapon at the default, none at 0, with under 0.5 ms added at 4K. **Audit 2026-12-09:** merged (merge 45; Settings → Video Glow row, `C:\tmp\crt2.png`). Left (machine to itself): the trail behind a swinging weapon in motion, the under-0.5 ms figure at 4K (`PS1_GLOW_BENCH`), GL/GLES smoke.
 - [x] **Overscan toggle (user request, 2026-12-08).** **Done 2026-12-08:** already on main (1ed82be); re-verified at 1x/3x and 16:9, `C:\tmp\overscan.png`. Settings → Video "Overscan": Off (default, the full picture) / On (crop the border a real TV hid, about 8 px each side at 1x, uniform scaling only — never stretch). Hides VS's junk edge pixels. Applies in 4:3 and widescreen (in widescreen only top/bottom and the 4:3 cutscene/menu edges).
 - [ ] **Low latency (optimization target, user request, 2026-12-08).** CRTs had almost no input lag; aim for the same.
   - Measure button-to-photon: pad read → game reacts → frame presented, with a host timestamp probe (`PS1_LATENCY=1`) and an on-screen flash test. Baseline at 60 Hz with Vulkan and GL, BFI off/on.
   - Targets: no more than one frame of host-added latency beyond the original console; no queued frames (present the newest frame, drop stale ones; mailbox/FIFO depth 1 when display-paced).
   - Options to try: poll input as late as possible before the game's pad read; late-latch present timing; "run-ahead" is out of scope unless measurements show it is needed.
   - Add a regress-style check so latency can't creep back up.
+  - **Audit 2026-12-09:** the probe is done (`PS1_LATENCY=1`, merge 43: guest VBlank → photon about 12.8 ms median when paced, at most one frame queued). Open: the regress check (nothing in configs/regress.toml), the late-input-poll option, a baseline table for Vulkan vs GL.
 - [ ] **Frame-rate cap setting (user request, 2026-12-08): 60 / 90 / 120 / 144 / 240.**
   - **Today:** the presenter shows one picture per new guest frame (VBlank-driven, about 60 per second; VS itself draws 3D at 30 or less). It presents with no display pacing (Vulkan mailbox/immediate, GL swap interval 0). So output never goes above 60 distinct pictures per second, and a higher cap would only repeat frames.
   - A cap above 60 becomes useful with frame generation (item below) or BFI. Add the setting with frame generation: the cap limits generated output, defaults to the display refresh, and is clamped to it.
   - Pace presents to the display when capped (FIFO, or timed presents for 90/144 where a 60 Hz source doesn't divide evenly).
+  - **Audit 2026-12-09:** not started: no cap row in Settings. It waits for frame generation (on hold); BFI and Classic Framerate already pace presents to the display (merge 43).
 - [ ] **ON HOLD (user, 2026-12-08): don't start, continue or dispatch any part of it until the user says otherwise.** **Frame generation: FSR (user goal).** Generate in-between frames on the host, for example to show Vagrant Story's 30 fps 3D at 60 fps or more.
   - Needs the hardware renderer, plus motion vectors and depth from it. FSR needs Vulkan or D3D12, which the Vulkan-first renderer provides; frame generation is not offered on the OpenGL fallback.
   - **FSR 3 frame generation** (AMD FidelityFX SDK, MIT) works on any modern GPU.
@@ -454,7 +463,7 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - The COMMAND popup over the field is not a full-screen menu: the field stays wide and the popup is placed like the HUD.
     - **Done 2026-12-07:** menus pillarboxed, the field wide under COMMAND, the HUD at the edges.
     - **Done:** culling (increment 8, no patch needed), Snowfly fog margins, 4:3 cutscenes with a hard cut (increment 9).
-    - **Left:** the battle sphere squeeze (user to look in game), the dragon cutscene at 16:9, snowflakes in the margins.
+    - **Left:** the battle sphere squeeze (user to look in game), the dragon cutscene at 16:9, snowflakes in the margins. The *Done when* clause about menus using the full width is superseded by the pillarbox decision above; the layout toggle is the Aspect setting (restart).
   - **In the field and in battle:** HP/MP/RISK, the map and compass, Chain and Defense ability gauges, target info, and message boxes move to the corners and edges they belong to.
   - **Menus:** the status screen, equipment, inventory, workshop and the other menu screens are laid out across the full width, not boxed in the middle.
   - **How:** find the code that places each element (its screen X/Y, usually constants or a layout table) with mips-analyst, and move it with the guarded patch/hook tables, per element and per aspect ratio. Elements anchor left, centre or right. Where the game draws a menu as one fixed block, widen its frame and spread its contents.
@@ -473,7 +482,8 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - The static recompiler stays as the development/test path, and possibly a later optional local speed boost.
     - **Android fast forward tops out at 4x** (user, 2026-12-07); still optimize the interpreter as far as reasonable.
     - **Fast forward is capped at 8x** (the user: even 4x borders on overkill). That sets the interpreter's speed target: at least 8x real time on a low-end desktop at 1x internal resolution, and at least 2x on an Android handheld.
-- [ ] **Cached interpreter CPU backend (user decision, 2026-12-07).**
+  - **Audit 2026-12-09:** done: releases carry no game code (recompiler archived, merges 71-78; `tools/check_no_game_code.py`), Windows zip booted from a clean folder, Inno Setup installer built, Android interp APK built (merge 44), `.github/workflows/release.yml` drafts a release (never triggered; `docs/releasing.md`), `tools/package_release.py` stages DISC/. **Left:** the user publishes a release; run the installer and install the APK on a device.
+- [x] **Cached interpreter CPU backend (user decision, 2026-12-07).**
   - **Increment 1 merged 2026-12-07:** regress 47/48 on interp; 10.5x real time in the Wine Cellar on this PC. Left: the 40:21 sweep difference, the past-the-dragon deadline at max speed, a differential test, a cheaper store check, and an Android device benchmark.
   - **Increment 2 merged 2026-12-07:** a differential test with 0 divergences; regress 49/49 recomp and 48/49 interp (one load flake); CPU-only 46x field / 33x battle. The CPU is no longer the bottleneck: the renderer is (62-76% of frame time).
   - A second CPU executor running guest code from RAM: R3000A + GTE + COP0, load delays, branch delay slots, exceptions/IRQs at the same points as the recompiled path.
@@ -481,24 +491,18 @@ Order matters here. Reach gameplay first, then do controller support **before an
   - A block cache invalidated on RAM writes to cached code, overlay loads and DMA into code.
   - Selected at start-up (`PS1_CPU=interp|recomp`); default `recomp` in dev builds until it passes.
   - *Done when:* the full regress passes on the interpreter, the every-room sweep is clean, and speed is measured on PC and in the Android emulator.
+  - **Ticked 2026-12-09:** the interpreter is now the only CPU (merge 77, so `PS1_CPU` selection is gone); regress interp 59/59 (merge 80); interp sweep 355/360 rooms arrive and the misses match the recompiler's (merge 30; the 40:21 difference was sweep input timing); speed on PC 10.5x in the Wine Cellar (CPU-only 46x field / 33x battle) and in the Android x86_64 emulator 4x fast forward steady, max 14.8x field (merge 31). The differential test ran 0 divergences in ~19.6k comparisons (merge 30) and left with the recompiler. Left, not blocking: a cheaper per-store code-page check; an arm64 device benchmark (user check).
 - [ ] **Android build.** Prerequisite for the dual-screen item below.
   - **Milestone 2 + GLES merged 2026-12-07:** interpreter APK without game code, touch controls, pause in background, .cue via folder grant, GLES 3.0 fallback, Android First Boot page.
     - **Left:** a real arm64 device test (speed, GL context loss), touch d-pad overlapping the 16:9 picture edge.
   - **Milestone 1 merged 2026-12-07** (`android/`, `tools/android.py`, `docs/android.md`):
     - The x86_64 emulator boots through First Boot to the title from a SAF-picked image (read via fd) and loads the Wine Cellar at 60 VBlanks/s.
     - arm64 builds but is untested on a device.
-    - **Left:**
-      - a real arm64 device test;
-      - a GLES presenter (Vulkan only now);
-      - touch controls;
-      - pause in background;
-      - .cue from the picker;
-      - Android wording on the Game files page (no DISC folder; pad/touch prompts);
-      - the interpreter build for release APKs.
+    - **Left:** a real arm64 device test only. Done since: GLES 3.0 presenter (merge 33), touch controls, pause in background, .cue via a folder grant, Android wording on the Game files and First Boot pages (merges 31, 33), the interpreter build for release APKs (merges 31, 44, 75).
   - Cross-compile the runtime and the generated code with the NDK (arm64-v8a); SDL already runs on Android.
   - The disc image comes from a file the user picks with Android's storage picker; `game_assets/` is built on the device as on desktop.
   - Touch and gamepad input; Vulkan by default, as on desktop, with GLES 3 as the fallback.
-  - *Done when:* the game boots to the title screen on an arm64 Android handheld, from the user's own disc image.
+  - *Done when:* the game boots to the title screen on an arm64 Android handheld, from the user's own disc image. **Audit 2026-12-09: left: user check on an arm64 Android handheld** (the x86_64 emulator boots to the Wine Cellar at 60 VBlanks/s).
 - [ ] **ON HOLD (user, 2026-12-08): don't start, continue or dispatch any part of it until the user says otherwise.** **Dual-screen support (user goal).** On dual-screen Android handhelds such as the AYN Thor and the RG Pocket Duo, show UI such as the map on the bottom screen, so the top screen holds only the game.
   - **Candidates for the bottom screen:** the area map, HP/MP/RISK and status, the equipment and inventory menus, the Chain/Defense ability gauges and the battle target info.
   - **How:** draw the bottom screen as our own UI from game state read out of RAM (map data, character stats), not by cutting pieces out of the game's frame. Hide the same elements on the top screen by skipping their draw calls, which needs the hardware renderer and the HUD/UI item's map of which code draws what.
@@ -519,14 +523,14 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - "More work is fine": decouple the sound driver's tick from VSync if needed. Visible screen effects (fades) should look the same.
     - **Detect "loading"** from the game's file-load state (mips-analyst: the libds/loader queue), not a timer. Never turbo during gameplay or input-driven screens.
     - *Done when:* New Game and two area transitions load in under 1 s; a recording shows the music continuous at the right tempo across loads; and regress passes.
-- [ ] **Settings menu on the title screen (user request, 2026-12-05).** A port-settings menu reached from the game's own title menu (NEW GAME / CONTINUE / SOUND), with every port feature in it.
+- [x] **Settings menu on the title screen (user request, 2026-12-05).** A port-settings menu reached from the game's own title menu (NEW GAME / CONTINUE / SOUND), with every port feature in it.
   - **First version merged 2026-12-07:**
     - Opened with △/F1 on the title, with a "△ Settings" hint. It is not a wheel row: the wheel has four baked art slots.
     - Video/Audio/Gameplay/System pages; all live; persisted to settings.toml; Run First Boot again.
     - Regress settings-title(+reload).
   - **Left:**
-    - renderer, window size, key bindings/icon style in the menu;
-    - user questions in PROGRESS (wheel row vs hint; locked env overrides).
+    - renderer, window size, key bindings in the menu (icon style done, merge 76);
+    - user questions in PROGRESS (locked env overrides; the wheel row vs hint question is answered by merge 64).
   - **Nested categories:** Audio, Video (presenter, scaling, filters, widescreen, frame generation, brightness/gamma, HDR), Gameplay (fast forward, faster loads, controls, swap confirm/cancel) and Modern/Classic features (clean or original geometry, widescreen UI layout, 60 fps, button prompts). Every later feature gets its entry here as it lands.
   - **Fully controller-navigable:** D-pad or stick moves, Cross/Circle (or the device's confirm/back) enter and leave, L1/R1 switch category. Keyboard and mouse work too. It uses the button icons from the controller item.
   - **How:**
@@ -534,6 +538,7 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - Its look can use the real menu frames and font built from the user's disc into `game_assets/` (see CLAUDE.md), with an original fallback.
   - **Storage:** settings live in a config file next to the save data. Changes apply live where possible, otherwise on restart, with a note saying so.
   - *Done when:* the title menu shows a Settings entry, every category opens and closes with only a controller, and a changed setting survives a restart.
+  - **Ticked 2026-12-09:** the title wheel has the entry (merges 64, 66, 70, now labelled CONFIG), the in-game bar too (merge 67); six categories (Video, Audio, Gameplay, Motion, Controller, System) are driven by the pad (checkpoints settings-title-entry, settings-ingame-bar) and persist to settings.toml. No row yet for renderer, window size or key/button rebinding (see the Quality of life item).
 - [x] **Settings as a real title-menu entry and an in-game main-menu bar (user request, 2026-12-08).** **Done 2026-12-08 (title: merges 64/66; in-game bar: merge 67).** Nits left: in-game bar label not translated by text packs; late-game ten-row layout unchecked. Replaces the floating "△ Settings" hint.
   - ✅ **Title half merged 2026-12-08 (merge 64)**: composed label at 1x/3x/6x in `C:\tmp\title_settings.png`; checkpoint settings-title-entry; save-state safe.
   - **Title screen:** add SETTINGS as an entry of the title's own menu (alongside NEW GAME / CONTINUE / SOUND), navigated and selected exactly like the others.
@@ -546,7 +551,7 @@ Order matters here. Reach gameplay first, then do controller support **before an
   - Hide the two entries so the title menu's cursor skips them and the remaining entries close up, with the same spacing and animation as the original. Do this together with the SETTINGS-entry work above: both rebuild the title menu's slot layout.
   - The game's own sound mode (stereo/mono) and vibration flag must still be honoured: Settings writes them where the game reads them, so saves and in-game behaviour are unchanged.
   - *Done when:* title-screen shots at 1x and 3x show no SOUND/VIBRATION entries and no gaps. The Settings Audio and Controller pages change the same game flags, checked in RAM. Regress covers the title menu.
-- [ ] **Force feedback: translate the game's DualShock rumble into modern rumble (user request, 2026-12-08).** No rumble support exists yet.
+- [ ] **Force feedback: translate the game's DualShock rumble into modern rumble (user request, 2026-12-08).** **Increment 1 merged 2026-12-08 (merge 53):** the game's actuator bytes (`[input] rumble_actuator_addr`) and the SIO 0x42 path drive `SDL_GameControllerRumble`, 150 ms timeout, `settings.toml [controller] rumble/rumble_strength`, `PS1_RUMBLE*`, checkpoint `rumble-fight`; the game's own vibration flag has a Settings → Controller row (merge 66). **Left:** Settings rows for rumble on/off and strength (config file only now), a trap check, Android vibrator, user check with a real controller.
   - Catch the pad's actuator bytes (the small and large motor values the game sends with each pad poll once analog/vibration is enabled) in the SIO pad emulation, and drive `SDL_GameControllerRumble` (or the trigger and haptic APIs where present).
     - Small motor: on/off, mapped to the high-frequency motor.
     - Large motor: 0-255, mapped to the low-frequency motor.
@@ -593,7 +598,7 @@ Order matters here. Reach gameplay first, then do controller support **before an
       - A valid find in 2 or 4 is saved as `[disc] path`.
     - **Merged 2026-12-07:** the DISC folder with its instructions file, this lookup order, the bounded sweep, and the boot EXE read from the disc image (a disc image alone is enough).
       - Scripted runs keep the old lookup.
-      - **Left:** an install/package step that copies DISC/ beside the exe.
+      - **Done since (merge 44):** `tools/package_release.py` stages DISC/ with its instructions file beside the exe.
   - **Look:** made in engine, out of the game's own assets or art that looks like them.
     - Use the real menu frames and font built at runtime from the user's disc into `game_assets/` (CLAUDE.md "Assets").
     - The fallback is original art matching the game's native UI resolution and style (assets/README.md "Matching the game's look").
@@ -777,7 +782,7 @@ Order matters here. Reach gameplay first, then do controller support **before an
   - **Fallback:** to SDR when the display or driver lacks HDR; OpenGL stays SDR.
   - **Settings:** paper white, peak brightness, and the brightness/gamma above, under Video.
   - *Done when:* on an HDR display the toggle switches HDR output on and off live, highlights use the extra range without clipping the UI, and SDR output is unchanged when it's off.
-- [ ] Quality of life: rebindable controls, analog stick, borderless fullscreen, quick save/load states (`save_state.cpp` exists). The settings UI is the Settings menu item above.
+- [ ] Quality of life: rebindable controls, analog stick, borderless fullscreen, quick save/load states (`save_state.cpp` exists). The settings UI is the Settings menu item above. **Audit 2026-12-09:** done: analog stick (right stick drives L1/R1), borderless fullscreen, save states (merge 35). Rebinding is config-file only (`controls.toml`); **open:** an in-game rebinding UI.
 - [ ] **Display modes for every device; borderless full screen and integer scaling by default (user request, 2026-12-06).** On handhelds, players can't easily resize a window and use only a controller, so the view must fit the screen by itself.
   - **Default:** borderless full screen on the current display, with the picture integer-scaled to the largest multiple that fits, centred on black.
     - On a 1080p screen the 320×224 gameplay image is 4× (1280×896); on 1440p it is 6× (1920×1344).
@@ -808,7 +813,7 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - **Tests stay windowed:** smoke forces windowed. `PS1_SHOT_WINDOW` captures the window.
     - **Checks:** reviewer fixes applied; 1376 tests and regress 5/5 on main.
     - **Still open:**
-      - testing on a real 1080p panel and a handheld.
+      - left: user check on a real 1080p/1440p panel and a handheld.
     - **Video-menu switch (done):** Settings > Video has Display (Full screen / Window) and Scaling (Integer / Fill screen = Fit 4:3; no stretch mode exists); both apply live, persist to `[display] mode/scaling`, reachable with a controller alone. Test `SettingsMenu.DisplayModeRowSwitchesFullscreenAndWindow`; contact sheet `C:\tmp\display_modes.png`.
 
 - [ ] **ON HOLD: model replacement (user decision, 2026-12-08). Lowest priority: do not start or continue any part of it until the user says otherwise.** Don't dispatch it, don't pick it as the next item, and don't fix its follow-ups.
