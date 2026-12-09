@@ -7,6 +7,8 @@
 #include "runtime/psyq/psyq_state.h"
 #include "screen_filters_glsl.h" // generated: kScreenFiltersGlsl
 #include <algorithm>
+#include <chrono>
+#include <cstdlib>
 #include <iostream>
 
 #if !defined(_WIN32) && !defined(PS1_GLES)
@@ -926,6 +928,39 @@ bool RendererOpenGL::capture(const std::vector<FilterParams> &filters, uint32_t 
 
   // One snapshot for every filter, so they all show the same frame.
   const Source src = uploadSnapshot();
+  // PS1_GLOW_BENCH=<n> (as in the Vulkan presenter): the CRT filter at this
+  // size without and with the phosphor glow (glow pass, filter into the
+  // afterglow history, history onto the target), n times each, timed on the
+  // wall clock around glFinish and printed. The live history is cleared
+  // afterwards (a measurement run, not a play session).
+  static const int benchRuns = [] {
+    const char *e = std::getenv("PS1_GLOW_BENCH");
+    return e ? std::clamp(std::atoi(e), 0, 1000) : 0;
+  }();
+  if (benchRuns > 0 && !filters.empty() && filters[0].filter == ScreenFilter::Crt &&
+      clampUnit(filters[0].crtGlow) > 0.0f && src.w > 0 && src.h > 0) {
+    const int fw = static_cast<int>(w), fh = static_cast<int>(h);
+    FilterParams off = filters[0];
+    off.crtGlow = 0.0f;
+    const Beam none;
+    auto timeRuns = [&](const FilterParams &f, Glow mode) {
+      drawPicture(src, fw, fh, f, none, mode, true); // warm-up (history made)
+      glFinish();
+      const auto t0 = std::chrono::steady_clock::now();
+      for (int i = 0; i < benchRuns; ++i)
+        drawPicture(src, fw, fh, f, none, mode, true);
+      glFinish();
+      return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0)
+                 .count() /
+             benchRuns;
+    };
+    const double base = timeRuns(off, Glow::Capture), glow = timeRuns(filters[0], Glow::Live);
+    fmt::print("[glow] bench {}x{} (GL), {} runs: crt {:.3f} ms, crt + glow {:.3f} ms, glow adds "
+               "{:.3f} ms\n",
+               w, h, benchRuns, base, glow, glow - base);
+    histLive_ = false;
+    histClear_ = true;
+  }
   // Read back as RGBA (the one format GLES guarantees), kept as RGB.
   std::vector<uint8_t> flipped(static_cast<size_t>(w) * h * 4);
   const size_t row = static_cast<size_t>(w) * 3;
