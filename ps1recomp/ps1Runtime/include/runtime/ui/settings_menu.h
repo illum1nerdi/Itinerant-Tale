@@ -66,6 +66,9 @@ struct PortSettings {
   /// SettingsContext::gameFlags (the USA disc, on the title).
   bool monoSound = false;
   bool vibration = true;
+  /// Host rumble strength, percent: 0 (off), 25, 50, 75, 100. Scales the motor
+  /// values sent to the pad (settings.toml [controller] rumble_strength).
+  int rumbleStrength = 100;
   /// Button prompts follow: 0 last device used, 1 always controller, 2 always
   /// keyboard (an input::PromptMode).
   int promptsFollow = 0;
@@ -123,6 +126,7 @@ public:
     Volume, FastForwardAudio, SoundMode, // SoundMode: the game's stereo / mono
     // Controller
     Vibration, // the game's own vibration flag
+    RumbleStrength, // the host pad's motor strength (always shown)
     PromptsFollow, // which device the button icons follow
     PromptIcons,   // which icon set a pad shows (override)
     // Gameplay

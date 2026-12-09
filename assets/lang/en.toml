@@ -216,6 +216,7 @@ first_boot = "Run First Boot again"
 back_to_title = "Back to the title"
 sound_mode = "Sound"
 vibration = "Vibration"
+rumble_strength = "Rumble strength"
 prompts_follow = "Button prompts follow"
 prompt_icons = "Button icons"
 
@@ -289,6 +290,7 @@ back_to_title = "Closes Settings. Every change is already saved."
 # --- Debug menu (debug mode only) --------------------------------------------
 sound_mode = "The game's own sound setting: stereo or mono. It is saved with your game."
 vibration = "The game's own vibration setting: on or off. It is saved with your game."
+rumble_strength = "How hard your controller rumbles when the game vibrates. Off silences the controller; the game's Vibration setting is separate."
 prompts_follow = "Which icons the game shows for its buttons. Last device used switches when you press a key or button (a small mouse bump does not); the other two never switch."
 prompt_icons = "Which button set a controller shows. Automatic uses the controller's own kind, and Xbox when it can't tell. This also changes the icons in the port's own menus."
 
