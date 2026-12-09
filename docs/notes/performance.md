@@ -56,12 +56,12 @@ Top two hotspots:
 
 1. Move the shadow pass off the game thread. It only writes the display-only N× buffer, which is read at VBlank (the snapshot), never by the guest, so it needs no synchronisation on VRAM reads: queue the draw (the already-built `HiResTri`s) and render in a worker, joining at VBlank. The worker prototype in `hardware-renderer.md` matched the inline hashes; this would take 4x from ~10 ms to ~0.5 ms of game-thread time. Band-split large triangles across workers if one worker is not enough (8 ms of shadow work over 4 workers is 2 ms).
 2. After that, the 1x rasteriser (about 1 ms): threading it needs the DuckStation-style command queue with syncs on VRAM reads and GPUSTAT; worth it only if handheld measurements (Steam Deck / ROG Ally, still to do) show the 1x game thread near budget. They are not measured yet; this PC has x19-x24 headroom at 1x.
-3. SPU, MDEC and CD are each below 0.2 ms per VBlank here (MDEC is 0 outside movies; not measured during a movie), so threading them gains nothing yet; re-measure `mdec` in a movie before deciding.
+3. SPU, MDEC and CD are each below 0.2 ms per VBlank here (MDEC is 0 outside movies; not measured during a movie), so threading them gains nothing yet; re-measured in a movie: see "MDEC on a worker" below.
 
 ## Open
 
 - Handheld-class CPU numbers (the profile line is the tool; run `perf-*` there).
-- A fight with spell effects and a movie (`mdec`) are not in the baseline.
+- A fight with spell effects is not in the baseline. (The movie `mdec` is measured below.)
 
 ## Shadow worker (increment 2, 2026-12-09)
 
@@ -182,3 +182,23 @@ Measure: `python -I tools/regress.py -j 1 --env PS1_PROFILE=1 --env PS1_SPU_STAT
 At max speed the mixer still produces audio at real time (it is paced by the device), so per guest VBlank it is ~0.02 ms. Game-thread cost of SPU work is below the profile's resolution. A movie was not measured (no regress checkpoint plays one; tests skip the opening); XA decode runs in the CD path, not the mixer.
 
 Recommendation: do not build `PS1_SPU_THREAD`. It would add a second queue, cycle stamps and sync points for ENDX/IRQ reads, with a determinism risk in lockstep and save states, for no game-thread gain. Revisit only if a handheld shows the audio callback missing deadlines (underruns), which is a callback-budget problem (mixing 24 voices at 44.1 kHz), not a game-thread one.
+
+## MDEC on a worker: measured, not worth doing (2026-12-09)
+
+Question (ROADMAP Phase 3 "Performance and multi-core", step 3): is decoding MDEC macroblocks on a worker, with the DMA completing when the frame is ready, worth it?
+
+Method: the opening (`smoke.py --full-intro`, so the logos, the title screen and `MOV/TITLE.STR`; the only movie reachable without a fixture, and a dedicated short run rather than a test), `PS1_PROFILE=1 PS1_MOVIE_STATS=1`, Release build, 1x internal res, one game copy on the machine. The movie is guest VBlanks ~850-3300 (about 40 s at 1x; it decodes ~15 frames/s, 2-7 decodes per 60 VBlanks). ms per guest VBlank, avg/p95/max over a 5 s window (1x) or the whole movie (max):
+
+| Run | Speed | mdec avg/p95/max | % of 16.67 ms | guest (interp + CD + DMA) | wall | Run dir |
+|---|---|---|---|---|---|---|
+| Movie, steady windows | 1x | 0.28-0.32 / 1.5-1.7 / 2.0-2.9 | 2% | 2.2-2.5 (14-15%) | 16.67 (paced) | runs/20261209-182641-mdec-1x |
+| Movie, first window incl. logos+title+movie (3846 VBlanks) | max | 0.02 / 0.00 / 0.55 | 0% | 0.16 | 0.26 (x64) | runs/20261209-182835-mdec-max2 |
+| Outside movies (title, load, field) | 1x and max | 0.00 | 0% | | | same runs |
+
+Findings:
+
+- **MDEC is about 2% of the frame budget at 1x during the movie and exactly 0 outside it.** The worst single VBlank is 2.9 ms (one decode on a drawing VBlank), well inside the 16.67 ms budget, and at max speed the whole movie costs 0.02 ms per VBlank on average. The movie as a whole runs at x64 real time on the game thread; it is never the limit.
+- The larger movie cost is `guest` (2.2-2.5 ms per VBlank, 14%): the CD/XA sector delivery, the guest's own copy loops and the DMA, not the decode. It is not MDEC work, so an MDEC worker would not touch it.
+- A worker would add risk (a status/IRQ ordering change, save states mid-movie, shutdown) for at most ~0.3 ms per VBlank of game-thread time, and it would only change timing on a handheld if the 1x game thread were near budget there (still to measure).
+
+Decision: step 3 is not needed; MDEC stays inline. Revisit only if the handheld `PS1_PROFILE` shows `mdec` above ~10% of the budget during movies.
