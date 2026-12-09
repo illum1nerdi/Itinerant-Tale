@@ -50,3 +50,32 @@ TEST(VsTitle, ComposedLabelStaysInsideItsCell) {
   ASSERT_TRUE(vs_title_compose_settings(a.data(), b.data(), c.data(), again));
   EXPECT_EQ(0, std::memcmp(out, again, sizeof out));
 }
+
+TEST(VsTitle, QuietWindowIsBounded) {
+  EXPECT_TRUE(vs_title_quiet_active(120, 110));
+  EXPECT_TRUE(vs_title_quiet_active(130, 110));  // exactly 20 ahead
+  EXPECT_FALSE(vs_title_quiet_active(131, 110)); // a restored older clock
+  EXPECT_FALSE(vs_title_quiet_active(300000, 100));
+  EXPECT_FALSE(vs_title_quiet_active(100, 110)); // expired
+  EXPECT_FALSE(vs_title_quiet_active(110, 110));
+}
+
+TEST(VsTitle, SwapIsDerivedFromTheTextUvTable) {
+  EXPECT_FALSE(vs_title_ram_swapped(0x601EE080, 0x621EE080)); // as the game has it
+  EXPECT_TRUE(vs_title_ram_swapped(0x621EE080, 0x601EE080));
+  EXPECT_FALSE(vs_title_ram_swapped(0, 0));
+}
+
+TEST(VsTitle, LoadStateDropsTheHostState) {
+  vs_title_test_set(true, true, 99999);
+  bool sw, rs, act;
+  uint32_t q;
+  vs_title_test_get(&sw, &rs, &q, &act);
+  EXPECT_TRUE(sw && rs && act);
+  vs_title_load_state();
+  vs_title_test_get(&sw, &rs, &q, &act);
+  EXPECT_FALSE(sw);
+  EXPECT_FALSE(rs);
+  EXPECT_FALSE(act);
+  EXPECT_EQ(0u, q);
+}

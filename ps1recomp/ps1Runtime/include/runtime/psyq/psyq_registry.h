@@ -132,6 +132,18 @@ bool vs_title_settings_entry_active();
 void vs_title_set_vram_access(const uint16_t *(*read)(),
                               void (*write)(int x, int y, int w, int h, const uint16_t *words));
 /// Entry hook on VSync (BOOT 0x8001F6C4): the wheel loop's VSync(-1) after the
+/// A save state was loaded: the entry's host state (selection, swap, quiet
+/// window) is dropped; it is rebuilt from the guest RAM at the next wheel frame.
+void vs_title_load_state();
+/// Pure helpers, unit-tested (test_vs_title.cpp). quietActive: the "ignore
+/// Cross/Start" window set when Settings closed is still open at `now` (it is
+/// at most 20 VBlanks long, so a restored VBlank clock can't hold it open).
+/// ramSwapped: slots 0 and 8 are swapped in the title's text-UV table.
+bool vs_title_quiet_active(uint32_t quietUntil, uint32_t now);
+bool vs_title_ram_swapped(uint32_t uvSlot0, uint32_t uvSlot8);
+/// Test access to the entry's host state.
+void vs_title_test_set(bool swapped, bool resync, uint32_t quietUntil);
+void vs_title_test_get(bool *swapped, bool *resync, uint32_t *quietUntil, bool *active);
 /// pad read runs the fifth entry (vs_title.cpp).
 /// The SETTINGS label composed from the source labels' 4-bit texel images
 /// (each 128x32, row-major, one texel per byte: NewGame, Continue, Sound).

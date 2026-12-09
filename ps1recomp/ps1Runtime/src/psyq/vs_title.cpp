@@ -127,6 +127,12 @@ struct Entry {
 Entry g_e;
 std::atomic<bool> g_entryActive{false};
 
+// The Cross/Start quiet window after Settings closes (<= 20 VBlanks ahead).
+bool quietActive(uint32_t quietUntil, uint32_t now) {
+  const int32_t d = static_cast<int32_t>(quietUntil - now);
+  return d > 0 && d <= 20;
+}
+
 int ringAt(int i) { return kRing[((i % 5) + 5) % 5]; }
 
 uint32_t stateAddr(int slot, int field) { return kStates + slot * 8 + field; }
@@ -284,6 +290,14 @@ static void vs_title_wheel_vsync(recomp_context *ctx) {
   g_wheelSeen.store(true, std::memory_order_relaxed);
   if (now - last > 600) // the wheel was gone for long: a refused entry may retry
     g_e.tried = false;
+  // The Sound-submenu swap lives in guest RAM: read it from there (a state
+  // saved in the submenu and loaded in a fresh process has it, the host not).
+  if (vs_title_ram_swapped(rd32(ctx, kTables[kTextUvs]), rd32(ctx, kTables[kTextUvs] + 32))) {
+    g_e.swapped = true;
+    g_e.resync = true;
+    g_e.built = true;
+    g_entryActive.store(true, std::memory_order_relaxed);
+  }
 
   // A fresh start of the wheel (the game cleared every slot): build the entry.
   if (rd8(ctx, stateAddr(8, kEnabled)) == 0 && !g_e.swapped && !(g_e.tried && !g_e.built)) {
@@ -342,7 +356,7 @@ static void vs_title_wheel_vsync(recomp_context *ctx) {
     return;
   }
   if (b & kConfirmBits) {
-    if (static_cast<int32_t>(g_e.quietUntil - now) > 0) {
+    if (quietActive(g_e.quietUntil, now)) {
       wr32(ctx, kButtons, b & ~kConfirmBits);
       return;
     }
@@ -359,6 +373,34 @@ static void vs_title_wheel_vsync(recomp_context *ctx) {
       g_e.resync = true;
     }
   }
+}
+
+bool vs_title_ram_swapped(uint32_t uvSlot0, uint32_t uvSlot8) {
+  return uvSlot0 == kTextUvs8 && uvSlot8 == kTextUvs0;
+}
+
+bool vs_title_quiet_active(uint32_t quietUntil, uint32_t now) {
+  return quietActive(quietUntil, now);
+}
+
+void vs_title_load_state() {
+  g_e = Entry{};
+  g_entryActive.store(false, std::memory_order_relaxed);
+  g_wheelSeen.store(false, std::memory_order_relaxed);
+}
+
+void vs_title_test_set(bool swapped, bool resync, uint32_t quietUntil) {
+  g_e.swapped = swapped;
+  g_e.resync = resync;
+  g_e.quietUntil = quietUntil;
+  g_entryActive.store(true, std::memory_order_relaxed);
+}
+
+void vs_title_test_get(bool *swapped, bool *resync, uint32_t *quietUntil, bool *active) {
+  *swapped = g_e.swapped;
+  *resync = g_e.resync;
+  *quietUntil = g_e.quietUntil;
+  *active = g_entryActive.load(std::memory_order_relaxed);
 }
 
 bool vs_title_menu_active() {
