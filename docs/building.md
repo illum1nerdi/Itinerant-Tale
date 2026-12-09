@@ -22,7 +22,10 @@ git config core.hooksPath .githooks     # enables the game-data guard (contribut
 #   ISO/Vagrant Story (USA).bin
 #   ISO/Vagrant Story (USA).cue
 
-python -I tools/regen.py --build        # extract → analyze → recompile → build
+python -I tools/extract_disc.py          # disc image -> extracted/ (once)
+python -I tools/gen_metadata.py          # configs/*.txt -> generated/vagrant_story_recomp.toml
+cmake -S . -B build/game -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build/game                # or: python -I tools/smoke.py --build ...
 ```
 
 **Running**

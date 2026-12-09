@@ -48,13 +48,11 @@ Your disc image (BIN/CUE, CHD, ECM, CCD, MDS, PBP)
       │  tools/extract_disc.py
       ▼
 extracted/            boot EXE + overlays (local only, never committed)
-      │  ps1Analyzer
+      │  tools/gen_metadata.py + configs/*.txt
       ▼
-generated/*.toml      function addresses and library signatures (metadata only)
-      │  ps1Recomp
-      ▼
-recompiled_out.cpp    MIPS R3000A → C++ (local only, never committed)
-      │  + ps1Runtime (SDL2 + Vulkan or OpenGL: GPU, SPU, CD-ROM, GTE, BIOS HLE)
+generated/*.toml      interpreter hooks, HLE, patches, overlays (metadata only)
+      │  + ps1Runtime (cached MIPS interpreter, no recompiled game code)
+      │  + (SDL2 + Vulkan or OpenGL: GPU, SPU, CD-ROM, GTE, BIOS HLE)
       ▼
 ItinerantTale.exe
 ```

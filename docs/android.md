@@ -78,9 +78,6 @@ python -I tools/android.py fetch               # SDL 2.32.10 source -> android/t
 python -I tools/android.py build               # interp flavour, both ABIs; --abi x86_64 for the emulator only
 python -I tools/android.py check-no-game-code  # the interp APK has no recompiled code
 python -I tools/android.py install
-# development flavour, with the recompiled code:
-python -I tools/regen.py                       # generated/recompiled_out.cpp, if not already there
-python -I tools/android.py build --flavor recomp && python -I tools/android.py install --flavor recomp
 ```
 
 `build` runs Gradle (`android/`), which runs CMake through the NDK on

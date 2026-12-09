@@ -8,15 +8,12 @@ game code and no game data is inside either (the user's decision, ROADMAP
 
 ## The legal rules
 
-- `generated/recompiled_out.cpp` is a translation of Square Enix's code. A
-  binary that links it is game-derived and **must never be published**. The
-  development build (`tools/regen.py`, `tools/smoke.py`) links it; the
-  release builds do not.
-- Release builds link the stub instead: desktop with
-  `-DITINERANT_GAME_CODE=OFF` (sets `PS1RECOMP_USE_STUB`), Android with the
-  `interp` flavour. Do not ship `build/game`, the Android `recomp` flavour or
-  anything produced with `generated/recompiled_out.cpp` present and
-  `ITINERANT_GAME_CODE` on.
+- A translation of Square Enix's code (the old `generated/recompiled_out.cpp`)
+  is game-derived and **must never be published**. Every build now links the
+  stub instead (the recompiler is archived at tag
+  `archive/recompiler-2026-12-08`), so desktop builds are interpreter-only; Android
+  ships the `interp` flavour. Do not ship the Android `recomp` flavour or
+  anything built from an old checkout with `recompiled_out.cpp` present.
 - Nothing from the disc goes in a package: no disc images, `extracted/`,
   `game_assets/`, saves, or recompiled code. `package_release.py` refuses to
   zip a package containing a disc/overlay/save extension or `SLUS_010.40`.
@@ -56,7 +53,7 @@ validated both ways: the development exe fails it, the release exe passes.
 python -I tools/package_release.py windows --version 0.1.0 --installer
 ```
 
-Builds `build/release` (`-DITINERANT_GAME_CODE=OFF`, MinGW, static
+Builds `build/release` (MinGW, static
 libstdc++/libgcc), runs the check, stages `dist/ItinerantTale-<V>-windows/`
 (exe, MinGW DLLs resolved with `objdump -p`, `configs/`, interpreter
 metadata, `assets/`, `DISC/` with its instruction file, licences,

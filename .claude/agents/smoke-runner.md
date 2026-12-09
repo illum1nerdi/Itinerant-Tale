@@ -15,7 +15,7 @@ From the repo root (`c:\GitHub_Repos\Itinerant-Tale`):
 python -I tools/smoke.py --build -s <seconds> --tag <short-tag> [--input "600:start,700:cross"] [--shots N] [--env KEY=VAL]
 ```
 
-- If the caller changed the recompiler, or the analyzer/overlay config, run `python -I tools/regen.py --build` first.
+- If the caller changed `configs/*.txt` (hooks, HLE, patches, idle loops, overlays), run `python -I tools/gen_metadata.py` first; `smoke.py --build` then rebuilds the runtime.
 - The defaults are 20 s, a VRAM shot every 60 vblanks, and permissive HLE/dispatch. Pass `--no-permissive` only when asked.
 - Useful env flags: `PS1_HLE_TRACE=1` logs every PsyQ HLE call (very large output). `PS1_EVENT_TRACE=1`, `PS1_BIOS_DEBUG=1` and `PS1_MDEC_DEBUG=1` turn on subsystem traces.
 - Output goes to `runs/<stamp>-<tag>/`, which holds `run.log`, `summary.txt` and `shots/*.png`.

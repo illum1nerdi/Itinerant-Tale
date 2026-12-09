@@ -6,7 +6,7 @@
 
 Everything goes under dist/ (ignored by git). Both packages are
 interpreter-only: no generated/recompiled_out.cpp is linked, the Windows exe
-is built with -DITINERANT_GAME_CODE=OFF and the APK is the `interp` flavour.
+is built with the stub (unconditional) and the APK is the `interp` flavour.
 tools/check_no_game_code.py runs on the result and the package is not
 produced if it fails. In CI (no disc) the byte-pattern half of that check is
 skipped automatically because extracted/ does not exist.
@@ -89,7 +89,7 @@ def windows(args) -> Path:
     build = REPO / "build" / "release"
     env = dict(os.environ, PATH=str(MINGW_BIN) + os.pathsep + os.environ["PATH"])
     if not args.no_build:
-        run(["cmake", "-S", REPO, "-B", build, "-G", "Ninja", "-DITINERANT_GAME_CODE=OFF",
+        run(["cmake", "-S", REPO, "-B", build, "-G", "Ninja",
              "-DCMAKE_BUILD_TYPE=Release"], env=env)
         run(["cmake", "--build", build, "-j", str(os.cpu_count() or 4), "--target", "ps1Runtime"],
             env=env)

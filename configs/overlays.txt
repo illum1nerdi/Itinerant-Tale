@@ -1,6 +1,6 @@
-# Overlays the recompiler compiles (tools/gen_overlays.py, appended by tools/regen.py).
+# Overlays listed in the interpreter metadata (tools/gen_metadata.py).
 # Names are tools/vsmap.py modules; a glob takes every match. Byte-identical
-# files (many PLG numbers are copies) are compiled once.
+# files (many PLG numbers are copies) are listed once.
 TITLE
 BATTLE
 ENDING

@@ -45,7 +45,7 @@ Long sessions run under `/loop`. Each iteration does the following:
 
 1. Read [ROADMAP.md](ROADMAP.md) and the top of [PROGRESS.md](PROGRESS.md). Pick the first unchecked item of the current phase. If something already working has regressed, fix that first.
 2. Work in small, verifiable steps. Investigate original game code with the `mips-analyst` agent, which keeps disassembly out of the main context.
-3. Verify with `python -I tools/smoke.py --build -s <secs> --tag <item>`, or the `smoke-runner` agent. If the recompiler or config changed, run `python -I tools/regen.py --build` first. Look at the screenshots. Don't infer progress from logs alone.
+3. Verify with `python -I tools/smoke.py --build -s <secs> --tag <item>`, or the `smoke-runner` agent. If `configs/*.txt` changed, run `python -I tools/gen_metadata.py` first. Look at the screenshots. Don't infer progress from logs alone.
 4. Before committing risky runtime or recompiler changes (IRQ/timing, dispatch, GPU, threading), get a `reviewer` agent pass.
 5. Commit and push the checkpoint, following the rules above. Add a PROGRESS.md entry with evidence (run dir, census numbers, what's on screen). Tick or split the ROADMAP item.
 6. If you're blocked on a decision that is genuinely the user's (design or feel of a feature), write it under "Questions for the user" in PROGRESS.md. Then move to the next item instead of stopping.
@@ -81,7 +81,7 @@ The user wants the loop to be cheap. Measured 2026-12-08: parallel Opus worktree
   - Never `rm -rf` a worktree that still has junctions.
 
 Tools (all `python -I tools/<name>.py --help`):
-- `regen`: extract, analyze, recompile, then configure/build
+- `gen_metadata`: write `generated/vagrant_story_recomp.toml` (interpreter hooks, HLE, patches, overlays) from `configs/*.txt`
 - `smoke`: build, run, then census + PNG filmstrip into `runs/` (ignored)
 - `regress`: run the scripted checkpoints in `configs/regress.toml` and report PASS/FAIL. Run it before committing risky runtime changes.
 - `disasm`: R3000A/GTE disassembler with `--xrefs` and `--where`; takes symbol names (`disasm.py VSync --func`)
