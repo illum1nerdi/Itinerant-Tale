@@ -60,6 +60,7 @@ The user wants the loop to be cheap. Measured 2026-12-08: parallel Opus worktree
   - With many agents running, regress runs inside agents should use `-j 2`, because heavy load causes timing flakes (seen 2026-12-08). Re-run a failing checkpoint alone before believing it.
   - Framerate-dependent tests (frame pacing, BFI, afterglow, perf timings, 60 fps, latency) need at most 1-2 game copies running on the whole machine (user, 2026-12-08: four at once made the PC stutter). Agents skip those measurements while others run; the main session does them alone after merging.
   - Merge and run the full regress in the main session one branch at a time.
+  - **Unattended hours (user, 2026-12-08):** weeknights 22:00-06:00 local time (nights starting Monday to Friday), nobody is using the PC, so CPU use can go high: regress at `-j 6` and agent regress at `-j 4`, and more game copies at once. Framerate-dependent measurements still need the machine quiet: run them alone, ideally at the start or end of the window. Outside those hours, keep the limits above.
 - **The escalation ladder for dispatch:**
   1. **Inline (main session):** a grep, a short read, a single `smoke.py` run, merging, logging, small doc edits. Don't spawn for a few tool calls.
   2. **`haiku`:** searches (`Explore`), page fetches (`web-fetch`), mechanical summaries.

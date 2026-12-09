@@ -278,7 +278,7 @@ Order matters here. Reach gameplay first, then do controller support **before an
   - **Packs:** a folder per pack with a manifest; enable and order packs in the Settings menu.
   - *Done when:* a test pack replaces one character's textures in-game, and the dumpers round-trip a sample of each format. (The model half is on hold; see the last Phase 3 item.)
 
-- [ ] **International releases: Japanese and European discs (user request, 2026-12-07).** Itinerant Tale must run the JP and EU releases as well as the US one.
+- [ ] **ON HOLD (user, 2026-12-08): don't start, continue or dispatch any part of it until the user says otherwise.** Exception: the English PAL disc (SLES-02754) may still be fixed when it breaks. Japanese, French and German disc work is held. **International releases: Japanese and European discs (user request, 2026-12-07).** Itinerant Tale must run the JP and EU releases as well as the US one.
   - **Why it's big:** every hook, RAM address, overlay base and patch so far is tied to the US executable (SLUS-01040) and its overlays. Other releases are different binaries, so addresses move and some code differs.
   - **Plan first:** design doc `docs/notes/international.md` covering:
     - detection (the SYSTEM.CNF serial; known-dump table per release);
@@ -288,7 +288,7 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - which releases and languages exist and in what order to bring them up.
   - **Test discs:** the user will supply JP and EU images locally (never committed).
   - *Done when:* each supported release boots to the title, loads a save and plays the Wine Cellar with the same enhancements as the US release, or a documented subset.
-- [ ] **Translate Itinerant Tale's own text: Japanese and EFIGS (user request, 2026-12-07).** Every string the port adds (First Boot, Settings, debug menu, prompts, messages, the DISC folder's instructions, chest/map labels) in Japanese, English, French, Italian, German and Spanish.
+- [ ] **ON HOLD (user, 2026-12-08): don't start, continue or dispatch any part of it until the user says otherwise.** **Translate Itinerant Tale's own text: Japanese and EFIGS (user request, 2026-12-07).** Every string the port adds (First Boot, Settings, debug menu, prompts, messages, the DISC folder's instructions, chest/map labels) in Japanese, English, French, Italian, German and Spanish.
   - **String table:** move host strings into per-language files with ids; no strings left in code.
     - **Done 2026-12-07 (English):** `assets/lang/en.toml` (193 ids, embedded at build), `tr()`/`trn()`, `tools/check_strings.py` in regress and CI; 26 shots pixel-identical.
   - **Language choice:** follows the disc's language by default, with an override in Settings and on First Boot.
@@ -296,7 +296,7 @@ Order matters here. Reach gameplay first, then do controller support **before an
   - **Layout:** longer French/German labels and Japanese line breaking must fit the existing panels.
   - **Translations:** done by Claude, flagged for review by native speakers before release.
   - *Done when:* every host screen is shown in all six languages in a screenshot contact sheet with no overflow or missing glyphs.
-- [ ] **Text dumper/rebuilder and translations (user request, 2026-12-05).** Let fans translate the game into new languages.
+- [ ] **ON HOLD (user, 2026-12-08): don't start, continue or dispatch any part of it until the user says otherwise.** (Already merged pieces such as text packs and auto-wrap stay; no new work.) **Text dumper/rebuilder and translations (user request, 2026-12-05).** Let fans translate the game into new languages.
   - **Dumper:** a command-line tool that reads the user's disc image and exports every game string (dialogue in the MPD/EVT event scripts, item/skill/menu names, help text, battle messages) to editable text files: UTF-8, one entry per string, with an id, the original, and control codes (line breaks, pauses, colours, names) written as readable tags. Output stays local.
   - **Rebuilder / runtime loader:** the game loads a translation pack (a folder of those files plus a font) and substitutes strings when the game reads them, so the disc image is never modified. Needs the game's text encoding and font table (rood-reverse documents the formats); new glyphs (accents, other scripts) go into a pack font that's built into VRAM at runtime like the other real-art UI.
   - **Layout:** the speech balloons size themselves from the text, so longer translations must fit; check line widths and offer automatic wrapping.
@@ -435,7 +435,7 @@ Order matters here. Reach gameplay first, then do controller support **before an
   - **Today:** the presenter shows one picture per new guest frame (VBlank-driven, about 60 per second; VS itself draws 3D at 30 or less). It presents with no display pacing (Vulkan mailbox/immediate, GL swap interval 0). So output never goes above 60 distinct pictures per second, and a higher cap would only repeat frames.
   - A cap above 60 becomes useful with frame generation (item below) or BFI. Add the setting with frame generation: the cap limits generated output, defaults to the display refresh, and is clamped to it.
   - Pace presents to the display when capped (FIFO, or timed presents for 90/144 where a 60 Hz source doesn't divide evenly).
-- [ ] **Frame generation: FSR (user goal).** Generate in-between frames on the host, for example to show Vagrant Story's 30 fps 3D at 60 fps or more.
+- [ ] **ON HOLD (user, 2026-12-08): don't start, continue or dispatch any part of it until the user says otherwise.** **Frame generation: FSR (user goal).** Generate in-between frames on the host, for example to show Vagrant Story's 30 fps 3D at 60 fps or more.
   - Needs the hardware renderer, plus motion vectors and depth from it. FSR needs Vulkan or D3D12, which the Vulkan-first renderer provides; frame generation is not offered on the OpenGL fallback.
   - **FSR 3 frame generation** (AMD FidelityFX SDK, MIT) works on any modern GPU.
   - Mind the 2D layers: menus and the HUD should be composited after frame generation so text doesn't smear.
@@ -497,7 +497,7 @@ Order matters here. Reach gameplay first, then do controller support **before an
   - The disc image comes from a file the user picks with Android's storage picker; `game_assets/` is built on the device as on desktop.
   - Touch and gamepad input; Vulkan by default, as on desktop, with GLES 3 as the fallback.
   - *Done when:* the game boots to the title screen on an arm64 Android handheld, from the user's own disc image.
-- [ ] **Dual-screen support (user goal).** On dual-screen Android handhelds such as the AYN Thor and the RG Pocket Duo, show UI such as the map on the bottom screen, so the top screen holds only the game.
+- [ ] **ON HOLD (user, 2026-12-08): don't start, continue or dispatch any part of it until the user says otherwise.** **Dual-screen support (user goal).** On dual-screen Android handhelds such as the AYN Thor and the RG Pocket Duo, show UI such as the map on the bottom screen, so the top screen holds only the game.
   - **Candidates for the bottom screen:** the area map, HP/MP/RISK and status, the equipment and inventory menus, the Chain/Defense ability gauges and the battle target info.
   - **How:** draw the bottom screen as our own UI from game state read out of RAM (map data, character stats), not by cutting pieces out of the game's frame. Hide the same elements on the top screen by skipping their draw calls, which needs the hardware renderer and the HUD/UI item's map of which code draws what.
   - **Android side:** find the second display with `DisplayManager`, then open a second window on it (a `Presentation`, or an activity started with `ActivityOptions.setLaunchDisplayId`). Touch on the bottom screen can drive the menus. Detect hot-plug, and fall back to the normal single-screen layout when there is only one display.
@@ -769,7 +769,7 @@ Order matters here. Reach gameplay first, then do controller support **before an
   - Settings: `[display] brightness/gamma`, `PS1_BRIGHTNESS/PS1_GAMMA`, and F8/F10 (Shift lowers, Ctrl resets), with an OSD banner.
   - Regress 14/14.
   - The First Boot and Video settings entries belong to those items. A brightness/gamma adjustment applied in the presenter, after the filters and before output, in both Vulkan and OpenGL. It appears in the First Boot menu and in Video settings. The default is neutral, bit-identical to today.
-- [ ] **HDR output (user request, 2026-12-06; for a future agent).** Render and present in HDR on HDR displays, with a toggle in Video settings (off by default).
+- [ ] **ON HOLD (user, 2026-12-08): don't start, continue or dispatch any part of it until the user says otherwise.** **HDR output (user request, 2026-12-06; for a future agent).** Render and present in HDR on HDR displays, with a toggle in Video settings (off by default).
   - **Vulkan:** an HDR10 swapchain (`VK_COLOR_SPACE_HDR10_ST2084_EXT` with A2B10G10R10, or scRGB FP16 where supported).
   - **Inverse tone mapping:** map the SDR game image to HDR with a paper-white setting (nits) and a peak-brightness setting. The CRT filter's glow and mask can use the extra range.
   - **Fallback:** to SDR when the display or driver lacks HDR; OpenGL stays SDR.

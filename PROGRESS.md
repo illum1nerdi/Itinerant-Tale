@@ -17,6 +17,7 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 - **Next ROADMAP items:** Settings in-game main-menu bar + remove SOUND/VIBRATION from the title menu (both after the title half merges); recompiler archive (after the queue, plan in docs/notes/recomp-archive-plan.md); glow timing, frame-rate cap and BFI 60/240 Hz checks with the machine to itself.
 
 ## Feedback from the user (loop runs read this first; newest first)
+- **2026-12-08 ~23:00: on hold until the user says so:** FSR frame generation; all non-English work (Japanese/French/German discs, translating the port's text, the text dumper/rebuilder and fan translations; the English PAL disc is not held); all dual-screen work; HDR. Marked ON HOLD in ROADMAP. Also: weeknights 22:00-06:00 are unattended, so CPU use can go high then (CLAUDE.md).
 - **2026-12-08: CONFIG kept.** The CONFIG label (merge 70) "looks definitely better than Settings did, so we'll keep it." Done; the narrow g is accepted.
 - **2026-12-08: title SETTINGS label looks off.** The "ngs" letters are visibly squashed and don't match the others; use "Config" instead (fits without squashing). Dispatched: CONFIG label, f cut from the game's e, g scaled uniformly from G.
 
