@@ -74,12 +74,8 @@ ratio_2_2 = "2 allumées + 2 noires"
 [first_boot]
 title = "PREMIER LANCEMENT"
 
-[first_boot.display]
-heading = "Affichage"
-body1 = "Bienvenue. Quelques choix avant de lancer le jeu ; chacun s'applique tout de suite et tous peuvent être modifiés plus tard dans les Réglages."
-body2 = "Jouer en plein écran ou dans une fenêtre ? (En jeu, F11 ou Alt+Entrée bascule.)"
-heading_fixed = "Bienvenue"
-body2_fixed = "Sur cet appareil, le jeu remplit toujours l'écran."
+[first_boot.welcome]
+text = "Bienvenue. Quelques choix avant de lancer le jeu ; chacun s'applique tout de suite et tous peuvent être modifiés plus tard dans les Réglages."
 
 [first_boot.scaling]
 heading = "Échelle"
@@ -90,20 +86,8 @@ body2 = "Remplir l'écran : l'image 4:3 aussi grande que l'écran le permet. Auc
 heading = "Filtre d'écran"
 body = "Quel aspect pour l'image ? Placez-vous sur chaque filtre pour le voir à l'écran, puis choisissez."
 
-[first_boot.signal]
-heading = "Signal vidéo"
-body = "Le câble entre la console et le téléviseur. RVB est le plus net ; Composite et RF ajoutent les bavures de couleur d'une vieille télé."
-
 [first_boot.curvature]
-heading = "Filtre d'écran : courbure"
-body = "La courbure de la vitre du téléviseur, de plate (0,0) à très bombée (1,0)."
 label = "Courbure"
-
-[first_boot.buttons]
-heading = "Confirmer et annuler"
-body = "Quel bouton confirme dans les menus ? Moderne : le bouton du bas. Original : le bouton de droite, comme sur la PS1. Seuls les menus changent ; les commandes en jeu restent les mêmes."
-ok = "OK"
-back = "Retour"
 
 [first_boot.chest]
 heading = "Coffre de stockage"
@@ -116,13 +100,7 @@ modern = "Moderne *"
 heading = "Luminosité"
 body = "Réglez jusqu'à ce que chaque symbole soit à peine visible : le sombre sur noir, le clair sur blanc."
 
-[first_boot.volume]
-heading = "Volume"
-body = "Le volume du jeu. Un son est émis quand le niveau change."
-
 [first_boot.done]
-heading = "Prêt"
-body = "Tout est réglé. Ces choix sont enregistrés et peuvent être modifiés plus tard dans les Réglages de l'écran titre."
 start_game = "Lancer le jeu"
 
 [game_files]

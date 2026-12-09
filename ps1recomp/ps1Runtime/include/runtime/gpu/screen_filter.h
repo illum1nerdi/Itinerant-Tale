@@ -80,6 +80,8 @@ float clampUnit(float v);
 /// `v` moved by `steps` tenths, rounded to a tenth and clamped to 0..1 (the
 /// F5 curvature hotkey).
 float stepTenths(float v, int steps);
+/// Phosphor glow steps in 0.05 (0..1): the 0.15 default shows exactly.
+float stepGlow(float v, int steps);
 
 /// Brightness and gamma, applied last in the presenter (both backends).
 /// Brightness is -1..1 (0 = neutral): a gain of 2^brightness. Gamma is
@@ -121,8 +123,8 @@ struct FilterParams {
   bool overscan = false;
 };
 
-/// The Phosphor glow setting's default: a light glow.
-constexpr float kCrtGlowDefault = 0.3f;
+/// The Phosphor glow setting's default: a faint glow (0.3 was a bit too bloomy).
+constexpr float kCrtGlowDefault = 0.15f;
 /// The afterglow's per-picture decay, in the presenters' gamma-encoded
 /// colour (0 when the glow is off): the history at a pixel is multiplied by
 /// this each new picture, and the screen shows max(picture, history).

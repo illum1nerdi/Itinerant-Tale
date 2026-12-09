@@ -96,13 +96,8 @@ ratio_2_2 = "2 lit + 2 black"
 [first_boot]
 title = "FIRST BOOT"
 
-[first_boot.display]
-heading = "Display"
-body1 = "Welcome. A few choices before the game starts; each one applies at once, and all of them can be changed later in Settings."
-body2 = "Play in full screen or in a window? (In the game, F11 or Alt+Enter switches.)"
-# The same page where the game always fills the screen (Android): no choice.
-heading_fixed = "Welcome"
-body2_fixed = "On this device the game always fills the screen."
+[first_boot.welcome]
+text = "Welcome. A few choices before the game starts; each one applies at once, and all of them can be changed later in Settings."
 
 [first_boot.scaling]
 heading = "Scaling"
@@ -111,47 +106,23 @@ body2 = "Fill screen: the 4:3 picture as large as the screen allows. Neither one
 
 [first_boot.filter]
 heading = "Screen filter"
-body = "How should the picture look? Move over each one to see it on this screen, then pick one."
-
-[first_boot.signal]
-heading = "Video signal"
-body = "The cable between the console and the TV. RGB is the cleanest; Composite and RF add the colour bleed of an old TV."
+body = "How should the picture look? Each change shows on this screen at once."
 
 [first_boot.curvature]
-heading = "Screen filter: CRT curvature"
-body = "How curved the TV's glass is, from flat (0.0) to strongly rounded (1.0)."
 label = "Curvature"
-
-[first_boot.buttons]
-heading = "Confirm and cancel"
-body = "Which button confirms in menus? Modern: the bottom button. Original: the right button, as on the PS1. Only menus change; field controls stay as they are."
-ok = "OK"
-back = "Back"
 
 [first_boot.chest]
 heading = "Storage chest"
 body1 = "Classic: the PS1's limits (32 weapons, 64 blades, 192 gems, 256 items, ...)."
 body2 = "Modern: twice the room. The second half is kept in its own file beside the memory card."
-footnote = "* A savegame using a Modern chest can't be exported to other versions of the game."
+footnote = "* Only items in the extra storage can't be exported to other versions of the game."
 modern = "Modern *"
 
 [first_boot.calibration]
 heading = "Brightness"
 body = "Adjust until each symbol is barely visible: the dark one on black, the light one on white."
 
-[first_boot.volume]
-heading = "Volume"
-body = "How loud the game plays. A tone plays as the level changes."
-
-[first_boot.controller]
-heading = "Controller check"
-found = "Detected: {name}. Button icons: {family}."
-none = "No controller detected. A pad plugged in now shows up here; the keyboard works too."
-press = "Press buttons to see them light up. Start (or Enter) continues."
-
 [first_boot.done]
-heading = "Ready"
-body = "All set. Everything chosen here is saved and can be changed later from Settings on the title screen."
 start_game = "Start the game"
 
 # The game-files page (also the check's messages: {name} is the image's file name).

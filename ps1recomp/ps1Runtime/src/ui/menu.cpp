@@ -670,7 +670,8 @@ void drawView(Canvas &c, const View &v, const IconAtlas &icons, const std::strin
   // Rows, and the preview on their right.
   const int rowsX = textX + 8;
   const bool side = v.previewW > 0 && !v.previewBelow;
-  const int rowsW = textW - 8 - (side ? v.previewW + 8 : 0);
+  const int rowsWNormal = textW - 8 - (side ? v.previewW + 8 : 0);
+  const int rowsW = rowsWNormal;
   const int kRowH = v.rowH;
   const int cellsRight = rowsX + rowsW - 4;
   if (!v.columnHeads.empty()) { // titles over the icon cells
@@ -686,9 +687,25 @@ void drawView(Canvas &c, const View &v, const IconAtlas &icons, const std::strin
   const int shownRows = v.maxRows > 0 ? std::min<int>(v.maxRows, static_cast<int>(v.rows.size()))
                                       : static_cast<int>(v.rows.size());
   const int firstRow = std::clamp(v.firstRow, 0, static_cast<int>(v.rows.size()) - shownRows);
-  for (int i = firstRow; i < firstRow + shownRows; ++i) {
+  // Pinned rows (Continue / Start): the panel's bottom, above the footnote,
+  // under a divider.
+  int nPinned = 0;
+  for (const Row &r : v.rows)
+    nPinned += r.pinned ? 1 : 0;
+  const int noteLinesAll =
+      v.footnote.empty() ? 0 : static_cast<int>(wrapText(v.footnote, textW).size());
+  const int pinnedTop =
+      kBodyY + kBodyH - 6 - noteLinesAll * kLineH - (noteLinesAll ? 2 : 0) - nPinned * kRowH;
+  if (nPinned > 0) {
+    c.blend(rowsX - 2, pinnedTop - 4, textW - 6, 1, {236, 206, 128}, 90);
+  }
+  int pinIdx = 0;
+  for (int i = 0; i < static_cast<int>(v.rows.size()); ++i) {
     const Row &r = v.rows[i];
-    const int ry = rowsTop + (i - firstRow) * kRowH;
+    if (!r.pinned && (i < firstRow || i >= firstRow + shownRows))
+      continue;
+    const int ry = r.pinned ? pinnedTop + (pinIdx++) * kRowH : rowsTop + (i - firstRow) * kRowH;
+    const int rowsW = r.pinned ? textW - 8 : rowsWNormal;
     if (i == v.cursor) {
       drawHighlight(c, rowsX - 2, ry, rowsW + 2, kRowH - 1);
       drawCursor(c, rowsX - 3, ry + 2);
@@ -731,14 +748,15 @@ void drawView(Canvas &c, const View &v, const IconAtlas &icons, const std::strin
   }
   if (v.preview && v.previewW > 0 && v.previewBelow) {
     // Under the rows, down to the footnote's first line.
-    const int py = rowsTop + shownRows * kRowH + 4;
+    const int py = rowsTop + (shownRows - nPinned) * kRowH + 4;
     const int noteLines =
         v.footnote.empty() ? 0 : static_cast<int>(wrapText(v.footnote, textW).size());
-    const int bottom = kBodyY + kBodyH - 6 - noteLines * kLineH - 4;
+    const int bottom = (nPinned ? pinnedTop - 6 : kBodyY + kBodyH - 6 - noteLines * kLineH - 4);
     v.preview(c, rowsX - 2, py, rowsW + 2, std::max(0, bottom - py));
   } else if (v.preview && v.previewW > 0) {
     const int px = kBodyX + bodyW - 10 - v.previewW;
-    const int ph = kBodyY + kBodyH - 8 - rowsTop - (v.footnote.empty() ? 0 : 24);
+    const int ph = (nPinned ? pinnedTop - 8 : kBodyY + kBodyH - 8 - (v.footnote.empty() ? 0 : 24)) -
+                   rowsTop;
     v.preview(c, px, rowsTop, v.previewW, std::max(0, ph));
   }
 
@@ -819,7 +837,11 @@ std::vector<std::string> layoutProblems(const View &v) {
   }
   const int shownRows = v.maxRows > 0 ? std::min<int>(v.maxRows, static_cast<int>(v.rows.size()))
                                       : static_cast<int>(v.rows.size());
-  const int rowsBottom = y + shownRows * kRowH;
+  // Pinned rows sit below, under a divider: 4 px of gap and the rule.
+  int nPinned = 0;
+  for (const Row &r : v.rows)
+    nPinned += r.pinned ? 1 : 0;
+  const int rowsBottom = y + (shownRows - nPinned) * kRowH + (nPinned ? nPinned * kRowH + 8 : 0);
   const int noteLines =
       v.footnote.empty() ? 0 : static_cast<int>(wrapText(v.footnote, textW).size());
   const int limit = kBodyY + kBodyH - 6 - noteLines * kLineH - (noteLines ? 2 : -2);

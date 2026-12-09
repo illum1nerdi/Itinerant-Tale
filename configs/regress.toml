@@ -1538,3 +1538,34 @@ env = ["PS1_ASPECT=4:3"]
 expect = ['vsync=\d+ down l3']
 forbid = ['\[widescreen\] lines']
 allow = ['wait:0x800F196C=1/3000:triangle@45 TIMED OUT']
+
+# First Boot applies the aspect it picked (the Scaling page's Aspect ratio row)
+# when it ends, before the guest runs: a scripted First Boot (forced with
+# PS1_FIRST_BOOT=1) picks 16:9 and ends with "Start the game", and the battle
+# sphere then runs widened (the same wide pass as PS1_ASPECT=16:9), the aspect
+# applied once. Settings are a scratch file, so nothing is written to the
+# player's own.
+[[checkpoint]]
+name = "first-boot-aspect-16x9"
+seconds = 25
+shots = 40
+from_save = "opening"
+input = "wait:0x800F196C=1/3000:triangle@45,+100:circle/10,+150:l3/1"
+env = ["PS1_FIRST_BOOT=1", "PS1_SHOT_WINDOW=1",
+       "PS1_FIRST_BOOT_SCRIPT=down,right,down,confirm,down,down,confirm,confirm,down,down,confirm"]
+expect = ['\[firstboot\] done', '\[display\] aspect ratio 16:9 \(428 wide\) from First Boot',
+          'lines vblank (?:[6-9]|\d{2})\d\d: \d{4,} 3D, \d{1,2} 2D, [1-9]\d* battle-sphere']
+allow = ['wait:0x800F196C=1/3000:triangle@45 TIMED OUT']
+
+# The same script picking nothing for the aspect: it stays 4:3 (no wide pass,
+# no "from First Boot" line).
+[[checkpoint]]
+name = "first-boot-aspect-4x3"
+seconds = 25
+shots = 40
+from_save = "opening"
+input = "wait:0x800F196C=1/3000:triangle@45,+100:circle/10,+150:l3/1"
+env = ["PS1_FIRST_BOOT=1", "PS1_SHOT_WINDOW=1",
+       "PS1_FIRST_BOOT_SCRIPT=down,down,confirm,down,down,confirm,confirm,down,down,confirm"]
+expect = ['\[firstboot\] done', 'vsync=\d+ down l3']
+forbid = ['aspect ratio .* from First Boot', 'lines vblank']

@@ -9,13 +9,11 @@
 // menu itself), saves chosen() when takeSaveRequest() says so, and stops when
 // finished(). No SDL; unit-tested in test_first_boot.cpp.
 //
-// Pages: display mode (on a fixed screen, Android: a welcome page with no
-// choice), scaling, screen filter (nothing preselected), CRT
-// curvature (only with the CRT filter: a second step of the filter page,
-// under the same page number), video signal, confirm/cancel
-// layout (Modern preselected), storage chest limits, brightness/gamma
-// calibration, volume, controller check (the pad found, its icon family, the
-// buttons lighting as they are pressed; Start or Enter continues), and a last page that ends it.
+// Pages (condensed to four; the rest keep their defaults and stay in
+// Settings): scaling (carrying the welcome line), screen filter (nothing
+// preselected; the signal picker, and with CRT the curvature picker, sit on
+// the same page), storage chest limits, and brightness/gamma calibration,
+// whose last row starts the game.
 
 #include "runtime/gpu/screen_filter.h"
 #include "runtime/ui/first_boot_stills.h"
@@ -33,10 +31,14 @@ namespace ps1::ui {
 struct FirstBootChoices {
   gpu::WindowMode windowMode = gpu::WindowMode::Fullscreen;
   gpu::Scaling scaling = gpu::Scaling::Integer;
+  /// A gpu::AspectRatio (widescreen.h): 0 = 4:3. A start-up setting: it
+  /// takes effect when First Boot ends, before the guest runs.
+  int aspect = 0;
   /// Empty until the player picks one: the menu preselects no filter.
   std::optional<gpu::ScreenFilter> filter;
   gpu::VideoSignal signal = gpu::VideoSignal::Rgb;
   float crtCurvature = 0.0f;
+  float crtGlow = gpu::kCrtGlowDefault; // phosphor glow, 0..1 (CRT only)
   bool confirmModern = true;
   bool chestModern = false;
   float brightness = 0.0f;
@@ -66,30 +68,18 @@ struct ControllerInfo {
 class FirstBootMenu {
 public:
   enum class Page {
-    Display,
-    Scaling,
-    Filter,
-    Curvature, // a sub-step of Filter (CRT only): it shares Filter's number
-    Signal,
-    Buttons,
+    Scaling, // with the welcome line
+    Filter,  // + the signal picker, + the curvature picker with CRT
     Chest,
-    Calibration,
-    Volume,
-    Controller, // detected pad + its icon family; buttons light as pressed
-    Done,
+    Calibration, // the last: ends with "Start the game"
   };
 
-  /// A platform whose game always fills the screen (Android): no window or
-  /// full-screen choice and no keyboard shortcut on the first page.
-#if defined(__ANDROID__)
-  static constexpr bool kFixedScreen = true;
-#else
-  static constexpr bool kFixedScreen = false;
-#endif
+  explicit FirstBootMenu(FirstBootChoices initial);
 
-  /// `fixedScreen`: the first page welcomes without asking full screen or
-  /// window (the window mode is left as it is).
-  explicit FirstBootMenu(FirstBootChoices initial, bool fixedScreen = kFixedScreen);
+  /// Mid-game (Settings > "Run First Boot again"): the aspect the running
+  /// game was started with. A different pick shows Settings' "(on restart)"
+  /// note, as the aspect only changes at the next start. -1: no note.
+  void setActiveAspect(int a) { activeAspect_ = a; }
 
   void handle(Action a);
 
@@ -100,29 +90,14 @@ public:
   const FirstBootChoices &chosen() const { return chosen_; }
   /// True once after each choice: save chosen().
   bool takeSaveRequest();
-  /// True once after a volume change: play the preview tone.
-  bool takeToneRequest();
-  /// The last page was confirmed: set first_boot_done and start the game.
+    /// "Start the game" was confirmed: set first_boot_done and start the game.
   bool finished() const { return finished_; }
 
   Page page() const { return page_; }
   int cursor() const { return cursor_; }
-  /// The page's number (1-based) and how many pages there are. Both stay
-  /// put whatever filter is chosen: CRT curvature is a second step of the
-  /// filter page and shows the filter page's number, so the count never
-  /// jumps when CRT adds it.
+  /// The page's number (1-based) and how many pages there are.
   int pageNumber() const;
   int pageCount() const;
-
-  /// The controller-check page: the pad found (the host refreshes it every
-  /// frame) and the PS1 buttons held now (bits of input.h BTN_*).
-  void setController(ControllerInfo info) { controller_ = std::move(info); }
-  void setHeld(uint16_t held) { held_ = held; }
-  uint16_t held() const { return held_; }
-  /// True on the controller-check page: pad buttons are being tested, so the
-  /// host must not turn them into menu actions (except Start, which the host
-  /// sends as Confirm; the keyboard's Enter and Esc work as usual).
-  bool capturesButtons() const { return page_ == Page::Controller; }
 
   /// The game stills the previews show (first_boot_stills.h), owned by the
   /// caller; none (or nullptr): the procedural scene. L2/R2 flip between
@@ -141,27 +116,27 @@ public:
 
 private:
   std::vector<Row> rows() const;
-  void enterPage(Page p, int dir);
+  void enterPage(Page p);
   void preview();
   void choose(int row);
-  bool pageShown(Page p) const;
-  Page nextPage(Page p, int dir) const;
 
   FirstBootChoices chosen_, live_;
   const std::vector<Still> *stills_ = nullptr;
   int still_ = 0;
-  ControllerInfo controller_;
-  uint16_t held_ = 0;
-  Page page_ = Page::Display;
-  bool fixedScreen_ = false;
+  Page page_ = Page::Scaling;
+  int activeAspect_ = -1;
   int cursor_ = 0;
-  bool save_ = false, tone_ = false, finished_ = false;
+  bool save_ = false, finished_ = false;
 };
 
 /// Draws the scene the filter/scaling pages preview on without the game's
 /// stills: a small night view with a moon, a stone keep, colour bars and
 /// fine detail, all procedural.
 void drawPreviewScene(Canvas &c, int x, int y, int w, int h);
+/// The aspect picture: a frame of the aspect with width `wideW` (320 for
+/// 4:3; gpu::aspectWideWidth) over a 240-high picture, scaled to fit the box,
+/// the 4:3 middle marked in gold and the extra view at the sides tinted.
+void drawAspectPreview(Canvas &c, int x, int y, int w, int h, int wideW);
 /// The brightness calibration panel: a black and a white field, each with a
 /// symbol only just darker/lighter than it.
 void drawCalibration(Canvas &c, int x, int y, int w, int h);

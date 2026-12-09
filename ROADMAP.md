@@ -581,8 +581,9 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - Skipped for debug and scripted runs.
     - Headless shots via `PS1_FIRST_BOOT_SCRIPT`.
   - **Pages added 2026-12-09:** the Display page (Full screen / Window) and Scaling page (Integer / Fill screen) already existed and share the Settings > Video strings and `[display]` values (a test pins the labels); a Controller-check page (page 9 of 10) now shows the detected pad and the icon family on show (Xbox for any pad SDL can't place) and lights each button as it is pressed (pad, keyboard, triggers). Start continues; the other pad buttons only light up so they can be tested; Enter/Esc work on the keyboard. Script verb `hold:cross+l1` for captures.
+  - **Condensed 2026-12-09 (user decision):** the flow is [Game files] > Scaling (welcome line; Scaling picker Integer / Fill screen, Aspect ratio picker 4:3 / 16:9 / 16:10 / 21:9 with the Settings > Video strings and `aspect_ratio` value, applied when First Boot ends: `setWidescreen`, touch layout, window size; a mid-game rerun notes "(on restart)") > Screen filter (one Filter picker, Signal picker, with CRT also Curvature and Phosphor glow, all live) > Storage chest > Brightness. Continue / Start the game are pinned to the panel's bottom (`Row::pinned`). "Start the game" sets `first_boot_done`. The Display, Confirm/cancel, Volume, Controller-check and Done pages are gone from the flow (defaults: full screen, Modern confirm, volume 50%). CRT glow default lowered 0.3 to 0.15. Regress: `first-boot-aspect-16x9` / `-4x3`.
   - **Left:**
-    - widescreen page (waits for widescreen itself); window size page;
+    - window size page (the old Display page is gone: decide where it goes);
     - real disc art;
     - user questions in PROGRESS.
   - **When:** it shows **before anything else**: before the PS1 logos, the Square logo and the intro movie (user requirement).
