@@ -7,7 +7,8 @@
 //       (s32 length, s8 parent), then 4-byte groups (s16 bone, u16 end
 //       vertex); 8-byte vertices (s16 x, y, z) in their bone's frame; faces
 //       of two kinds (type at byte 0: 0x24/0x2C, or at byte 11 with vertex
-//       colours: 0x34/0x3C), each carrying its size; after the magic section
+//       colours: 0x34/0x3C), each carrying its size (a triangle's UV pairs
+//       sit one place ahead of its vertices); after the magic section
 //       an 8-bit texture: u32 size, u8 version, u8 w/2, u8 h/2, u8 _, a
 //       15-bit palette, then w*h indices.
 //  SEQ  u16 slots, u8 bones; u32 slot offset (+8) at 0xC; 10+4*bones byte
@@ -128,6 +129,19 @@ struct Face {
   uint8_t tex = 0;              // 0: the model's texture, 1: the weapon's
 };
 
+// A triangle's UV pairs are stored one place ahead of its vertices: vertex
+// k takes pair k + 1 (mod 3). The game's own GP0 for Ashley (Status screen),
+// his weapon and the same-bone faces of every SHP/ZUD model agree; quads
+// keep file order.
+void pairTriangleUvs(Face &f) {
+  if (f.n != 3)
+    return;
+  const uint8_t u0 = f.u[0], t0 = f.t[0];
+  f.u[0] = f.u[1], f.t[0] = f.t[1];
+  f.u[1] = f.u[2], f.t[1] = f.t[2];
+  f.u[2] = u0, f.t[2] = t0;
+}
+
 struct Model {
   std::vector<int> boneLen, boneParent;
   std::vector<int> vertBone;
@@ -214,6 +228,7 @@ std::optional<Model> parseShp(const uint8_t *data, size_t size) {
     }
     if (len < 16)
       return std::nullopt;
+    pairTriangleUvs(f);
     bool inRange = true;
     for (int k = 0; k < f.n; ++k)
       inRange = inRange && f.v[k] < nv;
@@ -245,9 +260,9 @@ std::optional<Model> parseShp(const uint8_t *data, size_t size) {
 // the faces; 0x10-byte bones from 0x50 (s32 length, s8 parent); faces as the
 // SHP's first kind. The texture: u32, flags, w/2, h/2, a size code (48:
 // 16 shared colours + 32 per material palette; 96: 32 + 64), the shared
-// colours, seven material palettes and the 8-bit texels. Palette 0 is
-// the shared colours then the first material's.
-std::optional<Model> parseWep(const uint8_t *data, size_t size) {
+// colours, seven material palettes and the 8-bit texels. The CLUT the game
+// builds is the shared colours then one material's palette (`material`).
+std::optional<Model> parseWep(const uint8_t *data, size_t size, int material) {
   Reader r(data, size);
   if (size < 0x60 || std::memcmp(data, "H01", 3) != 0)
     return std::nullopt;
@@ -296,6 +311,7 @@ std::optional<Model> parseWep(const uint8_t *data, size_t size) {
     }
     if (len < 16)
       return std::nullopt;
+    pairTriangleUvs(f);
     if (inRange)
       m.faces.push_back(f);
     o += len;
@@ -310,8 +326,9 @@ std::optional<Model> parseWep(const uint8_t *data, size_t size) {
   for (size_t i = 0; i < common; ++i)
     m.palette.push_back(r.u16(q + 2 * i));
   q += 2 * common;
+  const size_t mat = static_cast<size_t>(std::clamp(material, 0, 6));
   for (size_t i = 0; i < per; ++i)
-    m.palette.push_back(r.u16(q + 2 * i));
+    m.palette.push_back(r.u16(q + 2 * (per * mat + i)));
   q += 2 * per * 7;
   const size_t pixels = static_cast<size_t>(m.texW) * m.texH;
   if (!r.has(q, pixels) || m.faces.empty())
@@ -399,6 +416,9 @@ std::vector<V3> posed(const Model &m, const Frames &f) {
 // (22, whose pose in the animation turns the blade). Its faces join the body's,
 // drawn with the second texture.
 constexpr int kWeaponBone = 22;
+// The material palette of the weapon Ashley starts with: the game's CLUT
+// for OBJ/10.WEP on the Status screen is the shared colours + palette 1.
+constexpr int kAshleyWeaponMaterial = 1;
 void attachWeapon(Model &body, const Frames &bodyFrames, const Model &wep, std::vector<V3> &pts) {
   if (kWeaponBone >= static_cast<int>(bodyFrames.rot.size()))
     return;
@@ -899,7 +919,7 @@ std::vector<Still> renderFirstBootStills(const DiscFileReader &read, std::string
     const Frames frames = boneFrames(*m, *pose);
     std::vector<V3> pts = posed(*m, frames);
     if (weapon) {
-      if (const auto w = parseWep(weapon->data(), weapon->size()))
+      if (const auto w = parseWep(weapon->data(), weapon->size(), kAshleyWeaponMaterial))
         attachWeapon(*m, frames, *w, pts);
       else
         note(name + ": the weapon doesn't parse");
