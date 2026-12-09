@@ -302,7 +302,7 @@ bool FrameLimiter::admit(int64_t nowNs) {
   if (nowNs < nextNs_ - slackNs_)
     return false;
   nextNs_ += periodNs_;
-  if (nextNs_ + 2 * periodNs_ <= nowNs) // behind by 3+ periods: re-sync, no long catch-up burst
+  if (nextNs_ <= nowNs) // behind by a period or more: re-sync, no catch-up burst
     nextNs_ = nowNs + periodNs_;
   ++presents_;
   return true;

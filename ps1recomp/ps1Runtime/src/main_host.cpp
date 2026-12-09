@@ -2562,7 +2562,7 @@ public:
     // The frame-rate cap limits the unpaced path only (BFI / Classic
     // Framerate hold the display's rate), clamped to a known display refresh.
     const int cap = g::snapFrameCap(fs.frameCap.load(std::memory_order_relaxed));
-    const double eff = want ? 0.0 : g::effectiveFrameCap(cap, capUnclamped_ ? 0.0 : sdlHz_);
+    const double eff = (want || lockstep) ? 0.0 : g::effectiveFrameCap(cap, capUnclamped_ ? 0.0 : sdlHz_);
     if (eff != limiter_.capHz()) {
       limiter_.configure(eff);
       uPresents_ = uGuest_ = uWaited_ = 0;
@@ -2657,13 +2657,14 @@ public:
     if (limiter_.capHz() <= 0)
       return false;
     bool waited = false;
-    if (!limiter_.admit(ps1::gpu::steadyNowNs())) {
+    // Loop: an early timer wake must not turn into a second present.
+    while (!limiter_.admit(ps1::gpu::steadyNowNs())) {
       preciseSleepUntil(std::chrono::steady_clock::time_point(
           std::chrono::nanoseconds(limiter_.dueNs())));
-      limiter_.admit(ps1::gpu::steadyNowNs());
-      ++uWaited_;
       waited = true;
     }
+    if (waited)
+      ++uWaited_;
     return waited;
   }
 
