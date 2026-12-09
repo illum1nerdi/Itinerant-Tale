@@ -56,6 +56,13 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCALE = 0.01  # metres per game unit
 
 
+def tri_uvs(uv):
+    """A triangle's UV pairs are stored one place ahead of its vertices:
+    vertex k takes pair k + 1 (mod 3), as the game's own GP0 packets for
+    Ashley and his weapon show. Quads keep file order."""
+    return uv[1:] + uv[:1] if len(uv) == 3 else uv
+
+
 class Wep:
     """A parsed weapon: bones [(length, parent, group)], groups [(bone, end)],
     vertices [(x, y, z, bone)] in bone space, faces [(verts, uvs, flags)]."""
@@ -92,7 +99,7 @@ class Wep:
             if not n or size != (16 if n == 3 else 20):
                 raise ValueError(f"face kind {kind:#x} size {size} at {p - base:#x}")
             vi = [v // 4 for v in struct.unpack_from(f"<{n}H", d, p + 4)]
-            uv = [(d[p + 4 + 2 * n + 2 * k], d[p + 5 + 2 * n + 2 * k]) for k in range(n)]
+            uv = tri_uvs([(d[p + 4 + 2 * n + 2 * k], d[p + 5 + 2 * n + 2 * k]) for k in range(n)])
             if any(v >= len(self.verts) for v in vi):
                 raise ValueError("face vertex out of range")
             self.faces.append((vi, uv, flags))
@@ -139,11 +146,11 @@ def parse_face(d: bytes, p: int):
     if (kind, size) in ((0x24, 16), (0x2C, 20)):
         n = 3 if kind == 0x24 else 4
         vi = [v // 4 for v in struct.unpack_from(f"<{n}H", d, p + 4)]
-        uv = [(d[p + 4 + 2 * n + 2 * k], d[p + 5 + 2 * n + 2 * k]) for k in range(n)]
+        uv = tri_uvs([(d[p + 4 + 2 * n + 2 * k], d[p + 5 + 2 * n + 2 * k]) for k in range(n)])
         return size, vi, uv, d[p + 2], None
     if p + 16 <= len(d) and d[p + 11] == 0x34 and d[p + 15] == 0x18:
         vi = [v // 4 for v in struct.unpack_from("<3H", d, p)]
-        uv = [(d[p + 6], d[p + 7]), (d[p + 20], d[p + 21]), (d[p + 22], d[p + 23])]
+        uv = tri_uvs([(d[p + 6], d[p + 7]), (d[p + 20], d[p + 21]), (d[p + 22], d[p + 23])])
         col = [tuple(d[p + q:p + q + 3]) for q in (8, 12, 16)]
         return 24, vi, uv, d[p + 19], col
     if p + 16 <= len(d) and d[p + 11] == 0x3C and d[p + 15] == 0x20:

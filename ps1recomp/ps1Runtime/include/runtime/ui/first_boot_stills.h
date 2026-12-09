@@ -62,7 +62,7 @@ bool saveStills(const std::filesystem::path &file, uint64_t key, const std::vect
 bool loadStills(const std::filesystem::path &file, uint64_t key, std::vector<Still> &stills);
 /// The renderer's version, part of the cache key: bump it when the stills
 /// would look different.
-constexpr uint32_t kStillsVersion = 3; // 3: the SHP texture read at its true offset (Ashley's face); 2: only Original
+constexpr uint32_t kStillsVersion = 4; // 4: triangle UVs paired as the game does (vertex k, pair k+1); 3: the SHP texture read at its true offset (Ashley's face); 2: only Original
 
 /// Draws `s` 1:1 into a window frame at (x, y), w x h, cropped about its
 /// centre to fit.
