@@ -30,6 +30,7 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 - **2026-12-08: title SETTINGS label looks off.** The "ngs" letters are visibly squashed and don't match the others; use "Config" instead (fits without squashing). Dispatched: CONFIG label, f cut from the game's e, g scaled uniformly from G.
 
 ## Questions for the user
+- **Controls labels (2026-12-09, merge 112):** (a) hide the "Unused" row (L3: the game never reads it)? (b) Start and R3 do the same thing in the game code (first-person look), but the rows say "Free-Look" and "First Person"; give both one label?
 
 - **Text-pack auto-wrap overflow (2026-12-08; `C:\tmp\textwrap.png`, local, last frame):** when a translated line wraps to more rows than its balloon holds, the extra row now falls below the balloon (with a warning; `tools/text_wrap.py check` flags it). Should the runtime move the overflow onto a new page (an extra button press the original script never had), or keep it as the pack author\'s job to shorten?
 - *Answered (disk, 2026-12-08):* prune merged and stale worktrees and old runs routinely, not urgently; check free space before dispatching (now in docs/loop-runbook.md step 2).
