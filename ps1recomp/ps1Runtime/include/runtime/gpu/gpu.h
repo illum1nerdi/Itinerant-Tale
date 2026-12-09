@@ -16,6 +16,7 @@
 #include "runtime/gpu/widescreen.h"
 #include "runtime/gpu/texture_replace.h"
 #include "runtime/gpu/model_replace.h"
+#include <algorithm>
 #include <unordered_map>
 #include <unordered_set>
 #include <string>
@@ -187,8 +188,15 @@ public:
   // order, so the game thread only queues it. Default on; PS1_SHADOW_THREAD=0
   // (or setShadowThread(false), before setInternalRes) keeps the inline path.
   // The picture is the same either way, sample for sample.
-  void setShadowThread(bool on) { shadowThreadWanted_ = on; }
+  // The pass is split over K worker threads by bands of VRAM rows (each owns
+  // the rows y % K == its id; all see every job in order), still sample for
+  // sample the same. K = min(hardware threads - 2, 4) by default (at least
+  // 1); PS1_SHADOW_THREADS=K overrides it (1 = a single worker, 0 = inline).
+  void setShadowThread(bool on) { shadowThreadsWanted_ = on ? defaultShadowThreads() : 0; }
+  void setShadowThreads(int k) { shadowThreadsWanted_ = std::clamp(k, 0, 8); }
   bool shadowThread() const { return sq_ != nullptr; }
+  int shadowThreadCount() const { return shadowThreadsRunning_; }
+  static int defaultShadowThreads();
   // Waits until the worker has drained its queue (game thread). Everything
   // that reads or swaps the shadow buffers outside the queue calls it.
   void shadowJoin();
@@ -666,7 +674,8 @@ private:
     uint16_t oldv, newv;
   };
   std::unique_ptr<ShadowQ> sq_;
-  bool shadowThreadWanted_ = true;
+  int shadowThreadsWanted_ = defaultShadowThreads(); // 0: inline
+  int shadowThreadsRunning_ = 0;
   // The producer (the thread that last logged a plot or queued a polygon): a
   // snapshot from it flushes the log first; one from another thread (tests)
   // waits for what is queued and leaves the log alone.
@@ -675,7 +684,10 @@ private:
     return sqOwner_.load(std::memory_order_relaxed) ==
            std::hash<std::thread::id>{}(std::this_thread::get_id());
   }
-  std::vector<Color16> wv_;
+  // One VRAM copy per worker (each replays the whole log, so no worker waits
+  // on another; they all agree once the queue is drained: [0] is the one
+  // the snapshot reads).
+  std::vector<std::vector<Color16>> wvs_;
   std::vector<PlotRec> plotLog_;
   int plotMinX_ = 0, plotMaxX_ = -1, plotMinY_ = 0, plotMaxY_ = -1; // the log's rows and columns
   void logPlot(uint32_t idx, uint16_t old, uint16_t nw, bool retag, bool check) {
@@ -800,6 +812,10 @@ private:
     int wmx = 0, wmy = 0, wox = 0, woy = 0; // E2 texture window (mask, offset & mask)
     int rawOx = 0, rawOy = 0;               // ... and the offsets as set
     bool live = true; // the game thread's own pass (a room's depth may apply)
+    // A shadow worker draws only the rows of 1x pixels y % bandK == bandId
+    // (a block lies in one row: its tag, its samples and its materialising
+    // belong to one band).
+    int bandK = 1, bandId = 0;
   };
   RasterEnv liveEnv() const;
   void rasterShadow(const HiResTri &tri, const RasterTarget &t, const RasterEnv &env);
