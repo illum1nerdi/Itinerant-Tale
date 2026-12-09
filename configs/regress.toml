@@ -1588,6 +1588,8 @@ expect = ['\[display\] widescreen 16:9 \(428 wide\)', 'wait:0x800F1880=40/600 me
 # must show the snow (secondary pixel check, see check_snow).
 [[checkpoint.snow]]
 name = "snow in both margins"
+min_left = 6
+min_right = 16
 
 # The same at 4:3: the wide pass is off, so there is no wrap counter at all.
 [[checkpoint]]
