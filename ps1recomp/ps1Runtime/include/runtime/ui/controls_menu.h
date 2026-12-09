@@ -5,7 +5,8 @@
 // player picks a row and presses the new input. Built on the menu toolkit (runtime/ui/menu.h).
 //
 // This is the screen's logic only. The host feeds it the menu Actions (Up,
-// Down, Left/Right to pick the controller or keyboard cell, Confirm, Back)
+// Down, Left/Right to pick the controller or keyboard cell, Confirm, Back,
+// and Clear (Delete / Square) to unbind the highlighted cell)
 // while it is browsing, and the raw key or controller button while it is
 // waiting for one (capturing()); after each change (takeChanged()) it saves
 // bindings() to controls.toml (Bindings::controlsToml) and uses them from
@@ -74,6 +75,8 @@ public:
 
 private:
   Row row(int index) const;
+  /// Action::Clear on the highlighted cell: unbinds it (or says why not).
+  void clearCell();
   void startCapture();
   void cancelCapture(const std::string &why);
   void finishRebind(const input::Bindings::RebindOutcome &o, const std::string &name);

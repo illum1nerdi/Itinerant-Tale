@@ -698,3 +698,115 @@ TEST(ControlsScreen, ReachableFromSettingsControllerPage) {
   EXPECT_FALSE(s.takeControlsRequest()) << "once";
   EXPECT_FALSE(s.finished());
 }
+
+// --- Unbinding (the clear action) ------------------------------------------------
+
+TEST(Unbind, ClearsEveryInputOfAButtonAndTheFileRoundTrips) {
+  const Bindings base = Bindings::defaults();
+  Bindings b = base;
+  ASSERT_NE(b.keyFor(BTN_SELECT), SDLK_UNKNOWN);
+  EXPECT_TRUE(b.clearKey(BTN_SELECT)) << "Select had two keys";
+  EXPECT_EQ(b.keyFor(BTN_SELECT), SDLK_UNKNOWN);
+  EXPECT_EQ(b.key(SDLK_BACKSPACE), 0);
+  EXPECT_FALSE(b.clearKey(BTN_SELECT)) << "already none";
+  EXPECT_TRUE(b.clearPad(BTN_SQUARE));
+  EXPECT_EQ(b.padButtonFor(BTN_SQUARE), -1);
+  EXPECT_EQ(promptIconName(b, BTN_SQUARE, false), "") << "no icon: the game's own stays";
+  EXPECT_EQ(promptIconName(b, BTN_SELECT, true), "");
+  EXPECT_TRUE(b.clearFastForwardKey());
+  EXPECT_TRUE(b.clearFastForwardPad());
+  EXPECT_FALSE(b.clearFastForwardPad());
+
+  const std::string text = b.controlsToml("", base);
+  EXPECT_TRUE(contains(text, "= \"none\"")) << text;
+  Bindings back = base;
+  std::vector<std::string> errors;
+  back.applyToml(text, errors);
+  EXPECT_TRUE(errors.empty()) << (errors.empty() ? "" : errors.front());
+  EXPECT_TRUE(back.sameLayout(b)) << text;
+  EXPECT_EQ(back.keyFor(BTN_SELECT), SDLK_UNKNOWN);
+  EXPECT_EQ(back.padButtonFor(BTN_SQUARE), -1);
+  EXPECT_EQ(back.fastForwardKey, SDLK_UNKNOWN);
+  EXPECT_EQ(back.fastForwardButton, -1);
+}
+
+TEST(Unbind, DeleteIsReservedForClearing) {
+  Bindings b = Bindings::defaults();
+  EXPECT_EQ(b.rebindKey(BTN_CROSS, SDLK_DELETE).why, Bindings::Reserved::Clear);
+  EXPECT_EQ(b.rebindFastForwardKey(SDLK_DELETE).result, Bindings::Rebind::Reserved);
+}
+
+TEST(Unbind, TheMenuEssentials) {
+  for (const uint16_t e : {BTN_UP, BTN_DOWN, BTN_LEFT, BTN_RIGHT, BTN_CROSS, BTN_CIRCLE, BTN_START})
+    EXPECT_TRUE(Bindings::isMenuEssential(e)) << e;
+  EXPECT_FALSE(Bindings::isMenuEssential(BTN_SQUARE));
+}
+
+TEST(ControlsScreen, ClearUnbindsTheHighlightedCellAndShowsNone) {
+  auto m = menu(false);
+  goTo(m, rowOf(BTN_SQUARE));
+  m.handle(Action::Clear);
+  EXPECT_TRUE(m.takeChanged());
+  EXPECT_EQ(m.bindings().padButtonFor(BTN_SQUARE), -1);
+  EXPECT_NE(m.bindings().keyFor(BTN_SQUARE), SDLK_UNKNOWN) << "the keyboard cell is untouched";
+  EXPECT_NE(m.status().find("cleared"), std::string::npos) << m.status();
+  const auto v = m.view({});
+  EXPECT_EQ(v.rows[rowOf(BTN_SQUARE)].icons[0].icon, "");
+  EXPECT_EQ(v.rows[rowOf(BTN_SQUARE)].icons[0].text, "None");
+  EXPECT_TRUE(v.rows[rowOf(BTN_SQUARE)].icons[0].dim);
+  m.handle(Action::Clear); // again: nothing to do, no change
+  EXPECT_FALSE(m.takeChanged());
+  EXPECT_NE(m.status().find("no input"), std::string::npos) << m.status();
+  // The keyboard cell, and fast forward.
+  m.handle(Action::Right);
+  m.handle(Action::Clear);
+  EXPECT_TRUE(m.takeChanged());
+  EXPECT_EQ(m.bindings().keyFor(BTN_SQUARE), SDLK_UNKNOWN);
+  EXPECT_EQ(m.view({}).rows[rowOf(BTN_SQUARE)].icons[1].text, "None");
+  goTo(m, ControlsMenu::kRowFastForward);
+  m.handle(Action::Clear);
+  EXPECT_EQ(m.bindings().fastForwardKey, SDLK_UNKNOWN);
+  m.handle(Action::Left);
+  m.handle(Action::Clear);
+  EXPECT_EQ(m.bindings().fastForwardButton, -1);
+  EXPECT_TRUE(m.takeChanged());
+  // A cleared cell can be bound again.
+  goTo(m, rowOf(BTN_SQUARE));
+  m.handle(Action::Right);
+  m.handle(Action::Confirm);
+  m.onKey(SDLK_g);
+  EXPECT_EQ(m.bindings().keyFor(BTN_SQUARE), SDLK_g);
+}
+
+TEST(ControlsScreen, ClearRefusesToStrandThePadInTheMenus) {
+  auto m = menu(false);
+  for (const uint16_t e : {BTN_UP, BTN_DOWN, BTN_LEFT, BTN_RIGHT, BTN_CROSS, BTN_CIRCLE, BTN_START}) {
+    goTo(m, rowOf(e));
+    m.handle(Action::Clear);
+    EXPECT_FALSE(m.takeChanged()) << e;
+    EXPECT_NE(m.bindings().padButtonFor(e), -1) << e;
+    EXPECT_NE(m.status().find("must keep"), std::string::npos) << m.status();
+  }
+  // The triggers are fixed, and Reset / Back have nothing to clear.
+  goTo(m, rowOf(BTN_L2));
+  m.handle(Action::Clear);
+  EXPECT_FALSE(m.takeChanged());
+  goTo(m, ControlsMenu::kRowReset);
+  m.handle(Action::Clear);
+  EXPECT_FALSE(m.takeChanged());
+  EXPECT_FALSE(m.finished());
+  // The keyboard cells may go: the menus' arrows, Enter and Esc are fixed.
+  goTo(m, rowOf(BTN_CROSS));
+  m.handle(Action::Right);
+  m.handle(Action::Clear);
+  EXPECT_EQ(m.bindings().keyFor(BTN_CROSS), SDLK_UNKNOWN);
+}
+
+TEST(ControlsScreen, ClearIsIgnoredWhileAPressIsAwaited) {
+  auto m = menu(false);
+  goTo(m, rowOf(BTN_SQUARE));
+  m.handle(Action::Confirm);
+  m.handle(Action::Clear);
+  EXPECT_TRUE(m.capturing());
+  EXPECT_FALSE(m.takeChanged());
+}

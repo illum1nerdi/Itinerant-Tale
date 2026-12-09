@@ -334,6 +334,7 @@ back = "Back to Settings. Changes are already saved."
 
 [controls.prompt]
 cancel = "Esc: cancel"
+clear = "Del / Square: clear"
 
 [controls.status]
 rebound = "{button} rebound."
@@ -349,6 +350,9 @@ reserved_pad = "That button is used for {use}."
 reset_confirm = "Press Confirm again to reset every binding."
 reset_done = "All bindings are back to the standard layout."
 already_default = "Already the standard layout."
+cleared = "{button} cleared."
+already_none = "{button} has no input there."
+keep_pad = "{button} must keep a controller button, or the menus can't be used."
 
 [controls.reserved]
 escape = "closing menus"
@@ -357,6 +361,7 @@ system = "the system"
 map = "the map"
 bug_report = "bug reports"
 debug_menu = "the debug menu"
+clear = "clearing a binding"
 
 [debug]
 title = "DEBUG"

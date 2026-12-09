@@ -130,7 +130,7 @@ public:
   /// What the port itself uses a key or controller button for, so it can't
   /// be bound to a pad button.
   enum class Reserved {
-    None, Escape, FunctionKey, Modifier, Map, BugReport, DebugMenu, Guide,
+    None, Escape, FunctionKey, Modifier, Map, BugReport, DebugMenu, Guide, Clear,
   };
   /// `key`'s reserved use, if any (Esc, the F-keys, Alt and the OS key, and
   /// this layout's map / bug-report / debug-menu keys). Fast forward is not
@@ -177,6 +177,21 @@ public:
   RebindOutcome rebindFastForwardPad(int sdlButton, PadFamily family = PadFamily::Generic);
   /// Makes `key` fast forward; a PS1 button that had it takes the old key.
   RebindOutcome rebindFastForwardKey(SDL_Keycode key);
+
+  /// Unbinding (the Controls screen's clear action): every controller button /
+  /// key that presses PS1 `button` goes. False when it had none. Written to
+  /// controls.toml as "none", and read back the same.
+  bool clearPad(uint16_t button);
+  bool clearKey(uint16_t button);
+  /// Fast forward's controller button / key: none. False when it had none.
+  bool clearFastForwardPad();
+  bool clearFastForwardKey();
+  /// True for a button the menus can't do without on a controller: the
+  /// d-pad, Cross, Circle (confirm and back in either layout) and Start. The
+  /// Controls screen refuses to unbind these on the controller, so a pad
+  /// player always keeps a way to move, confirm and go back. (The keyboard
+  /// always has the arrows, Enter and Esc in the host's menus.)
+  static bool isMenuEssential(uint16_t button);
 
   /// Puts the keyboard and controller layout back to `baseline`'s (the
   /// built-in layout plus the game's own defaults), the fast-forward key and
