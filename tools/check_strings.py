@@ -108,6 +108,12 @@ def flatten(prefix: str, node, out: dict):
         out[prefix] = node
 
 
+# Non-English work is on hold (user, 2026-12-08). Until it resumes, an id missing
+# from a translation is a note, not a failure: the runtime falls back to English
+# (ui/strings.cpp lookup). Set to False when translation work resumes.
+TRANSLATIONS_ON_HOLD = True
+NOTES: list = []
+
 def check_languages(en: dict) -> list:
     """Every translation has every id, the same placeholders, and drawable text."""
     problems = []
@@ -129,7 +135,7 @@ def check_languages(en: dict) -> list:
         flatten("", doc, ids)
         for i in sorted(en):
             if i not in ids:
-                problems.append(f"{path.name}: {i}: missing")
+                (NOTES if TRANSLATIONS_ON_HOLD else problems).append(f"{path.name}: {i}: missing")
             elif not set(ph(ids[i])) <= set(ph(en[i])):
                 # (a translation may leave one out when its wording doesn't need it)
                 problems.append(f"{path.name}: {i}: placeholders {ph(ids[i])} not in {ph(en[i])}")
@@ -221,6 +227,8 @@ def main() -> int:
 
     for p in problems:
         print(p)
+    if NOTES and not a.quiet:
+        print(f"note: {len(NOTES)} translation id(s) missing (English is used; translations on hold)")
     if not a.quiet:
         print(f"check_strings: {len(ids)} ids, {len(files)} source files, "
               f"{len(problems)} problem(s)")
