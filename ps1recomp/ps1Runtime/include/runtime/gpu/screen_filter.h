@@ -155,6 +155,10 @@ struct FilterSettings {
   /// The Geometry setting (GPU::setPreciseGeometry): Clean (true, the
   /// default) or Original. Switches live.
   std::atomic<bool> preciseGeometry{true};
+  /// Texture filtering (GPU::setTextureFilter): false = Off (nearest, the
+  /// original look), true = Bilinear on 3D polygons at an internal resolution
+  /// above 1x. Switches live.
+  std::atomic<bool> textureFilter{false};
   /// The internal resolution, 1..4 (GPU::setInternalRes): read at start-up
   /// only (PS1_INTERNAL_RES overrides it).
   std::atomic<int> internalRes{1};

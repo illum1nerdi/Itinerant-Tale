@@ -51,6 +51,7 @@ struct PortSettings {
   float brightness = 0.0f;
   float gamma = 1.0f;
   gpu::DitherStyle dithering = gpu::DitherStyle::Original;
+  bool textureFilter = false; // Bilinear on 3D at 2x-4x (live)
   bool geometryClean = true; // Clean (sub-pixel, perspective) or Original
   int internalRes = 1; // 1..4; applied live
   int aspectRatio = 0; // a gpu::AspectRatio; takes effect on the next start
@@ -121,7 +122,7 @@ public:
     // Video
     DisplayMode, Scaling, Overscan, Filter, Scanlines, Signal, Curvature, Glow, Brightness,
     Gamma, Dither,
-    InternalRes, Geometry, Aspect, TexturePack, ClassicFramerate, Bfi, BfiRatio, BfiBoost,
+    InternalRes, Geometry, TextureFilter, Aspect, TexturePack, ClassicFramerate, Bfi, BfiRatio, BfiBoost,
     BfiWarning, // a line, not a setting: shown while black frame insertion is on
     // Audio
     Volume, FastForwardAudio, SoundMode, // SoundMode: the game's stereo / mono

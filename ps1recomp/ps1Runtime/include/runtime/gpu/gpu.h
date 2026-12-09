@@ -214,6 +214,10 @@ public:
   // own samples (the 4x4 pattern at the output pixel size) instead of by
   // the 1x pixel. Takes effect from the next polygon.
   void setHiResDither(bool on) { hrDither_.store(on, std::memory_order_relaxed); }
+  // Texture filtering (Settings "Texture filtering"): bilinear taps on
+  // textured 3D polygons in the N x shadow pass (CLUT-aware, holes kept).
+  void setTextureFilter(bool on) { texFilter_.store(on, std::memory_order_relaxed); }
+  bool textureFilter() const { return texFilter_.load(std::memory_order_relaxed); }
   bool hiResDither() const { return hrDither_.load(std::memory_order_relaxed); }
   // Diagnostics (PS1_PRESENT_TIMING): the time the shadow pass took since
   // the last call, in nanoseconds. Enable before the game thread starts.
@@ -637,6 +641,7 @@ private:
   bool hrRetagCheck_ = false; // the shadow pass was a Clean-geometry one
   std::atomic<bool> pgxp_{false};
   std::atomic<bool> hrDither_{false};
+  std::atomic<bool> texFilter_{false};
   bool hrTiming_ = false;
   mutable std::atomic<uint64_t> hrNanos_{0};
   std::atomic<uint64_t> hrPolys3D_{0}, hrPolysPrecise_{0}, hrPolysMixed_{0};
