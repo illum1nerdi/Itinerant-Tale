@@ -1,0 +1,1178 @@
+# Frozen PsyQ library matches for the interpreter metadata (addresses and names only).
+#
+# These tables used to come from ps1Analyzer's PsyQ signature matcher (run by
+# tools/regen.py). The analyzer is archived (git tag archive/recompiler-2026-12-08);
+# tools/gen_metadata.py copies this file into generated/vagrant_story_recomp.toml.
+# Edit it by hand to change a match. `hle = false` entries are library functions
+# the game runs from its own code (configs/hle_disable.txt lists the ones turned off;
+# the generator applies that list on top). configs/hle_enable.txt adds matches the
+# analyzer missed.
+#
+# [[stubs]] are read only by the PS1_DIFF differential test (dead once the
+# recompiled CPU is removed).
+
+[[hle_functions]]
+subsystem = "GTE"
+hle = false
+stub_type = "stub"
+library = "libgte"
+name = "libgte_InitGeom"
+address = "0x80011C44"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = false
+stub_type = "recompile"
+library = "libgte"
+name = "libgte__patch_gte"
+address = "0x80011CCC"
+
+[[hle_functions]]
+subsystem = "CD-ROM"
+hle = false
+stub_type = "recompile"
+library = "libcd"
+name = "libcd_CdDataCallback"
+address = "0x8001E594"
+
+[[hle_functions]]
+subsystem = "CD-ROM"
+hle = false
+stub_type = "recompile"
+library = "libcd"
+name = "libcd_CdDataCallback"
+address = "0x8001EAD4"
+
+[[hle_functions]]
+subsystem = "VSync"
+hle = false
+stub_type = "stub"
+library = "libetc"
+name = "libetc_VSyncCallback"
+address = "0x8001F964"
+
+[[hle_functions]]
+subsystem = "VSync"
+hle = false
+stub_type = "recompile"
+library = "libetc"
+name = "libetc_startIntrVSync"
+address = "0x8001FF94"
+
+[[hle_functions]]
+subsystem = "VSync"
+hle = false
+stub_type = "recompile"
+library = "libetc"
+name = "libetc_setIntrVSync"
+address = "0x80020058"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = true
+stub_type = "recompile"
+library = "libetc"
+name = "libetc_GetVideoMode"
+address = "0x80020368"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = false
+stub_type = "recompile"
+library = "libcd"
+name = "libcd_StSetRing"
+address = "0x80020384"
+
+[[hle_functions]]
+subsystem = "CD-ROM"
+hle = false
+stub_type = "recompile"
+library = "libcd"
+name = "libcd_CdReset"
+address = "0x800203F0"
+
+[[hle_functions]]
+subsystem = "CD-ROM"
+hle = false
+stub_type = "stub"
+library = "libcd"
+name = "libcd_CdControl"
+address = "0x80020560"
+
+[[hle_functions]]
+subsystem = "CD-ROM"
+hle = false
+stub_type = "recompile"
+library = "libcd"
+name = "libcd_CdControlF"
+address = "0x8002069C"
+
+[[hle_functions]]
+subsystem = "CD-ROM"
+hle = false
+stub_type = "stub"
+library = "libcd"
+name = "libcd_CdControlB"
+address = "0x800207D0"
+
+[[hle_functions]]
+subsystem = "CD-ROM"
+hle = false
+stub_type = "recompile"
+library = "libcd"
+name = "libcd_CdMix"
+address = "0x8002091C"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = false
+stub_type = "recompile"
+library = "libcd"
+name = "libcd_CD_sync"
+address = "0x80020F28"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = false
+stub_type = "recompile"
+library = "libcd"
+name = "libcd_CD_ready"
+address = "0x800211A8"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = false
+stub_type = "recompile"
+library = "libcd"
+name = "libcd_CD_cw"
+address = "0x80021470"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = false
+stub_type = "recompile"
+library = "libcd"
+name = "libcd_CD_vol"
+address = "0x8002187C"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = false
+stub_type = "recompile"
+library = "libcd"
+name = "libcd_CD_flush"
+address = "0x80021904"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = false
+stub_type = "recompile"
+library = "libcd"
+name = "libcd_CD_initvol"
+address = "0x800219D8"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = false
+stub_type = "recompile"
+library = "libcd"
+name = "libcd_CD_initintr"
+address = "0x80021AC8"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = false
+stub_type = "recompile"
+library = "libcd"
+name = "libcd_CD_init"
+address = "0x80021B14"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = true
+stub_type = "recompile"
+library = "libcd"
+name = "libcd_CD_datasync"
+address = "0x80021CF4"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = false
+stub_type = "recompile"
+library = "libcd"
+name = "libcd_CD_getsector"
+address = "0x80021E5C"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = false
+stub_type = "recompile"
+library = "libcd"
+name = "libcd_CD_getsector2"
+address = "0x80021F5C"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = false
+stub_type = "recompile"
+library = "libcd"
+name = "libcd_StClearRing"
+address = "0x80022134"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = false
+stub_type = "recompile"
+library = "libcd"
+name = "libcd_StUnSetRing"
+address = "0x80022194"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = false
+stub_type = "recompile"
+library = "libcd"
+name = "libcd_data_ready_callback"
+address = "0x80022214"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = false
+stub_type = "recompile"
+library = "libcd"
+name = "libcd_StGetBackloc"
+address = "0x800222A0"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = false
+stub_type = "recompile"
+library = "libcd"
+name = "libcd_StSetStream"
+address = "0x80022304"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = false
+stub_type = "recompile"
+library = "libcd"
+name = "libcd_StFreeRing"
+address = "0x80022394"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = false
+stub_type = "recompile"
+library = "libcd"
+name = "libcd_init_ring_status"
+address = "0x80022444"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = false
+stub_type = "recompile"
+library = "libcd"
+name = "libcd_StGetNext"
+address = "0x80022484"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = false
+stub_type = "recompile"
+library = "libcd"
+name = "libcd_StSetMask"
+address = "0x80022544"
+
+[[hle_functions]]
+subsystem = "CD-ROM"
+hle = false
+stub_type = "passthrough"
+library = "libcd"
+name = "libcd_CdIntToPos"
+address = "0x80023054"
+
+[[hle_functions]]
+subsystem = "CD-ROM"
+hle = false
+stub_type = "recompile"
+library = "libcd"
+name = "libcd_CdMix"
+address = "0x800258E4"
+
+[[hle_functions]]
+subsystem = "CD-ROM"
+hle = false
+stub_type = "passthrough"
+library = "libcd"
+name = "libcd_CdIntToPos"
+address = "0x80025964"
+
+[[hle_functions]]
+subsystem = "CD-ROM"
+hle = false
+stub_type = "passthrough"
+library = "libcd"
+name = "libcd_CdPosToInt"
+address = "0x80025A68"
+
+[[hle_functions]]
+subsystem = "Controller"
+hle = false
+stub_type = "recompile"
+library = "libetc"
+name = "libetc_PadStop"
+address = "0x80026238"
+
+[[hle_functions]]
+subsystem = "Memory"
+hle = true
+stub_type = "passthrough"
+library = "libapi"
+name = "libapi_InitHeap"
+address = "0x80026864"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = false
+stub_type = "recompile"
+library = "libapi"
+name = "libapi_FlushCache"
+address = "0x80026874"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = true
+stub_type = "recompile"
+library = "libapi"
+name = "libapi__96_remove"
+address = "0x8002689C"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = false
+stub_type = "recompile"
+library = "libapi"
+name = "libapi_SystemError"
+address = "0x800268B4"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = true
+stub_type = "recompile"
+library = "libapi"
+name = "libapi_DeliverEvent"
+address = "0x800268C4"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = true
+stub_type = "recompile"
+library = "libapi"
+name = "libapi_OpenEvent"
+address = "0x800268D4"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = true
+stub_type = "recompile"
+library = "libapi"
+name = "libapi_CloseEvent"
+address = "0x800268E4"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = false
+stub_type = "recompile"
+library = "libapi"
+name = "libapi_WaitEvent"
+address = "0x800268F4"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = true
+stub_type = "recompile"
+library = "libapi"
+name = "libapi_TestEvent"
+address = "0x80026904"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = true
+stub_type = "recompile"
+library = "libapi"
+name = "libapi_EnableEvent"
+address = "0x80026914"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = true
+stub_type = "recompile"
+library = "libapi"
+name = "libapi_DisableEvent"
+address = "0x80026924"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = true
+stub_type = "recompile"
+library = "libapi"
+name = "libapi_ReturnFromException"
+address = "0x80026934"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = false
+stub_type = "recompile"
+library = "libapi"
+name = "libapi_ResetEntryInt"
+address = "0x80026944"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = true
+stub_type = "recompile"
+library = "libapi"
+name = "libapi_HookEntryInt"
+address = "0x80026954"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = false
+stub_type = "recompile"
+library = "libapi"
+name = "libapi_UnDeliverEvent"
+address = "0x80026964"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = true
+stub_type = "recompile"
+library = "libapi"
+name = "libapi_EnterCriticalSection"
+address = "0x80026974"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = true
+stub_type = "recompile"
+library = "libapi"
+name = "libapi_ExitCriticalSection"
+address = "0x80026984"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = true
+stub_type = "recompile"
+library = "libapi"
+name = "libapi_open"
+address = "0x80026994"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = true
+stub_type = "recompile"
+library = "libapi"
+name = "libapi_read"
+address = "0x800269A4"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = true
+stub_type = "recompile"
+library = "libapi"
+name = "libapi_write"
+address = "0x800269B4"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = true
+stub_type = "recompile"
+library = "libapi"
+name = "libapi_close"
+address = "0x800269C4"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = true
+stub_type = "recompile"
+library = "libapi"
+name = "libapi_nextfile"
+address = "0x800269D4"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = false
+stub_type = "recompile"
+library = "libapi"
+name = "libapi_rename"
+address = "0x800269E4"
+
+[[hle_functions]]
+subsystem = "VSync"
+hle = true
+stub_type = "stub"
+library = "libapi"
+name = "libapi_ChangeClearPAD"
+address = "0x80026A04"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = true
+stub_type = "recompile"
+library = "libapi"
+name = "libapi_ChangeClearRCnt"
+address = "0x80026A14"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = true
+stub_type = "recompile"
+library = "libapi"
+name = "libapi_SetRCnt"
+address = "0x80026A24"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = false
+stub_type = "recompile"
+library = "libapi"
+name = "libapi_GetRCnt"
+address = "0x80026AC0"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = true
+stub_type = "recompile"
+library = "libapi"
+name = "libapi_StartRCnt"
+address = "0x80026AF8"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = true
+stub_type = "recompile"
+library = "libapi"
+name = "libapi_StopRCnt"
+address = "0x80026B28"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = false
+stub_type = "recompile"
+library = "libapi"
+name = "libapi_ResetRCnt"
+address = "0x80026B5C"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = true
+stub_type = "recompile"
+library = "libgpu"
+name = "libgpu_SetDumpFnt"
+address = "0x80027854"
+
+[[hle_functions]]
+subsystem = "Graphics"
+hle = true
+stub_type = "stub"
+library = "libgpu"
+name = "libgpu_FntLoad"
+address = "0x80027894"
+
+[[hle_functions]]
+subsystem = "Graphics"
+hle = true
+stub_type = "stub"
+library = "libgpu"
+name = "libgpu_FntOpen"
+address = "0x80027934"
+
+[[hle_functions]]
+subsystem = "Graphics"
+hle = true
+stub_type = "stub"
+library = "libgpu"
+name = "libgpu_FntFlush"
+address = "0x80027BEC"
+
+[[hle_functions]]
+subsystem = "Graphics"
+hle = true
+stub_type = "skip"
+library = "libgpu"
+name = "libgpu_FntPrint"
+address = "0x80027F08"
+
+[[hle_functions]]
+subsystem = "Graphics"
+hle = true
+stub_type = "stub"
+library = "libgpu"
+name = "libgpu_ResetGraph"
+address = "0x800282D4"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = false
+stub_type = "recompile"
+library = "libgpu"
+name = "libgpu_SetGraphDebug"
+address = "0x80028448"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = false
+stub_type = "recompile"
+library = "libgpu"
+name = "libgpu_SetGraphQueue"
+address = "0x800284A4"
+
+[[hle_functions]]
+subsystem = "VSync"
+hle = true
+stub_type = "recompile"
+library = "libgpu"
+name = "libgpu_DrawSyncCallback"
+address = "0x80028558"
+
+[[hle_functions]]
+subsystem = "Graphics"
+hle = true
+stub_type = "stub"
+library = "libgpu"
+name = "libgpu_SetDispMask"
+address = "0x800285B8"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = true
+stub_type = "recompile"
+library = "libgpu"
+name = "libgpu_ClearImage"
+address = "0x800287D4"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = false
+stub_type = "recompile"
+library = "libgpu"
+name = "libgpu_ClearImage2"
+address = "0x80028864"
+
+[[hle_functions]]
+subsystem = "Graphics"
+hle = true
+stub_type = "stub"
+library = "libgpu"
+name = "libgpu_MoveImage"
+address = "0x800289BC"
+
+[[hle_functions]]
+subsystem = "Graphics"
+hle = false
+stub_type = "stub"
+library = "libgpu"
+name = "libgpu_ClearOTag"
+address = "0x80028A74"
+
+[[hle_functions]]
+subsystem = "Graphics"
+hle = false
+stub_type = "stub"
+library = "libgpu"
+name = "libgpu_ClearOTagR"
+address = "0x80028B3C"
+
+[[hle_functions]]
+subsystem = "Graphics"
+hle = true
+stub_type = "stub"
+library = "libgpu"
+name = "libgpu_DrawPrim"
+address = "0x80028BE8"
+
+[[hle_functions]]
+subsystem = "Graphics"
+hle = true
+stub_type = "stub"
+library = "libgpu"
+name = "libgpu_DrawOTag"
+address = "0x80028C44"
+
+[[hle_functions]]
+subsystem = "Graphics"
+hle = true
+stub_type = "stub"
+library = "libgpu"
+name = "libgpu_PutDrawEnv"
+address = "0x80028CB4"
+
+[[hle_functions]]
+subsystem = "Graphics"
+hle = false
+stub_type = "stub"
+library = "libgpu"
+name = "libgpu_DrawOTagEnv"
+address = "0x80028D74"
+
+[[hle_functions]]
+subsystem = "Graphics"
+hle = true
+stub_type = "stub"
+library = "libgpu"
+name = "libgpu_PutDispEnv"
+address = "0x80028E80"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = false
+stub_type = "recompile"
+library = "libgpu"
+name = "libgpu_GetODE"
+address = "0x800293AC"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = false
+stub_type = "recompile"
+library = "libgpu"
+name = "libgpu_SetDrawArea"
+address = "0x800293DC"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = false
+stub_type = "recompile"
+library = "libgpu"
+name = "libgpu_SetDrawOffset"
+address = "0x8002945C"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = false
+stub_type = "recompile"
+library = "libgpu"
+name = "libgpu__param"
+address = "0x8002A394"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = true
+stub_type = "recompile"
+library = "libgpu"
+name = "libgpu__addque"
+address = "0x8002A3C4"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = false
+stub_type = "recompile"
+library = "libgpu"
+name = "libgpu_set_alarm"
+address = "0x8002AB84"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = false
+stub_type = "recompile"
+library = "libgpu"
+name = "libgpu_MoveImage2"
+address = "0x8002AF74"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = false
+stub_type = "recompile"
+library = "libgpu"
+name = "libgpu_DrawOTag2"
+address = "0x8002B0B8"
+
+[[hle_functions]]
+subsystem = "Graphics"
+hle = true
+stub_type = "recompile"
+library = "libapi"
+name = "libapi_GPU_cw"
+address = "0x8002B204"
+
+[[hle_functions]]
+subsystem = "Graphics"
+hle = false
+stub_type = "stub"
+library = "libgpu"
+name = "libgpu_LoadTPage"
+address = "0x8002B214"
+
+[[hle_functions]]
+subsystem = "Graphics"
+hle = false
+stub_type = "stub"
+library = "libgpu"
+name = "libgpu_SetDefDrawEnv"
+address = "0x8002B374"
+
+[[hle_functions]]
+subsystem = "Graphics"
+hle = false
+stub_type = "stub"
+library = "libgpu"
+name = "libgpu_SetDefDispEnv"
+address = "0x8002B434"
+
+[[hle_functions]]
+subsystem = "Graphics"
+hle = false
+stub_type = "stub"
+library = "libgpu"
+name = "libgpu_GetTPage"
+address = "0x8002B474"
+
+[[hle_functions]]
+subsystem = "Graphics"
+hle = false
+stub_type = "stub"
+library = "libgpu"
+name = "libgpu_GetClut"
+address = "0x8002B4B4"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = false
+stub_type = "recompile"
+library = "libgpu"
+name = "libgpu_AddPrim"
+address = "0x8002B4D4"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = false
+stub_type = "recompile"
+library = "libgpu"
+name = "libgpu_AddPrims"
+address = "0x8002B514"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = false
+stub_type = "recompile"
+library = "libgpu"
+name = "libgpu_TermPrim"
+address = "0x8002B554"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = false
+stub_type = "recompile"
+library = "libgpu"
+name = "libgpu_SetPolyF4"
+address = "0x8002B5A4"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = false
+stub_type = "recompile"
+library = "libgpu"
+name = "libgpu_SetPolyFT4"
+address = "0x8002B5C4"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = false
+stub_type = "recompile"
+library = "libgpu"
+name = "libgpu_SetPolyG4"
+address = "0x8002B5E4"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = false
+stub_type = "recompile"
+library = "libgpu"
+name = "libgpu_SetSprt8"
+address = "0x8002B604"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = false
+stub_type = "recompile"
+library = "libgpu"
+name = "libgpu_SetSprt"
+address = "0x8002B624"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = false
+stub_type = "recompile"
+library = "libgpu"
+name = "libgpu_SetTile"
+address = "0x8002B644"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = false
+stub_type = "recompile"
+library = "libgpu"
+name = "libgpu_SetLineF2"
+address = "0x8002B664"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = false
+stub_type = "recompile"
+library = "libgpu"
+name = "libgpu_SetDrawTPage"
+address = "0x8002B684"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = false
+stub_type = "recompile"
+library = "libgpu"
+name = "libgpu_SetDrawMove"
+address = "0x8002B6B4"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = false
+stub_type = "recompile"
+library = "libgpu"
+name = "libgpu_SetDrawStp"
+address = "0x8002B714"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = false
+stub_type = "recompile"
+library = "libgpu"
+name = "libgpu_SetDrawMode"
+address = "0x8002B744"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = false
+stub_type = "recompile"
+library = "libapi"
+name = "libapi_SysEnqIntRP"
+address = "0x8002CA74"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = false
+stub_type = "recompile"
+library = "libapi"
+name = "libapi_SysDeqIntRP"
+address = "0x8002CA84"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = false
+stub_type = "recompile"
+library = "libapi"
+name = "libapi_StartPAD"
+address = "0x8002EB70"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = false
+stub_type = "recompile"
+library = "libapi"
+name = "libapi_StopPAD"
+address = "0x8002EBA0"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = false
+stub_type = "recompile"
+library = "libapi"
+name = "libapi_RemovePatchPad"
+address = "0x8002EC50"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = false
+stub_type = "recompile"
+library = "libapi"
+name = "libapi__Pad1"
+address = "0x8002EC88"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = false
+stub_type = "recompile"
+library = "libapi"
+name = "libapi__patch_pad"
+address = "0x8002ED9C"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = false
+stub_type = "recompile"
+library = "libapi"
+name = "libapi__remove_ChgclrPAD"
+address = "0x8002EE14"
+
+[[hle_functions]]
+subsystem = "GTE"
+hle = false
+stub_type = "stub"
+library = "libgte"
+name = "libgte_SetGeomScreen"
+address = "0x80041534"
+
+[[hle_functions]]
+subsystem = "GTE"
+hle = false
+stub_type = "stub"
+library = "libgte"
+name = "libgte_SetGeomOffset"
+address = "0x80041540"
+
+[[hle_functions]]
+subsystem = "GTE"
+hle = false
+stub_type = "stub"
+library = "libgte"
+name = "libgte_SetFarColor"
+address = "0x80041558"
+
+[[hle_functions]]
+subsystem = "GTE"
+hle = false
+stub_type = "stub"
+library = "libgte"
+name = "libgte_SetTransMatrix"
+address = "0x80041578"
+
+[[hle_functions]]
+subsystem = "GTE"
+hle = false
+stub_type = "stub"
+library = "libgte"
+name = "libgte_SetRotMatrix"
+address = "0x80041598"
+
+[[hle_functions]]
+subsystem = "GTE"
+hle = false
+stub_type = "stub"
+library = "libgte"
+name = "libgte_NormalClip"
+address = "0x800417C8"
+
+[[hle_functions]]
+subsystem = "GTE"
+hle = false
+stub_type = "stub"
+library = "libgte"
+name = "libgte_RotTrans"
+address = "0x800417EC"
+
+[[hle_functions]]
+subsystem = "GTE"
+hle = false
+stub_type = "stub"
+library = "libgte"
+name = "libgte_RotTransPers"
+address = "0x80041814"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = false
+stub_type = "recompile"
+library = "libgte"
+name = "libgte_Square0"
+address = "0x80041980"
+
+[[hle_functions]]
+subsystem = "GTE"
+hle = false
+stub_type = "stub"
+library = "libgte"
+name = "libgte_OuterProduct12"
+address = "0x800419A8"
+
+[[hle_functions]]
+subsystem = "Other"
+hle = false
+stub_type = "recompile"
+library = "libgte"
+name = "libgte_DpqColor"
+address = "0x80041A00"
+
+[[stubs]]
+subsystem = "VSync"
+library = "libetc"
+address = "0x8001F964"
+name = "VSyncCallback"
+
+[[stubs]]
+subsystem = "CD-ROM"
+library = "libcd"
+address = "0x80020560"
+name = "CdControl"
+
+[[stubs]]
+subsystem = "VSync"
+library = "libapi"
+address = "0x80026A04"
+name = "ChangeClearPAD"
+
+[[stubs]]
+subsystem = "Graphics"
+library = "libgpu"
+address = "0x80027894"
+name = "FntLoad"
+
+[[stubs]]
+subsystem = "Graphics"
+library = "libgpu"
+address = "0x80027934"
+name = "FntOpen"
+
+[[stubs]]
+subsystem = "Graphics"
+library = "libgpu"
+address = "0x80027BEC"
+name = "FntFlush"
+
+[[stubs]]
+subsystem = "Graphics"
+library = "libgpu"
+address = "0x800282D4"
+name = "ResetGraph"
+
+[[stubs]]
+subsystem = "Graphics"
+library = "libgpu"
+address = "0x800285B8"
+name = "SetDispMask"
+
+[[stubs]]
+subsystem = "Graphics"
+library = "libgpu"
+address = "0x800289BC"
+name = "MoveImage"
+
+[[stubs]]
+subsystem = "Graphics"
+library = "libgpu"
+address = "0x80028BE8"
+name = "DrawPrim"
+
+[[stubs]]
+subsystem = "Graphics"
+library = "libgpu"
+address = "0x80028C44"
+name = "DrawOTag"
+
+[[stubs]]
+subsystem = "Graphics"
+library = "libgpu"
+address = "0x80028CB4"
+name = "PutDrawEnv"
+
+[[stubs]]
+subsystem = "Graphics"
+library = "libgpu"
+address = "0x80028E80"
+name = "PutDispEnv"
