@@ -558,3 +558,182 @@ TEST(GeometryWide, ChosenPointKeepsItsUnsqueezedX) {
   gtetag::setOn(false);
   gtetag::clear();
 }
+
+// ---- Clean geometry in the wide buffer at 16:9 (428) and 21:9 (560) ----
+// (ROADMAP "Geometry precision": the wide pass, frozen packets, winding.)
+
+namespace {
+// A 3x GPU with a wide buffer `wide` PS1 pixels across, a green 1x fill as the
+// background and the display flipped to the drawn buffer.
+struct WideScene {
+  GPU gpu;
+  int wide, m;
+  explicit WideScene(int w, bool clean = true) : wide(w), m((w - 320) / 2) {
+    gtetag::clear();
+    gpu.reset();
+    gpu.setInternalRes(3);
+    gpu.setWidescreen(w);
+    gpu.setPreciseGeometry(clean);
+    gpu.writeGP1(0x03000000);
+    gpu.writeGP1(0x05000000);
+    gpu.writeGP1(0x05000000 | (256 << 10));
+    drawArea(gpu, 0, 0, 320, 240);
+    gtetag::setOn(true);
+    gpu.writeGP0(0x0200F800); // green background, the whole buffer
+    gpu.writeGP0(xy(0, 0));
+    gpu.writeGP0(xy(320, 240));
+  }
+  ~WideScene() {
+    gtetag::setOn(false);
+    gtetag::clear();
+  }
+  // A GTE output: whole squeezed pixel (x, y), its unsqueezed X `ox` and the
+  // fractions (1/65536 px) of the squeezed X, the unsqueezed X and Y.
+  static void rec(int x, int y, int ox, uint16_t fx, uint16_t fox, uint16_t fy, uint16_t z) {
+    gtetag::Precise p;
+    p.fx = fx;
+    p.fox = fox;
+    p.fy = fy;
+    p.z = z;
+    gtetag::record(xy(x, y), ox, &p);
+  }
+  // The wide picture (flip, snapshot).
+  std::shared_ptr<const HiResFrame> frame() {
+    gpu.writeGP1(0x05000000);
+    gpu.snapshotDisplayBuffer();
+    std::vector<Color16> vram;
+    DisplayState ds;
+    std::vector<uint8_t> tc;
+    std::shared_ptr<const HiResFrame> f;
+    gpu.copyDisplaySnapshot(vram, ds, tc, f);
+    return f;
+  }
+};
+uint16_t at(const HiResFrame &f, int sx, int sy) {
+  return f.pix[static_cast<size_t>(sy) * f.w * f.n + sx];
+}
+} // namespace
+
+class GeometryWideN : public ::testing::TestWithParam<int> {};
+INSTANTIATE_TEST_SUITE_P(Aspects, GeometryWideN, ::testing::Values(428, 560));
+
+// The unsqueezed X's sub-pixel position decides the wide edge at either width.
+TEST_P(GeometryWideN, EdgeAtTheUnsqueezedFraction) {
+  for (const bool clean : {true, false}) {
+    WideScene s(GetParam(), clean);
+    WideScene::rec(100, 50, 50, 0x1111, 0xC000, 0, 100); // unsqueezed 50.75
+    WideScene::rec(140, 50, 130, 0, 0, 0, 100);
+    WideScene::rec(100, 90, 50, 0x1111, 0xC000, 0, 100);
+    s.gpu.writeGP0(0x200000F8);
+    s.gpu.writeGP0(xy(100, 50));
+    s.gpu.writeGP0(xy(140, 50));
+    s.gpu.writeGP0(xy(100, 90));
+    EXPECT_EQ(s.gpu.lastPrimitiveWasPrecise(), clean);
+    auto f = s.frame();
+    ASSERT_TRUE(f && f->direct);
+    ASSERT_EQ(f->w, static_cast<uint32_t>(GetParam()));
+    const int sy = 52 * 3;
+    EXPECT_EQ(at(*f, (50 + s.m) * 3, sy) == 0x03E0, clean) << clean;
+    EXPECT_NE(at(*f, (50 + s.m) * 3 + 1, sy), 0x03E0) << clean;
+  }
+}
+
+// Sub-pixel vertices that wind the other way than their whole pixels still
+// draw in the wide pass (the swap is made where the sub-pixel area is known).
+// Whole pixels (13,10) (40,11) (27,10): c is above the line a-b; at its
+// sub-pixel y it is below. c is blue, so some samples of the sliver are blue.
+TEST_P(GeometryWideN, WindingFlippedBySubPixelsStillDraws) {
+  WideScene s(GetParam());
+  WideScene::rec(10, 10, 13, 0, 0, 0, 100);
+  WideScene::rec(30, 11, 40, 0, 0, 0, 100);
+  WideScene::rec(20, 10, 27, 0, 0, 0xF000, 100);
+  s.gpu.writeGP0(0x300000F8);
+  s.gpu.writeGP0(xy(10, 10));
+  s.gpu.writeGP0(0x000000F8);
+  s.gpu.writeGP0(xy(30, 11));
+  s.gpu.writeGP0(0x00F80000);
+  s.gpu.writeGP0(xy(20, 10));
+  ASSERT_TRUE(s.gpu.lastPrimitiveWasPrecise());
+  auto f = s.frame();
+  ASSERT_TRUE(f && f->direct);
+  int drawn = 0;
+  for (int sx = (13 + s.m) * 3; sx < (40 + s.m) * 3; ++sx)
+    for (int sy = 28; sy < 36; ++sy)
+      drawn += at(*f, sx, sy) != 0x03E0;
+  EXPECT_GT(drawn, 0);
+}
+
+// The same quad drawn from a frozen ordering table keeps the wide pass's
+// unsqueezed fraction after the tags aged out; fresh tags for the same
+// words (the camera moved a sub-pixel) win over the remembered ones.
+TEST_P(GeometryWideN, FrozenPacketKeepsItsUnsqueezedFraction) {
+  WideScene s(GetParam());
+  std::vector<uint8_t> ram(2 * 1024 * 1024);
+  auto put = [&](uint32_t addr, uint32_t w) { std::memcpy(&ram[addr], &w, 4); };
+  put(0x1000, 0x04FFFFFFu);
+  put(0x1004, 0x200000F8u);
+  put(0x1008, xy(100, 50));
+  put(0x100C, xy(140, 50));
+  put(0x1010, xy(100, 90));
+  auto tags = [&](uint16_t fox) {
+    WideScene::rec(100, 50, 50, 0x1111, fox, 0, 100);
+    WideScene::rec(140, 50, 130, 0, 0, 0, 100);
+    WideScene::rec(100, 90, 50, 0x1111, fox, 0, 100);
+  };
+  auto clear = [&] {
+    s.gpu.writeGP0(0x0200F800);
+    s.gpu.writeGP0(xy(0, 0));
+    s.gpu.writeGP0(xy(320, 240));
+  };
+  const int sy = 52 * 3;
+  auto edge = [&](int pass) {
+    auto f = s.frame();
+    EXPECT_TRUE(f && f->direct) << pass;
+    return f && f->direct ? std::make_pair(at(*f, (50 + s.m) * 3, sy), at(*f, (50 + s.m) * 3 + 1, sy))
+                          : std::make_pair<uint16_t, uint16_t>(0, 0);
+  };
+  tags(0xC000); // the left edge at 50.75 (drawn at 50.25)
+  s.gpu.processLinkedList(0x1000, ram.data());
+  ASSERT_TRUE(s.gpu.lastPrimitiveWasPrecise());
+  auto a = edge(0);
+  EXPECT_EQ(a.first, 0x03E0); // sample 50.0 is outside
+  EXPECT_NE(a.second, 0x03E0);
+  for (int i = 0; i < 10; ++i)
+    gtetag::tick(); // aged out: only the packet's memory is left
+  clear();
+  s.gpu.processLinkedList(0x1000, ram.data());
+  ASSERT_TRUE(s.gpu.lastPrimitiveWasPrecise());
+  auto b = edge(1);
+  EXPECT_EQ(b.first, 0x03E0);
+  EXPECT_NE(b.second, 0x03E0);
+  // Fresh tags for the same words: the left edge now at 50.0 - 0.25 + 0.0,
+  // so sample 50.0 is inside (no stale fraction from the packet's memory).
+  tags(0x4000);
+  clear();
+  s.gpu.processLinkedList(0x1000, ram.data());
+  ASSERT_TRUE(s.gpu.lastPrimitiveWasPrecise());
+  auto c = edge(2);
+  EXPECT_NE(c.first, 0x03E0);
+}
+
+// Two neighbours around a shared sub-pixel edge leave no red between them in
+// the wide picture (every polygon draws a shared vertex at the same place).
+TEST_P(GeometryWideN, NoCracksAlongSharedEdges) {
+  WideScene s(GetParam());
+  WideScene::rec(10, 11, 13, 0x9999, 0x3333, 0x1234, 100);
+  WideScene::rec(100, 13, 134, 0x4321, 0x8765, 0xEEEE, 300);
+  WideScene::rec(14, 97, 19, 0x0101, 0xFFFF, 0x7777, 120);
+  WideScene::rec(103, 99, 138, 0xFFFF, 0x0007, 0x0001, 500);
+  WideScene::rec(190, 12, 254, 0x1000, 0x5000, 0x6000, 200);
+  WideScene::rec(195, 96, 261, 0x7000, 0x9000, 0xC000, 200);
+  flatQuad(s.gpu, 0x0000F8, xy(10, 11), xy(100, 13), xy(14, 97), xy(103, 99));
+  ASSERT_TRUE(s.gpu.lastPrimitiveWasPrecise());
+  flatQuad(s.gpu, 0x0000F8, xy(100, 13), xy(190, 12), xy(103, 99), xy(195, 96));
+  ASSERT_TRUE(s.gpu.lastPrimitiveWasPrecise());
+  auto f = s.frame();
+  ASSERT_TRUE(f && f->direct);
+  // Inside both quads with a pixel from every edge, unsqueezed.
+  for (int sy = 16 * 3; sy < 94 * 3; ++sy)
+    for (int sx = (26 + s.m) * 3; sx < (250 + s.m) * 3; ++sx)
+      ASSERT_NE(at(*f, sx, sy), 0x03E0) << sx << "," << sy;
+}

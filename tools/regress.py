@@ -502,6 +502,8 @@ def run(cp, build, fixtures, make=False):
         problems += check_holes(run_dir, chk)
     for chk in cp.get("snow", []):
         problems += check_snow(run_dir, chk)
+    for chk in cp.get("pgxp", []):
+        problems += check_pgxp(run_dir, log, chk)
     if cp.get("latency"):
         problems += check_latency(log, cp["latency"])
     if cp.get("framecap"):
@@ -722,6 +724,65 @@ def check_snow(run_dir, chk):
     if right < chk.get("min_right", 20):
         problems.append(f"{name}: right margin changes {right:.1f} px a pair (snow wants "
                         f"{chk.get('min_right', 20)})")
+    return problems
+
+
+def check_pgxp(run_dir, log, chk):
+    """A `pgxp` check (Geometry "Clean", docs/notes/hardware-renderer.md):
+    the share of 3D polygons whose every vertex has sub-pixel data, from the
+    `[perf] snapshot ... clean geometry P of T 3D polygons (M partly)` lines
+    (PS1_PRESENT_TIMING=1, one per 600 VBlanks; at least `min_polys` summed
+    polygons, default 3000, and a share of at least `min_precise`, default
+    0.95), and the cracks (PS1_PGXP_PROBE=1 paints the frame clear magenta
+    in the N x shadow and the wide buffers; tools/pgxp_holes.py counts slivers
+    at most one PS1 pixel wide between lit samples) per widened shot
+    (hires_N.png, N = `scale`, default 3, from VBlank `from`): at most
+    `max_cracks` (default 4.0) on average over PS1 rows `rows` (default
+    36:184, the HUD-free ones), from at least `min_shots` (default 8) shots.
+    `wide = true` counts only the widened shots (not the title or the load)."""
+    name = chk.get("name", "pgxp")
+    problems = []
+    P = T = 0
+    for m in re.finditer(r"clean geometry (\d+) of (\d+) 3D polygons", log):
+        P += int(m.group(1))
+        T += int(m.group(2))
+    if T < chk.get("min_polys", 3000):
+        problems.append(f"{name}: only {T} 3D polygons counted (want {chk.get('min_polys', 3000)})")
+    elif P / T < chk.get("min_precise", 0.95):
+        problems.append(f"{name}: {P} of {T} 3D polygons precise ({100 * P / T:.1f}%, want "
+                        f"{100 * chk.get('min_precise', 0.95):.0f}%)")
+    if "max_cracks" not in chk:
+        return problems
+    try:
+        import importlib.util
+        import numpy as np
+        from PIL import Image
+        spec = importlib.util.spec_from_file_location(
+            "pgxp_holes", os.path.join(os.path.dirname(os.path.abspath(__file__)), "pgxp_holes.py"))
+        holes = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(holes)
+    except ImportError as e:
+        return problems + [f"{name}: {e} (pip install numpy pillow)"]
+    n = chk.get("scale", 3)
+    r0, r1 = (int(v) * n for v in chk.get("rows", "36:184").split(":"))
+    tot, shots = 0, 0
+    for path in sorted(glob.glob(os.path.join(run_dir, "shots", "hires_*.png"))):
+        m = re.match(r"hires_(\d+)\.png$", os.path.basename(path))
+        if not m or int(m.group(1)) < chk.get("from", 0):
+            continue
+        img = np.asarray(Image.open(path).convert("RGB"))
+        if chk.get("wide") and img.shape[1] <= 320 * n:
+            continue  # the title, a menu or the load: 4:3
+        hit = holes.cracks(img, n)
+        hit[:r0] = False
+        hit[r1:] = False
+        tot += int(hit.sum())
+        shots += 1
+    if shots < chk.get("min_shots", 8):
+        problems.append(f"{name}: only {shots} shots examined (want {chk.get('min_shots', 8)})")
+    elif tot / shots > chk["max_cracks"]:
+        problems.append(f"{name}: {tot / shots:.1f} crack samples per widened frame (max "
+                        f"{chk['max_cracks']})")
     return problems
 
 
