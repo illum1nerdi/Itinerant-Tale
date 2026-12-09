@@ -20,8 +20,9 @@
 //   Gameplay  confirm/cancel layout, storage chest, chest limits, save list,
 //             list paging, hold menu for map (and how long), fast-forward
 //             speed
-//   Controller vibration (the game's own flag; a page that is skipped where
-//             the flag can't be reached)
+//   Controller button prompts follow (last device / always controller /
+//             always keyboard), vibration (the game's own flag, where it
+//             can be reached)
 //   System    run the First Boot menu again, back to the title
 // (Motion sits after Gameplay so the older page numbers stay put.)
 
@@ -65,6 +66,11 @@ struct PortSettings {
   /// SettingsContext::gameFlags (the USA disc, on the title).
   bool monoSound = false;
   bool vibration = true;
+  /// Button prompts follow: 0 last device used, 1 always controller, 2 always
+  /// keyboard (an input::PromptMode).
+  int promptsFollow = 0;
+  /// Button icon set: 0 auto, 1 Xbox, 2 PlayStation, 3 Nintendo, 4 Generic.
+  int promptIcons = 0;
   // Gameplay
   bool confirmModern = true;
   bool chestInstant = true;
@@ -117,6 +123,8 @@ public:
     Volume, FastForwardAudio, SoundMode, // SoundMode: the game's stereo / mono
     // Controller
     Vibration, // the game's own vibration flag
+    PromptsFollow, // which device the button icons follow
+    PromptIcons,   // which icon set a pad shows (override)
     // Gameplay
     Confirm, Chest, ChestLimits, SaveList, ListPaging, ForestMap, HoldMap, HoldMapMs, FastForwardSpeed,
     TouchControls, TouchOpacity, // Android only

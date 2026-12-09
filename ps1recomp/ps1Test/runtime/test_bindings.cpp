@@ -218,6 +218,17 @@ hold_off_ms = 2000
   EXPECT_EQ(b.prompts.holdOffMs, 2000u);
 }
 
+TEST(Bindings, IconsOverrideParsesAndGenericIsOnlyReachedThroughIt) {
+  EXPECT_EQ(load("[prompts]\nicons = \"auto\"\n").promptStyle, "auto");
+  EXPECT_EQ(load("[prompts]\nicons = \"Generic\"\n").promptStyle, "generic");
+  EXPECT_EQ(load("[prompts]\nicons = \"playstation\"\n").promptStyle, "playstation");
+  EXPECT_EQ(Bindings::defaults().promptStyle, "auto");
+  std::vector<std::string> errors;
+  const Bindings b = load("[prompts]\nicons = \"game\"\n", &errors);
+  EXPECT_EQ(errors.size(), 1u);
+  EXPECT_EQ(b.promptStyle, "auto");
+}
+
 TEST(Bindings, BadPromptSettingsAreReported) {
   std::vector<std::string> errors;
   const Bindings b = load(R"([prompts]

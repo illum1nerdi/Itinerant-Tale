@@ -25,7 +25,7 @@ PadFamily padFamilyFromSdlType(int t) {
   case SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_JOYCON_PAIR:
     return PadFamily::Nintendo;
   default:
-    return PadFamily::Generic;
+    return PadFamily::Xbox; // never Generic on its own (user, 2026-12-08)
   }
 }
 

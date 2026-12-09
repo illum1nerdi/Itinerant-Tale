@@ -456,12 +456,14 @@ TEST(SettingsMenu, CategoriesCycleWithL1R1) {
   m.handle(Action::NextPage);
   EXPECT_EQ(m.category(), Cat::Motion);
   m.handle(Action::NextPage);
+  EXPECT_EQ(m.category(), Cat::Controller);
+  m.handle(Action::NextPage);
   EXPECT_EQ(m.category(), Cat::System);
   m.handle(Action::NextPage);
   EXPECT_EQ(m.category(), Cat::Video);
   m.handle(Action::PrevPage);
   EXPECT_EQ(m.category(), Cat::System);
-  EXPECT_EQ(m.view({}).pageInfo, "5/5");
+  EXPECT_EQ(m.view({}).pageInfo, "6/6");
 }
 
 // The game's own sound mode and vibration flag (title wheel without SOUND and
@@ -483,20 +485,68 @@ TEST(SettingsMenu, GameFlagRowsShowOnlyWhereReachable) {
   for (int i = 0; i < 3; ++i)
     m.handle(Action::NextPage); // Gameplay, Motion, Controller
   ASSERT_EQ(m.category(), Cat::Controller);
-  ASSERT_EQ(m.items().size(), 1u);
+  ASSERT_EQ(m.items().size(), 3u);
+  ASSERT_EQ(m.items().back(), Item::Vibration);
+  m.handle(Action::Down);
+  m.handle(Action::Down); // Vibration
   EXPECT_TRUE(m.values().vibration);
   m.handle(Action::Right);
   EXPECT_FALSE(m.values().vibration);
   EXPECT_EQ(m.view({}).pageInfo, "5/6");
 
-  // Not reachable (another release, or not on the title): no rows, no page.
+  // Not reachable (another release, or not on the title): the Controller page
+  // keeps only the rows that don't need the game's flags.
   SettingsMenu n(PortSettings{}, SettingsContext{});
   n.handle(Action::NextPage);
   EXPECT_EQ(n.items().size(), 2u);
-  for (int i = 0; i < 20; ++i) {
-    n.handle(Action::NextPage);
-    EXPECT_NE(n.category(), Cat::Controller);
+  for (int i = 0; i < 3; ++i)
+    n.handle(Action::NextPage); // Gameplay, Motion, Controller
+  ASSERT_EQ(n.category(), Cat::Controller);
+  EXPECT_EQ(n.items(), (std::vector<Item>{Item::PromptsFollow, Item::PromptIcons}));
+}
+
+// "Button icons": Automatic, Xbox, PlayStation, Nintendo, Generic (the only
+// way to get Generic).
+TEST(SettingsMenu, ButtonIconsOverrideStepsThroughTheFiveSets) {
+  SettingsMenu m(PortSettings{}, SettingsContext{});
+  for (int i = 0; i < 4; ++i)
+    m.handle(Action::NextPage); // Controller
+  ASSERT_EQ(m.category(), Cat::Controller);
+  m.handle(Action::Down); // Button icons
+  EXPECT_EQ(m.values().promptIcons, 0);
+  for (int want = 1; want <= 4; ++want) {
+    m.handle(Action::Right);
+    EXPECT_EQ(m.values().promptIcons, want);
   }
+  m.handle(Action::Right); // the end: stays
+  EXPECT_EQ(m.values().promptIcons, 4);
+  EXPECT_FALSE(m.view({}).rows.at(1).canRight);
+  for (int i = 0; i < 6; ++i)
+    m.handle(Action::Left);
+  EXPECT_EQ(m.values().promptIcons, 0);
+}
+
+// "Button prompts follow": last device used / always controller / always
+// keyboard, stepped with Left/Right and not past the ends.
+TEST(SettingsMenu, ButtonPromptsFollowStepsThroughItsThreeModes) {
+  SettingsMenu m(PortSettings{}, SettingsContext{});
+  for (int i = 0; i < 4; ++i)
+    m.handle(Action::NextPage); // Audio, Gameplay, Motion, Controller
+  ASSERT_EQ(m.category(), Cat::Controller);
+  EXPECT_EQ(m.values().promptsFollow, 0);
+  const auto first = m.view({}).rows.at(0);
+  EXPECT_FALSE(first.canLeft);
+  EXPECT_TRUE(first.canRight);
+  m.handle(Action::Right);
+  EXPECT_EQ(m.values().promptsFollow, 1);
+  m.handle(Action::Right);
+  EXPECT_EQ(m.values().promptsFollow, 2);
+  m.handle(Action::Right); // the end: stays
+  EXPECT_EQ(m.values().promptsFollow, 2);
+  EXPECT_FALSE(m.view({}).rows.at(0).canRight);
+  m.handle(Action::Left);
+  m.handle(Action::Left);
+  EXPECT_EQ(m.values().promptsFollow, 0);
 }
 
 TEST(SettingsMenu, LeftRightChangeTheRowUnderTheCursor) {
