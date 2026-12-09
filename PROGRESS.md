@@ -57,6 +57,12 @@ Newest entry first. One entry per work session or loop iteration. State what cha
   - The CRT mask, glow and brightness boost (1.25, which slightly clips highlights) are fixed for now: should they be settings like curvature?
 - **Dual-screen layout (asked 2026-12-05).** Which elements should move to the bottom screen by default? My proposal: the area map and HP/MP/RISK always; menus (equipment, inventory, workshop) open on the bottom screen while the game keeps running on top; the Chain/Defense gauges and target info stay on the top screen, because you watch them during combat timing. Not blocking: this needs the Android build, the hardware renderer and the HUD/UI work first.
 
+## Merge, 2026-12-09 (84): Rumble strength row
+- **What:** Settings > Controller "Rumble strength" (Off / 25 / 50 / 75 / 100 %, default 100), applied live, `[controller] rumble_strength` in settings.toml, logs `[rumble] strength N%`. No second on/off row: the existing "Vibration" row is the game's own flag (vs_main_settings+0x0B), and the game stops sending motor bytes when it's off. Test `RumbleStrengthStepsAndShowsOff`; existing `Rumble.*` tests cover `decodeRumble` scaling.
+- **Evidence (main):** merge d4b8666. check_strings 279 ids, 0 problems. Guard 0. Unit tests 1747 passed (binary 00:46:12 > merge 00:46:04). Full regress interp `-j 4`: 60/60 in 326 s, no card fallbacks. Contact sheet `C:\tmp\rumble_rows.png` (100/75/50 %). Worker: `rumble-fight` with `PS1_RUMBLE_STRENGTH=50` logs `small=40 large=40 -> low=8224 high=0` (0x40 x 257, halved).
+- **Left:** trap check (no fixture triggers a trap); Android vibrator; a real pad (nothing felt on hardware).
+
+
 ## Merge, 2026-12-09 (83): latency-paced regress checkpoint
 - **What:** new checkpoint `latency-paced` (configs/regress.toml): field from the `opening` save, 40 s, `PS1_LATENCY=1`, `PS1_BFI=full` (the presenter only paces with BFI or Classic Framerate on), `serial = true` so it runs alone after the parallel batch. New `latency = {min_lines, p50_max, p95_max, max_max}` key checked by `check_latency()` in tools/regress.py: at least 2 `[latency] paced:` reports; fails if p50 > 16 ms, p95 > 22 ms or max > 60 ms (a synthetic p50 of 21 ms is rejected). The probe has no queued-frame counter, so the check uses latency: a second queued frame adds a whole refresh (8.3 ms at 120 Hz, 16.7 ms at 60 Hz).
 - **Measured (worker, 120 Hz display, 3 runs alone):** p50 9.05-9.68 ms, p95 10.3-11.1 ms, max 10.9-13.8 ms (one spike 28.95 ms); 0 missed refreshes, 599/600 pictures held one period.
