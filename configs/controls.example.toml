@@ -5,6 +5,14 @@
 # PS1 pad buttons: up down left right cross circle square triangle
 #                  l1 r1 l2 r2 l3 r3 start select
 #
+# Settings > Controller > Controls rebinds these in game and saves them here:
+# it rewrites only the key and controller-button lines below (and adds
+# `"none"` for an unbound default), keeps your comments and every other
+# setting, and drops a rewritten line's own trailing comment. Lines that match
+# the standard layout are removed, so "Reset to defaults" leaves none. Fast
+# forward, the bug-report/map/debug keys and the chords are not rebindable
+# there; neither are Esc, the F-keys, Alt and the OS key.
+#
 # Errors are printed at start-up ("[input] controls.toml: ...") and the bad
 # line is skipped; the rest still applies.
 #

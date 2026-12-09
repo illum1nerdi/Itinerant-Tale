@@ -149,6 +149,15 @@ Action actionForButton(uint16_t ps1Button, bool modern);
 uint16_t confirmButton(bool modern);
 uint16_t backButton(bool modern);
 
+/// A button icon drawn in a row (the Controls screen): from `family`'s atlas,
+/// or `text` where the atlas has no such icon.
+struct RowIcon {
+  std::string family, icon;
+  std::string text;   // shown instead when the icon is missing ("" draws nothing)
+  bool focus = false; // boxed: the cell the Confirm button will change
+  bool dim = false;   // greyed (a fixed input)
+};
+
 struct Row {
   enum class Kind {
     Choice, // one of a set: the cursor previews it, Confirm picks it
@@ -162,6 +171,10 @@ struct Row {
   bool canLeft = true;     // Picker: arrows lit
   bool canRight = true;
   bool enabled = true;
+  /// An icon before the label, and cells of icons at the right (each a
+  /// fixed width, matching `View::columnHeads`).
+  RowIcon labelIcon;
+  std::vector<RowIcon> icons;
 };
 
 /// One screen of a menu.
@@ -175,6 +188,10 @@ struct View {
   /// A page with more rows than fit shows `maxRows` of them from `firstRow`
   /// (0: all); `cursor` stays an index into `rows`.
   int firstRow = 0, maxRows = 0;
+  /// The row pitch (13; taller for rows that hold 16 px icons).
+  int rowH = 13;
+  /// Titles over the right-hand icon cells, in order (the Controls screen).
+  std::vector<std::string> columnHeads;
   /// Width reserved on the right of the rows for `preview` (0: none).
   int previewW = 0;
   /// Draws a live preview in the rect it is given.

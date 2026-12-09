@@ -139,8 +139,9 @@ std::vector<Item> SettingsMenu::items() const {
   }
   case Category::Controller:
     if (ctx_.gameFlags)
-      return {Item::PromptsFollow, Item::PromptIcons, Item::Vibration, Item::RumbleStrength};
-    return {Item::PromptsFollow, Item::PromptIcons, Item::RumbleStrength};
+      return {Item::PromptsFollow, Item::PromptIcons, Item::Vibration, Item::RumbleStrength,
+              Item::Controls};
+    return {Item::PromptsFollow, Item::PromptIcons, Item::RumbleStrength, Item::Controls};
   case Category::Gameplay:
     return {Item::Confirm,    Item::Chest,   Item::ChestLimits, Item::SaveList,
             Item::ListPaging, Item::ForestMap, Item::HoldMap, Item::HoldMapMs,
@@ -156,6 +157,12 @@ std::vector<Item> SettingsMenu::items() const {
 bool SettingsMenu::takeFirstBootRequest() {
   const bool r = firstBoot_;
   firstBoot_ = false;
+  return r;
+}
+
+bool SettingsMenu::takeControlsRequest() {
+  const bool r = controls_;
+  controls_ = false;
   return r;
 }
 
@@ -386,6 +393,10 @@ Row SettingsMenu::row(Item it) const {
            v.touchOpacity > 10, v.touchOpacity < 100);
     r.enabled = v.touchControls;
     break;
+  case Item::Controls:
+    r.kind = Row::Kind::Action;
+    r.label = tr("settings.label.controls");
+    break;
   case Item::RunFirstBoot:
     r.kind = Row::Kind::Action;
     r.label = tr("settings.label.first_boot");
@@ -506,6 +517,8 @@ void SettingsMenu::handle(Action a) {
       return;
     if (its[cursor_] == Item::RunFirstBoot)
       firstBoot_ = true;
+    else if (its[cursor_] == Item::Controls)
+      controls_ = true;
     else if (its[cursor_] == Item::BackToTitle)
       finished_ = true;
     return;
@@ -543,6 +556,7 @@ std::string SettingsMenu::help(Item it) const {
   case Item::RumbleStrength: return tr("settings.help.rumble_strength");
   case Item::PromptsFollow: return tr("settings.help.prompts_follow");
   case Item::PromptIcons: return tr("settings.help.prompt_icons");
+  case Item::Controls: return tr("settings.help.controls");
   case Item::Confirm: return tr("settings.help.confirm");
   case Item::Chest: return tr("settings.help.chest");
   case Item::SaveList: return tr("settings.help.save_list");

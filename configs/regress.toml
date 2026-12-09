@@ -886,6 +886,33 @@ expect = ['\[menubar\] Settings bar selected', '\[menubar\] Settings bar left',
           'wait:0x800F51C0=0x3F/600 met']
 forbid = ['\[settings\] Settings menu closed \(window closed\)']
 
+# Rebinding (runtime/ui/controls_menu.h). The Settings menu's Controller page
+# (R1 x4 from Video; Down x4 to the "Controls..." row, below Vibration and
+# Rumble strength) opens the Controls screen; PS1_CONTROLS_SCRIPT walks it with
+# simulated presses (no device: SDL events pushed into the queue): Start's key
+# (Down x14, Confirm, key P), then its controller button (Left, Confirm, pad X,
+# which swaps with Square's), Back. The bindings apply at once and are written to
+# the run's controls.toml (the lines are logged). Back at the title, a pad X
+# press (injected through the player's bindings) is Start: NEW GAME begins
+# (0x800F51C0 reads 0x3F), and a P press logs as Start too.
+[[checkpoint]]
+name = "controls-rebind"
+seconds = 40
+shots = 0
+input = "900:settings,wait:0x800EFDF8=1/3000,+300:pad=x,wait:0x800F51C0=0x3F/3000,+60:key=P"
+env = ["PS1_SETTINGS_SCRIPT=r1,r1,r1,r1,down,down,down,down,confirm,back",
+       "PS1_CONTROLS_SCRIPT=down,down,down,down,down,down,down,down,down,down,down,down,down,down,confirm,key:p,left,confirm,pad:x,back"]
+expect = ['\[settings\] Settings menu opened', '\[controls\] Controls screen opened',
+          '\[controls\] start: pad x, key P', '\[controls\] square: pad start, key A',
+          '\[controls\] saved .*controls\.toml', '\[controls\] file: P = "start"',
+          '\[controls\] file: Return = "none"', '\[controls\] file: x = "start"',
+          '\[controls\] file: start = "square"',
+          '\[controls\] Controls screen closed(?! \()', '\[settings\] Settings menu closed(?! \()',
+          '\[script\] vsync=\d+ pad x', '\[pad\] x -> start',
+          'wait:0x800F51C0=0x3F/3000 met', '\[pad\] P -> start']
+forbid = ['\[controls\] Controls screen closed \(window closed\)',
+          '\[settings\] Settings menu closed \(window closed\)']
+
 # A fresh run with the settings.toml that one saved: list paging stays off.
 [[checkpoint]]
 name = "settings-title-reload"

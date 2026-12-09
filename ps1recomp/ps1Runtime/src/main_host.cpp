@@ -77,6 +77,7 @@
 #include <runtime/platform/android.h>
 #endif
 #include <runtime/ui/debug_menu.h>
+#include <runtime/ui/controls_menu.h>
 #include <runtime/ui/settings_menu.h>
 #include <runtime/gpu/screen_filter.h>
 #include <runtime/gpu/widescreen.h>
@@ -909,6 +910,9 @@ static void audioCallback(void * /*userdata*/, uint8_t *stream, int len) {
 // built-in layout, overlaid by controls.toml next to the executable, or the
 // file `PS1_CONTROLS` names. Format: configs/controls.example.toml.
 static ps1::input::Bindings g_bindings = ps1::input::Bindings::defaults();
+// What the Controls screen resets to: the built-in layout plus the game's own
+// defaults, before the player's controls.toml (set after loadGameControls).
+static ps1::input::Bindings g_baselineBindings = ps1::input::Bindings::defaults();
 
 // The game's own defaults come first: `[input.controls]` in its --config TOML,
 // in controls.toml's format (VS moves its first-person view, the PS1's R3, to
@@ -1644,7 +1648,18 @@ struct HostMenu {
   std::optional<std::string> script;
   /// The menu may write settings.toml: a scripted run needs PS1_SETTINGS.
   bool writesSettings = true;
+  /// The Controls screen: while true, a raw key or controller button goes to
+  /// rawKey / rawPad (not translated to an Action by the bindings), and the
+  /// script's `key:<name>` and `pad:<name>` steps push such a press.
+  std::function<bool()> capturesRaw;
+  std::function<void(SDL_Keycode)> rawKey;
+  std::function<void(int sdlButton, ps1::input::PadFamily)> rawPad;
 };
+
+// The device and pad family the open host menu shows icons for (the Controls
+// screen draws the pad cells in the family, and starts on the device in use).
+static ps1::input::PadFamily g_menuPadFamily = ps1::input::PadFamily::Xbox;
+static bool g_menuOnKeyboard = false;
 
 // The prompt-icon atlases, loaded once.
 static const ps1::ui::IconAtlas &menuIconAtlas(const char *tag) {
@@ -1773,6 +1788,13 @@ static bool runHostMenu(ps1::gpu::Presenter &renderer,
       case SDL_QUIT: live = false; break;
       case SDL_KEYDOWN: {
         const SDL_Keycode k = ev.key.keysym.sym;
+        if (menu.capturesRaw && menu.capturesRaw()) { // the Controls screen awaits a key
+          if (k != SDLK_AC_BACK)
+            device.onKeyPress(now);
+          if (!ev.key.repeat)
+            menu.rawKey(k);
+          break;
+        }
         if (k == SDLK_AC_BACK) { // Android's Back (gesture or button): not a keyboard
           if (!ev.key.repeat)
             press(Action::Back);
@@ -1804,6 +1826,10 @@ static bool runHostMenu(ps1::gpu::Presenter &renderer,
       case SDL_CONTROLLERBUTTONDOWN: {
         const auto fam = familyOf(ev.cbutton.which);
         device.onPadButton(fam, now);
+        if (menu.capturesRaw && menu.capturesRaw()) { // the Controls screen awaits a button
+          menu.rawPad(ev.cbutton.button, fam);
+          break;
+        }
         const uint16_t psBtn = g_bindings.pad(ev.cbutton.button, fam);
         heldMask |= psBtn;
         if (capturing()) { // the controller check: buttons light, Start continues
@@ -1931,6 +1957,42 @@ static bool runHostMenu(ps1::gpu::Presenter &renderer,
       else if (verb == "l2") press(Action::PrevStill);
       else if (verb == "r2") press(Action::NextStill);
       else if (verb == "quit") live = false;
+      else if (verb == "key" || verb == "pad") {
+        // key:<SDL key name> / pad:<SDL controller button>: a real press (and
+        // release) pushed into the event queue, so it takes the same route as
+        // one by hand (the Controls screen's capture; simulated: no device).
+        const std::string name = step.find(':') != std::string::npos ? step.substr(step.find(':') + 1) : "";
+        SDL_Event pe{};
+        if (verb == "key") {
+          const SDL_Keycode k = SDL_GetKeyFromName(name.c_str());
+          if (k == SDLK_UNKNOWN) {
+            fmt::print(stderr, "[{}] unknown key '{}'\n", menu.tag, name);
+          } else {
+            pe.type = SDL_KEYDOWN;
+            pe.key.state = SDL_PRESSED;
+            pe.key.keysym.sym = k;
+            pe.key.keysym.scancode = SDL_GetScancodeFromKey(k);
+            SDL_PushEvent(&pe);
+            pe.type = SDL_KEYUP;
+            pe.key.state = SDL_RELEASED;
+            SDL_PushEvent(&pe);
+          }
+        } else {
+          const auto b = SDL_GameControllerGetButtonFromString(name.c_str());
+          if (b == SDL_CONTROLLER_BUTTON_INVALID) {
+            fmt::print(stderr, "[{}] unknown controller button '{}'\n", menu.tag, name);
+          } else {
+            pe.type = SDL_CONTROLLERBUTTONDOWN;
+            pe.cbutton.which = -1; // no real pad
+            pe.cbutton.button = static_cast<Uint8>(b);
+            pe.cbutton.state = SDL_PRESSED;
+            SDL_PushEvent(&pe);
+            pe.type = SDL_CONTROLLERBUTTONUP;
+            pe.cbutton.state = SDL_RELEASED;
+            SDL_PushEvent(&pe);
+          }
+        }
+      }
       else if (verb == "hold") { // hold:cross+l1 (the controller check); hold: lets go
         scriptHeld = 0;
         const std::string names = step.find(':') != std::string::npos ? step.substr(step.find(':') + 1) : "";
@@ -1991,6 +2053,8 @@ static bool runHostMenu(ps1::gpu::Presenter &renderer,
     if (g_bindings.promptStyle == "game") // the game's own icons are PlayStation ones
       padFamily = ps1::input::PadFamily::PlayStation;
     const std::string family = keyboard ? "keyboard" : ps1::input::iconFamily(padFamily);
+    g_menuPadFamily = padFamily;
+    g_menuOnKeyboard = keyboard;
     auto iconFor = [&](uint16_t button) {
       return ps1::input::promptIconName(g_bindings, button, keyboard, padFamily);
     };
@@ -3086,6 +3150,121 @@ static void requestTitleSettings(const char *why, uint32_t forVblanks) {
   fmt::print("[settings] requested ({})\n", why);
 }
 
+// The controls.toml the Controls screen writes: PS1_CONTROLS, or the file
+// next to the executable (the one loadControls reads).
+static std::string controlsWritePath() {
+  if (const char *p = std::getenv("PS1_CONTROLS"); p && *p)
+    return p;
+  std::string path;
+  if (char *base = SDL_GetBasePath()) {
+    path = std::string(base) + "controls.toml";
+    SDL_free(base);
+  }
+  return path.empty() ? "controls.toml" : path;
+}
+
+// Writes g_bindings' keys and buttons to controls.toml (what differs from the
+// baseline, in the file's own format; its comments and other settings are
+// kept), logging it. `scripted`: a capture only writes to a PS1_CONTROLS file
+// of its own, never the player's.
+static bool saveControlsFile(bool scripted) {
+  if (scripted && !(std::getenv("PS1_CONTROLS") && *std::getenv("PS1_CONTROLS"))) {
+    fmt::print(stderr, "[controls] a scripted run needs PS1_CONTROLS (a scratch file); not saved\n");
+    return false;
+  }
+  const std::string path = controlsWritePath();
+  std::string existing;
+  {
+    std::ifstream in(path, std::ios::binary);
+    if (in)
+      existing.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+  }
+  const std::string text = g_bindings.controlsToml(existing, g_baselineBindings);
+  const std::string tmp = path + ".tmp";
+  {
+    std::ofstream o(tmp, std::ios::binary | std::ios::trunc);
+    o.write(text.data(), static_cast<std::streamsize>(text.size()));
+    if (!o) {
+      fmt::print(stderr, "[controls] can't write {}\n", tmp);
+      return false;
+    }
+  }
+  std::error_code ec;
+  std::filesystem::rename(tmp, path, ec);
+  if (ec) { // a rename over an open file can fail on Windows: write in place
+    std::ofstream o(path, std::ios::binary | std::ios::trunc);
+    o.write(text.data(), static_cast<std::streamsize>(text.size()));
+    std::filesystem::remove(tmp, ec);
+    if (!o) {
+      fmt::print(stderr, "[controls] can't write {}\n", path);
+      return false;
+    }
+  }
+  g_controlsPath = path;
+  fmt::print("[controls] saved {}\n", path);
+  for (size_t p = 0; p < text.size();) { // what it holds, for the log
+    size_t q = text.find('\n', p);
+    if (q == std::string::npos)
+      q = text.size();
+    std::string l = text.substr(p, q - p);
+    if (!l.empty() && l.back() == '\r')
+      l.pop_back();
+    if (!l.empty() && l[0] != '#' && l[0] != '[')
+      fmt::print("[controls] file: {}\n", l);
+    p = q + 1;
+  }
+  return true;
+}
+
+// The Controls screen (runtime/ui/controls_menu.h), opened from Settings >
+// Controller: the bindings it changes apply to the running host at once (the
+// menus, the game, the prompt icons) and are saved to controls.toml. False
+// when the window was closed. PS1_CONTROLS_SCRIPT drives it for captures
+// (runHostMenu's steps, plus `key:<name>` and `pad:<name>` presses), shots in
+// PS1_CONTROLS_SHOTS.
+static bool runControlsMenu(ps1::gpu::Presenter &renderer,
+                            std::vector<SDL_GameController *> &gamepads) {
+  fmt::print("[controls] Controls screen opened\n");
+  const bool scripted = std::getenv("PS1_CONTROLS_SCRIPT") && *std::getenv("PS1_CONTROLS_SCRIPT");
+  ps1::ui::ControlsMenu cm(g_bindings, g_baselineBindings, g_menuPadFamily, g_menuOnKeyboard);
+  HostMenu menu;
+  menu.tag = "controls";
+  menu.scriptEnv = "PS1_CONTROLS_SCRIPT";
+  menu.shotsEnv = "PS1_CONTROLS_SHOTS";
+  menu.shotPrefix = "controls";
+  menu.writesSettings = false;
+  menu.handle = [&](ps1::ui::Action a) { cm.handle(a); };
+  menu.finished = [&] { return cm.finished(); };
+  menu.confirmModern = [] { return g_bindings.confirmSwap; };
+  menu.capturesRaw = [&] { return cm.capturing(); };
+  menu.rawKey = [&](SDL_Keycode k) { cm.onKey(k); };
+  menu.rawPad = [&](int b, ps1::input::PadFamily f) { cm.onPadButton(b, f); };
+  menu.apply = [&](bool) {
+    if (!cm.takeChanged())
+      return;
+    g_bindings.resetLayout(cm.bindings()); // the layout only: the rest is the host's
+    for (const uint16_t b : ps1::ui::ControlsMenu::kOrder) {
+      const int pad = g_bindings.padButtonFor(b, g_menuPadFamily);
+      const SDL_Keycode key = g_bindings.keyFor(b);
+      fmt::print("[controls] {}: pad {}, key {}\n", ps1::input::padButtonName(b),
+                 pad >= 0 ? SDL_GameControllerGetStringForButton(
+                                static_cast<SDL_GameControllerButton>(pad))
+                          : "none",
+                 key != SDLK_UNKNOWN ? SDL_GetKeyName(key) : "none");
+    }
+    saveControlsFile(scripted);
+  };
+  menu.view = [&](const ps1::ui::FirstBootIcons &icons, const ps1::ui::IconAtlas &,
+                  const std::string &) {
+    cm.setClock(g_menuClock);
+    cm.setPadFamily(g_menuPadFamily);
+    return cm.view(icons);
+  };
+  const bool done = runHostMenu(renderer, gamepads, menu) && cm.finished();
+  fmt::print("[controls] Controls screen closed{}\n", done ? "" : " (window closed)");
+  return done;
+}
+
 // The Settings menu, with the game paused on the title screen. False when
 // the window was closed. PS1_SETTINGS_SCRIPT drives it for captures, shots in
 // PS1_SETTINGS_SHOTS (runHostMenu); "Run First Boot again" there runs the
@@ -3129,6 +3308,12 @@ static bool runSettingsMenu(ps1::gpu::Presenter &renderer,
         sm.reset(v);
       }
       applied = sm.values();
+    }
+    if (sm.takeControlsRequest()) {
+      if (!runControlsMenu(renderer, gamepads)) {
+        closed = true; // the window was closed
+        return;
+      }
     }
     if (sm.takeFirstBootRequest()) {
       fmt::print("[settings] running First Boot again\n");
@@ -3515,6 +3700,7 @@ int main(int argc, char *argv[]) {
   }
   fmt::print("ps1Runtime -- PS1 Hardware Simulation (Full Integration)\n");
   loadGameControls(config_path);
+  g_baselineBindings = g_bindings;
   loadControls();
   loadSettingsFile(config_path);
   if (const char *s = std::getenv("PS1_VOLUME")) {
@@ -5792,6 +5978,27 @@ int main(int argc, char *argv[]) {
             g_mapScriptDown.store(e.down, std::memory_order_relaxed);
             if (e.down)
               fmt::print(stderr, "[script] vsync={} map button\n", scriptVsync);
+          } else if (e.button == ps1::input::InputScript::kSdlKey ||
+                     e.button == ps1::input::InputScript::kSdlPad) {
+            // A real SDL press through the player's bindings (`key=P`, `pad=x`).
+            const auto &st = inputScript.steps()[static_cast<size_t>(e.step)];
+            SDL_Event pe{};
+            if (e.button == ps1::input::InputScript::kSdlKey) {
+              const SDL_Keycode k = SDL_GetKeyFromName(st.arg.c_str());
+              pe.type = e.down ? SDL_KEYDOWN : SDL_KEYUP;
+              pe.key.state = e.down ? SDL_PRESSED : SDL_RELEASED;
+              pe.key.keysym.sym = k;
+              pe.key.keysym.scancode = SDL_GetScancodeFromKey(k);
+            } else {
+              pe.type = e.down ? SDL_CONTROLLERBUTTONDOWN : SDL_CONTROLLERBUTTONUP;
+              pe.cbutton.which = -1; // no real pad
+              pe.cbutton.button = static_cast<Uint8>(SDL_GameControllerGetButtonFromString(st.arg.c_str()));
+              pe.cbutton.state = e.down ? SDL_PRESSED : SDL_RELEASED;
+            }
+            SDL_PushEvent(&pe);
+            if (e.down)
+              fmt::print(stderr, "[script] vsync={} {} {}\n", scriptVsync,
+                         e.button == ps1::input::InputScript::kSdlKey ? "key" : "pad", st.arg);
           } else if (e.button == ps1::input::InputScript::kBugReport) {
             if (e.down) {
               g_bugReportRequest.store(kReportScript, std::memory_order_relaxed);
@@ -6954,6 +7161,11 @@ int main(int argc, char *argv[]) {
                                                  padFamilyOf(event.cbutton.which))) {
           if (btn == ps1::input::BTN_TRIANGLE && event.type == SDL_CONTROLLERBUTTONDOWN)
             requestTitleSettings("triangle", 6); // TITLE itself ignores Triangle
+          if (event.type == SDL_CONTROLLERBUTTONDOWN) // as the keys', on every press
+            fmt::print(stderr, "[pad] {} -> {}\n",
+                       SDL_GameControllerGetStringForButton(
+                           static_cast<SDL_GameControllerButton>(event.cbutton.button)),
+                       ps1::input::padButtonName(btn));
           held.set(ps1::input::HeldButtons::PadButtons, btn,
                    event.type == SDL_CONTROLLERBUTTONDOWN, padSink);
         }

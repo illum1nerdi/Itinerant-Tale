@@ -624,6 +624,20 @@ int moveCursor(const std::vector<Row> &rows, int cursor, int step) {
   return cursor;
 }
 
+namespace {
+constexpr int kCellW = 54; // the width of one icon cell in a row
+
+// `text` cut to fit `maxW` pixels, with ".." for what was dropped.
+std::string ellipsize(const std::string &text, int maxW) {
+  if (textWidth(text) <= maxW)
+    return text;
+  std::string t = text;
+  while (!t.empty() && textWidth(t + "..") > maxW)
+    t.pop_back();
+  return t + "..";
+}
+} // namespace
+
 void drawView(Canvas &c, const View &v, const IconAtlas &icons, const std::string &family) {
   drawBackdrop(c);
   // Header: the menu's name in gold, the page's name, its number on the right.
@@ -657,7 +671,17 @@ void drawView(Canvas &c, const View &v, const IconAtlas &icons, const std::strin
   const int rowsX = textX + 8;
   const bool side = v.previewW > 0 && !v.previewBelow;
   const int rowsW = textW - 8 - (side ? v.previewW + 8 : 0);
-  constexpr int kRowH = 13;
+  const int kRowH = v.rowH;
+  const int cellsRight = rowsX + rowsW - 4;
+  if (!v.columnHeads.empty()) { // titles over the icon cells
+    const int n = static_cast<int>(v.columnHeads.size());
+    for (int k = 0; k < n; ++k) {
+      const std::string &h = v.columnHeads[k];
+      const int cx = cellsRight - (n - k) * kCellW;
+      drawText(c, cx + (kCellW - textWidth(h)) / 2, y, h, kHeadColor);
+    }
+    y += kLineH + 2;
+  }
   const int rowsTop = y;
   const int shownRows = v.maxRows > 0 ? std::min<int>(v.maxRows, static_cast<int>(v.rows.size()))
                                       : static_cast<int>(v.rows.size());
@@ -672,7 +696,31 @@ void drawView(Canvas &c, const View &v, const IconAtlas &icons, const std::strin
     const Rgb col = r.enabled ? kTextColor : kDimColor;
     if (r.kind == Row::Kind::Choice && r.marked)
       drawMark(c, rowsX + 3, ry + 4);
-    drawText(c, rowsX + 12, ry + 2, r.label, col);
+    int labelX = rowsX + 12;
+    if (!r.labelIcon.family.empty()) {
+      const int iw = icons.draw(c, labelX, ry + (kRowH - 16) / 2, r.labelIcon.family, r.labelIcon.icon);
+      labelX += (iw ? iw : 0) + 4;
+    }
+    drawText(c, labelX, ry + (kRowH - kGlyphH) / 2 + 1 - (kRowH > 13 ? 0 : 1), r.label, col);
+    for (size_t k = 0; k < r.icons.size(); ++k) {
+      const RowIcon &ic = r.icons[k];
+      const int cx = cellsRight - (static_cast<int>(r.icons.size()) - static_cast<int>(k)) * kCellW;
+      if (ic.focus) { // the cell a press of Confirm changes
+        c.blend(cx + 1, ry, kCellW - 2, kRowH - 1, {236, 206, 128}, 70);
+        c.blend(cx + 1, ry, kCellW - 2, 1, {236, 206, 128}, 220);
+        c.blend(cx + 1, ry + kRowH - 2, kCellW - 2, 1, {236, 206, 128}, 220);
+        c.blend(cx + 1, ry, 1, kRowH - 1, {236, 206, 128}, 220);
+        c.blend(cx + kCellW - 2, ry, 1, kRowH - 1, {236, 206, 128}, 220);
+      }
+      const auto sz = icons.size(ic.family, ic.icon);
+      if (sz[0]) {
+        icons.draw(c, cx + (kCellW - sz[0]) / 2, ry + (kRowH - sz[1]) / 2, ic.family, ic.icon);
+      } else if (!ic.text.empty()) {
+        const std::string t = ellipsize(ic.text, kCellW - 4);
+        drawText(c, cx + (kCellW - textWidth(t)) / 2, ry + (kRowH - kGlyphH) / 2 + 1, t,
+                 ic.dim ? kDimColor : kTextColor);
+      }
+    }
     if (r.kind == Row::Kind::Picker) {
       const int vw = textWidth(r.value);
       const int right = rowsX + rowsW - 6;
@@ -709,7 +757,8 @@ void drawView(Canvas &c, const View &v, const IconAtlas &icons, const std::strin
 std::vector<std::string> layoutProblems(const View &v) {
   std::vector<std::string> out;
   // The same numbers as drawView.
-  constexpr int kBodyX = 8, kBodyY = 36, kBodyH = 176, kRowH = 13;
+  constexpr int kBodyX = 8, kBodyY = 36, kBodyH = 176;
+  const int kRowH = v.rowH;
   const int bodyW = kCanvasW - 16;
   const int textX = kBodyX + 10, textW = bodyW - 20;
 
@@ -724,11 +773,16 @@ std::vector<std::string> layoutProblems(const View &v) {
   for (const auto &para : v.body)
     y += static_cast<int>(wrapText(para, textW).size()) * kLineH + 4;
   y += 2;
+  if (!v.columnHeads.empty())
+    y += kLineH + 2;
   const int rowsX = textX + 8;
   const bool side = v.previewW > 0 && !v.previewBelow;
   const int rowsW = textW - 8 - (side ? v.previewW + 8 : 0);
   for (const Row &r : v.rows) {
-    const int labelEnd = rowsX + 12 + textWidth(r.label);
+    const int labelEnd = rowsX + 12 + (r.labelIcon.family.empty() ? 0 : 20) + textWidth(r.label);
+    const int cellsLeft = rowsX + rowsW - 4 - static_cast<int>(r.icons.size()) * kCellW;
+    if (!r.icons.empty() && labelEnd + 4 > cellsLeft)
+      out.push_back("label runs into its icons: " + r.label);
     if (r.kind == Row::Kind::Picker) {
       const int leftArrow = rowsX + rowsW - 6 - 16 - textWidth(r.value);
       if (labelEnd + 6 > leftArrow)

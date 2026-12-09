@@ -198,6 +198,9 @@ def main():
     # ...and never the player's own settings.toml (menu choices): each run
     # gets its own, so only what the run sets applies.
     env.setdefault("PS1_SETTINGS", os.path.join(out, "settings.toml"))
+    # ...nor the player's controls.toml: the Controls screen writes one, so a
+    # run gets a scratch path of its own (nothing there: the built-in layout).
+    env.setdefault("PS1_CONTROLS", os.path.join(out, "controls.toml"))
     if not a.no_permissive:
         env["PS1_HLE_PERMISSIVE"] = "1"
         env["PS1_DISPATCH_PERMISSIVE"] = "1"

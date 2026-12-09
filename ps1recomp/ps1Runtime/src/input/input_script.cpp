@@ -2,6 +2,8 @@
 
 #include "runtime/input/bindings.h"
 
+#include <SDL2/SDL_keyboard.h>
+
 #include <cstdlib>
 #include <fmt/format.h>
 
@@ -127,7 +129,24 @@ InputScript InputScript::parse(const std::string &spec, std::vector<std::string>
         bad(item, "bad /<hold> VBlanks");
         continue;
       }
-      s.button = pseudoOrPad(what);
+      if (what.rfind("key=", 0) == 0) { // an SDL key, through the player's bindings
+        s.button = kSdlKey;
+        s.arg = what.substr(4);
+        if (SDL_GetKeyFromName(s.arg.c_str()) == SDLK_UNKNOWN) {
+          bad(item, "unknown key name");
+          continue;
+        }
+      } else if (what.rfind("pad=", 0) == 0) { // an SDL controller button
+        s.button = kSdlPad;
+        s.arg = what.substr(4);
+        if (SDL_GameControllerGetButtonFromString(s.arg.c_str()) ==
+            SDL_CONTROLLER_BUTTON_INVALID) {
+          bad(item, "unknown controller button name");
+          continue;
+        }
+      } else {
+        s.button = pseudoOrPad(what);
+      }
       if (s.button == 0) {
         bad(item, "unknown button");
         continue;
@@ -160,7 +179,7 @@ InputScript::step(uint32_t vblank, const ReadByte &read,
           p.dropped = true; // not pressed yet: never
         } else if (vblank < p.time + p.holdFor) {
           p.dropped = true; // held now: let go
-          events.push_back({p.button, false});
+          events.push_back({p.button, false, static_cast<int>(i)});
         }
       }
       s.time = vblank;
@@ -192,13 +211,14 @@ InputScript::step(uint32_t vblank, const ReadByte &read,
     s.resolved = true;
     ++cursor_;
   }
-  for (const Step &s : steps_) {
+  for (std::size_t i = 0; i < steps_.size(); ++i) {
+    const Step &s = steps_[i];
     if (!s.resolved || s.kind != Step::Press || s.dropped)
       continue;
     if (vblank == s.time)
-      events.push_back({s.button, true});
+      events.push_back({s.button, true, static_cast<int>(i)});
     else if (vblank == s.time + s.holdFor)
-      events.push_back({s.button, false});
+      events.push_back({s.button, false, static_cast<int>(i)});
   }
   return events;
 }

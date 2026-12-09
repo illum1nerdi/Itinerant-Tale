@@ -580,8 +580,9 @@ TEST(SettingsMenu, GameFlagRowsShowOnlyWhereReachable) {
   for (int i = 0; i < 3; ++i)
     m.handle(Action::NextPage); // Gameplay, Motion, Controller
   ASSERT_EQ(m.category(), Cat::Controller);
-  ASSERT_EQ(m.items().size(), 4u);
-  ASSERT_EQ(m.items().back(), Item::RumbleStrength);
+  ASSERT_EQ(m.items().size(), 5u);
+  ASSERT_EQ(m.items().back(), Item::Controls);
+  ASSERT_EQ(m.items()[3], Item::RumbleStrength);
   ASSERT_EQ(m.items()[2], Item::Vibration);
   m.handle(Action::Down);
   m.handle(Action::Down); // Vibration
@@ -598,7 +599,8 @@ TEST(SettingsMenu, GameFlagRowsShowOnlyWhereReachable) {
     n.handle(Action::NextPage); // Gameplay, Motion, Controller
   ASSERT_EQ(n.category(), Cat::Controller);
   EXPECT_EQ(n.items(),
-            (std::vector<Item>{Item::PromptsFollow, Item::PromptIcons, Item::RumbleStrength}));
+            (std::vector<Item>{Item::PromptsFollow, Item::PromptIcons, Item::RumbleStrength,
+                               Item::Controls}));
 }
 
 // Host rumble strength: Off / 25 / 50 / 75 / 100, always on the Controller page.

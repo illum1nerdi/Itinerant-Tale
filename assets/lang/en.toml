@@ -38,6 +38,8 @@ rooms = "Rooms"
 run = "Run"
 zones = "Zones"
 close = "Close"
+column = "Column"
+rebind = "Rebind"
 
 # Video options named the same in First Boot and Settings.
 [video.display]
@@ -219,6 +221,7 @@ vibration = "Vibration"
 rumble_strength = "Rumble strength"
 prompts_follow = "Button prompts follow"
 prompt_icons = "Button icons"
+controls = "Controls..."
 
 [settings.value]
 ff_play = "Play"
@@ -293,6 +296,73 @@ vibration = "The game's own vibration setting: on or off. It is saved with your 
 rumble_strength = "How hard your controller rumbles when the game vibrates. Off silences the controller; the game's Vibration setting is separate."
 prompts_follow = "Which icons the game shows for its buttons. Last device used switches when you press a key or button (a small mouse bump does not); the other two never switch."
 prompt_icons = "Which button set a controller shows. Automatic uses the controller's own kind, and Xbox when it can't tell. This also changes the icons in the port's own menus."
+controls = "Choose which controller button and which key press each PS1 button."
+
+# --- Controls screen (Settings > Controller > Controls) -----------------------
+[controls]
+title = "CONTROLS"
+none = "None"
+wait_pad = "Press the new controller button for {button}. {seconds}s"
+wait_key = "Press the new key for {button}. Esc cancels. {seconds}s"
+
+[controls.col]
+pad = "Controller"
+key = "Keyboard"
+
+[controls.row]
+reset = "Reset to defaults"
+reset_sure = "Press again to reset everything"
+back = "Back"
+
+[controls.button]
+up = "D-pad Up"
+down = "D-pad Down"
+left = "D-pad Left"
+right = "D-pad Right"
+cross = "Cross"
+circle = "Circle"
+square = "Square"
+triangle = "Triangle"
+l1 = "L1"
+r1 = "R1"
+l2 = "L2"
+r2 = "R2"
+l3 = "L3"
+r3 = "R3"
+start = "Start"
+select = "Select"
+
+[controls.help]
+row = "Left/Right: controller or keyboard. Confirm, then press a new input; one in use swaps."
+reset = "Puts every controller button and key back to the standard layout."
+back = "Back to Settings. Changes are already saved."
+
+[controls.prompt]
+cancel = "Esc: cancel"
+
+[controls.status]
+rebound = "{button} rebound."
+swapped = "{button} and {other} swapped."
+took_over = "{button} rebound. {other} has no input now."
+unchanged = "{button} already uses that."
+cancelled = "Cancelled."
+timeout = "No press; cancelled."
+triggers = "The triggers always act as L2 and R2."
+cant_bind = "That can't be used."
+reserved_key = "{key} is used for {use}."
+reserved_pad = "That button is used for {use}."
+reset_confirm = "Press Confirm again to reset every binding."
+reset_done = "All bindings are back to the standard layout."
+already_default = "Already the standard layout."
+
+[controls.reserved]
+escape = "closing menus"
+function = "the port's hotkeys"
+system = "the system"
+fast_forward = "fast forward"
+map = "the map"
+bug_report = "bug reports"
+debug_menu = "the debug menu"
 
 [debug]
 title = "DEBUG"
