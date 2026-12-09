@@ -2964,6 +2964,13 @@ void GPU::onVBlank() {
   ps1::prof::onVBlank(vblanks_, hrNanos_.load(std::memory_order_relaxed), hrScale_);
   if (tagging_)
     gtetag::tick();
+  // The wide pass's line segments (the battle sphere is lines): how many
+  // were placed as 3D (unsqueezed) and how many as 2D, per 300 VBlanks.
+  if (wideActive() && vblanks_ % 300 == 0 && (wideLines3D_ || wideLines2D_)) {
+    fmt::print(stderr, "[widescreen] lines vblank {}: {} 3D, {} 2D, {} battle-sphere spans unsqueezed\n", vblanks_,
+               wideLines3D_, wideLines2D_, sphereSpans_);
+    wideLines3D_ = wideLines2D_ = sphereSpans_ = 0;
+  }
   modelrep::gtecap::tick();
   modelDrawn_.clear();
   if (vblanks_ % 600 == 0 && modelrep::gtecap::g_on)
@@ -3610,6 +3617,7 @@ void GPU::executeGP0Command() {
     } else if (opcode >= 0x40 && opcode < 0x60) { // a line's first segment
       const uint32_t words[2] = {commandQueue_[1], commandQueue_[(opcode & 0x10) ? 3 : 2]};
       classify(words, 2, true);
+      lineNeighbour(opcode, commandQueue_[0], words);
     } else if (opcode >= 0x60 && opcode < 0x80) {
       // Sprites are always 2D: one vertex matches a recent GTE output by
       // chance too often (HUD digits moved). A sprite placed at a projected
@@ -5319,6 +5327,48 @@ void GPU::configureWide() {
   displayHi_.reset();
 }
 
+// The battle targeting sphere is a set of short 0x42 line segments, green
+// (R == B, G >= 3 R, brightening along the arc). One end of a segment is a
+// GTE output; the other is a point the game steps or interpolates off it
+// (it is a pixel or a few away), so classify() calls the line 2D and the
+// sphere was drawn squeezed in the wide picture (a never-stretch violation).
+// The other end is linear in the GTE's squeezed X, so it is unsqueezed about
+// the matched end. Only this colour signature gets the one-end rule: a 3D scene
+// covers most screen positions, so one matching end alone would catch HUD
+// lines by chance.
+void GPU::lineNeighbour(uint32_t opcode, uint32_t cmdWord, const uint32_t *words) {
+  if (prim3D_ || opcode != 0x42 || !tagging_ || wsW_ <= 320 ||
+      gtetag::g_squeezeNum == gtetag::g_squeezeDen)
+    return;
+  const uint32_t r = cmdWord & 0xFF, g = (cmdWord >> 8) & 0xFF, b = (cmdWord >> 16) & 0xFF;
+  if (r != b || g < 3 * r || g == 0)
+    return;
+  int32_t ox[2] = {};
+  bool hit[2] = {}, sq[2] = {};
+  for (int i = 0; i < 2; ++i)
+    hit[i] = gtetag::lookup(words[i], ox[i], &sq[i]);
+  if (hit[0] == hit[1])
+    return;
+  const int miss = hit[0] ? 1 : 0, ok = 1 - miss;
+  if (!sq[ok])
+    return;
+  const int x = (static_cast<int16_t>(words[miss] & 0xFFFF) << 21) >> 21;
+  // Relative to the matched end: the squeeze is linear in X, so the distance
+  // between two points scales by den / num whatever OFX is.
+  const int xo = (static_cast<int16_t>(words[ok] & 0xFFFF) << 21) >> 21;
+  ox[miss] = ox[ok] + (x - xo) * gtetag::g_squeezeDen / gtetag::g_squeezeNum;
+  prim3D_ = true;
+  primSqueezed_ = true;
+  wideMapN_ = 0;
+  for (int i = 0; i < 2; ++i) {
+    const int xi = (static_cast<int16_t>(words[i] & 0xFFFF) << 21) >> 21;
+    const int yi = (static_cast<int16_t>(words[i] >> 16) << 21) >> 21;
+    wideMap_[wideMapN_++] = {xi + drawOffsetX_, yi + drawOffsetY_, ox[i] + drawOffsetX_};
+  }
+  primClass_ = 2;
+  ++sphereSpans_;
+}
+
 void GPU::classify(const uint32_t *words, int count, bool sext11, uint32_t addr) {
   prim3D_ = count > 0;
   primSqueezed_ = primPrecise_ = false;
@@ -5913,6 +5963,7 @@ void GPU::wideLine(int x0, int y0, uint32_t c0, int x1, int y1, uint32_t c1, boo
   if (s < 0)
     return;
   wide_[s].p43.store(pillarbox_, std::memory_order_relaxed);
+  ++(prim3D_ ? wideLines3D_ : wideLines2D_);
   const RasterTarget t = wideTarget(s);
   const int X0 = wideX(s, x0, y0), X1 = wideX(s, x1, y1);
   const int Y0 = y0 - t.dOffY, Y1 = y1 - t.dOffY;
