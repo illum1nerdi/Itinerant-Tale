@@ -983,10 +983,10 @@ env = ["PS1_SETTINGS_SCRIPT=r1,r1,r1,r1,down,down,down,down,confirm,back",
        "PS1_CONTROLS_SHOTS=C:/tmp/controls_unbind",
        "PS1_CONTROLS_SCRIPT=down,down,down,down,down,down,down,down,down,down,down,down,down,down,shot:before,left,clear,shot:refused,right,clear,up,up,up,up,up,up,up,up,left,clear,shot:after,back"]
 expect = ['\[controls\] Controls screen opened',
-          '\[controls\] clear: Start must keep a controller button',
-          '\[controls\] clear: Start cleared\.',
+          '\[controls\] clear: Free-Look must keep a controller button',
+          '\[controls\] clear: Free-Look cleared\.',
           '\[controls\] start: pad start, key none',
-          '\[controls\] clear: Square cleared\.',
+          '\[controls\] clear: Jump cleared\.',
           '\[controls\] square: pad none, key A',
           '\[controls\] file: Return = "none"', '\[controls\] file: x = "none"',
           '\[controls\] Controls screen closed(?! \()']

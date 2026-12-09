@@ -421,17 +421,45 @@ TEST(ControlsScreen, ListsEveryButtonWithItsPadAndKeyIcons) {
   const auto v = menu().view({});
   ASSERT_EQ(v.rows.size(), static_cast<size_t>(ControlsMenu::kRows));
   const auto &cross = v.rows[rowOf(BTN_CROSS)];
-  EXPECT_EQ(cross.label, "Cross");
+  EXPECT_EQ(cross.label, "Action");
   ASSERT_EQ(cross.icons.size(), 2u);
   EXPECT_EQ(cross.icons[0].family, "xbox");
   EXPECT_EQ(cross.icons[0].icon, "face_bottom");
   EXPECT_EQ(cross.icons[1].family, "keyboard");
   EXPECT_EQ(cross.icons[1].icon, "key_z");
-  EXPECT_EQ(cross.labelIcon.family, "playstation");
-  EXPECT_EQ(cross.labelIcon.icon, "face_bottom");
+  EXPECT_TRUE(cross.labelIcon.family.empty()) << "the left column is a description, no icon";
   EXPECT_EQ(v.rows[rowOf(BTN_L2)].icons[0].icon, "l2") << "the trigger";
   EXPECT_EQ(v.rows[rowOf(BTN_SELECT)].icons[1].icon, "key_shift");
   EXPECT_EQ(v.columnHeads.size(), 2u);
+}
+
+TEST(ControlsScreen, LeftColumnNamesWhatTheButtonDoesInTheGame) {
+  // Verified against the game's Quick Manual (HELP01) and its pad code
+  // (BATTLE vs_battle_exec); the port moves first person from Start/R3 to the
+  // L3 click, so the PS1 R3 row is "First Person".
+  const struct { uint16_t b; const char *label; } want[] = {
+      {BTN_UP, "Move Up"},       {BTN_DOWN, "Move Down"},   {BTN_LEFT, "Move Left"},
+      {BTN_RIGHT, "Move Right"}, {BTN_CROSS, "Action"},     {BTN_CIRCLE, "Attack"},
+      {BTN_SQUARE, "Jump"},      {BTN_TRIANGLE, "Menu"},    {BTN_L1, "Rotate Left"},
+      {BTN_R1, "Rotate Right"},  {BTN_L2, "Shortcuts"},     {BTN_R2, "Walk"},
+      {BTN_L3, "Unused"},        {BTN_R3, "First Person"},  {BTN_START, "Free-Look"},
+      {BTN_SELECT, "Zoom"},
+  };
+  const auto v = menu().view({});
+  for (const auto &w : want) {
+    const auto &r = v.rows[rowOf(w.b)];
+    EXPECT_EQ(r.label, w.label);
+    EXPECT_TRUE(r.labelIcon.family.empty()) << w.label;
+    EXPECT_EQ(r.icons.size(), 2u) << "the pad and key cells stay";
+  }
+  // The same under either confirm layout: only menu confirm/cancel swap, and
+  // those are not named here.
+  Bindings orig = Bindings::defaults();
+  orig.confirmSwap = false;
+  const auto v2 = ControlsMenu(orig, orig, PadFamily::Xbox, false).view({});
+  for (size_t i = 0; i < v.rows.size(); ++i)
+    EXPECT_EQ(v.rows[i].label, v2.rows[i].label);
+  EXPECT_TRUE(ps1::ui::layoutProblems(v).empty());
 }
 
 TEST(ControlsScreen, FastForwardIsARowAfterTheButtons) {
@@ -455,7 +483,7 @@ TEST(ControlsScreen, RebindsFastForwardOnTheControllerAndSwaps) {
   EXPECT_FALSE(m.capturing());
   EXPECT_TRUE(m.takeChanged());
   EXPECT_EQ(m.bindings().fastForwardButton, SDL_CONTROLLER_BUTTON_X);
-  EXPECT_NE(m.status().find("Fast Forward and Square swapped"), std::string::npos) << m.status();
+  EXPECT_NE(m.status().find("Fast Forward and Jump swapped"), std::string::npos) << m.status();
   const auto v = m.view({});
   EXPECT_EQ(v.rows[ControlsMenu::kRowFastForward].icons[0].icon, "face_left");
   EXPECT_EQ(v.rows[rowOf(BTN_SQUARE)].icons[0].icon, "r3");
@@ -497,7 +525,7 @@ TEST(ControlsScreen, R3TakesTheRightStickClickFromFastForward) {
   EXPECT_FALSE(m.capturing());
   EXPECT_EQ(m.bindings().pad(SDL_CONTROLLER_BUTTON_RIGHTSTICK), BTN_R3);
   EXPECT_EQ(m.bindings().fastForwardButton, SDL_CONTROLLER_BUTTON_LEFTSTICK);
-  EXPECT_NE(m.status().find("R3 and Fast Forward swapped"), std::string::npos) << m.status();
+  EXPECT_NE(m.status().find("First Person and Fast Forward swapped"), std::string::npos) << m.status();
   const auto v = m.view({});
   EXPECT_EQ(v.rows[rowOf(BTN_R3)].icons[0].icon, "r3");
   EXPECT_EQ(v.rows[ControlsMenu::kRowFastForward].icons[0].icon, "l3");

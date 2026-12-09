@@ -307,23 +307,28 @@ reset = "Reset to defaults"
 reset_sure = "Press again to reset everything"
 back = "Back"
 
+# What each PS1 button does in Vagrant Story (field and battle; the Quick
+# Manual and the game's pad code agree). Menu confirm/cancel follow the
+# [menus] confirm layout, so they are not named here.
+[controls.action]
+up = "Move Up"
+down = "Move Down"
+left = "Move Left"
+right = "Move Right"
+cross = "Action"
+circle = "Attack"
+square = "Jump"
+triangle = "Menu"
+l1 = "Rotate Left"
+r1 = "Rotate Right"
+l2 = "Shortcuts"
+r2 = "Walk"
+l3 = "Unused"
+r3 = "First Person"
+start = "Free-Look"
+select = "Zoom"
+
 [controls.button]
-up = "D-pad Up"
-down = "D-pad Down"
-left = "D-pad Left"
-right = "D-pad Right"
-cross = "Cross"
-circle = "Circle"
-square = "Square"
-triangle = "Triangle"
-l1 = "L1"
-r1 = "R1"
-l2 = "L2"
-r2 = "R2"
-l3 = "L3"
-r3 = "R3"
-start = "Start"
-select = "Select"
 fast_forward = "Fast Forward"
 
 [controls.help]

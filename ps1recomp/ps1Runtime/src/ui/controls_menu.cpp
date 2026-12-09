@@ -23,48 +23,24 @@ namespace {
 
 const char *buttonId(uint16_t b) {
   switch (b) {
-  case BTN_UP: return "controls.button.up";
-  case BTN_DOWN: return "controls.button.down";
-  case BTN_LEFT: return "controls.button.left";
-  case BTN_RIGHT: return "controls.button.right";
-  case BTN_CROSS: return "controls.button.cross";
-  case BTN_CIRCLE: return "controls.button.circle";
-  case BTN_SQUARE: return "controls.button.square";
-  case BTN_TRIANGLE: return "controls.button.triangle";
-  case BTN_L1: return "controls.button.l1";
-  case BTN_R1: return "controls.button.r1";
-  case BTN_L2: return "controls.button.l2";
-  case BTN_R2: return "controls.button.r2";
-  case BTN_L3: return "controls.button.l3";
-  case BTN_R3: return "controls.button.r3";
-  case BTN_START: return "controls.button.start";
-  case BTN_SELECT: return "controls.button.select";
+  case BTN_UP: return "controls.action.up";
+  case BTN_DOWN: return "controls.action.down";
+  case BTN_LEFT: return "controls.action.left";
+  case BTN_RIGHT: return "controls.action.right";
+  case BTN_CROSS: return "controls.action.cross";
+  case BTN_CIRCLE: return "controls.action.circle";
+  case BTN_SQUARE: return "controls.action.square";
+  case BTN_TRIANGLE: return "controls.action.triangle";
+  case BTN_L1: return "controls.action.l1";
+  case BTN_R1: return "controls.action.r1";
+  case BTN_L2: return "controls.action.l2";
+  case BTN_R2: return "controls.action.r2";
+  case BTN_L3: return "controls.action.l3";
+  case BTN_R3: return "controls.action.r3";
+  case BTN_START: return "controls.action.start";
+  case BTN_SELECT: return "controls.action.select";
   }
-  return "controls.button.cross";
-}
-
-// The icon (assets/icons/icons.toml) for a PS1 button, in the PlayStation set:
-// the button as the game calls it.
-const char *ps1Icon(uint16_t b) {
-  switch (b) {
-  case BTN_UP: return "dpad_up";
-  case BTN_DOWN: return "dpad_down";
-  case BTN_LEFT: return "dpad_left";
-  case BTN_RIGHT: return "dpad_right";
-  case BTN_CROSS: return "face_bottom";
-  case BTN_CIRCLE: return "face_right";
-  case BTN_SQUARE: return "face_left";
-  case BTN_TRIANGLE: return "face_top";
-  case BTN_L1: return "l1";
-  case BTN_R1: return "r1";
-  case BTN_L2: return "l2";
-  case BTN_R2: return "r2";
-  case BTN_L3: return "l3";
-  case BTN_R3: return "r3";
-  case BTN_START: return "start";
-  case BTN_SELECT: return "select";
-  }
-  return "";
+  return "controls.action.cross";
 }
 
 } // namespace
@@ -272,8 +248,6 @@ Row ControlsMenu::row(int index) const {
   const bool ff = index == kRowFastForward;
   const uint16_t b = ff ? 0 : kOrder[index];
   r.label = rowName(index);
-  if (!ff)
-    r.labelIcon = {"playstation", ps1Icon(b), "", false, false};
   const bool here = index == cursor_;
   const bool blink = (clock_ / 20) % 2 == 0; // the waiting cell
 
