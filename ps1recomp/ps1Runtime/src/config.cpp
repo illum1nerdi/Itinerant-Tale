@@ -117,7 +117,7 @@ bool ConfigReader::save(const std::string &path) const {
   if (!f)
     return false;
 
-  f << "# ps1Recomp Configuration\n\n";
+  f << "# Runtime configuration\n\n";
 
   f << "[video]\n";
   f << "width = " << config_.video.windowWidth << "\n";

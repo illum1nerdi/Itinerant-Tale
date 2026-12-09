@@ -3,8 +3,7 @@
  * @file emu_compat.h
  * @brief Compatibility shim that lets the hand-decompiled GOOL engine
  *        (ported from the `c1c` reference, which targets a threaded
- *        PS1 interpreter) run on top of this project's *static*
- *        recompilation runtime.
+ *        PS1 interpreter) run on top of this project's runtime.
  *
  * The `c1c` GOOL sources express every PS1-memory access and every
  * callout to a native PS1 routine through a small primitive vocabulary
@@ -15,13 +14,14 @@
  *   - reads/writes  -> `recomp_context::mem->read32 / write32` (full
  *                      path: RAM, scratchpad, MMIO)
  *   - host<->PS1    -> `ps1::emuptr_translate` and its inverse
- *   - native call   -> `recomp_dispatch` (the static-recomp dispatcher)
+ *   - native call   -> `recomp_dispatch` (the guest-call door, now served by the
+ *                      interpreter)
  *
  * **Key difference from the c1c reference.** `c1c::EMU_Invoke` drives a
  * threaded program-counter loop with a `0xDEADBEEF` return sentinel
- * because c1c interprets. Here every recompiled MIPS function is a real
- * C++ function that returns at its `JR RA`, so `EMU_Invoke` simply sets
- * up the argument registers, calls `recomp_dispatch`, and reads `V0`.
+ * because c1c interprets. Here a native callout returns at its `JR RA`,
+ * so `EMU_Invoke` simply sets up the argument registers, calls
+ * `recomp_dispatch`, and reads `V0`.
  *
  * **Binding.** The `EMU_*` functions are free functions but operate on
  * the active `recomp_context`. The GOOL interpreter override binds it on

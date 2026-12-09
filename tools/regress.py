@@ -5,7 +5,7 @@
     python -I tools/regress.py --build         # rebuild the runtime first
     python -I tools/regress.py first-fight-menu every-submenu
     python -I tools/regress.py --list
-    python -I tools/regress.py --cpu interp    # the whole suite on the interpreter
+    python -I tools/regress.py --cpu interp    # the same (interp is the only CPU)
 
 Checkpoints live in configs/regress.toml (format described there). A
 checkpoint with `from_save = "<fixture>"` starts from a memory-card save made

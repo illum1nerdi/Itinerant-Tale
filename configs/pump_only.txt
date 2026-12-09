@@ -1,4 +1,4 @@
-# Backward branches that yield without dispatching interrupts (tools/regen.py
+# Backward branches that yield without dispatching interrupts (tools/gen_metadata.py
 # -> [[pump_only]]; Bios::pumpOnly keeps the host clock running). For loops
 # inside a window the game assumes is interrupt-free because on hardware it
 # lasts microseconds.

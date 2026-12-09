@@ -64,7 +64,7 @@ Proposal: a **release profile**, chosen once at start-up from the serial, before
   - Keep one `memcards/<release>/` folder per release so they never mix.
   - Build the name prefix from the profile.
 
-## 3. Recompiling each release
+## 3. Recompiling each release (historical: the recompiler is archived at tag `archive/recompiler-2026-12-08`; the interpreter needs only per-release metadata, so most of this section no longer applies)
 
 What is release-specific now:
 

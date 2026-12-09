@@ -1,4 +1,4 @@
-# PsyQ HLE replacements the matcher missed, bound by address (tools/regen.py).
+# PsyQ HLE replacements the matcher missed, bound by address (tools/gen_metadata.py).
 # <address> <library>_<name>   -- the name must be registered in ps1Runtime's PsyQ registry.
 #
 # libgpu: ResetGraph and _addque run as runtime stand-ins, so libgpu's own

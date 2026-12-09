@@ -52,10 +52,10 @@ Put `C:\msys64\mingw64\bin` first on your `PATH`, or run from an MSYS2 MinGW she
 
 | Path | Contents |
 |---|---|
-| `ps1recomp/` | The recompiler and runtime, from upstream ps1-recomp plus our changes (GPL-3.0-or-later) |
+| `ps1recomp/` | The runtime (CPU interpreter, HLE, GPU, SPU, CD-ROM), from upstream ps1-recomp plus our changes (GPL-3.0-or-later). The recompiler is archived at tag `archive/recompiler-2026-12-08`. |
 | `tools/` | Disc extractor, MIPS disassembler, overlay-base finder, build and smoke-test scripts, game-data guard |
 | `configs/` | Game config and extra function entry points |
-| `generated/` | Recompiler output. Only `*.toml` metadata is tracked. |
+| `generated/` | Interpreter metadata (`*.toml`: hooks, HLE, patches, overlays). Only the TOML is tracked. |
 | `assets/` | Shipped assets. These are original or AI-generated only, each with provenance in `MANIFEST.toml`. |
 | `docs/` | Research notes, including [references.md](references.md) |
 

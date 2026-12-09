@@ -1,4 +1,4 @@
-# Idle loops for Vagrant Story (tools/regen.py -> [[idle_loops]]).
+# Idle loops for Vagrant Story (tools/gen_metadata.py -> [[idle_loops]]).
 # Address of the backward branch that closes a wait on an interrupt-driven
 # counter. The recompiler yields there through Bios::idleWait().
 

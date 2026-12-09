@@ -1,10 +1,10 @@
 # Cached interpreter (second CPU executor)
 
-Releases run the game's code from the player's disc through a cached
-interpreter, so no translation of the game's code ships (ROADMAP, "Public
-releases" and "Cached interpreter CPU backend"). This note describes how the
-recompiled path hands control around today, and how the interpreter plugs into
-the same runtime so it behaves the same.
+The cached interpreter is the only CPU: it runs the game's code from the
+player's disc, so no translation of the game's code ships. The static
+recompiler that came first is archived at git tag `archive/recompiler-2026-12-08`
+and is no longer built. This note describes the interpreter and, for the rules
+it inherited, how that archived recompiled path handed control around.
 
 Code: `ps1recomp/ps1Runtime/include/runtime/interp/interpreter.h`,
 `src/interp/interpreter.cpp`, the router `runtime/cpu_exec.h`; tests
@@ -12,20 +12,18 @@ Code: `ps1recomp/ps1Runtime/include/runtime/interp/interpreter.h`,
 
 ## Selecting it
 
-    PS1_CPU=interp|recomp          (env, wins)
-    [runtime] cpu = "interp"       (configs/vagrant_story.toml; default recomp)
     [runtime] cpu_metadata = "..." (default generated/vagrant_story_recomp.toml)
 
-`python -I tools/regress.py --cpu interp` runs the whole suite on it (the same
-as `--env PS1_CPU=interp`; fixtures made in that run use it too);
-`tools/smoke.py --env PS1_CPU=interp` one run. `PS1_INTERP_STATS=1` prints the
+Every build is interpreter-only (the stub supplies the dispatch symbols the
+runtime still links), so there is nothing to select; `python -I tools/regress.py`
+and `tools/smoke.py` use it. `PS1_INTERP_STATS=1` prints the
 guest MIPS rate every 5 s; `PS1_INTERP_VERIFY=1` checks every block's words
 against RAM before it runs (finds a RAM write that bypassed invalidation).
 `PS1_INTERP_PROFILE=1` samples what the game thread is doing (below, "CPU
 benchmark"); `PS1_DIFF=N` runs the differential test against the recompiled
 code (below).
 
-## How the recompiled path runs code
+## How the archived recompiled path ran code (historical)
 
 * **Register file:** `recomp_context` (`cpu_context.h`): r[32], hi/lo, cop0[16],
   cop2d/cop2c, plus `mem` (Memory) and `bios`. Shared by both executors.

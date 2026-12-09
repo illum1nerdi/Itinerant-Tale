@@ -1,4 +1,4 @@
-# PsyQ HLE replacements to turn off for Vagrant Story (tools/regen.py).
+# PsyQ HLE replacements to turn off for Vagrant Story (tools/gen_metadata.py).
 # One address per line; the function is recompiled from the game's code instead.
 
 # Wrong twin: the matcher took these for libcd functions with identical code.

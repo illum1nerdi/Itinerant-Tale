@@ -4,9 +4,9 @@
  * @brief PS1 GTE (Geometry Transform Engine) -- 3D coprocessor on COP2.
  *
  * Implements all 22 GTE commands with PS1-accurate fixed-point math.
- * Recompiled MIPS reaches the GTE through `cop2` register reads/writes and
- * `cfc2`/`ctc2`/`mfc2`/`mtc2` plus the COP2 command word; ps1Recomp's
- * `gte_emitter.cpp` maps each command to the matching helper here.
+ * Guest MIPS reaches the GTE through `cop2` register reads/writes and
+ * `cfc2`/`ctc2`/`mfc2`/`mtc2` plus the COP2 command word; the interpreter maps each command to the
+ * matching helper here.
  *
  * Key conventions:
  *   - Matrices/vectors are 1.3.12 fixed-point (signed 16-bit).

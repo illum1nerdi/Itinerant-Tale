@@ -1,6 +1,6 @@
 # Plan: archive the static recompiler, keep an interpreter-only main
 
-Status: plan only (nothing removed yet). Written 2026-12-08 from a read-only survey.
+Status: steps 0-5 and 7 done 2026-12-08. Step 6 (runtime cleanup) is still open: Backend::Recomp, PS1_CPU, PS1_DIFF, [[stubs]] and the recomp_dispatch externs remain in the runtime. Plan written 2026-12-08 from a read-only survey.
 Premise: tag main as `archive/recompiler-2026-12-08`, then remove recompiler-only code
 from main. The shipping build is already interpreter-only (`ITINERANT_GAME_CODE=OFF`,
 Android `interp` flavour). Paths are relative to the repo root.

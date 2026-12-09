@@ -102,6 +102,5 @@ translation pack for languages other than the dump's.
 ## Executors
 
 The two hooks are ordinary entry hooks (configs/entry_hooks.txt, mirrored in
-generated/vagrant_story_recomp.toml), so they work on the interpreter
-(`PS1_CPU=interp`, the supported path) and on the recompiled build alike;
-nothing in the loader is recompiler-specific.
+generated/vagrant_story_recomp.toml), so they work on the interpreter,
+the only CPU; nothing in the loader depends on how the guest code runs.
