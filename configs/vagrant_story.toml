@@ -158,3 +158,10 @@ value = 0
 # minimap (drawn under its own DR_AREA) showed only its border.
 [timing]
 gpu_env_addr = 0x80033444
+
+# Widescreen: Snowfly Forest's snow is spawned in the 4:3 picture's columns;
+# with edge_wrap on, a frame of snow (dozens of 1x1 / 2x2 translucent
+# rectangles) repeats the ones at an edge in the opposite margin. Never for
+# a few rectangles (sparks). Shared runtime: switch off for another game.
+[widescreen]
+edge_wrap = true

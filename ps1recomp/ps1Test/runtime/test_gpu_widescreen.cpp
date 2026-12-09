@@ -425,28 +425,37 @@ TEST_F(GpuWidescreenTest, FirstFrameIntoANewBufferIsWide) {
 // margins; a full-screen picture with real texture detail stays centred, so
 // nothing is stretched.
 // Snowfly Forest's snow: 1x1 / 2x2 translucent flat rectangles in the 4:3
-// picture's 320 columns. One in an edge's outer margin-width of columns is
-// repeated in the opposite margin (the pattern wraps); the rest stay put, at
-// their 4:3 size and place.
+// picture's 320 columns. Once a frame of the buffer drew a snowfall's worth,
+// one in an edge's outer margin-width of columns is repeated in the opposite
+// margin (the pattern wraps); the rest stay put, at their 4:3 size and place.
+// A few rectangles (a spark) are never copied.
 TEST_F(GpuWidescreenTest, SnowFlakesAtTheEdgesWrapIntoTheMargins) {
   start();
   gtetag::setOn(true);
   gtetag::record(xy(100, 50), 50); // one 3D triangle: the frame is wide
   gtetag::record(xy(140, 50), 130);
   gtetag::record(xy(100, 90), 50);
-  flatTri(gpu, 0x0000F8, xy(100, 50), xy(140, 50), xy(100, 90));
-  auto flake = [&](int x, int y, int w) { // GP0 62: translucent variable rectangle
-    gpu.writeGP0(0x62000000 | 0xF8F8F8);
-    gpu.writeGP0(xy(x, y));
-    gpu.writeGP0(xy(w, w));
+  auto frame = [&](int fillers) {
+    flatTri(gpu, 0x0000F8, xy(100, 50), xy(140, 50), xy(100, 90));
+    auto flake = [&](int x, int y, int w) { // GP0 62: translucent variable rectangle
+      gpu.writeGP0(0x62000000 | 0xF8F8F8);
+      gpu.writeGP0(xy(x, y));
+      gpu.writeGP0(xy(w, w));
+    };
+    for (int i = 0; i < fillers; ++i)
+      flake(100 + 3 * (i % 40), 150 + 3 * (i / 40), 1); // the snowfall's body
+    flake(300, 100, 1); // right edge: also the left margin (x 34)
+    flake(10, 120, 2);  // left edge: also the right margin (x 384)
+    flake(160, 140, 1); // the middle: stays alone
+    flip();
   };
-  flake(300, 100, 1); // right edge: also the left margin (x 34)
-  flake(10, 120, 2);  // left edge: also the right margin (x 384)
-  flake(160, 140, 1); // the middle: stays alone
-  flip();
+  const int m = (428 - 320) / 2;
+  frame(40); // the first frame only counts
+  gpu.snapshotDisplayBuffer();
+  EXPECT_EQ(wideAt(gpu, 300 - 320 + m, 100), 0u);
+  frame(40);
   gpu.snapshotDisplayBuffer();
   ASSERT_EQ(frameWidth(gpu), 428u);
-  const int m = (428 - 320) / 2;
   EXPECT_NE(wideAt(gpu, 300 + m, 100), 0u);
   EXPECT_NE(wideAt(gpu, 300 - 320 + m, 100), 0u);
   EXPECT_EQ(wideAt(gpu, 300 - 320 + m + 1, 100), 0u); // 1x1: not stretched
@@ -454,6 +463,25 @@ TEST_F(GpuWidescreenTest, SnowFlakesAtTheEdgesWrapIntoTheMargins) {
   EXPECT_NE(wideAt(gpu, 10 + 320 + m + 1, 121), 0u);
   EXPECT_NE(wideAt(gpu, 160 + m, 140), 0u);
   EXPECT_EQ(wideAt(gpu, 160 + m + 1, 140), 0u);
+}
+
+TEST_F(GpuWidescreenTest, ALoneSparkAtTheEdgeIsNotCopied) {
+  start();
+  gtetag::setOn(true);
+  gtetag::record(xy(100, 50), 50);
+  gtetag::record(xy(140, 50), 130);
+  gtetag::record(xy(100, 90), 50);
+  for (int f = 0; f < 3; ++f) {
+    flatTri(gpu, 0x0000F8, xy(100, 50), xy(140, 50), xy(100, 90));
+    gpu.writeGP0(0x62000000 | 0xF8F8F8);
+    gpu.writeGP0(xy(300, 100));
+    gpu.writeGP0(xy(1, 1));
+    flip();
+  }
+  gpu.snapshotDisplayBuffer();
+  const int m = (428 - 320) / 2;
+  EXPECT_NE(wideAt(gpu, 300 + m, 100), 0u);
+  EXPECT_EQ(wideAt(gpu, 300 - 320 + m, 100), 0u);
 }
 
 TEST_F(GpuWidescreenTest, FullScreenLayerCoversTheMargins) {

@@ -1581,13 +1581,15 @@ from_save = "snowfly-forest"
 input = "wait:0x800F1880=40/600,+200:r1/5,+60:r1/5,+60:r1/5,+500:l3/1"
 env = ["PS1_ASPECT=16:9"]
 expect = ['\[display\] widescreen 16:9 \(428 wide\)', 'wait:0x800F1880=40/600 met',
-          'vsync=\d+ down l3']
+          'vsync=\d+ down l3', '\[wide\] edge-wrap n=[1-9]']
 # The flakes (1x1 / 2x2 translucent GP0 62 rectangles, spawned in the 4:3
-# picture's 320 columns) must show in both margins: see check_snow.
+# picture's 320 columns) are repeated across the edges: the wrap counter
+# ([wide] edge-wrap n=, once a second) must read above 0, and the margins
+# must show the snow (secondary pixel check, see check_snow).
 [[checkpoint.snow]]
 name = "snow in both margins"
 
-# The same at 4:3: unchanged, the wide pass is off.
+# The same at 4:3: the wide pass is off, so there is no wrap counter at all.
 [[checkpoint]]
 name = "snowfly-snow-4x3"
 seconds = 30
@@ -1596,3 +1598,17 @@ from_save = "snowfly-forest"
 input = "wait:0x800F1880=40/600,+200:r1/5,+60:r1/5,+60:r1/5,+500:l3/1"
 env = ["PS1_ASPECT=4:3"]
 expect = ['wait:0x800F1880=40/600 met', 'vsync=\d+ down l3']
+forbid = ['\[wide\] edge-wrap']
+
+# The wrap is for snowfalls only: the opening fight at 21:9 (sparks, glints,
+# the sphere's dots) never copies a rectangle across the edges.
+[[checkpoint]]
+name = "edge-wrap-off-21x9"
+seconds = 25
+shots = 0
+from_save = "opening"
+input = "wait:0x800F196C=1/3000:triangle@45,+100:circle/10,+400:l3/1"
+env = ["PS1_ASPECT=21:9"]
+expect = ['\[wide\] edge-wrap n=0', 'vsync=\d+ down l3']
+forbid = ['\[wide\] edge-wrap n=[1-9]']
+allow = ['wait:0x800F196C=1/3000:triangle@45 TIMED OUT']

@@ -2971,6 +2971,10 @@ void GPU::onVBlank() {
                wideLines3D_, wideLines2D_, sphereSpans_);
     wideLines3D_ = wideLines2D_ = sphereSpans_ = 0;
   }
+  if (wideActive() && vblanks_ % 60 == 0) {
+    fmt::print(stderr, "[wide] edge-wrap n={}\n", edgeWrapped_);
+    edgeWrapped_ = 0;
+  }
   modelrep::gtecap::tick();
   modelDrawn_.clear();
   if (vblanks_ % 600 == 0 && modelrep::gtecap::g_on)
@@ -5673,6 +5677,8 @@ void GPU::onDisplayArea(uint32_t oldX, uint32_t oldY) {
   if (found < 0) // a new buffer
     found = allocSlot(newKey);
   wide_[found].used = ++wideClock_;
+  snowPrev_[found] = snowRects_[found]; // the frame just drawn into it
+  snowRects_[found] = 0;
   wide_[found].shown = true;
 }
 
@@ -5692,6 +5698,7 @@ int GPU::allocSlot(uint32_t key) {
   w.shown = false;
   w.cleared = false;
   w.used = 0;
+  snowRects_[found] = snowPrev_[found] = 0;
   if (wholeSlot_ == found)
     wholeSlot_ = -1;
   std::fill(w.pix.begin(), w.pix.end(), Color16{0});
@@ -5791,26 +5798,36 @@ void GPU::wideRect(const Vertex &v, int w, int h, bool textured, bool blend, boo
   // Falling snow (Snowfly Forest): 1x1 / 2x2 translucent flat rectangles the
   // game spawns across the 4:3 picture's 320 columns only, so the wide margins
   // stayed empty (and the HUD-corner shift pushed the top rows' flakes apart).
-  // Flakes keep their 4:3 place; one in the outer wsM_ columns of an edge is
-  // repeated one picture width over, in the opposite margin: the pattern wraps
-  // at the same density and size (nothing is stretched).
-  if (!textured && blend && w <= 2 && h <= 2 && wsM_ > 0 && !pillarbox_ && !partialArea(s)) {
-    const int rel = v.x - ax, SX = rel + wsM_, SY = v.y - t.dOffY;
-    for (int dy = 0; dy < h; ++dy)
-      for (int dx = 0; dx < w; ++dx)
-        wideBlock(t, SX + dx, SY + dy, flat, blend);
-    int dX = 0;
-    if (rel >= 0 && rel < 320) {
-      if (rel + w > 320 - wsM_)
-        dX = -320; // a flake at the right edge: also in the left margin
-      else if (rel < wsM_)
-        dX = 320; // at the left edge: also in the right margin
-    }
-    if (dX)
+  // When a frame of this buffer drew a snowfall's worth of them (kSnowMin; a
+  // spark or a glint is a few), they keep their 4:3 place, and one in the
+  // outer wsM_ columns of an edge is repeated one picture width over, in the
+  // opposite margin: the pattern wraps at the same density and size (nothing
+  // is stretched). Rectangles in the last window (the minimap's markers,
+  // primSprite_ false) or in a HUD corner zone (hudShift) keep the old path.
+  constexpr int kSnowMin = 24;
+  if (edgeWrap_ && !textured && blend && w <= 2 && h <= 2 && wsM_ > 0 && !pillarbox_ &&
+      primSprite_ && !partialArea(s) && hudShift(s, v.x, v.y, v.x + w, v.y + h) == 0) {
+    ++snowRects_[s];
+    if (snowPrev_[s] >= kSnowMin) {
+      const int rel = v.x - ax, SX = rel + wsM_, SY = v.y - t.dOffY;
       for (int dy = 0; dy < h; ++dy)
         for (int dx = 0; dx < w; ++dx)
-          wideBlock(t, SX + dx + dX, SY + dy, flat, blend);
-    return;
+          wideBlock(t, SX + dx, SY + dy, flat, blend);
+      int dX = 0;
+      if (rel >= 0 && rel < 320) {
+        if (rel + w > 320 - wsM_)
+          dX = -320; // a flake at the right edge: also in the left margin
+        else if (rel < wsM_)
+          dX = 320; // at the left edge: also in the right margin
+      }
+      if (dX) {
+        ++edgeWrapped_;
+        for (int dy = 0; dy < h; ++dy)
+          for (int dx = 0; dx < w; ++dx)
+            wideBlock(t, SX + dx + dX, SY + dy, flat, blend);
+      }
+      return;
+    }
   }
   const int X0 = wideX(s, v.x, v.y), Y0 = v.y - t.dOffY;
   if (textured && texUse_.rep) {
