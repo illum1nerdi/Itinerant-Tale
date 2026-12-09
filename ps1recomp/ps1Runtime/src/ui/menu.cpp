@@ -754,6 +754,32 @@ void drawView(Canvas &c, const View &v, const IconAtlas &icons, const std::strin
   drawPromptBar(c, icons, family, v.prompts);
 }
 
+void drawRowsPanel(Canvas &c, const std::vector<Row> &rows, int cursor) {
+  constexpr int kRowH = 13, kPadY = 6, kPromptBarY = 218;
+  const int n = static_cast<int>(rows.size());
+  const int h = n * kRowH + 2 * kPadY;
+  const int x = 8, w = c.w - 16, y = kPromptBarY - 4 - h;
+  drawWindow(c, x, y, w, h);
+  const int rowsX = x + 10, rowsW = w - 20;
+  for (int i = 0; i < n; ++i) {
+    const Row &r = rows[i];
+    const int ry = y + kPadY + i * kRowH;
+    if (i == cursor) {
+      drawHighlight(c, rowsX - 2, ry, rowsW + 2, kRowH - 1);
+      drawCursor(c, rowsX - 3, ry + 2);
+    }
+    const Rgb col = r.enabled ? kTextColor : kDimColor;
+    drawText(c, rowsX + 12, ry + (kRowH - kGlyphH) / 2, r.label, col);
+    if (r.kind == Row::Kind::Picker) {
+      const int vw = textWidth(r.value);
+      const int right = rowsX + rowsW - 6;
+      drawArrow(c, right - 4, ry + 2, +1, r.enabled && r.canRight);
+      drawText(c, right - 8 - vw, ry + 2, r.value, col);
+      drawArrow(c, right - 16 - vw, ry + 2, -1, r.enabled && r.canLeft);
+    }
+  }
+}
+
 std::vector<std::string> layoutProblems(const View &v) {
   std::vector<std::string> out;
   // The same numbers as drawView.

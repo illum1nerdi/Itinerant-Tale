@@ -114,6 +114,10 @@ struct SettingsContext {
   bool gameFlags = false;
 };
 
+/// What Confirm on a Video row asks the host for: the in-game live preview
+/// (runtime/ui/filter_preview.h) over the paused game, for Filter or Signal.
+enum class PreviewRequest { None, Filter, Signal };
+
 class SettingsMenu {
 public:
   enum class Category { Video, Audio, Gameplay, Motion, Controller, System, Count };
@@ -156,6 +160,9 @@ public:
   bool takeFirstBootRequest();
   /// True once after a volume change: play the preview tone.
   bool takeToneRequest();
+  /// Set once after Confirm on the Filter or Signal row: the host runs the
+  /// live preview panel, then hands the outcome back with reset().
+  PreviewRequest takePreviewRequest();
   /// True once after "Controls" was chosen: the host shows the Controls screen.
   bool takeControlsRequest();
   /// Replaces the values (after the First Boot menu ran again).
@@ -191,6 +198,7 @@ private:
   Category category_ = Category::Video;
   int cursor_ = 0;
   bool finished_ = false, firstBoot_ = false, tone_ = false, controls_ = false;
+  PreviewRequest preview_ = PreviewRequest::None;
 };
 
 } // namespace ps1::ui

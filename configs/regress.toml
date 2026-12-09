@@ -1235,6 +1235,33 @@ env = ["PS1_SETTINGS_SCRIPT=down,down,down,down,down,down,down,right,right,back"
 expect = ['\[settings\] Settings menu opened', '\[display\] internal resolution 4x']
 forbid = ['\[settings\] Settings menu closed \(window closed\)']
 
+# The in-game live preview for the screen filter and video signal
+# (runtime/ui/filter_preview.h, main_host.cpp runFilterPreview). From the Wine
+# Cellar, the "Settings" bar on the COMMAND menu opens Settings twice. First
+# opening: Video page, Down x2 = Screen filter, Confirm opens the panel over the
+# paused game (PS1_FILTER_PREVIEW_SCRIPT part 1): Right x3 = CRT TV (the
+# Curvature row appears above), Up to it, Right x2 (0.2), Down x2 to Signal,
+# Right x3 = Composite, Confirm keeps; the Settings menu shows the new values.
+# Second opening: Right = Handheld LCD, Down, Left x2 (through S-Video to Component), Back cancels:
+# the CRT / Composite / 0.2 come back, and are what settings.toml ends with.
+[[checkpoint]]
+name = "filter-preview"
+run_full = true
+seconds = 40
+shots = 0
+from_save = "wine-cellar"
+input = """wait:0x800F51C0=0/1500:triangle@45,+90:down,+30:down,+30:down,+30:down,+30:down,+30:down,+30:down,+30:circle,+400:circle,+400:cross,+300:cross"""
+env = ["PS1_SETTINGS_SCRIPT=down,down,confirm,back;down,down,confirm,back;back",
+       "PS1_FILTER_PREVIEW_SCRIPT=right,right,right,up,right,right,down,down,right,right,right,confirm;right,down,left,left,back;back"]
+expect = ['\[filterpreview\] opened on filter', '\[settings\] display\.filter = "crt"',
+          '\[settings\] display\.crt_curvature = 0\.2', '\[settings\] display\.signal = "composite"',
+          '\[filterpreview\] kept: filter crt signal composite curvature 0\.2',
+          '\[settings\] display\.filter = "lcd"', '\[settings\] display\.signal = "svideo"',
+          '\[filterpreview\] cancelled, restored: filter crt signal composite curvature 0\.2']
+forbid = ['\[filterpreview\] closed \(window closed\)',
+          '\[settings\] Settings menu closed \(window closed\)',
+          '\[filterpreview\] no game picture']
+
 # PS1_PROFILE=1 (docs/notes/performance.md): the per-frame host-time breakdown
 # is logged. The four perf-* checkpoints below are also the baseline runs:
 # run one with `--env PS1_INTERNAL_RES=4` for 4x; "-max" runs at max speed

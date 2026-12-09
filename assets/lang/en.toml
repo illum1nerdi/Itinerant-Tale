@@ -25,6 +25,9 @@ volume = "Volume"
 [prompt]
 category = "Category"
 change = "Change"
+preview = "Preview"
+keep = "Keep"
+cancel = "Cancel"
 select = "Select"
 next = "Next"
 start = "Start"
@@ -40,6 +43,12 @@ zones = "Zones"
 close = "Close"
 column = "Column"
 rebind = "Rebind"
+
+# The in-game live preview panel (Settings > Video > Screen filter / Video signal).
+[preview]
+filter = "Filter"
+signal = "Signal"
+curvature = "Curvature"
 
 # Video options named the same in First Boot and Settings.
 [video.display]
