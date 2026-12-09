@@ -182,36 +182,61 @@ InputRing *inputRing() { return g_inputs; }
 InputRing::InputRing(std::size_t capacity)
     : buf_(new InputRecord[capacity ? capacity : 1]), cap_(capacity ? capacity : 1) {}
 
-void InputRing::push(uint32_t vblank, uint16_t pad) {
-  buf_[head_] = InputRecord{vblank, pad};
+std::size_t InputRing::indexAfter(uint32_t vblank) const {
+  std::size_t first = count_; // none yet
+  for (std::size_t i = count_; i-- > 0;) {
+    const InputRecord &r = at(i);
+    if (i + 1 < count_ && r.vblank + 1 != at(i + 1).vblank)
+      break; // a gap: older records are another timeline
+    if (r.vblank <= vblank)
+      return first == count_ || at(first).vblank != vblank + 1 ? count_ : first;
+    first = i;
+  }
+  // Ran out of ring before reaching the state's VBlank: usable only when the
+  // oldest record is the very next one.
+  return first < count_ && at(first).vblank == vblank + 1 ? first : count_;
+}
+
+void InputRing::push(uint32_t vblank, uint16_t pad, uint32_t axes) {
+  buf_[head_] = InputRecord{vblank, axes, pad};
   head_ = (head_ + 1) % cap_;
   if (count_ < cap_)
     ++count_;
 }
 
 void dumpInputScript(const InputRing &ring, void (*write)(void *, const char *, std::size_t),
-                     void *ctx) {
+                     void *ctx, std::size_t first) {
   // Names in the order of BTN_* bit 0..15.
   static constexpr const char *kNames[16] = {"select", "l3", "r3",   "start", "up",   "right",
                                              "down",   "left", "l2", "r2",    "l1",   "r1",
                                              "triangle", "circle", "cross", "square"};
   uint32_t runStart[16];
   bool held[16] = {};
-  bool first = true;
+  bool firstItem = true;
   uint32_t prev = 0;
   char item[64];
   auto emit = [&](int b, uint32_t endExclusive) {
-    const int n = std::snprintf(item, sizeof item, "%s%u:%s/%u", first ? "" : ",", runStart[b],
+    const int n = std::snprintf(item, sizeof item, "%s%u:%s/%u", firstItem ? "" : ",", runStart[b],
                                 kNames[b], endExclusive - runStart[b]);
     if (n > 0)
       write(ctx, item, static_cast<std::size_t>(n));
-    first = false;
+    firstItem = false;
     held[b] = false;
   };
+  uint32_t axes = InputRecord::kAxesCentred;
   const std::size_t count = std::min(ring.size(), ring.capacity());
-  for (std::size_t i = 0; i < count; ++i) {
+  for (std::size_t i = first; i < count; ++i) {
     const InputRecord &r = ring.at(i);
-    if (i > 0 && r.vblank != prev + 1) // a gap: every run ended at prev + 1
+    if (r.axes != axes) {
+      axes = r.axes;
+      const int n = std::snprintf(item, sizeof item, "%s%u:axes=%02X%02X%02X%02X", firstItem ? "" : ",",
+                                  r.vblank, axes & 0xFF, (axes >> 8) & 0xFF, (axes >> 16) & 0xFF,
+                                  axes >> 24);
+      if (n > 0)
+        write(ctx, item, static_cast<std::size_t>(n));
+      firstItem = false;
+    }
+    if (i > first && r.vblank != prev + 1) // a gap: every run ended at prev + 1
       for (int b = 0; b < 16; ++b)
         if (held[b])
           emit(b, prev + 1);
@@ -231,11 +256,11 @@ void dumpInputScript(const InputRing &ring, void (*write)(void *, const char *, 
       emit(b, prev + 1);
 }
 
-std::string inputScriptText(const InputRing &ring) {
+std::string inputScriptText(const InputRing &ring, std::size_t first) {
   std::string out;
   dumpInputScript(
       ring, [](void *c, const char *p, std::size_t n) { static_cast<std::string *>(c)->append(p, n); },
-      &out);
+      &out, first);
   return out;
 }
 

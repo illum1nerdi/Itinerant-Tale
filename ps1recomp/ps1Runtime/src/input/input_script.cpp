@@ -4,6 +4,7 @@
 
 #include <SDL2/SDL_keyboard.h>
 
+#include <cctype>
 #include <cstdlib>
 #include <fmt/format.h>
 
@@ -52,6 +53,23 @@ bool splitSlash(std::string &body, uint32_t &n) {
 }
 
 } // namespace
+
+bool InputScript::parseAxes(const std::string &hex, uint32_t &packed) {
+  if (hex.size() != 8)
+    return false;
+  uint32_t v = 0;
+  for (std::size_t i = 0; i < 8; i += 2) {
+    char *end = nullptr;
+    const std::string byte = hex.substr(i, 2);
+    const unsigned long b = std::strtoul(byte.c_str(), &end, 16);
+    if (*end != '\0' || !std::isxdigit(static_cast<unsigned char>(byte[0])) ||
+        !std::isxdigit(static_cast<unsigned char>(byte[1])))
+      return false;
+    v |= static_cast<uint32_t>(b) << (4 * i); // i = 0,2,4,6 -> shifts 0,8,16,24
+  }
+  packed = v;
+  return true;
+}
 
 InputScript InputScript::parse(const std::string &spec, std::vector<std::string> *errors) {
   InputScript script;
@@ -134,6 +152,14 @@ InputScript InputScript::parse(const std::string &spec, std::vector<std::string>
         s.arg = what.substr(4);
         if (SDL_GetKeyFromName(s.arg.c_str()) == SDLK_UNKNOWN) {
           bad(item, "unknown key name");
+          continue;
+        }
+      } else if (what.rfind("axes=", 0) == 0) { // the analog sticks
+        s.button = kAxes;
+        s.arg = what.substr(5);
+        uint32_t packed = 0;
+        if (!parseAxes(s.arg, packed)) {
+          bad(item, "axes= takes 8 hex digits (lx ly rx ry)");
           continue;
         }
       } else if (what.rfind("pad=", 0) == 0) { // an SDL controller button

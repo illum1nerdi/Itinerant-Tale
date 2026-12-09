@@ -497,6 +497,18 @@ static bool g_stateResyncFrame = false, g_stateResyncCd = false; // game thread
 // VBlanks a load moved the counter back by, summed: test scripts and the
 // filmstrip run on the counter plus this, so they never go back in time.
 static std::atomic<uint32_t> g_stateVblankShift{0};
+// Rolling states for bug reports (docs/notes/bug-reports.md): a raw capture
+// every PS1_REPORT_STATE_EVERY VBlanks (default 9000 = 2.5 minutes, 0 = off),
+// the last two kept (~4 MB each, game thread only). A report takes the oldest
+// one its input ring still reaches, so inputs.txt replays from that state.
+struct RollState {
+  uint32_t vblank = 0;
+  std::shared_ptr<std::vector<uint8_t>> body;
+};
+static RollState g_roll[2];
+static int g_rollN = 0;
+static uint32_t g_rollNext = 0;
+static bool g_rollReset = true; // a state load starts a new timeline
 struct StateLoadRestart {
   std::vector<uint8_t> body;
   int slot = -1;
@@ -5446,6 +5458,32 @@ int main(int argc, char *argv[]) {
   // unwinds the game thread to its top, which applies it and resumes.
   auto handleStateRequests = [&](uint32_t vblank) {
     static uint32_t saveWaited = 0;
+    {
+      static const uint32_t every = [] {
+        const char *e = std::getenv("PS1_REPORT_STATE_EVERY");
+        return e ? static_cast<uint32_t>(std::strtoul(e, nullptr, 10)) : 9000u;
+      }();
+      if (g_rollReset) { // the first call, or just after a state load
+        g_rollReset = false;
+        g_rollN = 0;
+        g_rollNext = vblank + (g_rollNext == 0 ? every : 60);
+      }
+      auto &in = ps1::interp::Interpreter::instance();
+      if (every && vblank >= g_rollNext && in.atSafePoint()) {
+        const auto t0 = std::chrono::steady_clock::now();
+        if (g_rollN == 2) {
+          g_roll[0] = std::move(g_roll[1]);
+          g_rollN = 1;
+        }
+        g_roll[g_rollN++] = {vblank, std::make_shared<std::vector<uint8_t>>(ps1::savestate::capture(
+                                         stateMachine, in.resumePc(), in.resumeVia()))};
+        g_rollNext = vblank + every;
+        fmt::print("[bugreport] vsync={}: rolling state {} KB in {:.1f} ms\n", vblank,
+                   g_roll[g_rollN - 1].body->size() / 1024,
+                   std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0)
+                       .count());
+      }
+    }
     // Test runs: PS1_STATE_SAVE_AT=<vblank> / PS1_STATE_LOAD_AT=<vblank>
     // save to / load from the current slot (PS1_STATE_SLOT) at that VBlank.
     {
@@ -6148,6 +6186,15 @@ int main(int argc, char *argv[]) {
             if (e.down)
               fmt::print(stderr, "[script] vsync={} {} {}\n", scriptVsync,
                          e.button == ps1::input::InputScript::kSdlKey ? "key" : "pad", st.arg);
+          } else if (e.button == ps1::input::InputScript::kAxes) {
+            if (e.down) { // sets the sticks; the matching "up" is not an event
+              uint32_t a = 0;
+              const auto &st = inputScript.steps()[static_cast<size_t>(e.step)];
+              if (ps1::input::InputScript::parseAxes(st.arg, a)) {
+                input.setAnalog(0, a & 0xFF, (a >> 8) & 0xFF, (a >> 16) & 0xFF, a >> 24);
+                fmt::print(stderr, "[script] vsync={} axes {}\n", scriptVsync, st.arg);
+              }
+            }
           } else if (e.button == ps1::input::InputScript::kBugReport) {
             if (e.down) {
               g_bugReportRequest.store(kReportScript, std::memory_order_relaxed);
@@ -6176,7 +6223,7 @@ int main(int argc, char *argv[]) {
         if (auto *states = ps1::debug::stateRing())
           states->push(sampleGameState(memory, newCount));
         if (auto *ins = ps1::debug::inputRing())
-          ins->push(newCount, input.buttonState(0));
+          ins->push(newCount, input.buttonState(0), input.analogPacked(0));
         // PS1_PGXP_AB=<n> (A/B captures, debug): Geometry is Clean for n
         // VBlanks, then Original for n, and so on.
         static const int pgxpAB = [] {
@@ -6246,6 +6293,26 @@ int main(int argc, char *argv[]) {
               }
             };
             fillInputScript(c);
+            // From the oldest rolling state the input ring still reaches:
+            // inputs.txt then starts right after it (start.state).
+            if (auto *ins = ps1::debug::inputRing(); ins && !g_rollReset) {
+              for (int i = 0; i < g_rollN; ++i) {
+                const std::size_t first = ins->indexAfter(g_roll[i].vblank);
+                if (first >= ins->size() || g_roll[i].body->size() > (32u << 20))
+                  continue;
+                c.inputScript = ps1::debug::inputScriptText(*ins, first);
+                c.summary.inputsFrom = ins->at(first).vblank;
+                c.summary.hasInputs = !c.inputScript.empty();
+                c.summary.hasState = true;
+                c.stateBody = g_roll[i].body;
+                c.stateInfo.game = g_stateGame;
+                c.stateInfo.build = ps1::savestate::currentBuild();
+                c.stateInfo.cpu = 1;
+                c.stateInfo.vblank = g_roll[i].vblank;
+                c.stateInfo.time = static_cast<int64_t>(std::time(nullptr));
+                break;
+              }
+            }
             if (auto *states = ps1::debug::stateRing()) {
               c.states.reserve(states->size());
               for (std::size_t i = 0; i < states->size(); ++i)
@@ -6721,9 +6788,16 @@ int main(int argc, char *argv[]) {
         // Test scripts and shots keep a clock that never goes back: moved
         // on before the counter goes back (the filmstrip reads it from the
         // main thread).
-        g_stateVblankShift.fetch_add(
-            ps1::psyq::psyq_state().vsyncCounter.load(std::memory_order_relaxed) - s.vblank,
-            std::memory_order_relaxed);
+        if (const char *rc = std::getenv("PS1_REPLAY_CLOCK"); rc && *rc == '1') {
+          // Replaying a bug report: its inputs.txt uses the VBlank numbers of
+          // the session it came from, so the script clock is the counter.
+          g_stateVblankShift.store(0, std::memory_order_relaxed);
+        } else {
+          g_stateVblankShift.fetch_add(
+              ps1::psyq::psyq_state().vsyncCounter.load(std::memory_order_relaxed) - s.vblank,
+              std::memory_order_relaxed);
+        }
+        g_rollReset = true;
         // The audio callback mixes the SPU on its own thread: hold it while
         // the state goes in (and is checked), so the SPU takes it whole.
         struct AudioHold {

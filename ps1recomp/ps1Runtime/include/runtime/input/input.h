@@ -155,6 +155,15 @@ public:
 
   // Analog sticks (0x00-0xFF, 0x80 = center)
   void setAnalog(int port, uint8_t lx, uint8_t ly, uint8_t rx, uint8_t ry);
+  /// The sticks packed as lx | ly << 8 | rx << 16 | ry << 24 (0x80808080 =
+  /// centred), for the bug report's input record.
+  uint32_t analogPacked(int port = 0) const {
+    if (port < 0 || port > 1)
+      return 0x80808080u;
+    const PortState &p = ports_[port];
+    return uint32_t(p.analogLX) | uint32_t(p.analogLY) << 8 | uint32_t(p.analogRX) << 16 |
+           uint32_t(p.analogRY) << 24;
+  }
 
   // Controller type
   void setPadType(int port, PadType type);

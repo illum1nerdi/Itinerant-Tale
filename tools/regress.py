@@ -244,6 +244,44 @@ def make_state(name, fx, fixtures, load):
     return None
 
 
+def latest_report(run_dir):
+    """The newest bug_reports/<stamp> folder of a run, or None."""
+    dirs = glob.glob(os.path.join(run_dir or "", "bug_reports", "*", "state.csv")) if run_dir else []
+    return os.path.dirname(max(dirs, key=os.path.getmtime)) if dirs else None
+
+
+def state_rows(report):
+    """A report's state.csv rows (without the header), as lists of strings."""
+    try:
+        lines = open(os.path.join(report, "state.csv"), encoding="utf-8").read().splitlines()
+    except OSError:
+        return []
+    return [l.split(",") for l in lines[1:] if l]
+
+
+def compare_reports(report, run_dir, at, tol):
+    """The replay's own report, taken at VBlank `at`, has Ashley (x, y, z) within
+    `tol` of the original's (state.csv columns 10..12). Prints both."""
+    mine = latest_report(run_dir)
+    if not mine:
+        return ["the replay wrote no bug report"]
+    def row(rep):
+        return next((r for r in state_rows(rep) if int(r[0]) == at), None)
+    a, b = row(report), row(mine)
+    if not a or not b or not a[10] or not b[10]:
+        return [f"no position at VBlank {at} in both reports"]
+    pa, pb = [int(v) for v in a[10:13]], [int(v) for v in b[10:13]]
+    d = max(abs(x - y) for x, y in zip(pa, pb))
+    print(f"  [replay] VBlank {at}: original x,y,z = {pa}, replay = {pb} (max difference {d}, "
+          f"tolerance {tol})", flush=True)
+    if d > tol:
+        return [f"replay position {pb} differs from the report's {pa} by {d} (> {tol})"]
+    return []
+
+
+REPLAY_AT = {}  # checkpoint name -> (report folder, VBlank) of a from_report replay
+
+
 def run(cp, build, fixtures, make=False):
     """One smoke run. With `from_save`, its card is copied in and the
     fixture's `load` script runs first (`fixtures`: the [fixture] tables)."""
@@ -303,6 +341,23 @@ def run(cp, build, fixtures, make=False):
                 cmd += ["--extra-card", record]
         # The default Cross taps would cancel the LOAD screens.
         env = [kv for kv in env if not kv.startswith("PS1_AUTO_CROSS=")]
+    report = None
+    if cp.get("from_report"):
+        # Replay a bug report another checkpoint took: its start.state, its
+        # inputs.txt and a `report` at the same VBlank (compare_reports).
+        report = latest_report(RUN_DIRS.get(cp["from_report"]))
+        if not report:
+            return None, [f"no bug report from '{cp['from_report']}'"]
+        rows = state_rows(report)
+        if not rows:
+            return None, ["the report has no state.csv rows"]
+        at = int(rows[-1][0])
+        text = open(os.path.join(report, "inputs.txt"), encoding="utf-8").read().strip()
+        steps = ",".join(p for p in (text, f"{at}:report", steps) if p)
+        env += ["PS1_STATE_LOAD=" + os.path.join(report, "start.state"),
+                "PS1_REPLAY_CLOCK=1", "PS1_STATE_CONFIRM=0", "PS1_REPORT_STATE_EVERY=0"]
+        cmd += ["--card", os.path.join(report, "card1.mcd")]
+        REPLAY_AT[cp["name"]] = (report, at)
     if cp.get("from_settings"):
         # The settings.toml another checkpoint's run left (its menus' choices),
         # copied, so this run reads what that one saved without changing it.
@@ -382,6 +437,9 @@ def run(cp, build, fixtures, make=False):
             problems.append(f"{name} holds no save")
         elif before and os.path.exists(before) and open(before, "rb").read() == data:
             problems.append(f"{name} is unchanged: nothing was written")
+    if report:
+        problems += compare_reports(report, run_dir, REPLAY_AT[cp["name"]][1],
+                                    cp.get("tolerance", 16))
     if cp.get("lit"):
         why = lit_problem(run_dir)
         if why:
@@ -537,8 +595,10 @@ def main():
         # settings (`from_settings`) needs that one to run first.
         want, byname = set(a.names), {c["name"]: c for c in cps}
         for n in list(want):
-            while byname[n].get("from_card") or byname[n].get("from_settings"):
-                n = byname[n].get("from_card") or byname[n]["from_settings"]
+            while (byname[n].get("from_card") or byname[n].get("from_settings")
+                   or byname[n].get("from_report")):
+                n = (byname[n].get("from_card") or byname[n].get("from_settings")
+                     or byname[n]["from_report"])
                 want.add(n)
         cps = [c for c in cps if c["name"] in want]
     # The port's own text: every id used exists and every literal goes through tr()
@@ -662,7 +722,7 @@ def main():
     byname = {c["name"]: c for c in cps}
 
     def dep(c):
-        d = c.get("from_card") or c.get("from_settings")
+        d = c.get("from_card") or c.get("from_settings") or c.get("from_report")
         return d if d in byname else None
 
     def serial(c):

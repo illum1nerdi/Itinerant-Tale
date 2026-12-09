@@ -16,6 +16,7 @@
 // tested (test_bug_report.cpp).
 
 #include "runtime/debug/report_rings.h"
+#include "runtime/save_state.h"
 
 #include <atomic>
 #include <cstddef>
@@ -23,6 +24,7 @@
 #include <ctime>
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -134,6 +136,7 @@ struct ReportSummary {
   std::vector<std::string> lastEvents;
   /// The VBlanks inputs.txt covers (hasInputs: it is in the report).
   bool hasInputs = false;
+  bool hasState = false; // start.state is in the report: inputs.txt follows it
   uint32_t inputsFrom = 0, inputsTo = 0;
 };
 /// summary.txt: what, when and where, the last events, and the files (name,
@@ -148,6 +151,10 @@ struct BugReportCapture {
   std::vector<StateRecord> states; // state.csv, oldest first
   std::string events;              // events.log
   std::string inputScript;         // inputs.txt: PS1_INPUT_SCRIPT, last 5 minutes
+  /// start.state: the machine at the VBlank before inputs.txt starts (a save
+  /// state file, compressed by the writer thread; null: replay from boot).
+  std::shared_ptr<const std::vector<uint8_t>> stateBody;
+  ps1::savestate::Info stateInfo;
   uint32_t vblank = 0;
   std::time_t wallTime = 0;
   JsonObject info; // report.json: build, settings, speed...

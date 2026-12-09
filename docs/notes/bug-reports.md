@@ -41,7 +41,8 @@ into the run's folder (`runs/<run>/bug_reports/`).
 |---|---|
 | `note.txt` | questions to answer: what happened, what you expected, what you did just before, how often |
 | `report.json` | build (git commit at configure time, "+dirty" if the tree had changes, and the compile time), local time, trigger, VBlank, speed and fast forward, renderer, config, controls file, disc image, colour and screen settings |
-| `inputs.txt` | the last 5 minutes of pad input as a `PS1_INPUT_SCRIPT` (one line, `<vblank>:<button>/<frames>` per held run, from the ring in `report_rings.h`). Replay: load a save state taken at or before the first VBlank (see summary.txt), then run with `PS1_INPUT_SCRIPT=@inputs.txt`. Buttons only (the game reads a digital pad) |
+| `inputs.txt` | the last 5 minutes of pad input as a `PS1_INPUT_SCRIPT` (one line, `<vblank>:<button>/<frames>` per held run, plus `<vblank>:axes=<lxlyrxry>` (four hex bytes, 80 = centred) wherever the analog sticks changed; from the ring in `report_rings.h`). With `start.state` it starts right after that state's VBlank; without it, it replays from boot (see "Replaying a report") |
+| `start.state` | a save state (merge 35 format, deflated, ~1.3 MB; dropped if over 24 MB) taken at the start of the input window. Only in a report taken at least ~2.5 minutes into the session or after a state load; the build must be the same |
 | `inputs.csv` | every pad state since boot, as changes only: VBlank, both pads' raw words and the held buttons by name |
 | `screen.png` | the frame on screen at the report, as the window shows it (true colour included) |
 | `shots/vblank_<n>.png` | one picture per 60 VBlanks, the last 30 |
@@ -117,7 +118,36 @@ A report is about 4 MB plus the PNGs (a busy frame is ~90 KB).
   thread too) can't be reported.
 - **Not yet:** the call-trace and timing rings, the current frame's GP0
   packets, `tools/bugreport.py`, and replaying `inputs.csv` (it needs the
-  lockstep port; see "Reproduction" below).
+  lockstep port; see "Reproduction" below). Replay from `inputs.txt` and
+  `start.state` is in (see "Replaying a report").
+
+## Replaying a report
+
+The game keeps two rolling raw captures in memory (taken on the interpreter's
+safe point, about 4 MB and under 1 ms each), one every 9000 VBlanks (2.5
+minutes; `PS1_REPORT_STATE_EVERY=<vblanks>`, 0 turns them off), and starts over
+after a state load. A report takes the oldest one its 5-minute input ring still
+reaches and writes it as `start.state`; `inputs.txt` then holds only the pad
+changes after that VBlank (VBlank numbers are those of the reporting session).
+
+    PS1_REPLAY_CLOCK=1 PS1_STATE_LOAD=<report>/start.state       PS1_INPUT_SCRIPT=@<report>/inputs.txt ItinerantTale.exe ...
+
+`PS1_REPLAY_CLOCK=1` keeps the script clock equal to the guest's VSync counter
+across the load (normally it never goes back), so the report's VBlank numbers
+line up. Add `<vblank>:report` to the script to take a report at the same
+VBlank and compare `state.csv` (position, HP) with the original. The build
+must be the same one that took the report (a state loads only into its own
+build); `report.json` says which. A report with no `start.state` replays from
+boot: run with `PS1_INPUT_SCRIPT=@inputs.txt` and no state load.
+
+Analog axes: the host maps a real stick to the d-pad before the game sees it,
+so the axes only move when something calls `setAnalog` (an `axes=` script
+step today); they are recorded and replayed so a future analog path replays
+too. Regress: `report-source` walks in the Wine Cellar with axes moving and
+takes a report; `report-replay` loads its `start.state`, plays its
+`inputs.txt` and takes its own report at the same VBlank; regress.py compares
+Ashley's position (`state.csv` x, y, z, 16 units of tolerance). First run:
+both at (190, 0, 310), difference 0.
 
 ### Player position: verification (2026-12-08)
 
