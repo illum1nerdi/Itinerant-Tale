@@ -1614,3 +1614,50 @@ env = ["PS1_ASPECT=21:9"]
 expect = ['\[wide\] edge-wrap n=0', 'vsync=\d+ down l3']
 forbid = ['\[wide\] edge-wrap n=[1-9]']
 allow = ['wait:0x800F196C=1/3000:triangle@45 TIMED OUT']
+
+# Geometry precision (Clean) in the wide buffers (ROADMAP "Geometry
+# precision"; docs/notes/hardware-renderer.md): the Wine Cellar at 3x in 16:9
+# and 21:9. The script opens the COMMAND menu (the game then re-sends the
+# field's ordering table every frame without projecting it: frozen packets,
+# matched through the packet memory), closes it and walks. The precise-hit
+# share comes from the [perf] lines (PS1_PRESENT_TIMING_N=200), the cracks
+# from PS1_PGXP_PROBE=1 (the frame clear is magenta in the shadow and the
+# wide buffers) on the widened shots (tools/pgxp_holes.py). Measured 2026-12-09:
+# 100% precise; 20 (16:9) / 24 (21:9) crack samples a frame, all of them the
+# scene's own (the grate window onto the void, the room's edge; Original: 23).
+# A first-fight variant needs another script (its fixture starts mid-menu); skipped.
+[[checkpoint]]
+name = "pgxp-wide-cellar-16x9"
+seconds = 90
+shots = 30
+from_save = "wine-cellar"
+input = """wait:0x800F51C0=0/1500:triangle@45,+60:cross,wait:0x800F51C0=0x3F/600:cross@60,+60:triangle/25,wait:0x800F51C0=0/300,+300:cross,\
+wait:0x800F51C0=0x3F/600,+30:up/150,+150:right/100,+150:left/100,+200:l3/1"""
+env = ["PS1_ASPECT=16:9", "PS1_INTERNAL_RES=3", "PS1_PGXP=1", "PS1_PGXP_PROBE=1",
+       "PS1_PRESENT_TIMING=1", "PS1_PRESENT_TIMING_N=200", "PS1_CHEATS=invincible"]
+expect = ['\[display\] widescreen 16:9 \(428 wide\)', 'wait:0x800F51C0=0/300 met',
+          'wait:0x800F51C0=0x3F/600 met', 'vsync=\d+ down l3']
+[[checkpoint.pgxp]]
+name = "precise in the wide buffer, frozen packets included"
+wide = true
+min_polys = 20000
+min_precise = 0.98
+max_cracks = 28
+
+[[checkpoint]]
+name = "pgxp-wide-cellar-21x9"
+seconds = 90
+shots = 30
+from_save = "wine-cellar"
+input = """wait:0x800F51C0=0/1500:triangle@45,+60:cross,wait:0x800F51C0=0x3F/600:cross@60,+60:triangle/25,wait:0x800F51C0=0/300,+300:cross,\
+wait:0x800F51C0=0x3F/600,+30:up/150,+150:right/100,+150:left/100,+200:l3/1"""
+env = ["PS1_ASPECT=21:9", "PS1_INTERNAL_RES=3", "PS1_PGXP=1", "PS1_PGXP_PROBE=1",
+       "PS1_PRESENT_TIMING=1", "PS1_PRESENT_TIMING_N=200", "PS1_CHEATS=invincible"]
+expect = ['\[display\] widescreen 21:9 \(\d+ wide\)', 'wait:0x800F51C0=0/300 met',
+          'wait:0x800F51C0=0x3F/600 met', 'vsync=\d+ down l3']
+[[checkpoint.pgxp]]
+name = "precise in the wide buffer, frozen packets included"
+wide = true
+min_polys = 20000
+min_precise = 0.98
+max_cracks = 30

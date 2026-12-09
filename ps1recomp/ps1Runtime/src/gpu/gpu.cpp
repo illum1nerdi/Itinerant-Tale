@@ -4764,8 +4764,10 @@ void GPU::executeFillRect() {
   if (probeFill && sq_)
     shadowResync(); // the worker's VRAM follows the write above
   if (wideActive())
+    // (PS1_PGXP_PROBE: the wide buffers' frame clear is magenta too, so the
+    // wide picture's cracks show; VRAM is unchanged.)
     wideFill(static_cast<int>(x), static_cast<int>(y), static_cast<int>(w), static_cast<int>(h),
-             c16);
+             probeFill ? Color16{0x7C1F} : c16);
   // A fill is no texture: the sources under it (and its wrapped parts) go.
   for (int wy : {static_cast<int>(y), static_cast<int>(y) - static_cast<int>(VRAM_HEIGHT)})
     for (int wx : {static_cast<int>(x), static_cast<int>(x) - static_cast<int>(VRAM_WIDTH)})

@@ -6193,14 +6193,21 @@ int main(int argc, char *argv[]) {
                 .count();
         sum += ms;
         worst = std::max(worst, ms);
-        if (++n == 600) {
+        // (PS1_PRESENT_TIMING_N=<n>: report every n VBlanks, not 600; the
+        // regress `pgxp` check wants a line inside a short scene.)
+        static const int every = [] {
+          const char *e = std::getenv("PS1_PRESENT_TIMING_N");
+          const int v = e ? std::atoi(e) : 0;
+          return v > 0 ? v : 600;
+        }();
+        if (++n == every) {
           // The shadow pass (game thread) per VBlank over the same span.
           uint64_t p3 = 0, pp = 0, pm = 0;
           gpu.takePreciseStats(p3, pp, &pm);
-          fmt::print("[perf] snapshot {}x: {:.3f} ms avg, {:.3f} max (600 VBlanks); shadow "
+          fmt::print("[perf] snapshot {}x: {:.3f} ms avg, {:.3f} max ({} VBlanks); shadow "
                      "pass {:.2f} ms per VBlank; clean geometry {} of {} 3D polygons ({} "
                      "partly)\n",
-                     gpu.internalRes(), sum / n, worst, gpu.takeHiResNanos() / 1e6 / n, pp, p3,
+                     gpu.internalRes(), sum / n, worst, every, gpu.takeHiResNanos() / 1e6 / n, pp, p3,
                      pm);
           sum = worst = 0;
           n = 0;
