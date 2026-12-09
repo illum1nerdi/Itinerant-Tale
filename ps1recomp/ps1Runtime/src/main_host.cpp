@@ -1461,7 +1461,34 @@ static void loadTurboUpdate(const ps1::Memory &mem) {
   const bool gateOpen =
       !interactive || std::find(c.gateValues.begin(), c.gateValues.end(),
                                 c.gateWord ? mem.read32(c.gateWord) : 0) != c.gateValues.end();
-  const bool loading = busy && gateOpen;
+  // Step 3 (zone entry) also counts after the last file: the game still waits
+  // out frame-counted VBlanks of black screen with no I/O (~0.5 s at 1x). Steps
+  // 1, 2 and 4 are the visible fades and stay at 1x. The extension only holds
+  // at most kNoIoCap VBlanks
+  // after the last busy one (step 3 also spans the room-entry event script; the
+  // event state 0x800F4C34 is 4 there even in New Game, so it can't gate this).
+  // PS1_LOAD_TURBO_IO_ONLY=1: only while reading.
+  static const bool ioOnly = std::getenv("PS1_LOAD_TURBO_IO_ONLY") != nullptr;
+  constexpr uint32_t kNoIoCap = 60;
+  const uint32_t vsNow = ps1::psyq::psyq_state().vsyncCounter.load(std::memory_order_relaxed);
+  static uint32_t lastBusyVs = 0;
+  if (busy && gateOpen)
+    lastBusyVs = vsNow;
+  const bool step3 = interactive && !ioOnly && c.gateWord && mem.read32(c.gateWord) == 3 &&
+                     vsNow - lastBusyVs <= kNoIoCap;
+  const bool loading = gateOpen && (busy || step3);
+  if (std::getenv("PS1_LOAD_TRACE")) {
+    static uint32_t extStart = 0;
+    const bool ext = step3 && !busy;
+    if (ext && !extStart)
+      extStart = vsNow;
+    else if (!ext && extStart) {
+      fmt::print("[load-trace] step3 no-IO extension: {} VBlanks (vsync {}-{}) ev={} ticks={}\n",
+                 vsNow - extStart, extStart, vsNow, mem.read8(0x800F4C34),
+                 c.tickWord ? mem.read16(c.tickWord) : 0);
+      extStart = 0;
+    }
+  }
   const auto now = std::chrono::steady_clock::now();
   using std::chrono::duration_cast;
   using std::chrono::milliseconds;
@@ -1485,11 +1512,13 @@ static void loadTurboUpdate(const ps1::Memory &mem) {
     static uint64_t prev = ~0ull;
     const uint32_t gate = c.gateWord ? mem.read32(c.gateWord) : 0;
     const uint64_t key = (uint64_t{busy} << 40) | (uint64_t{interactive} << 39) |
-                         (uint64_t{mem.read8(c.stateByte)} << 32) | gate;
+                         (uint64_t{mem.read8(c.stateByte)} << 32) | gate |
+                         (uint64_t{interactive ? mem.read8(0x800F4C34) : 0u} << 44);
     if (key != prev)
-      fmt::print("[load-trace] vsync={} queue=0x{:08X} disk={} battle={} step={}\n",
+      fmt::print("[load-trace] vsync={} queue=0x{:08X} disk={} battle={} step={} ev={}\n",
                  ps1::psyq::psyq_state().vsyncCounter.load(std::memory_order_relaxed),
-                 mem.read32(c.busyWord), mem.read8(c.stateByte), interactive, gate);
+                 mem.read32(c.busyWord), mem.read8(c.stateByte), interactive, gate,
+                 interactive ? mem.read8(0x800F4C34) : 0);
     prev = key;
   }
   static int run = 0; // VBlanks in a row that disagree with the current state
