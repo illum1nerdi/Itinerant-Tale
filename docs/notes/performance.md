@@ -192,7 +192,7 @@ Method: the opening (`smoke.py --full-intro`, so the logos, the title screen and
 | Run | Speed | mdec avg/p95/max | % of 16.67 ms | guest (interp + CD + DMA) | wall | Run dir |
 |---|---|---|---|---|---|---|
 | Movie, steady windows | 1x | 0.28-0.32 / 1.5-1.7 / 2.0-2.9 | 2% | 2.2-2.5 (14-15%) | 16.67 (paced) | runs/20261209-182641-mdec-1x |
-| Movie, first window incl. logos+title+movie (3846 VBlanks) | max | 0.02 / 0.00 / 0.55 | 0% | 0.16 | 0.26 (x64) | runs/20261209-*-mdec-max2 |
+| Movie, first window incl. logos+title+movie (3846 VBlanks) | max | 0.02 / 0.00 / 0.55 | 0% | 0.16 | 0.26 (x64) | runs/20261209-182835-mdec-max2 |
 | Outside movies (title, load, field) | 1x and max | 0.00 | 0% | | | same runs |
 
 Findings:
