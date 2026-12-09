@@ -85,8 +85,6 @@ Bindings::Reserved Bindings::reservedKey(SDL_Keycode key) const {
     return Reserved::Modifier;
   if (key == SDLK_UNKNOWN)
     return Reserved::None;
-  if (key == fastForwardKey)
-    return Reserved::FastForward;
   if (key == mapKey)
     return Reserved::Map;
   if (key == bugReportKey)
@@ -101,9 +99,16 @@ Bindings::Reserved Bindings::reservedPad(int sdlButton) const {
     return Reserved::Guide;
   if (sdlButton >= 0 && sdlButton == mapButton)
     return Reserved::Map;
-  if (sdlButton >= 0 && sdlButton == fastForwardButton)
-    return Reserved::FastForward;
   return Reserved::None;
+}
+
+bool Bindings::isFastForwardButton(int sdlButton, PadFamily family) const {
+  return fastForwardButton >= 0 && sdlButton >= 0 && sdlButton < SDL_CONTROLLER_BUTTON_MAX &&
+         storageIndex(sdlButton, family) == fastForwardButton;
+}
+
+int Bindings::fastForwardPadFor(PadFamily family) const {
+  return fastForwardButton < 0 ? -1 : storageIndex(fastForwardButton, family);
 }
 
 int Bindings::padButtonFor(uint16_t button, PadFamily family) const {
@@ -167,8 +172,80 @@ Bindings::RebindOutcome Bindings::rebindPad(uint16_t button, int sdlButton, PadF
     } else {
       out.result = Rebind::TookOver;
     }
+  } else if (idx == fastForwardButton) {
+    // Fast forward alone had this button: it trades places like a PS1 button
+    // would, taking the button's old one (or none). If a file made fast
+    // forward share it with another PS1 button, that button is the one
+    // displaced above and fast forward stays on the shared button.
+    out.otherFastForward = true;
+    fastForwardButton = prev;
+    out.result = prev >= 0 ? Rebind::Swapped : Rebind::TookOver;
   }
   pad_[idx] = button;
+  return out;
+}
+
+Bindings::RebindOutcome Bindings::rebindFastForwardPad(int sdlButton, PadFamily family) {
+  RebindOutcome out;
+  if (sdlButton < 0 || sdlButton >= SDL_CONTROLLER_BUTTON_MAX)
+    return out;
+  if (const Reserved why = reservedPad(sdlButton); why != Reserved::None) {
+    out.result = Rebind::Reserved;
+    out.why = why;
+    return out;
+  }
+  const int idx = storageIndex(sdlButton, family);
+  if (idx < 0 || idx >= SDL_CONTROLLER_BUTTON_MAX)
+    return out;
+  if (idx == fastForwardButton) {
+    out.result = Rebind::Unchanged;
+    return out;
+  }
+  const uint16_t other = pad_[idx];
+  const int old = fastForwardButton;
+  out.result = Rebind::Ok;
+  if (other) { // a PS1 button had it: it takes fast forward's old button, if that is free
+    out.other = other;
+    pad_[idx] = 0;
+    if (old >= 0 && pad_[old] == 0) {
+      pad_[old] = other;
+      out.result = Rebind::Swapped;
+    } else {
+      out.result = Rebind::TookOver;
+    }
+  }
+  fastForwardButton = idx;
+  return out;
+}
+
+Bindings::RebindOutcome Bindings::rebindFastForwardKey(SDL_Keycode key) {
+  RebindOutcome out;
+  if (key == SDLK_UNKNOWN)
+    return out;
+  if (const Reserved why = reservedKey(key); why != Reserved::None) {
+    out.result = Rebind::Reserved;
+    out.why = why;
+    return out;
+  }
+  if (key == fastForwardKey) {
+    out.result = Rebind::Unchanged;
+    return out;
+  }
+  const uint16_t other = this->key(key);
+  const SDL_Keycode old = fastForwardKey;
+  out.result = Rebind::Ok;
+  if (other) { // the key's entry goes to fast forward's old key, if that is free
+    out.other = other;
+    const auto it = std::find_if(keys_.begin(), keys_.end(), [&](const Key &k) { return k.key == key; });
+    if (old != SDLK_UNKNOWN && this->key(old) == 0) {
+      it->key = old;
+      out.result = Rebind::Swapped;
+    } else {
+      keys_.erase(it);
+      out.result = Rebind::TookOver;
+    }
+  }
+  fastForwardKey = key;
   return out;
 }
 
@@ -181,6 +258,10 @@ Bindings::RebindOutcome Bindings::rebindKey(uint16_t button, SDL_Keycode key) {
     out.why = why;
     return out;
   }
+  // Fast forward's key: an entry a file left for it is dead, so it goes.
+  const bool ffHad = fastForwardKey != SDLK_UNKNOWN && key == fastForwardKey;
+  if (ffHad)
+    std::erase_if(keys_, [&](const Key &k) { return k.key == key; });
   const uint16_t other = this->key(key);
   if (other == button) {
     out.result = Rebind::Unchanged;
@@ -189,7 +270,24 @@ Bindings::RebindOutcome Bindings::rebindKey(uint16_t button, SDL_Keycode key) {
   const SDL_Keycode prevKey = keyFor(button);
   out.other = other;
   out.result = Rebind::Ok;
-  if (other) {
+  if (ffHad) {
+    // Fast forward trades places: it takes the button's old first key, which
+    // is freed (or it is left with none).
+    out.otherFastForward = true;
+    if (prevKey != SDLK_UNKNOWN) {
+      for (auto &k : keys_)
+        if (k.key == prevKey && k.button == button) {
+          k.key = key; // in place: its other keys keep their order
+          break;
+        }
+      fastForwardKey = prevKey;
+      out.result = Rebind::Swapped;
+    } else {
+      keys_.push_back({key, button});
+      fastForwardKey = SDLK_UNKNOWN;
+      out.result = Rebind::TookOver;
+    }
+  } else if (other) {
     // The key's entry becomes this button's; the other button gets this
     // button's old first key, or nothing.
     for (auto &k : keys_)
@@ -228,10 +326,14 @@ Bindings::RebindOutcome Bindings::rebindKey(uint16_t button, SDL_Keycode key) {
 
 void Bindings::resetLayout(const Bindings &baseline) {
   keys_ = baseline.keys_;
+  fastForwardKey = baseline.fastForwardKey;
+  fastForwardButton = baseline.fastForwardButton;
   std::copy(std::begin(baseline.pad_), std::end(baseline.pad_), std::begin(pad_));
 }
 
 bool Bindings::sameLayout(const Bindings &o) const {
+  if (fastForwardKey != o.fastForwardKey || fastForwardButton != o.fastForwardButton)
+    return false;
   for (const auto &k : keys_)
     if (o.key(k.key) != k.button)
       return false;
@@ -242,8 +344,9 @@ bool Bindings::sameLayout(const Bindings &o) const {
 }
 
 std::string Bindings::controlsToml(std::string_view existing, const Bindings &base) const {
+  constexpr int kFastForwardId = -1000; // a `fast_forward = ...` line, not a PS1 binding
   struct Want {
-    int id;           // the key code or the controller button
+    int id;           // the key code or the controller button, or kFastForwardId
     std::string line; // `Name = "button"`
     bool used = false;
   };
@@ -268,6 +371,19 @@ std::string Bindings::controlsToml(std::string_view existing, const Bindings &ba
       keyW.push_back({static_cast<int>(code),
                       fmt::format("{} = \"{}\"", tomlKey(name), want ? padButtonName(want) : "none")});
     }
+  }
+  if (fastForwardKey != base.fastForwardKey) {
+    const std::string name = fastForwardKey == SDLK_UNKNOWN ? "none" : SDL_GetKeyName(fastForwardKey);
+    if (!name.empty() && (fastForwardKey == SDLK_UNKNOWN ||
+                          SDL_GetKeyFromName(name.c_str()) == fastForwardKey))
+      keyW.push_back({kFastForwardId, fmt::format("fast_forward = \"{}\"", name)});
+  }
+  if (fastForwardButton != base.fastForwardButton) {
+    const char *name = fastForwardButton < 0 ? "none"
+                       : SDL_GameControllerGetStringForButton(
+                             static_cast<SDL_GameControllerButton>(fastForwardButton));
+    if (name && *name)
+      padW.push_back({kFastForwardId, fmt::format("fast_forward = \"{}\"", name)});
   }
   for (int i = 0; i < SDL_CONTROLLER_BUTTON_MAX; ++i) {
     if (pad_[i] == base.pad_[i])
@@ -308,10 +424,10 @@ std::string Bindings::controlsToml(std::string_view existing, const Bindings &ba
         out.insert(out.begin() + static_cast<std::ptrdiff_t>(insertAt++), w.line);
       }
   };
-  static const char *const kKeySpecial[] = {"fast_forward", "map", "bug_report", "debug_menu"};
+  static const char *const kKeySpecial[] = {"map", "bug_report", "debug_menu"};
   static const char *const kPadSpecial[] = {"nintendo_swap", "bug_report", "debug_menu",
                                             "state_save",    "state_load", "state_slot",
-                                            "fast_forward",  "map"};
+                                            "map"};
   for (const std::string &line : lines) {
     const std::string t = trimmed(line);
     if (!t.empty() && t[0] == '[') {
@@ -356,7 +472,9 @@ std::string Bindings::controlsToml(std::string_view existing, const Bindings &ba
         const bool stringValue = i < t.size() && t[i] == '"';
         const std::string l = lowerStr(name);
         int id = -1;
-        if (stringValue && sec == Sec::Keyboard) {
+        if (stringValue && l == "fast_forward") {
+          id = kFastForwardId;
+        } else if (stringValue && sec == Sec::Keyboard) {
           bool special = false;
           for (const char *s : kKeySpecial)
             special = special || l == s;
@@ -372,7 +490,7 @@ std::string Bindings::controlsToml(std::string_view existing, const Bindings &ba
           if (b != SDL_CONTROLLER_BUTTON_INVALID)
             id = static_cast<int>(b);
         }
-        if (id >= 0) { // a binding line: ours to rewrite or drop
+        if (id != -1) { // a binding line: ours to rewrite or drop
           for (auto &w : wants(sec))
             if (w.id == id && !w.used) {
               w.used = true;

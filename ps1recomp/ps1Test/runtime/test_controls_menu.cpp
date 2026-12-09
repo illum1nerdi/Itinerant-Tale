@@ -5,6 +5,7 @@
 #include <SDL2/SDL_keyboard.h>
 #include <gtest/gtest.h>
 #include <runtime/input/bindings.h>
+#include <runtime/input/ff_gate.h>
 #include <runtime/input/input.h>
 #include <runtime/input/input_script.h>
 #include <runtime/ui/controls_menu.h>
@@ -66,10 +67,9 @@ TEST(Rebind, PadButtonThatHadNoInputTakesOverWithoutASwap) {
 TEST(Rebind, PadUnchangedAndReserved) {
   Bindings b = Bindings::defaults();
   EXPECT_EQ(b.rebindPad(BTN_CROSS, SDL_CONTROLLER_BUTTON_A).result, Bindings::Rebind::Unchanged);
-  // Guide, the map (touchpad) button and the fast-forward button (R3) are the port's.
+  // Guide and the map (touchpad) button are the port's.
   for (const int reserved : {static_cast<int>(SDL_CONTROLLER_BUTTON_GUIDE),
-                             static_cast<int>(SDL_CONTROLLER_BUTTON_TOUCHPAD),
-                             static_cast<int>(SDL_CONTROLLER_BUTTON_RIGHTSTICK)}) {
+                             static_cast<int>(SDL_CONTROLLER_BUTTON_TOUCHPAD)}) {
     const auto o = b.rebindPad(BTN_CROSS, reserved);
     EXPECT_EQ(o.result, Bindings::Rebind::Reserved) << reserved;
   }
@@ -129,7 +129,7 @@ TEST(Rebind, ReservedKeysAreRefused) {
   };
   const Case cases[] = {
       {SDLK_ESCAPE, Bindings::Reserved::Escape},   {SDLK_F5, Bindings::Reserved::FunctionKey},
-      {SDLK_F12, Bindings::Reserved::FunctionKey}, {SDLK_TAB, Bindings::Reserved::FastForward},
+      {SDLK_F12, Bindings::Reserved::FunctionKey},
       {SDLK_m, Bindings::Reserved::Map},           {SDLK_BACKQUOTE, Bindings::Reserved::DebugMenu},
       {SDLK_LALT, Bindings::Reserved::Modifier},
   };
@@ -153,6 +153,149 @@ TEST(Rebind, ResetGoesBackToTheBaselineAndLeavesTheRestAlone) {
   b.resetLayout(base);
   EXPECT_TRUE(b.sameLayout(base));
   EXPECT_EQ(b.fastForwardSpeed, 8) << "only keys and buttons are reset";
+}
+
+// --- Fast forward as a row ------------------------------------------------------
+
+namespace {
+// Vagrant Story's layout: R3 on the L3 click, the R3 click is fast forward alone.
+Bindings vsLayout() {
+  return load("[controller]\nleftstick = \"r3\"\nrightstick = \"none\"\n");
+}
+} // namespace
+
+TEST(RebindFastForward, PadButtonTradesPlacesWithAPs1Button) {
+  Bindings b = vsLayout();
+  ASSERT_EQ(b.fastForwardButton, SDL_CONTROLLER_BUTTON_RIGHTSTICK);
+  const auto o = b.rebindFastForwardPad(SDL_CONTROLLER_BUTTON_X); // Square's
+  EXPECT_EQ(o.result, Bindings::Rebind::Swapped);
+  EXPECT_EQ(o.other, BTN_SQUARE);
+  EXPECT_EQ(b.fastForwardButton, SDL_CONTROLLER_BUTTON_X);
+  EXPECT_EQ(b.pad(SDL_CONTROLLER_BUTTON_X), 0) << "fast forward alone on it";
+  EXPECT_EQ(b.pad(SDL_CONTROLLER_BUTTON_RIGHTSTICK), BTN_SQUARE) << "Square took fast forward's old button";
+  EXPECT_TRUE(b.isFastForwardButton(SDL_CONTROLLER_BUTTON_X));
+  EXPECT_FALSE(b.isFastForwardButton(SDL_CONTROLLER_BUTTON_RIGHTSTICK));
+}
+
+TEST(RebindFastForward, PadButtonToAFreeOneMovesIt) {
+  Bindings b = vsLayout();
+  const auto o = b.rebindFastForwardPad(SDL_CONTROLLER_BUTTON_PADDLE1);
+  EXPECT_EQ(o.result, Bindings::Rebind::Ok);
+  EXPECT_EQ(b.fastForwardButton, SDL_CONTROLLER_BUTTON_PADDLE1);
+  EXPECT_EQ(b.rebindFastForwardPad(SDL_CONTROLLER_BUTTON_PADDLE1).result, Bindings::Rebind::Unchanged);
+}
+
+TEST(RebindFastForward, TheOnesTheHostKeepsAreStillRefused) {
+  Bindings b = vsLayout();
+  EXPECT_EQ(b.rebindFastForwardPad(SDL_CONTROLLER_BUTTON_GUIDE).result, Bindings::Rebind::Reserved);
+  EXPECT_EQ(b.rebindFastForwardPad(SDL_CONTROLLER_BUTTON_TOUCHPAD).result, Bindings::Rebind::Reserved);
+  for (const SDL_Keycode k : {SDLK_ESCAPE, SDLK_F5, SDLK_LALT, SDLK_m, SDLK_F12, SDLK_BACKQUOTE})
+    EXPECT_EQ(b.rebindFastForwardKey(k).result, Bindings::Rebind::Reserved) << SDL_GetKeyName(k);
+  EXPECT_TRUE(b.sameLayout(vsLayout()));
+}
+
+TEST(RebindFastForward, KeyTradesPlacesWithAPs1Button) {
+  Bindings b = vsLayout();
+  ASSERT_EQ(b.fastForwardKey, SDLK_TAB);
+  const auto o = b.rebindFastForwardKey(SDLK_x); // Circle's
+  EXPECT_EQ(o.result, Bindings::Rebind::Swapped);
+  EXPECT_EQ(o.other, BTN_CIRCLE);
+  EXPECT_EQ(b.fastForwardKey, SDLK_x);
+  EXPECT_EQ(b.key(SDLK_x), 0);
+  EXPECT_EQ(b.key(SDLK_TAB), BTN_CIRCLE) << "Circle took Tab";
+  EXPECT_EQ(b.rebindFastForwardKey(SDLK_g).result, Bindings::Rebind::Ok);
+  EXPECT_EQ(b.fastForwardKey, SDLK_g);
+  EXPECT_EQ(b.rebindFastForwardKey(SDLK_g).result, Bindings::Rebind::Unchanged);
+}
+
+TEST(RebindFastForward, APs1ButtonTakingTheFastForwardKeyOrButtonSwapsWithIt) {
+  Bindings b = vsLayout();
+  // R3 (on the L3 click) goes onto the right-stick click: fast forward takes the L3 click.
+  const auto o = b.rebindPad(BTN_R3, SDL_CONTROLLER_BUTTON_RIGHTSTICK);
+  EXPECT_EQ(o.result, Bindings::Rebind::Swapped);
+  EXPECT_TRUE(o.otherFastForward);
+  EXPECT_EQ(o.other, 0);
+  EXPECT_EQ(b.pad(SDL_CONTROLLER_BUTTON_RIGHTSTICK), BTN_R3);
+  EXPECT_EQ(b.padButtonFor(BTN_R3), SDL_CONTROLLER_BUTTON_RIGHTSTICK);
+  EXPECT_EQ(b.pad(SDL_CONTROLLER_BUTTON_LEFTSTICK), 0);
+  EXPECT_EQ(b.fastForwardButton, SDL_CONTROLLER_BUTTON_LEFTSTICK);
+  EXPECT_FALSE(b.isFastForwardButton(SDL_CONTROLLER_BUTTON_RIGHTSTICK));
+  // A key: Select (Right Shift) onto Tab; fast forward takes Right Shift.
+  const auto k = b.rebindKey(BTN_SELECT, SDLK_TAB);
+  EXPECT_EQ(k.result, Bindings::Rebind::Swapped);
+  EXPECT_TRUE(k.otherFastForward);
+  EXPECT_EQ(b.key(SDLK_TAB), BTN_SELECT);
+  EXPECT_EQ(b.fastForwardKey, SDLK_RSHIFT);
+  EXPECT_EQ(b.key(SDLK_RSHIFT), 0);
+  EXPECT_EQ(b.key(SDLK_BACKSPACE), BTN_SELECT) << "its other key stays";
+  // One with no input leaves fast forward with none.
+  Bindings n = load("[controller]\nleftstick = \"none\"\nrightstick = \"none\"\n");
+  const auto t = n.rebindPad(BTN_R3, SDL_CONTROLLER_BUTTON_RIGHTSTICK);
+  EXPECT_EQ(t.result, Bindings::Rebind::TookOver);
+  EXPECT_EQ(n.fastForwardButton, -1);
+}
+
+TEST(RebindFastForward, FastForwardTakesTheButtonAGameRowHad) {
+  Bindings b = vsLayout();
+  const auto o = b.rebindFastForwardPad(SDL_CONTROLLER_BUTTON_LEFTSTICK); // R3's
+  EXPECT_EQ(o.result, Bindings::Rebind::Swapped);
+  EXPECT_EQ(o.other, BTN_R3);
+  EXPECT_EQ(b.pad(SDL_CONTROLLER_BUTTON_RIGHTSTICK), BTN_R3) << "R3 is on the right-stick click";
+  EXPECT_EQ(b.fastForwardButton, SDL_CONTROLLER_BUTTON_LEFTSTICK);
+}
+
+TEST(RebindFastForward, NintendoPadsReportFastForwardByTheirButton) {
+  Bindings b = vsLayout();
+  b.nintendoSwap = true;
+  b.rebindFastForwardPad(SDL_CONTROLLER_BUTTON_A, PadFamily::Nintendo);
+  EXPECT_TRUE(b.isFastForwardButton(SDL_CONTROLLER_BUTTON_A, PadFamily::Nintendo));
+  EXPECT_FALSE(b.isFastForwardButton(SDL_CONTROLLER_BUTTON_B, PadFamily::Nintendo));
+  EXPECT_EQ(b.fastForwardPadFor(PadFamily::Nintendo), SDL_CONTROLLER_BUTTON_A);
+  EXPECT_TRUE(b.isFastForwardButton(SDL_CONTROLLER_BUTTON_B, PadFamily::Xbox)) << "another pad's reports are not swapped";
+}
+
+TEST(RebindFastForward, ResetBringsFastForwardBackAndTheFileHoldsOnlyTheDifference) {
+  const Bindings base = vsLayout();
+  Bindings b = base;
+  b.rebindFastForwardKey(SDLK_g);
+  b.rebindPad(BTN_R3, SDL_CONTROLLER_BUTTON_RIGHTSTICK);
+  const std::string text = b.controlsToml("", base);
+  EXPECT_TRUE(contains(text, "fast_forward = \"G\"")) << text;
+  EXPECT_TRUE(contains(text, "fast_forward = \"leftstick\"")) << text;
+  EXPECT_TRUE(contains(text, "rightstick = \"r3\"")) << text;
+  EXPECT_TRUE(contains(text, "leftstick = \"none\"")) << text;
+  Bindings back = vsLayout();
+  std::vector<std::string> errors;
+  back.applyToml(text, errors);
+  EXPECT_TRUE(errors.empty());
+  EXPECT_TRUE(back.sameLayout(b)) << text;
+  EXPECT_EQ(back.fastForwardKey, SDLK_g);
+  EXPECT_EQ(back.fastForwardButton, SDL_CONTROLLER_BUTTON_LEFTSTICK);
+  b.resetLayout(base);
+  EXPECT_TRUE(b.sameLayout(base));
+  EXPECT_EQ(b.fastForwardKey, SDLK_TAB);
+  EXPECT_EQ(b.fastForwardButton, SDL_CONTROLLER_BUTTON_RIGHTSTICK);
+  EXPECT_FALSE(contains(b.controlsToml(text, base), "=")) << "nothing differs now: the file's lines go";
+}
+
+TEST(RebindFastForward, UnboundWritesNone) {
+  const Bindings base = vsLayout();
+  Bindings b = base;
+  b.fastForwardKey = SDLK_UNKNOWN;
+  EXPECT_TRUE(contains(b.controlsToml("", base), "fast_forward = \"none\""));
+}
+
+TEST(FastForwardGate, OffWhileAnyHostMenuIsOpenAndBackAfter) {
+  FastForwardGate g;
+  EXPECT_TRUE(g.active(true));
+  EXPECT_FALSE(g.active(false));
+  EXPECT_TRUE(g.menuOpened()) << "the outermost menu";
+  EXPECT_FALSE(g.active(true)) << "a held input is ignored while Settings is open";
+  EXPECT_FALSE(g.menuOpened()) << "Controls, the filter preview, First Boot: nested";
+  g.menuClosed();
+  EXPECT_FALSE(g.active(true)) << "still inside Settings";
+  g.menuClosed();
+  EXPECT_TRUE(g.active(true)) << "resumes once the last menu closes, if still held";
 }
 
 // --- controls.toml ---------------------------------------------------------------
@@ -229,7 +372,7 @@ TEST(RebindFile, ResetDropsTheBindingLinesAndKeepsTheRest) {
   const std::string text = b.controlsToml(existing, base);
   EXPECT_FALSE(contains(text, "P =")) << text;
   EXPECT_FALSE(contains(text, "x =")) << text;
-  EXPECT_TRUE(contains(text, "fast_forward = \"F\"")) << text;
+  EXPECT_FALSE(contains(text, "fast_forward")) << "Reset puts fast forward back too: " << text;
   Bindings back = load(text);
   EXPECT_TRUE(back.sameLayout(base));
 }
@@ -289,6 +432,75 @@ TEST(ControlsScreen, ListsEveryButtonWithItsPadAndKeyIcons) {
   EXPECT_EQ(v.rows[rowOf(BTN_L2)].icons[0].icon, "l2") << "the trigger";
   EXPECT_EQ(v.rows[rowOf(BTN_SELECT)].icons[1].icon, "key_shift");
   EXPECT_EQ(v.columnHeads.size(), 2u);
+}
+
+TEST(ControlsScreen, FastForwardIsARowAfterTheButtons) {
+  EXPECT_EQ(ControlsMenu::kRowFastForward, ControlsMenu::kButtons);
+  const auto v = menu().view({});
+  const auto &ff = v.rows[ControlsMenu::kRowFastForward];
+  EXPECT_EQ(ff.label, "Fast Forward");
+  ASSERT_EQ(ff.icons.size(), 2u);
+  EXPECT_EQ(ff.icons[0].icon, "r3") << "the right-stick click";
+  EXPECT_EQ(ff.icons[1].icon, "key_tab");
+  EXPECT_EQ(v.rows[ControlsMenu::kRowFastForward + 1].label, "Reset to defaults");
+}
+
+TEST(ControlsScreen, RebindsFastForwardOnTheControllerAndSwaps) {
+  auto m = ControlsMenu(load("[controller]\nleftstick = \"r3\"\nrightstick = \"none\"\n"),
+                        Bindings::defaults(), PadFamily::Xbox, false);
+  goTo(m, ControlsMenu::kRowFastForward);
+  m.handle(Action::Confirm);
+  EXPECT_EQ(m.mode(), ControlsMenu::Mode::WaitPad);
+  m.onPadButton(SDL_CONTROLLER_BUTTON_X, PadFamily::Xbox);
+  EXPECT_FALSE(m.capturing());
+  EXPECT_TRUE(m.takeChanged());
+  EXPECT_EQ(m.bindings().fastForwardButton, SDL_CONTROLLER_BUTTON_X);
+  EXPECT_NE(m.status().find("Fast Forward and Square swapped"), std::string::npos) << m.status();
+  const auto v = m.view({});
+  EXPECT_EQ(v.rows[ControlsMenu::kRowFastForward].icons[0].icon, "face_left");
+  EXPECT_EQ(v.rows[rowOf(BTN_SQUARE)].icons[0].icon, "r3");
+  // The port's own buttons are still refused.
+  m.handle(Action::Confirm);
+  m.onPadButton(SDL_CONTROLLER_BUTTON_GUIDE, PadFamily::Xbox);
+  EXPECT_TRUE(m.capturing());
+  EXPECT_FALSE(m.takeChanged());
+}
+
+TEST(ControlsScreen, RebindsFastForwardOnTheKeyboard) {
+  auto m = menu(true);
+  goTo(m, ControlsMenu::kRowFastForward);
+  m.handle(Action::Confirm);
+  EXPECT_EQ(m.mode(), ControlsMenu::Mode::WaitKey);
+  m.onKey(SDLK_F5); // the port's hotkeys: refused, still waiting
+  EXPECT_TRUE(m.capturing());
+  m.onKey(SDLK_g);
+  EXPECT_FALSE(m.capturing());
+  EXPECT_TRUE(m.takeChanged());
+  EXPECT_EQ(m.bindings().fastForwardKey, SDLK_g);
+  EXPECT_EQ(m.view({}).rows[ControlsMenu::kRowFastForward].icons[1].icon, "key_g");
+  // The key it has now, pressed again: unchanged. Z is Cross's: they swap.
+  m.handle(Action::Confirm);
+  m.onKey(SDLK_g);
+  EXPECT_NE(m.status().find("already"), std::string::npos) << m.status();
+  m.handle(Action::Confirm);
+  m.onKey(SDLK_z);
+  EXPECT_EQ(m.bindings().fastForwardKey, SDLK_z);
+  EXPECT_EQ(m.bindings().key(SDLK_g), BTN_CROSS);
+}
+
+TEST(ControlsScreen, R3TakesTheRightStickClickFromFastForward) {
+  auto m = ControlsMenu(load("[controller]\nleftstick = \"r3\"\nrightstick = \"none\"\n"),
+                        Bindings::defaults(), PadFamily::Xbox, false);
+  goTo(m, rowOf(BTN_R3));
+  m.handle(Action::Confirm);
+  m.onPadButton(SDL_CONTROLLER_BUTTON_RIGHTSTICK, PadFamily::Xbox);
+  EXPECT_FALSE(m.capturing());
+  EXPECT_EQ(m.bindings().pad(SDL_CONTROLLER_BUTTON_RIGHTSTICK), BTN_R3);
+  EXPECT_EQ(m.bindings().fastForwardButton, SDL_CONTROLLER_BUTTON_LEFTSTICK);
+  EXPECT_NE(m.status().find("R3 and Fast Forward swapped"), std::string::npos) << m.status();
+  const auto v = m.view({});
+  EXPECT_EQ(v.rows[rowOf(BTN_R3)].icons[0].icon, "r3");
+  EXPECT_EQ(v.rows[ControlsMenu::kRowFastForward].icons[0].icon, "l3");
 }
 
 TEST(ControlsScreen, AKeyWithoutAKeycapShowsItsName) {
@@ -361,9 +573,9 @@ TEST(ControlsScreen, ReservedInputsAreRefusedAndTheWaitContinues) {
   EXPECT_TRUE(m.capturing());
   EXPECT_NE(m.status().find("hotkeys"), std::string::npos) << m.status();
   EXPECT_FALSE(m.takeChanged());
-  m.onKey(SDLK_TAB);
+  m.onKey(SDLK_m);
   EXPECT_TRUE(m.capturing());
-  EXPECT_NE(m.status().find("fast forward"), std::string::npos) << m.status();
+  EXPECT_NE(m.status().find("the map"), std::string::npos) << m.status();
   m.onKey(SDLK_i);
   EXPECT_FALSE(m.capturing());
   EXPECT_EQ(m.bindings().key(SDLK_i), BTN_UP);

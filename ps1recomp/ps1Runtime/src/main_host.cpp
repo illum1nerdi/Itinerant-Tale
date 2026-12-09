@@ -54,6 +54,7 @@
 #include <runtime/input/active_device.h>
 #include <runtime/input/bindings.h>
 #include <runtime/input/confirm_swap.h>
+#include <runtime/input/ff_gate.h>
 #include <runtime/input/host_bindings.h>
 #include <runtime/gpu/icon_swap.h>
 #include <runtime/gpu/vram_dump.h>
@@ -576,9 +577,13 @@ static void stepStateSlot(int delta) {
 static double g_ffSpeed = 4.0;
 static std::atomic<bool> g_fastForwardHeld{false};
 static std::atomic<bool> g_fastForwardScript{false}; // PS1_INPUT_SCRIPT `ff`
+// Host menus open (runHostMenu: Settings and what it opens, First Boot, the
+// debug menu). Fast forward is off for as long as one is: its input is
+// ignored and a script's hold waits for the menu to close.
+static ps1::input::FastForwardGate g_ffGate;
 static bool fastForwardActive() {
-  return g_fastForwardHeld.load(std::memory_order_relaxed) ||
-         g_fastForwardScript.load(std::memory_order_relaxed);
+  return g_ffGate.active(g_fastForwardHeld.load(std::memory_order_relaxed) ||
+                         g_fastForwardScript.load(std::memory_order_relaxed));
 }
 // [prompts] follow, live (a ps1::input::PromptMode): the Settings menu sets it,
 // the SDL loop hands it to its ActiveDeviceTracker.
@@ -1721,6 +1726,28 @@ static bool runHostMenu(ps1::gpu::Presenter &renderer,
   using ps1::ui::Action;
   const ps1::ui::IconAtlas &atlas = menuIconAtlas(menu.tag);
 
+  // Fast forward drops out for as long as a host menu is open (and resumes,
+  // if its input is still held, once the last one closes).
+  struct MenuOpen {
+    const char *tag;
+    MenuOpen(const char *t) : tag(t) {
+      const bool wasOn = fastForwardActive();
+      if (g_ffGate.menuOpened() && wasOn)
+        fmt::print(stderr, "[{}] fast forward off while the menu is open\n", tag);
+      // The ">>" glyph is set by the main loop, which a menu holds up: clear it
+      // here or the menu would draw the last picture's.
+      if (ps1::gpu::osd().fastForward.exchange(false, std::memory_order_relaxed))
+        fmt::print(stderr, "[{}] fast forward glyph hidden\n", tag);
+    }
+    ~MenuOpen() {
+      g_ffGate.menuClosed();
+      ps1::gpu::osd().fastForward.store(fastForwardActive(), std::memory_order_relaxed);
+      if (!g_ffGate.menuOpen() && g_fastForwardScript.load(std::memory_order_relaxed))
+        fmt::print(stderr, "[{}] menu closed: a scripted fast forward is held again\n", tag);
+    }
+  } menuOpen(menu.tag);
+  g_fastForwardHeld.store(false, std::memory_order_relaxed);
+
   // The script (captures).
   std::vector<std::string> script;
   const char *scriptText = menu.scriptEnv ? std::getenv(menu.scriptEnv) : nullptr;
@@ -1819,6 +1846,11 @@ static bool runHostMenu(ps1::gpu::Presenter &renderer,
           break;
         }
         device.onKeyPress(now);
+        if (g_bindings.fastForwardKey != SDLK_UNKNOWN && k == g_bindings.fastForwardKey) {
+          if (!ev.key.repeat) // no fast forward in a menu, and it is no menu button either
+            fmt::print(stderr, "[{}] fast forward ignored (key {})\n", menu.tag, SDL_GetKeyName(k));
+          break;
+        }
         heldMask |= g_bindings.key(k);
         if (k == SDLK_RETURN || k == SDLK_KP_ENTER) {
           if (!ev.key.repeat && !(ev.key.keysym.mod & KMOD_ALT))
@@ -1849,6 +1881,12 @@ static bool runHostMenu(ps1::gpu::Presenter &renderer,
           break;
         }
         const uint16_t psBtn = g_bindings.pad(ev.cbutton.button, fam);
+        if (!psBtn && g_bindings.isFastForwardButton(ev.cbutton.button, fam)) {
+          fmt::print(stderr, "[{}] fast forward ignored (pad {})\n", menu.tag,
+                     SDL_GameControllerGetStringForButton(
+                         static_cast<SDL_GameControllerButton>(ev.cbutton.button)));
+          break; // (one shared with a game button acts as that button, a tap)
+        }
         heldMask |= psBtn;
         if (capturing()) { // the controller check: buttons light, Start continues
           if (psBtn == ps1::input::BTN_START)
@@ -3282,6 +3320,15 @@ static bool runControlsMenu(ps1::gpu::Presenter &renderer,
       const int pad = g_bindings.padButtonFor(b, g_menuPadFamily);
       const SDL_Keycode key = g_bindings.keyFor(b);
       fmt::print("[controls] {}: pad {}, key {}\n", ps1::input::padButtonName(b),
+                 pad >= 0 ? SDL_GameControllerGetStringForButton(
+                                static_cast<SDL_GameControllerButton>(pad))
+                          : "none",
+                 key != SDLK_UNKNOWN ? SDL_GetKeyName(key) : "none");
+    }
+    {
+      const int pad = g_bindings.fastForwardPadFor(g_menuPadFamily);
+      const SDL_Keycode key = g_bindings.fastForwardKey;
+      fmt::print("[controls] fast forward: pad {}, key {}\n",
                  pad >= 0 ? SDL_GameControllerGetStringForButton(
                                 static_cast<SDL_GameControllerButton>(pad))
                           : "none",
@@ -7161,9 +7208,18 @@ int main(int argc, char *argv[]) {
   bool ffByKey = false, ffByPad = false, ffByTouch = false, r3ToGame = false;
   uint32_t touchHeld = 0; // the touch buttons the game holds now
   uint16_t ffTapButton = 0;
-  const bool ffShared = g_bindings.fastForwardButton >= 0 &&
+  // The tap/hold split needs the fast-forward button to carry a game binding
+  // too (only a controls.toml can do that); the Controls screen keeps them
+  // apart, so it is worked out again after each host menu.
+  auto makeFfHold = [] {
+    const bool shared = g_bindings.fastForwardButton >= 0 &&
                         g_bindings.pad(static_cast<uint8_t>(g_bindings.fastForwardButton)) != 0;
-  ps1::input::TapOrHold r3(ffShared ? 250 : 0);
+    return ps1::input::TapOrHold(shared ? 250 : 0);
+  };
+  ps1::input::TapOrHold r3 = makeFfHold();
+  auto ffNote = [](bool on, const char *how, const char *what) {
+    fmt::print(stderr, "[input] fast forward {} ({} {})\n", on ? "on" : "off", how, what);
+  };
   // The bug-report chord (controls.toml [controller] bug_report): the SDL
   // buttons down on any pad, one bit each.
   uint32_t padDownMask = 0;
@@ -7420,6 +7476,7 @@ int main(int argc, char *argv[]) {
           if (!event.key.repeat) {
             ffByKey = true;
             g_fastForwardHeld.store(true, std::memory_order_relaxed);
+            ffNote(true, "key", SDL_GetKeyName(event.key.keysym.sym));
           }
         } else if (const uint16_t btn = g_bindings.key(event.key.keysym.sym)) {
           // Printed on every press: a button that does nothing in the game is
@@ -7442,6 +7499,7 @@ int main(int argc, char *argv[]) {
             event.key.keysym.sym == g_bindings.fastForwardKey) {
           ffByKey = false;
           g_fastForwardHeld.store(ffByPad || ffByTouch, std::memory_order_relaxed);
+          ffNote(false, "key", SDL_GetKeyName(event.key.keysym.sym));
         } else if (const uint16_t btn = g_bindings.key(event.key.keysym.sym))
           held.set(ps1::input::HeldButtons::Keyboard, btn, false, padSink);
         break;
@@ -7454,7 +7512,8 @@ int main(int argc, char *argv[]) {
               promptDevice.onPadButton(padFamilyOf(event.cbutton.which), eventMs));
         if (event.cbutton.button == g_bindings.mapButton) {
           g_mapPadDown.store(event.type == SDL_CONTROLLERBUTTONDOWN, std::memory_order_relaxed);
-        } else if (event.cbutton.button == g_bindings.fastForwardButton) {
+        } else if (g_bindings.isFastForwardButton(event.cbutton.button,
+                                                  padFamilyOf(event.cbutton.which))) {
           if (event.type == SDL_CONTROLLERBUTTONDOWN) {
             r3.down(eventMs);
           } else {
@@ -7558,6 +7617,11 @@ int main(int argc, char *argv[]) {
     if (r3.holding() != ffByPad) {
       ffByPad = r3.holding();
       g_fastForwardHeld.store(ffByKey || ffByPad || ffByTouch, std::memory_order_relaxed);
+      ffNote(ffByPad, "pad",
+             g_bindings.fastForwardButton >= 0
+                 ? SDL_GameControllerGetStringForButton(
+                       static_cast<SDL_GameControllerButton>(g_bindings.fastForwardButton))
+                 : "?");
     }
     // The touch buttons (Android): their own source, as a gamepad's buttons;
     // the ">>" button is fast forward while held.
@@ -7646,6 +7710,7 @@ int main(int argc, char *argv[]) {
       touchHeld = hostTouchButtons();
       g_audioPaused.store(false, std::memory_order_relaxed);
       (settingsWaits ? g_settingsPause : g_debugPause).store(2, std::memory_order_release);
+      r3 = makeFfHold(); // the Controls screen may have moved fast forward
       // The Settings menu may have changed "Button prompts follow".
       promptDevice.setMode(
           static_cast<ps1::input::PromptMode>(g_promptMode.load(std::memory_order_relaxed)));

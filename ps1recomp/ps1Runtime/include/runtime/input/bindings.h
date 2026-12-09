@@ -56,8 +56,15 @@ public:
   uint16_t pad(uint8_t sdlButton, PadFamily family = PadFamily::Generic) const;
 
   SDL_Keycode fastForwardKey = SDLK_TAB; // SDLK_UNKNOWN: none
-  /// Held = fast forward; a tap still reaches the game as `pad()` of it.
+  /// Held = fast forward. Normally this button has no game binding of its
+  /// own; if a file gives it one too, a tap still reaches the game as `pad()`
+  /// of it. Stored by position like pad_ (so a Nintendo swap applies); ask
+  /// isFastForwardButton() with the button as the pad reports it.
   int fastForwardButton = SDL_CONTROLLER_BUTTON_RIGHTSTICK; // -1: none
+  /// True when `sdlButton`, as `family`'s pad reports it, is fast forward.
+  bool isFastForwardButton(int sdlButton, PadFamily family = PadFamily::Generic) const;
+  /// The fast-forward button as `family`'s pad reports it, or -1.
+  int fastForwardPadFor(PadFamily family = PadFamily::Generic) const;
   bool nintendoSwap = false;
 
   /// Saves a bug report (runtime/debug/bug_report.h). `[keyboard]
@@ -123,13 +130,14 @@ public:
   /// What the port itself uses a key or controller button for, so it can't
   /// be bound to a pad button.
   enum class Reserved {
-    None, Escape, FunctionKey, Modifier, FastForward, Map, BugReport, DebugMenu, Guide,
+    None, Escape, FunctionKey, Modifier, Map, BugReport, DebugMenu, Guide,
   };
   /// `key`'s reserved use, if any (Esc, the F-keys, Alt and the OS key, and
-  /// this layout's fast-forward / map / bug-report / debug-menu keys).
+  /// this layout's map / bug-report / debug-menu keys). Fast forward is not
+  /// reserved: it is a row of the Controls screen like the pad buttons, and
+  /// a key or button changes hands with it by the usual swap.
   Reserved reservedKey(SDL_Keycode key) const;
-  /// The same for a controller button (by position): Guide, the map button
-  /// and the fast-forward button.
+  /// The same for a controller button (by position): Guide and the map button.
   Reserved reservedPad(int sdlButton) const;
 
   enum class Rebind {
@@ -143,6 +151,9 @@ public:
   struct RebindOutcome {
     Rebind result = Rebind::NotRebindable;
     uint16_t other = 0; // the PS1 button that had the input (Swapped, TookOver)
+    /// Fast forward was the one that had it (`other` is then 0): it took the
+    /// rebound button's old input, or has none now.
+    bool otherFastForward = false;
     Reserved why = Reserved::None;
   };
 
@@ -158,14 +169,22 @@ public:
   /// had that input, it takes this button's old one (a swap).
   RebindOutcome rebindPad(uint16_t button, int sdlButton, PadFamily family = PadFamily::Generic);
   /// Makes `key` press PS1 `button`: it becomes the button's first key (its
-  /// other keys stay). A key another button had trades places.
+  /// other keys stay). A key another button had trades places; if it was fast
+  /// forward's, fast forward takes the button's old first key.
   RebindOutcome rebindKey(uint16_t button, SDL_Keycode key);
+  /// Makes controller button `sdlButton` (as `family`'s pad reports it) fast
+  /// forward. A PS1 button that had it takes fast forward's old button.
+  RebindOutcome rebindFastForwardPad(int sdlButton, PadFamily family = PadFamily::Generic);
+  /// Makes `key` fast forward; a PS1 button that had it takes the old key.
+  RebindOutcome rebindFastForwardKey(SDL_Keycode key);
 
   /// Puts the keyboard and controller layout back to `baseline`'s (the
-  /// built-in layout plus the game's own defaults); everything else (fast
-  /// forward, prompts, ...) is left alone.
+  /// built-in layout plus the game's own defaults), the fast-forward key and
+  /// button included; everything else (fast-forward speed, prompts, ...) is
+  /// left alone.
   void resetLayout(const Bindings &baseline);
-  /// True when both layouts bind every key and controller button alike.
+  /// True when both layouts bind every key and controller button alike and
+  /// have the same fast-forward key and button.
   bool sameLayout(const Bindings &other) const;
 
   /// `existing` (a controls.toml, "" for none) with its key and controller
@@ -189,6 +208,12 @@ private:
 /// Empty when nothing is bound or no icon exists.
 std::string promptIconName(const Bindings &bindings, uint16_t button, bool keyboard,
                            PadFamily family = PadFamily::Generic);
+
+/// The prompt icon for controller button `sdlButton` (by position:
+/// "face_bottom", "l3", "dpad_up"), or empty for one with no icon.
+std::string padButtonIconName(int sdlButton);
+/// The keycap icon for `key` ("key_z", "key_enter", "key_tab"), or empty.
+std::string keyIconName(SDL_Keycode key);
 
 /// "modern" (true) or "original" (false), any case; false for another name.
 bool confirmLayoutFromName(std::string_view name, bool &modern);

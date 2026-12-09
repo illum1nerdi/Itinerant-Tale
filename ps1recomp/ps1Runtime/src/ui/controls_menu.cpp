@@ -81,12 +81,15 @@ bool ControlsMenu::takeChanged() {
 
 std::string ControlsMenu::buttonName(uint16_t button) const { return tr(buttonId(button)); }
 
+std::string ControlsMenu::rowName(int index) const {
+  return index == kRowFastForward ? tr("controls.button.fast_forward") : buttonName(kOrder[index]);
+}
+
 std::string ControlsMenu::reservedText(Bindings::Reserved why) const {
   switch (why) {
   case Bindings::Reserved::Escape: return tr("controls.reserved.escape");
   case Bindings::Reserved::FunctionKey: return tr("controls.reserved.function");
   case Bindings::Reserved::Modifier: return tr("controls.reserved.system");
-  case Bindings::Reserved::FastForward: return tr("controls.reserved.fast_forward");
   case Bindings::Reserved::Map: return tr("controls.reserved.map");
   case Bindings::Reserved::BugReport: return tr("controls.reserved.bug_report");
   case Bindings::Reserved::DebugMenu: return tr("controls.reserved.debug_menu");
@@ -129,7 +132,7 @@ void ControlsMenu::handle(Action a) {
     return;
   case Action::Left:
   case Action::Right:
-    if (cursor_ < kButtons) {
+    if (isBindingRow(cursor_)) {
       column_ = a == Action::Left ? Column::Pad : Column::Key;
       status_.clear();
     }
@@ -148,8 +151,8 @@ void ControlsMenu::handle(Action a) {
         changed_ = true;
         status_ = tr("controls.status.reset_done");
       }
-    } else if (cursor_ >= 0 && cursor_ < kButtons) {
-      const uint16_t b = kOrder[cursor_];
+    } else if (isBindingRow(cursor_)) {
+      const uint16_t b = cursor_ < kButtons ? kOrder[cursor_] : 0;
       if (column_ == Column::Pad && (b == BTN_L2 || b == BTN_R2))
         status_ = tr("controls.status.triggers");
       else
@@ -161,25 +164,26 @@ void ControlsMenu::handle(Action a) {
   }
 }
 
-void ControlsMenu::finishRebind(const Bindings::RebindOutcome &o, uint16_t button) {
+void ControlsMenu::finishRebind(const Bindings::RebindOutcome &o, const std::string &name) {
   mode_ = Mode::Browse;
+  const std::string other = o.otherFastForward ? tr("controls.button.fast_forward") : buttonName(o.other);
   switch (o.result) {
   case Bindings::Rebind::Ok:
     changed_ = true;
-    status_ = tr("controls.status.rebound", {{"button", buttonName(button)}});
+    status_ = tr("controls.status.rebound", {{"button", name}});
     break;
   case Bindings::Rebind::Swapped:
     changed_ = true;
     status_ = tr("controls.status.swapped",
-                 {{"button", buttonName(button)}, {"other", buttonName(o.other)}});
+                 {{"button", name}, {"other", other}});
     break;
   case Bindings::Rebind::TookOver:
     changed_ = true;
     status_ = tr("controls.status.took_over",
-                 {{"button", buttonName(button)}, {"other", buttonName(o.other)}});
+                 {{"button", name}, {"other", other}});
     break;
   case Bindings::Rebind::Unchanged:
-    status_ = tr("controls.status.unchanged", {{"button", buttonName(button)}});
+    status_ = tr("controls.status.unchanged", {{"button", name}});
     break;
   default: break;
   }
@@ -192,10 +196,10 @@ void ControlsMenu::onKey(SDL_Keycode key) {
     cancelCapture(tr("controls.status.cancelled"));
     return;
   }
-  if (mode_ != Mode::WaitKey || cursor_ < 0 || cursor_ >= kButtons)
+  if (mode_ != Mode::WaitKey || !isBindingRow(cursor_))
     return;
-  const uint16_t button = kOrder[cursor_];
-  const auto o = bindings_.rebindKey(button, key);
+  const auto o = cursor_ == kRowFastForward ? bindings_.rebindFastForwardKey(key)
+                                            : bindings_.rebindKey(kOrder[cursor_], key);
   if (o.result == Bindings::Rebind::Reserved) { // keep waiting: try another key
     status_ = tr("controls.status.reserved_key",
                  {{"key", SDL_GetKeyName(key)}, {"use", reservedText(o.why)}});
@@ -206,14 +210,14 @@ void ControlsMenu::onKey(SDL_Keycode key) {
     status_ = tr("controls.status.cant_bind");
     return;
   }
-  finishRebind(o, button);
+  finishRebind(o, rowName(cursor_));
 }
 
 void ControlsMenu::onPadButton(int sdlButton, PadFamily family) {
-  if (mode_ != Mode::WaitPad || cursor_ < 0 || cursor_ >= kButtons)
+  if (mode_ != Mode::WaitPad || !isBindingRow(cursor_))
     return;
-  const uint16_t button = kOrder[cursor_];
-  const auto o = bindings_.rebindPad(button, sdlButton, family);
+  const auto o = cursor_ == kRowFastForward ? bindings_.rebindFastForwardPad(sdlButton, family)
+                                            : bindings_.rebindPad(kOrder[cursor_], sdlButton, family);
   if (o.result == Bindings::Rebind::Reserved) {
     status_ = tr("controls.status.reserved_pad", {{"use", reservedText(o.why)}});
     waitStart_ = clock_;
@@ -223,7 +227,7 @@ void ControlsMenu::onPadButton(int sdlButton, PadFamily family) {
     status_ = tr("controls.status.cant_bind");
     return;
   }
-  finishRebind(o, button);
+  finishRebind(o, rowName(cursor_));
 }
 
 Row ControlsMenu::row(int index) const {
@@ -237,17 +241,20 @@ Row ControlsMenu::row(int index) const {
     r.label = tr("controls.row.back");
     return r;
   }
-  const uint16_t b = kOrder[index];
-  r.label = buttonName(b);
-  r.labelIcon = {"playstation", ps1Icon(b), "", false, false};
+  const bool ff = index == kRowFastForward;
+  const uint16_t b = ff ? 0 : kOrder[index];
+  r.label = rowName(index);
+  if (!ff)
+    r.labelIcon = {"playstation", ps1Icon(b), "", false, false};
   const bool here = index == cursor_;
   const bool blink = (clock_ / 20) % 2 == 0; // the waiting cell
 
   RowIcon pad;
   pad.family = iconFamily(family_);
-  pad.icon = promptIconName(bindings_, b, false, family_);
+  pad.icon = ff ? padButtonIconName(bindings_.fastForwardPadFor(family_))
+                : promptIconName(bindings_, b, false, family_);
   if (pad.icon.empty()) {
-    const int sdl = bindings_.padButtonFor(b, family_);
+    const int sdl = ff ? bindings_.fastForwardPadFor(family_) : bindings_.padButtonFor(b, family_);
     pad.text = sdl >= 0 ? SDL_GameControllerGetStringForButton(
                               static_cast<SDL_GameControllerButton>(sdl))
                         : tr("controls.none");
@@ -258,9 +265,11 @@ Row ControlsMenu::row(int index) const {
     pad.dim = true; // the triggers: fixed
   RowIcon key;
   key.family = "keyboard";
-  key.icon = promptIconName(bindings_, b, true, family_);
+  key.icon = ff ? (bindings_.fastForwardKey == SDLK_UNKNOWN ? std::string()
+                                                            : keyIconName(bindings_.fastForwardKey))
+                : promptIconName(bindings_, b, true, family_);
   if (key.icon.empty()) {
-    const SDL_Keycode k = bindings_.keyFor(b);
+    const SDL_Keycode k = ff ? bindings_.fastForwardKey : bindings_.keyFor(b);
     key.text = k == SDLK_UNKNOWN ? tr("controls.none") : std::string(SDL_GetKeyName(k));
     if (k == SDLK_UNKNOWN)
       key.dim = true;
@@ -290,17 +299,18 @@ View ControlsMenu::view(const FirstBootIcons &icons) const {
   v.cursor = cursor_;
   // The text under the rows: what is awaited, what just happened, or the
   // row's hint. Two lines at most, so the window of rows doesn't move.
-  if (mode_ != Mode::Browse && cursor_ >= 0 && cursor_ < kButtons) {
+  if (mode_ != Mode::Browse && isBindingRow(cursor_)) {
     const uint32_t left = kTimeoutTicks > clock_ - waitStart_ ? kTimeoutTicks - (clock_ - waitStart_) : 0;
     const std::string &lead = status_.empty() ? std::string() : status_ + " ";
     v.footnote = lead + tr(mode_ == Mode::WaitPad ? "controls.wait_pad" : "controls.wait_key",
-                           {{"button", buttonName(kOrder[cursor_])}, {"seconds", (left + 59) / 60}});
+                           {{"button", rowName(cursor_)}, {"seconds", (left + 59) / 60}});
   } else if (!status_.empty()) {
     v.footnote = status_;
   } else {
-    v.footnote = tr(cursor_ == kRowReset ? "controls.help.reset"
-                    : cursor_ == kRowBack ? "controls.help.back"
-                                          : "controls.help.row");
+    v.footnote = tr(cursor_ == kRowReset          ? "controls.help.reset"
+                    : cursor_ == kRowBack         ? "controls.help.back"
+                    : cursor_ == kRowFastForward ? "controls.help.fast_forward"
+                                                  : "controls.help.row");
   }
   // 14 px rows; the first starts under the column titles.
   constexpr int kRowsTop = 58, kLimit = 206 - 2 * kLineH - 2;
@@ -314,9 +324,9 @@ View ControlsMenu::view(const FirstBootIcons &icons) const {
   if (capturing()) {
     v.prompts.push_back({{}, tr("controls.prompt.cancel")});
   } else {
-    if (cursor_ < kButtons)
+    if (isBindingRow(cursor_))
       v.prompts.push_back({{icons.left, icons.right}, tr("prompt.column")});
-    v.prompts.push_back({{icons.confirm}, tr(cursor_ < kButtons ? "prompt.rebind" : "prompt.select")});
+    v.prompts.push_back({{icons.confirm}, tr(isBindingRow(cursor_) ? "prompt.rebind" : "prompt.select")});
     v.prompts.push_back({{icons.back}, tr("prompt.back")});
   }
   return v;

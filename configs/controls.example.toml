@@ -9,9 +9,12 @@
 # it rewrites only the key and controller-button lines below (and adds
 # `"none"` for an unbound default), keeps your comments and every other
 # setting, and drops a rewritten line's own trailing comment. Lines that match
-# the standard layout are removed, so "Reset to defaults" leaves none. Fast
-# forward, the bug-report/map/debug keys and the chords are not rebindable
-# there; neither are Esc, the F-keys, Alt and the OS key.
+# the standard layout are removed, so "Reset to defaults" leaves none. The
+# Fast Forward row (the `fast_forward` lines below) is rebound there too, and
+# R3 can take the right-stick click: it swaps with fast forward, which moves to
+# the button R3 had. The bug-report/map/debug keys and the chords are not
+# rebindable there; neither are Esc, the F-keys, Alt and the OS key. Fast
+# forward does nothing while a menu (Settings and what it opens) is open.
 #
 # Errors are printed at start-up ("[input] controls.toml: ...") and the bad
 # line is skipped; the rest still applies.
@@ -79,8 +82,10 @@ dpdown = "down"
 dpleft = "left"
 dpright = "right"
 
-# Held: fast forward. If this button also has a game binding above, a quick
-# tap still sends that to the game and fast forward starts after a 1/4 s hold.
+# Held: fast forward (a row of the Controls screen). If this button also has a
+# game binding above, a quick tap still sends that to the game and fast forward
+# starts after a 1/4 s hold; the Controls screen keeps the two on separate
+# buttons, so only a file can make them share one.
 # Vagrant Story's defaults (configs/vagrant_story.toml [input.controls]) put
 # its first-person view on leftstick and set rightstick = "none", so R3 is
 # fast forward alone and starts at once.
