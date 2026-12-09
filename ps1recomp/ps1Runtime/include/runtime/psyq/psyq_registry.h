@@ -24,6 +24,8 @@
 
 #include <cstdint>
 #include <string>
+#include <utility>
+#include <cstddef>
 #include <vector>
 
 using PsyqHleFn = void (*)(recomp_context *);
@@ -114,6 +116,13 @@ void vs_widescreen_frame(recomp_context *ctx);
 /// The confirm/cancel layout in use (modern: Cross confirms in menus), for
 /// the Quick Manual's icons (vs_confirm.cpp).
 void vs_confirm_set_modern(bool modern);
+/// Text packs (src/psyq/vs_text.cpp): the active pack's translation of the
+/// encoded string `orig` (without terminator), minus its terminator; false when
+/// no pack is active or it has no entry. For labels the game never routes
+/// through vs_battle_setMenuItem. The install function is for tests only.
+bool vs_text_translate(const uint8_t *orig, size_t n, std::vector<uint8_t> &out);
+void vs_text_install_test_pack(
+    const std::vector<std::pair<std::vector<uint8_t>, std::vector<uint8_t>>> &pairs);
 /// Vagrant Story in-game COMMAND menu: the "Settings" bar (src/psyq/vs_menubar.cpp).
 void psyq_register_menubar();
 /// Called on the game thread when the bar is chosen; returns once the Settings
@@ -138,6 +147,9 @@ struct BarStep {
   bool open = false;           // open the port's Settings menu
 };
 BarStep vs_menubar_step(const BarIn &in);
+/// The bar's label as the game's text codes plus the 0xFF terminator: "SETTINGS"
+/// or the active text pack's translation of it (cut to 30 bytes).
+std::vector<uint8_t> vs_menubar_label();
 /// Vagrant Story title screen (src/psyq/vs_title.cpp): the Settings menu.
 void psyq_register_title_settings();
 /// TITLE's main menu wheel is up and waiting for input (drawn within the last

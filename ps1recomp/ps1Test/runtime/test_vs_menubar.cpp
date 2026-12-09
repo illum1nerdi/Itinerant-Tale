@@ -2,6 +2,7 @@
 // cursor logic, with made-up row masks (no game data).
 
 #include "runtime/psyq/psyq_registry.h"
+#include "runtime/psyq/vs_text_codec.h"
 
 #include <gtest/gtest.h>
 
@@ -112,6 +113,34 @@ TEST(VsMenubar, AllTenRowsLive) {
   in = at(0, true, 0x3FF);
   in.down = true;
   EXPECT_EQ(vs_menubar_step(in).sel, 0);
+}
+
+TEST(VsMenubar, LabelIsEnglishWithoutAPack) {
+  vs_text_install_test_pack({});
+  std::vector<uint8_t> plain;
+  ASSERT_TRUE(vs_text::encode("SETTINGS", 0, plain));
+  plain.push_back(0xFF);
+  EXPECT_EQ(vs_menubar_label(), plain);
+}
+
+TEST(VsMenubar, LabelGoesThroughTheTextPack) {
+  std::vector<uint8_t> orig, tr;
+  ASSERT_TRUE(vs_text::encode("SETTINGS", 0, orig));
+  ASSERT_TRUE(vs_text::encode("OPTIONEN", 0, tr));
+  vs_text_install_test_pack({{orig, tr}});
+  std::vector<uint8_t> want = tr;
+  want.push_back(0xFF);
+  EXPECT_EQ(vs_menubar_label(), want);
+  vs_text_install_test_pack({}); // leave no pack behind for other tests
+}
+
+TEST(VsMenubar, LongTranslationFitsTheItem) {
+  std::vector<uint8_t> orig, tr;
+  ASSERT_TRUE(vs_text::encode("SETTINGS", 0, orig));
+  ASSERT_TRUE(vs_text::encode("EINSTELLUNGEN UND NOCH VIEL MEHR TEXT DAZU", 0, tr));
+  vs_text_install_test_pack({{orig, tr}});
+  EXPECT_LE(vs_menubar_label().size(), 31u);
+  vs_text_install_test_pack({});
 }
 
 TEST(VsMenubar, NoRowsNoBar) {
