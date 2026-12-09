@@ -168,8 +168,8 @@ std::vector<Row> FirstBootMenu::rows() const {
       picker("first_boot.curvature.label", tenths(chosen_.crtCurvature, false),
              chosen_.crtCurvature > 0.05f, chosen_.crtCurvature < 0.95f);
     if (chosen_.filter == ScreenFilter::Crt)
-      picker("settings.label.glow", tenths(chosen_.crtGlow, false), chosen_.crtGlow > 0.05f,
-             chosen_.crtGlow < 0.95f);
+      picker("settings.label.glow", fmt::format("{:.2f}", chosen_.crtGlow), chosen_.crtGlow > 0.025f,
+             chosen_.crtGlow < 0.975f);
     action("common.continue");
     break;
   }
@@ -217,7 +217,7 @@ void FirstBootMenu::handle(Action a) {
     } else if (page_ == Page::Filter && cursor_ == 2) {
       chosen_.crtCurvature = gpu::stepTenths(chosen_.crtCurvature, d);
     } else if (page_ == Page::Filter) {
-      chosen_.crtGlow = gpu::stepTenths(chosen_.crtGlow, d);
+      chosen_.crtGlow = gpu::stepGlow(chosen_.crtGlow, d);
     } else if (page_ == Page::Calibration && cursor_ == 0) {
       chosen_.brightness =
           gpu::stepTenthsIn(chosen_.brightness, d, gpu::kBrightnessMin, gpu::kBrightnessMax);

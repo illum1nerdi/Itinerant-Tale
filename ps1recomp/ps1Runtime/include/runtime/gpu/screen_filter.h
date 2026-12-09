@@ -80,6 +80,8 @@ float clampUnit(float v);
 /// `v` moved by `steps` tenths, rounded to a tenth and clamped to 0..1 (the
 /// F5 curvature hotkey).
 float stepTenths(float v, int steps);
+/// Phosphor glow steps in 0.05 (0..1): the 0.15 default shows exactly.
+float stepGlow(float v, int steps);
 
 /// Brightness and gamma, applied last in the presenter (both backends).
 /// Brightness is -1..1 (0 = neutral): a gain of 2^brightness. Gamma is

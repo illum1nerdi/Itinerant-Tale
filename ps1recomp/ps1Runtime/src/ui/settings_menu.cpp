@@ -233,7 +233,7 @@ Row SettingsMenu::row(Item it) const {
     r.enabled = v.filter == ScreenFilter::Crt;
     break;
   case Item::Glow:
-    number("settings.label.glow", tenths(v.crtGlow, false), v.crtGlow > 0.05f, v.crtGlow < 0.95f);
+    number("settings.label.glow", fmt::format("{:.2f}", v.crtGlow), v.crtGlow > 0.025f, v.crtGlow < 0.975f);
     r.enabled = v.filter == ScreenFilter::Crt;
     break;
   case Item::Overscan:
@@ -448,7 +448,7 @@ void SettingsMenu::change(Item it, int d) {
   case Item::Scanlines: v.scanlineStrength = gpu::stepTenths(v.scanlineStrength, d); break;
   case Item::Signal: v.signal = step(kSignals, v.signal, d); break;
   case Item::Curvature: v.crtCurvature = gpu::stepTenths(v.crtCurvature, d); break;
-  case Item::Glow: v.crtGlow = gpu::stepTenths(v.crtGlow, d); break;
+  case Item::Glow: v.crtGlow = gpu::stepGlow(v.crtGlow, d); break;
   case Item::Overscan: v.overscan = right; break;
   case Item::Brightness:
     v.brightness = gpu::stepTenthsIn(v.brightness, d, gpu::kBrightnessMin, gpu::kBrightnessMax);

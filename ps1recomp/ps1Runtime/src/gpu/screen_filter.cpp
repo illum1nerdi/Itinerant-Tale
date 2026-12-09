@@ -363,6 +363,11 @@ float stepTenthsIn(float v, int steps, float lo, float hi) {
          10.0f;
 }
 
+float stepGlow(float v, int steps) {
+  const int n = static_cast<int>(std::lround(clampUnit(v) * 20.0f)) + steps;
+  return static_cast<float>(std::clamp(n, 0, 20)) / 20.0f;
+}
+
 float stepTenths(float v, int steps) {
   const int tenths = static_cast<int>(std::lround(clampUnit(v) * 10.0f)) + steps;
   return static_cast<float>(std::clamp(tenths, 0, 10)) / 10.0f;

@@ -441,7 +441,7 @@ TEST(FirstBoot, FilterPageHoldsSignalAndCurvature) {
   ASSERT_EQ(v.rows.size(), 5u); // + the curvature and glow rows
   EXPECT_EQ(v.rows[2].label, tr("first_boot.curvature.label"));
   EXPECT_EQ(v.rows[3].label, tr("settings.label.glow")); // Settings' own string id
-  EXPECT_EQ(v.rows[3].value, "0.2"); // the default 0.15, shown in tenths as Settings does
+  EXPECT_EQ(v.rows[3].value, "0.15"); // the default, shown exactly (two decimals, 0.05 steps)
   EXPECT_EQ(v.rows[4].kind, Row::Kind::Action);
   // Signal: all five, left and right, clamped at the ends.
   const char *ids[] = {"video.signal.rgb", "video.signal.component", "video.signal.svideo",
@@ -465,12 +465,14 @@ TEST(FirstBoot, FilterPageHoldsSignalAndCurvature) {
   // Glow: live too, 0..1 in tenths.
   goTo(m, 3);
   m.handle(Action::Right);
-  EXPECT_FLOAT_EQ(m.chosen().crtGlow, 0.3f);
-  EXPECT_FLOAT_EQ(m.live().crtGlow, 0.3f);
+  EXPECT_FLOAT_EQ(m.chosen().crtGlow, 0.2f);
+  EXPECT_FLOAT_EQ(m.live().crtGlow, 0.2f);
+  EXPECT_EQ(m.view({}, nullptr, "").rows[3].value, "0.20");
   EXPECT_TRUE(m.takeSaveRequest());
-  for (int i = 0; i < 12; ++i)
+  for (int i = 0; i < 20; ++i)
     m.handle(Action::Right);
   EXPECT_FLOAT_EQ(m.chosen().crtGlow, 1.0f);
+  EXPECT_EQ(m.view({}, nullptr, "").rows[3].value, "1.00");
   EXPECT_FALSE(m.view({}, nullptr, "").rows[3].canRight);
   // Another filter: the curvature and glow rows go away.
   goTo(m, 0);
@@ -1275,14 +1277,16 @@ TEST(SettingsMenu, GlowAndOverscan) {
   const View v = m.view(FirstBootIcons{});
   EXPECT_FALSE(v.rows[at(Item::Glow)].enabled);
   EXPECT_TRUE(v.rows[at(Item::Overscan)].enabled);
-  // The CRT: it steps in tenths, live.
+  // The CRT: it steps in 0.05, live.
   s.filter = ScreenFilter::Crt;
-  s.crtGlow = 0.3f; // explicit: the test steps from a known value, not the default
   SettingsMenu c(s, SettingsContext{});
   while (c.items()[c.cursor()] != Item::Glow)
     c.handle(Action::Down);
+  // Glow steps in 0.05 and shows two decimals: the 0.15 default reads 0.15.
+  EXPECT_EQ(c.view(FirstBootIcons{}).rows[c.cursor()].value, "0.15");
   c.handle(Action::Right);
-  EXPECT_FLOAT_EQ(c.values().crtGlow, 0.4f);
+  EXPECT_FLOAT_EQ(c.values().crtGlow, 0.2f);
+  EXPECT_EQ(c.view(FirstBootIcons{}).rows[c.cursor()].value, "0.20");
   for (int i = 0; i < 6; ++i)
     c.handle(Action::Left);
   EXPECT_FLOAT_EQ(c.values().crtGlow, 0.0f);
