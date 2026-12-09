@@ -347,6 +347,12 @@ Order matters here. Reach gameplay first, then do controller support **before an
   - Post-process looks (CRT, scanlines) are the separate "Screen filters" item in Phase 3.
   - *Done when:* the known cases match a reference frame, and a pass through the opening, the first fight and the menus shows no effect that differs from the reference.
 
+- [ ] **ON HOLD (user, 2026-12-09): don't start, continue or dispatch any part of it until the user says otherwise.** **Linux desktop build (user question, 2026-12-09).** Today only Windows and Android are built (release.yml); the Android build already covers the POSIX paths.
+  - **Build:** a desktop Linux CMake target (SDL2, Vulkan with the GL fallback), fix what breaks.
+  - **Test:** WSL Ubuntu on the user's PC (installed): unit tests and the full regress against the local disc via `/mnt/c`; WSLg gives a window and OpenGL, Vulkan may only fall back to GL there. The user runs the package install once (sudo): `build-essential cmake ninja-build git pkg-config libsdl2-dev libvulkan-dev mesa-vulkan-drivers glslang-tools zlib1g-dev` (may grow). Final check on real Linux hardware (a Steam Deck or Linux PC over SSH, or the user's own try).
+  - **Proposed (not yet decided by the user):** package as an AppImage (one file) rather than Flatpak; add an `ubuntu-latest` CI job that builds Linux and runs the unit tests without game data.
+  - *Done when:* a Linux build passes the unit tests and the full regress in WSL, an AppImage runs the Wine Cellar on real Linux hardware, and CI builds it on every push.
+
 ## Phase 3: Enhancements
 - [x] **Mothball the recompiled build (user decision, 2026-12-08).** It can never ship, so it won't be developed further. The interpreter is the only CPU we develop and test; regress runs `--cpu interp` only.
   - 2026-12-08 done (merges 71-73, 75, 77, 78): tag, metadata generator, builds flipped, recompiler deleted, Android single flavour, runtime cleanup (interpreter is the only CPU; reviewed), docs and comments swept (plan steps 0-7).
