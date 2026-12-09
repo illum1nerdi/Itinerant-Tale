@@ -60,3 +60,8 @@ MENU5:0x801060E0  vs_forest_map_spread  # scaleRoomVertices(scene, factor)
 # string for its translation where the game hands it to the text code.
 BATTLE:0x800C6BF0  vs_text_box        # vs_battle_setTextBox(boxId, str): dialogue balloons
 BATTLE:0x800C8E5C  vs_text_menu_item  # vs_battle_setMenuItem(row, x, y, w, bgw, text): menu rows
+# The in-game COMMAND menu's Settings bar (vs_menubar.cpp): func_800C930C is the list's
+# per-frame update (the bar is an eleventh row, item 10); vs_battle_drawCursor puts the
+# cursor on it.
+BATTLE:0x800C930C  vs_menubar         # the COMMAND list
+BATTLE:0x800CCD40  vs_menubar_cursor  # vs_battle_drawCursor

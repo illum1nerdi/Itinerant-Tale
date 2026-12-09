@@ -830,6 +830,25 @@ expect = ['\[title\] SETTINGS entry built', '\[title\] SETTINGS entry selected',
           'wait:0x800F51C0=0x3F/3000 met']
 forbid = ['\[settings\] Settings menu closed \(window closed\)', 'SETTINGS entry off']
 
+# The "Settings" bar on the in-game COMMAND menu (src/psyq/vs_menubar.cpp): an
+# eleventh row, drawn by the game's own menu code. From the first fight, open
+# the menu (cursor on Items, row 3); Down walks the rows (0x800F4E70 is the
+# cursor's row) and one more Down past Quick Manual (9) selects the bar; Up
+# and Down leave and re-enter it; Circle opens Settings (walked as in
+# settings-title, Back returns); Cross closes the menu (0x800F51C0 reads 0x3F).
+[[checkpoint]]
+name = "settings-ingame-bar"
+seconds = 40
+shots = 0
+from_save = "opening"
+input = """wait:0x800F51C0=0/1500:triangle@45,+90:down,wait:0x800F4E70=4/600,+30:down,wait:0x800F4E70=6/600,+30:down,wait:0x800F4E70=7/600,+30:down,wait:0x800F4E70=9/600,+30:down,+30:up,+30:down,+30:circle,+300:down,+30:down,+30:cross,wait:0x800F51C0=0x3F/600"""
+env = ["PS1_SETTINGS_SCRIPT=r1,r1,down,down,down,down,right,back"]
+expect = ['\[menubar\] Settings bar selected', '\[menubar\] Settings bar left',
+          '\[menubar\] Settings opened from the COMMAND menu',
+          '\[settings\] Settings menu opened', '\[settings\] Settings menu closed(?! \()',
+          'wait:0x800F51C0=0x3F/600 met']
+forbid = ['\[settings\] Settings menu closed \(window closed\)']
+
 # A fresh run with the settings.toml that one saved: list paging stays off.
 [[checkpoint]]
 name = "settings-title-reload"

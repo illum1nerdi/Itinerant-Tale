@@ -8275,6 +8275,16 @@ name = "vs_title_wheel_vsync"
 address = "0x8001F6C4"
 
 [[entry_hooks]]
+name = "vs_menubar"
+address = "0x800C930C"
+module = "BATTLE"
+
+[[entry_hooks]]
+name = "vs_menubar_cursor"
+address = "0x800CCD40"
+module = "BATTLE"
+
+[[entry_hooks]]
 name = "vs_forest_map_scene"
 address = "0x801046B0"
 module = "MENU5"
