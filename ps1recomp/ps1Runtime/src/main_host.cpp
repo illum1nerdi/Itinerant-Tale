@@ -1628,6 +1628,11 @@ struct HostMenu {
   const char *shotPrefix = "menu";  // unnamed shots: <prefix>_NN.png
   std::function<void(ps1::ui::Action)> handle; // one action (saves, tones, ...)
   std::function<bool()> finished;
+  /// The controller-check page: true while pad buttons are being tested
+  /// (they light up instead of acting; only Start continues).
+  std::function<bool()> capturesButtons;
+  /// Each frame: the pad found and the PS1 buttons held now.
+  std::function<void(const ps1::ui::ControllerInfo &, uint16_t held)> pad;
   /// The confirm/cancel layout the menu shows now.
   std::function<bool()> confirmModern;
   /// After each frame's actions: apply what the menu shows to the runtime.
@@ -1733,6 +1738,9 @@ static bool runHostMenu(ps1::gpu::Presenter &renderer,
   int stickX = 0, stickY = 0; // -1, 0, +1 past half tilt
   bool triggerL = false, triggerR = false;
   uint32_t touchPrev = hostTouchButtons(); // held as the menu opened: no press
+  uint16_t heldMask = 0; // PS1 buttons held (keyboard, pad): the controller check
+  uint16_t scriptHeld = 0;
+  auto capturing = [&] { return menu.capturesButtons && menu.capturesButtons(); };
 
   ps1::ui::Canvas canvas;
   size_t scriptPos = 0;
@@ -1773,6 +1781,7 @@ static bool runHostMenu(ps1::gpu::Presenter &renderer,
           break;
         }
         device.onKeyPress(now);
+        heldMask |= g_bindings.key(k);
         if (k == SDLK_RETURN || k == SDLK_KP_ENTER) {
           if (!ev.key.repeat && !(ev.key.keysym.mod & KMOD_ALT))
             press(Action::Confirm);
@@ -1791,11 +1800,20 @@ static bool runHostMenu(ps1::gpu::Presenter &renderer,
           press(a);
         break;
       }
+      case SDL_KEYUP:
+        heldMask &= static_cast<uint16_t>(~g_bindings.key(ev.key.keysym.sym));
+        break;
       case SDL_CONTROLLERBUTTONDOWN: {
         const auto fam = familyOf(ev.cbutton.which);
         device.onPadButton(fam, now);
-        const Action a =
-            ps1::ui::actionForButton(g_bindings.pad(ev.cbutton.button, fam), modernNow);
+        const uint16_t psBtn = g_bindings.pad(ev.cbutton.button, fam);
+        heldMask |= psBtn;
+        if (capturing()) { // the controller check: buttons light, Start continues
+          if (psBtn == ps1::input::BTN_START)
+            press(Action::Confirm);
+          break;
+        }
+        const Action a = ps1::ui::actionForButton(psBtn, modernNow);
         if (isDir(a))
           hold(a);
         else
@@ -1803,6 +1821,8 @@ static bool runHostMenu(ps1::gpu::Presenter &renderer,
         break;
       }
       case SDL_CONTROLLERBUTTONUP: {
+        heldMask &= static_cast<uint16_t>(
+            ~g_bindings.pad(ev.cbutton.button, familyOf(ev.cbutton.which)));
         const Action a = ps1::ui::actionForButton(
             g_bindings.pad(ev.cbutton.button, familyOf(ev.cbutton.which)), modernNow);
         if (a == heldDir)
@@ -1812,6 +1832,14 @@ static bool runHostMenu(ps1::gpu::Presenter &renderer,
       case SDL_CONTROLLERAXISMOTION: {
         device.onPadAxis(familyOf(ev.caxis.which), ev.caxis.value, now);
         const int v = ev.caxis.value > 16384 ? 1 : ev.caxis.value < -16384 ? -1 : 0;
+        if (ev.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT ||
+            ev.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT) {
+          const uint16_t bit = ev.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT
+                                   ? ps1::input::BTN_L2 : ps1::input::BTN_R2;
+          heldMask = static_cast<uint16_t>(ev.caxis.value > 8000 ? (heldMask | bit) : (heldMask & ~bit));
+        }
+        if (capturing())
+          break; // the controller check: the sticks and triggers do nothing here
         // The triggers are axes in SDL: L2/R2 flip a preview's still, once
         // per pull past the bindings' trigger threshold.
         if (ev.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT ||
@@ -1905,7 +1933,24 @@ static bool runHostMenu(ps1::gpu::Presenter &renderer,
       else if (verb == "l2") press(Action::PrevStill);
       else if (verb == "r2") press(Action::NextStill);
       else if (verb == "quit") live = false;
-      else if (verb == "shot") {
+      else if (verb == "hold") { // hold:cross+l1 (the controller check); hold: lets go
+        scriptHeld = 0;
+        const std::string names = step.find(':') != std::string::npos ? step.substr(step.find(':') + 1) : "";
+        static const std::pair<const char *, uint16_t> kNames[] = {
+            {"select", ps1::input::BTN_SELECT}, {"l3", ps1::input::BTN_L3}, {"r3", ps1::input::BTN_R3},
+            {"start", ps1::input::BTN_START}, {"up", ps1::input::BTN_UP}, {"right", ps1::input::BTN_RIGHT},
+            {"down", ps1::input::BTN_DOWN}, {"left", ps1::input::BTN_LEFT}, {"l2", ps1::input::BTN_L2},
+            {"r2", ps1::input::BTN_R2}, {"l1", ps1::input::BTN_L1}, {"r1", ps1::input::BTN_R1},
+            {"triangle", ps1::input::BTN_TRIANGLE}, {"circle", ps1::input::BTN_CIRCLE},
+            {"cross", ps1::input::BTN_CROSS}, {"square", ps1::input::BTN_SQUARE}};
+        for (size_t q = 0; q < names.size();) {
+          const size_t e = std::min(names.find('+', q), names.size());
+          for (const auto &[n, b] : kNames)
+            if (names.substr(q, e - q) == n)
+              scriptHeld |= b;
+          q = e + 1;
+        }
+      } else if (verb == "shot") {
         const std::string name = step.find(':') != std::string::npos
                                      ? step.substr(step.find(':') + 1)
                                      : fmt::format("{}_{:02}", menu.shotPrefix, shotNo);
@@ -1963,9 +2008,28 @@ static bool runHostMenu(ps1::gpu::Presenter &renderer,
     icons.pageR = iconFor(ps1::input::BTN_R1);
     icons.stillL = iconFor(ps1::input::BTN_L2);
     icons.stillR = iconFor(ps1::input::BTN_R2);
+    for (const uint16_t b : {ps1::input::BTN_UP, ps1::input::BTN_DOWN, ps1::input::BTN_LEFT,
+                             ps1::input::BTN_RIGHT, ps1::input::BTN_TRIANGLE, ps1::input::BTN_CIRCLE,
+                             ps1::input::BTN_CROSS, ps1::input::BTN_SQUARE, ps1::input::BTN_L1,
+                             ps1::input::BTN_R1, ps1::input::BTN_L2, ps1::input::BTN_R2,
+                             ps1::input::BTN_L3, ps1::input::BTN_R3, ps1::input::BTN_START,
+                             ps1::input::BTN_SELECT})
+      icons.pad.emplace_back(b, iconFor(b));
     if (keyboard) { // Enter and Esc always work, and every keyboard has them
       icons.confirm = "key_enter";
       icons.back = "key_esc";
+    }
+    if (menu.pad) {
+      ps1::ui::ControllerInfo info;
+      if (!gamepads.empty()) {
+        info.present = true;
+        const char *n = SDL_GameControllerName(gamepads.front());
+        info.name = n && *n ? n : "?";
+        // The family the prompts show for it (Xbox for a pad SDL can't place).
+        info.family = ps1::input::iconFamily(
+            ps1::input::padFamilyFromSdlType(SDL_GameControllerGetType(gamepads.front())));
+      }
+      menu.pad(info, static_cast<uint16_t>(heldMask | scriptHeld));
     }
 
     // Paced (black frame insertion, Classic Framerate: they apply live from
@@ -2238,6 +2302,11 @@ static bool runFirstBoot(ps1::gpu::Presenter &renderer,
     return !firstBoot || fb.finished();
   };
   menu.confirmModern = [&] { return fb.chosen().confirmModern; };
+  menu.capturesButtons = [&] { return !onFilesPage() && fb.capturesButtons(); };
+  menu.pad = [&](const ps1::ui::ControllerInfo &info, uint16_t held) {
+    fb.setController(info);
+    fb.setHeld(held);
+  };
   menu.apply = [&](bool scripted) {
     scriptedMenu = scripted;
     applyChoices(fb.live(), origin, !scripted);

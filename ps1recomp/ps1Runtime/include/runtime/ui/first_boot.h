@@ -14,14 +14,18 @@
 // curvature (only with the CRT filter: a second step of the filter page,
 // under the same page number), video signal, confirm/cancel
 // layout (Modern preselected), storage chest limits, brightness/gamma
-// calibration, volume, and a last page that ends it.
+// calibration, volume, controller check (the pad found, its icon family, the
+// buttons lighting as they are pressed; Start or Enter continues), and a last page that ends it.
 
 #include "runtime/gpu/screen_filter.h"
 #include "runtime/ui/first_boot_stills.h"
 #include "runtime/ui/menu.h"
 
+#include <cstdint>
 #include <optional>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace ps1::ui {
 
@@ -47,6 +51,16 @@ struct FirstBootIcons {
   std::string cross, circle; // the buttons bound to the PS1's Cross / Circle
   std::string pageL, pageR;  // the buttons bound to L1 / R1 (Settings categories)
   std::string stillL, stillR; // the buttons bound to L2 / R2 (the preview's picture)
+  /// The icon for each PS1 button (input.h BTN_*) as the pad on show presses
+  /// it: the controller-check page's diagram. Missing: nothing is drawn.
+  std::vector<std::pair<uint16_t, std::string>> pad;
+};
+
+/// The pad the controller-check page reports (the host fills it in).
+struct ControllerInfo {
+  bool present = false;
+  std::string name;   // SDL's name for the pad
+  std::string family; // the icon family on show: "xbox", "playstation", ...
 };
 
 class FirstBootMenu {
@@ -61,6 +75,7 @@ public:
     Chest,
     Calibration,
     Volume,
+    Controller, // detected pad + its icon family; buttons light as pressed
     Done,
   };
 
@@ -99,6 +114,16 @@ public:
   int pageNumber() const;
   int pageCount() const;
 
+  /// The controller-check page: the pad found (the host refreshes it every
+  /// frame) and the PS1 buttons held now (bits of input.h BTN_*).
+  void setController(ControllerInfo info) { controller_ = std::move(info); }
+  void setHeld(uint16_t held) { held_ = held; }
+  uint16_t held() const { return held_; }
+  /// True on the controller-check page: pad buttons are being tested, so the
+  /// host must not turn them into menu actions (except Start, which the host
+  /// sends as Confirm; the keyboard's Enter and Esc work as usual).
+  bool capturesButtons() const { return page_ == Page::Controller; }
+
   /// The game stills the previews show (first_boot_stills.h), owned by the
   /// caller; none (or nullptr): the procedural scene. L2/R2 flip between
   /// them on every page with a preview, and the choice stays across pages.
@@ -125,6 +150,8 @@ private:
   FirstBootChoices chosen_, live_;
   const std::vector<Still> *stills_ = nullptr;
   int still_ = 0;
+  ControllerInfo controller_;
+  uint16_t held_ = 0;
   Page page_ = Page::Display;
   bool fixedScreen_ = false;
   int cursor_ = 0;

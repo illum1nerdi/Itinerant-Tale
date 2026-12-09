@@ -128,6 +128,12 @@ body = "Adjust until each symbol is barely visible: the dark one on black, the l
 heading = "Volume"
 body = "How loud the game plays. A tone plays as the level changes."
 
+[first_boot.controller]
+heading = "Controller check"
+found = "Detected: {name}. Button icons: {family}."
+none = "No controller detected. A pad plugged in now shows up here; the keyboard works too."
+press = "Press buttons to see them light up. Start (or Enter) continues."
+
 [first_boot.done]
 heading = "Ready"
 body = "All set. Everything chosen here is saved and can be changed later from Settings on the title screen."

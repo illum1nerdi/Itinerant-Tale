@@ -2,6 +2,7 @@
 
 #include "runtime/ui/first_boot.h"
 
+#include "runtime/input/input.h"
 #include "runtime/ui/strings.h"
 
 #include <algorithm>
@@ -233,6 +234,7 @@ std::vector<Row> FirstBootMenu::rows() const {
            chosen_.volumePercent < 100);
     action("common.continue");
     break;
+  case Page::Controller: action("common.continue"); break;
   case Page::Done: action("first_boot.done.start_game"); break;
   }
   return r;
@@ -411,6 +413,64 @@ View FirstBootMenu::view(const FirstBootIcons &icons, const IconAtlas *atlas,
     v.heading = tr("first_boot.volume.heading");
     v.body = {tr("first_boot.volume.body")};
     break;
+  case Page::Controller: {
+    v.heading = tr("first_boot.controller.heading");
+    if (controller_.present) {
+      const char *fam = controller_.family == "playstation" ? "settings.value.icons_playstation"
+                        : controller_.family == "nintendo"  ? "settings.value.icons_nintendo"
+                        : controller_.family == "generic"   ? "settings.value.icons_generic"
+                                                            : "settings.value.icons_xbox";
+      v.body.push_back(tr("first_boot.controller.found",
+                          {{"name", controller_.name}, {"family", tr(fam)}}));
+    } else {
+      v.body.push_back(tr("first_boot.controller.none"));
+    }
+    v.body.push_back(tr("first_boot.controller.press"));
+    v.previewW = 1;
+    v.previewBelow = true;
+    std::vector<std::pair<uint16_t, std::string>> pad = icons.pad;
+    const uint16_t held = held_;
+    v.preview = [atlas, family, pad, held](Canvas &c, int x, int y, int w, int) {
+      namespace in = ps1::input;
+      auto cell = [&](uint16_t button, int cx, int cy) {
+        std::string name;
+        for (const auto &[b, n] : pad)
+          if (b == button)
+            name = n;
+        if (name.empty())
+          return;
+        const bool lit = (held & button) != 0;
+        const auto sz = atlas ? atlas->size(family, name) : std::array<int, 2>{0, 0};
+        const int iw = sz[0] ? sz[0] : 16, ih = sz[1] ? sz[1] : 16;
+        if (lit)
+          c.blend(cx - 1, cy - 1, iw + 2, ih + 2, {236, 206, 128}, 210);
+        const int drawn = atlas ? atlas->draw(c, cx, cy, family, name) : 0;
+        if (!drawn)
+          drawText(c, cx, cy + 3, "[" + name + "]", lit ? kHeadColor : kTextColor); // check_strings: ok (the icon's name)
+        if (!lit)
+          c.blend(cx, cy, iw, ih, {0, 0, 24}, 120);
+      };
+      const int left = x + w / 4, right = x + w * 3 / 4, mid = x + w / 2;
+      cell(in::BTN_L2, x + 10, y);
+      cell(in::BTN_L1, x + 30, y);
+      cell(in::BTN_R1, x + w - 46, y);
+      cell(in::BTN_R2, x + w - 26, y);
+      const int top = y + 16;
+      cell(in::BTN_UP, left - 8, top);
+      cell(in::BTN_LEFT, left - 24, top + 16);
+      cell(in::BTN_RIGHT, left + 8, top + 16);
+      cell(in::BTN_DOWN, left - 8, top + 32);
+      cell(in::BTN_TRIANGLE, right - 8, top);
+      cell(in::BTN_SQUARE, right - 24, top + 16);
+      cell(in::BTN_CIRCLE, right + 8, top + 16);
+      cell(in::BTN_CROSS, right - 8, top + 32);
+      cell(in::BTN_SELECT, mid - 20, top + 6);
+      cell(in::BTN_START, mid + 4, top + 6);
+      cell(in::BTN_L3, mid - 20, top + 28);
+      cell(in::BTN_R3, mid + 4, top + 28);
+    };
+    break;
+  }
   case Page::Done:
     v.heading = tr("first_boot.done.heading");
     v.body = {tr("first_boot.done.body")};
@@ -420,6 +480,14 @@ View FirstBootMenu::view(const FirstBootIcons &icons, const IconAtlas *atlas,
                       v.rows[cursor_].kind == Row::Kind::Picker;
   if (picker)
     v.prompts.push_back(change);
+  if (page_ == Page::Controller) {
+    std::string start;
+    for (const auto &[b, n] : icons.pad)
+      if (b == ps1::input::BTN_START)
+        start = n;
+    v.prompts.push_back(Prompt{{start}, tr("prompt.next")});
+    return v;
+  }
   v.prompts.push_back(page_ == Page::Done ? Prompt{{icons.confirm}, tr("prompt.start")}
                       : picker || (cursor_ >= 0 && v.rows[cursor_].kind == Row::Kind::Action)
                           ? next
