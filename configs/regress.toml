@@ -1396,3 +1396,36 @@ from_save = "opening"
 input = "wait:0x800F51C0=0/1500:triangle@45"
 env = ["PS1_PROFILE=1", "PS1_PROFILE_SECS=5"]
 expect = ['\[profile\] v=\d+ res=\dx n=\d+ wall ', 'wait:0x800F51C0=0/1500:triangle@45 met']
+
+# The battle targeting sphere (the wireframe dome of battle mode) at 16:9
+# (ROADMAP Phase 3 widescreen): its line segments are part of the 3D scene
+# and must keep the 4:3 shape (never squeezed) in the wide picture.
+[[checkpoint]]
+name = "battle-sphere-16x9"
+seconds = 25
+shots = 40
+from_save = "opening"
+input = "wait:0x800F196C=1/3000:triangle@45,+100:circle/10,+150:l3/1"
+env = ["PS1_ASPECT=16:9"]
+# The sphere is chains of 0x42 line segments whose one end is a GTE output and
+# the other a point the game steps off it: they must be placed as 3D
+# (unsqueezed about OFX, GPU::lineNeighbour) or the sphere is drawn squeezed
+# (~80% of the wide pass's line segments were 2D before). After the sphere
+# is up (VBlank 600+) at most two digits of segments per 300 VBlanks are 2D,
+# and the recovered ones are counted.
+expect = ['\[display\] widescreen 16:9 \(428 wide\)', 'vsync=\d+ down l3',
+          'lines vblank (?:[6-9]|\d{2})\d\d: \d{4,} 3D, \d{1,2} 2D, [1-9]\d* battle-sphere']
+allow = ['wait:0x800F196C=1/3000:triangle@45 TIMED OUT']
+
+# The same fight at 4:3: the wide pass is off, so none of it runs (no line
+# statistics) and the sphere is the game's own picture.
+[[checkpoint]]
+name = "battle-sphere-4x3"
+seconds = 25
+shots = 40
+from_save = "opening"
+input = "wait:0x800F196C=1/3000:triangle@45,+100:circle/10,+150:l3/1"
+env = ["PS1_ASPECT=4:3"]
+expect = ['vsync=\d+ down l3']
+forbid = ['\[widescreen\] lines']
+allow = ['wait:0x800F196C=1/3000:triangle@45 TIMED OUT']

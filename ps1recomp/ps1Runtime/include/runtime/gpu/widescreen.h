@@ -51,6 +51,9 @@ inline bool on() { return g_on; }
 void setOn(bool on);
 /// The X squeeze about OFX, as num/den (1/1: none).
 extern int32_t g_squeezeNum, g_squeezeDen;
+/// OFX (whole pixels) of the last squeezed projection: what a screen-space
+/// pass of the game (the battle sphere's segments) is squeezed about.
+extern int32_t g_lastOfx;
 void setSqueeze(int32_t num, int32_t den);
 /// Sub-pixel data of a projected vertex (the Geometry setting's Clean mode,
 /// GPU::setPreciseGeometry): the 16 fraction bits the GTE drops from its

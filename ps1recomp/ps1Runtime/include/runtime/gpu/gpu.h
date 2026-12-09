@@ -978,6 +978,7 @@ private:
   // data, and each vertex (VRAM position) with it.
   bool primPrecise_ = false;
   uint32_t vblanks_ = 0; // onVBlank calls (diagnostics)
+  uint32_t wideLines3D_ = 0, wideLines2D_ = 0; // wide-pass line segments by class
   struct PreciseVert {
     int32_t x, y;
     gtetag::Precise p;
@@ -992,6 +993,8 @@ private:
   // `addr`: the polygon's RAM address in a DMA list (0: none), for
   // packetTags_.
   void classify(const uint32_t *words, int count, bool sext11 = false, uint32_t addr = 0);
+  void lineNeighbour(uint32_t opcode, uint32_t cmdWord, const uint32_t *words);
+  uint32_t sphereSpans_ = 0; // lines recovered by lineNeighbour (diagnostics)
   // Packets the game draws again without projecting them (the field under
   // the COMMAND menu is a frozen ordering table): a polygon found 3D is
   // remembered by its RAM address with its vertex words and unsqueezed X, and
