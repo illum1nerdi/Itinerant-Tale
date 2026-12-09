@@ -184,8 +184,8 @@ public:
     hrScaleReq_.store(scale < 1 ? 1 : (scale > 4 ? 4 : scale), std::memory_order_release);
   }
   // Shadow worker (docs/notes/performance.md): with the scale above 1, the
-  // N x shadow pass of polygons runs on one worker thread, in submission
-  // order, so the game thread only queues it. Default on; PS1_SHADOW_THREAD=0
+  // N x shadow pass of polygons runs on worker threads (one, or K below), in
+  // submission order, so the game thread only queues it. Default on; PS1_SHADOW_THREAD=0
   // (or setShadowThread(false), before setInternalRes) keeps the inline path.
   // The picture is the same either way, sample for sample.
   // The pass is split over K worker threads by bands of VRAM rows (each owns
@@ -197,7 +197,7 @@ public:
   bool shadowThread() const { return sq_ != nullptr; }
   int shadowThreadCount() const { return shadowThreadsRunning_; }
   static int defaultShadowThreads();
-  // Waits until the worker has drained its queue (game thread). Everything
+  // Waits until the workers have drained their queue (game thread). Everything
   // that reads or swaps the shadow buffers outside the queue calls it.
   void shadowJoin();
   // The scale in use (published after a switch), safe from any thread.
@@ -635,7 +635,7 @@ private:
     if (hrScale_ > 1) { // a polygon's own 1x pass keeps its shadow block
       // (Clean geometry: the shadow pass need not cover every pixel the 1x
       // pass draws, so a block it left stale is dropped, not re-tagged.)
-      if (sq_) // the shadow worker owns the tags: it applies this in order
+      if (sq_) // the shadow workers own the tags: they apply this in order
         logPlot(idx, old, c.raw, hrRetag_, hrRetagCheck_);
       else
         hrTag_[idx] = hrRetag_ && (!hrRetagCheck_ || hrTag_[idx] == old)
@@ -661,8 +661,8 @@ private:
   std::mutex snapMutex_; // one snapshot at a time (they share hrSpare_)
   void applyInternalRes();
   void snapshotDisplayBufferImpl(bool hiAllowed);
-  // Shadow worker. While sq_ is set, the worker owns hrVram_, hrTag_ and
-  // wv_ (a copy of VRAM that follows vram_ through the queue, so a texture
+  // Shadow workers. While sq_ is set, the workers own hrVram_, hrTag_ and
+  // wvs_[] (one copy of VRAM per worker, following vram_ through the queue, so a
   // fetch sees VRAM as it was when its polygon was submitted). The game
   // thread queues each polygon's shadow pass (HiResTri + the draw state it
   // reads) and every VRAM write plot() and forgetHiRes() make (idx, old, new,
@@ -708,9 +708,9 @@ private:
       shadowFlush();
   }
   void shadowFlush();             // the plot log as a job
-  void shadowStart();             // make sq_ (the worker) and wv_
-  void shadowStop();              // join, then end the worker
-  void shadowResync();            // wv_ = vram_ (after a join)
+  void shadowStart();             // make sq_ (the workers) and wvs_[]
+  void shadowStop();              // join, then end the workers
+  void shadowResync();            // wvs_[] = vram_ (after a join)
   // Waits for every queued job that can touch the VRAM rectangle (1x pixels,
   // inclusive; x0 > x1 means the whole of VRAM wraps).
   void shadowWaitRect(int x0, int y0, int x1, int y1);

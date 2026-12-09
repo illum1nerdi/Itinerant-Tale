@@ -120,3 +120,20 @@ avg ms per VBlank, last 5 s window (`runs/20261209-0421*`..`0424*`):
 | Fight | max | 4 | 1.46 (x11.4) | 0.57 | 3.78 | 0.40 | 0.61 | 0 |
 
 Reading it: max-speed throughput at 4x goes from x2.2 to x7.0 (field) and x4.1 to x11.4 (fight), about 3x. At 1x speed the snapshot wait (`swait`) falls from 2.1 to 0.3 ms (field), so the drawing VBlank no longer spikes. The `gpu` column rises 0.5-0.7 ms with K = 4 because more jobs and threads are contended on the queue mutex and condition variable (the game thread's `submit` notifies four workers). Not measured: handheld CPUs (fewer cores: K = hardware threads - 2 gives 2 on a 4-thread machine).
+
+### Notify cost follow-up (increment 3b, 2026-12-09)
+
+Note on the profile columns: `shadow` (`hrNanos_`) is **CPU time summed over all K workers**, not wall time, so with K = 4 it can exceed the frame time (field: 13.6 ms of work spread over 4 threads).
+
+Hypothesis: the game thread's `gpu` rises 0.5-0.7 ms at K = 4 because `ShadowQ::submit` calls `notify_all` per job. Change: the queue counts threads blocked on each condition variable (`idleWorkers`, `waitDone`, `waitSpace`, changed under the mutex) and the game thread / workers call `notify_all` only when that count is non-zero; a waiter counts itself in under the lock before it sleeps (predicate re-checked under the same lock), so no wakeup is lost. Output unchanged. **Not merged** (main session, 2026-12-09): a ~0.1 ms gain did not justify extra wakeup bookkeeping in reviewed threading code; the measurement is kept here (branch `worktree-agent-aeae57d7a46c60907`, be4dabe).
+
+4x, one game copy at a time, `regress.py --env PS1_INTERNAL_RES=4`, avg ms per VBlank, last 5 s window:
+
+| Scene | K | gpu before | gpu after | wall before / after |
+|---|---|---|---|---|
+| Wine Cellar, 1x speed | 4 | 1.85 | 1.74 | 16.67 / 16.70 |
+| Fight, max speed | 4 | 0.58 | 0.57 | x11.2 / x11.3 |
+| Wine Cellar, 1x speed | 2 (after) | | 1.40 | |
+| Wine Cellar, 1x speed | 1 (after) | | 1.33 | |
+
+Result: only about 0.1 ms (inside run-to-run noise). The notify was not the main cost. `gpu` grows with K (1.33, 1.40, 1.74) which looks like memory-bandwidth / cache contention from more threads writing `hrVram_`/`hrTag_` and replaying the plot log, not lock traffic. Batching several jobs per publish was considered and not done: `shadowFlush` is called after every GP0 command so that a snapshot from another thread sees that command's 1x writes, and publishing later would break that guarantee.
