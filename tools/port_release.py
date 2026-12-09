@@ -106,6 +106,19 @@ def mask(w):
     return out
 
 
+def release_overlay_base(path, us_base):
+    """The RAM base of another release's overlay. Most match the USA build's;
+    the Japanese ones sit 0x800 higher (found by tools/find_overlay_base.py's
+    jal-to-prologue vote). Only a confident vote within 0x4000 of the USA
+    base replaces it."""
+    sys.path.insert(0, os.path.join(REPO, "tools"))
+    import find_overlay_base
+    _, base, score, in_range, _ = find_overlay_base.analyse(path)
+    if base is None or not in_range or score / in_range < 0.4 or abs(base - us_base) > 0x4000:
+        return us_base
+    return base
+
+
 def load_modules(root, us_meta, exe):
     """BOOT plus every overlay of the USA metadata that `root` also has."""
     base, words = load_exe(os.path.join(root, exe))
@@ -114,7 +127,10 @@ def load_modules(root, us_meta, exe):
         rel = o["binary_path"].split("extracted/", 1)[1]
         p = os.path.join(root, rel)
         if os.path.exists(p):
-            mods[o["name"]] = Module(o["name"], o["ram_base"], load_bin(p))
+            base = o["ram_base"]
+            if root != EXTRACTED:
+                base = release_overlay_base(p, base)
+            mods[o["name"]] = Module(o["name"], base, load_bin(p))
     return mods
 
 
@@ -380,7 +396,7 @@ def port_release(serial, write=True, coverage=False):
         for o in us_meta["overlays"]:
             if o["name"] in rel_mods:
                 rel = o["binary_path"].split("extracted/", 1)[1]
-                f.write(f'\n[[overlays]]\nname = "{o["name"]}"\nram_base = 0x{o["ram_base"]:08X}\n'
+                f.write(f'\n[[overlays]]\nname = "{o["name"]}"\nram_base = 0x{rel_mods[o["name"]].base:08X}\n'
                         f'binary_path = "../extracted/{serial}/{rel}"\n')
         f.write("\n# Left out: the feature using each stays off on this release.\n[unported]\n")
         for n, a, why in unported:
