@@ -3,6 +3,8 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <gtest/gtest.h>
 #include <runtime/gpu/screen_filter.h>
 #include <runtime/input/input.h>
@@ -537,6 +539,33 @@ TEST(FirstBootStills, NothingFromAnEmptyDisc) {
       renderFirstBootStills([](const std::string &) { return std::nullopt; }, log);
   EXPECT_TRUE(stills.empty());
   EXPECT_NE(log.find("Ashley"), std::string::npos);
+}
+
+// With ITINERANT_STILLS_DIR=<folder of extracted disc files> (OBJ/00.SHP...),
+// renders the stills and writes them as <ITINERANT_STILLS_OUT>/still<N>.ppm.
+// Skipped without it: no game data in the repository.
+TEST(FirstBootStills, RendersFromADiscFolderWhenGiven) {
+  const char *dir = std::getenv("ITINERANT_STILLS_DIR");
+  const char *out = std::getenv("ITINERANT_STILLS_OUT");
+  if (!dir || !out)
+    GTEST_SKIP() << "ITINERANT_STILLS_DIR / ITINERANT_STILLS_OUT not set";
+  std::string log;
+  const auto stills = renderFirstBootStills(
+      [&](const std::string &name) -> std::optional<std::vector<uint8_t>> {
+        std::ifstream f(std::filesystem::path(dir) / name, std::ios::binary);
+        if (!f)
+          return std::nullopt;
+        return std::vector<uint8_t>(std::istreambuf_iterator<char>(f), {});
+      },
+      log);
+  ASSERT_GE(stills.size(), 1u) << log;
+  for (size_t i = 0; i < stills.size(); ++i) {
+    std::ofstream f(std::filesystem::path(out) / ("still" + std::to_string(i) + ".ppm"),
+                    std::ios::binary);
+    f << "P6\n" << stills[i].w << " " << stills[i].h << "\n255\n";
+    const auto &px = stills[i].look(StillLook::Original);
+    f.write(reinterpret_cast<const char *>(px.data()), static_cast<std::streamsize>(px.size()));
+  }
 }
 
 // --- Settings menu ----------------------------------------------------------
