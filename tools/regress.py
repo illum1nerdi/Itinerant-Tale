@@ -229,7 +229,7 @@ def make_state(name, fx, fixtures, load):
     os.makedirs(d, exist_ok=True)
     cp = {"name": "state-" + name.replace("@", "-"), "seconds": 60, "speed": "8", "shots": 0,
           "from_save": fx, "load": load, "input": "+30:state_save",
-          "env": ["PS1_CPU=interp", "PS1_STATE_DIR=" + d, "PS1_STATE_CONFIRM=0",
+          "env": ["PS1_STATE_DIR=" + d, "PS1_STATE_CONFIRM=0",
                   "PS1_SAVE_LIST=classic"],
           "expect": [r"\[state\] saved "]}
     print(f"  making save state '{name}' ...", flush=True)
@@ -468,7 +468,7 @@ def check_pixels(run_dir, log, chk):
 
 RUN_DIRS = {}   # checkpoint name -> its latest run directory (for `from_card`)
 EARLY = {}      # run dir -> smoke.py stopped it once the expects matched
-EXTRA_ENV = []  # --env: added to every run (fixtures too), e.g. PS1_CPU=interp
+EXTRA_ENV = []  # --env: added to every run (fixtures too), e.g. PS1_SPEED_REPORT=1
 STATES = {}      # fixture -> save state file made this run (interpreter only)
 STATE_BAD = set()  # fixtures whose state failed a checkpoint: back to the card
 FALLBACK = set()  # passed only on the card retry after failing from a state
@@ -490,11 +490,9 @@ def main():
                          "its own run dir, cards and settings. -j 1 is the old sequential run")
     ap.add_argument("--config", default=CONFIG, help="checkpoint file (default: %(default)s)")
     ap.add_argument("--env", action="append", default=[], metavar="KEY=VALUE",
-                    help="extra environment for every run, repeatable; e.g. --env PS1_CPU=interp "
-                         "runs the suite on the cached interpreter")
-    ap.add_argument("--cpu", choices=["recomp", "interp"], default="interp",
-                    help="CPU executor for every run (PS1_CPU; default interp: the "
-                         "recompiled build is mothballed)")
+                    help="extra environment for every run, repeatable; e.g. --env PS1_SPEED_REPORT=1")
+    ap.add_argument("--cpu", choices=["interp"], default="interp",
+                    help="accepted and ignored: the interpreter is the only CPU executor")
     ap.add_argument("--no-state", action="store_true",
                     help="start every from_save checkpoint from the memory card's load script "
                          "(default: from a save state, cached per build, card and load script)")
@@ -504,8 +502,6 @@ def main():
     a = ap.parse_args()
     global NO_STATE
     NO_STATE = a.no_state
-    if a.cpu:
-        EXTRA_ENV.append(f"PS1_CPU={a.cpu}")
     EXTRA_ENV.extend(a.env)
     cps = load(a.config)
     if a.list:

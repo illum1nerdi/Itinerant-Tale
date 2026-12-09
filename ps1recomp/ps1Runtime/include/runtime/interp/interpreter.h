@@ -1,23 +1,22 @@
 #pragma once
 /**
  * @file interpreter.h
- * @brief Cached R3000A interpreter: the second CPU executor.
+ * @brief Cached R3000A interpreter: the runtime's only CPU executor.
  *
- * Runs the game's MIPS from guest RAM instead of recompiled C++, so a build
- * needs no game code. Basic blocks are decoded once into pre-decoded ops
- * (handler pointer + operands) keyed by PC, and dropped when guest RAM under
- * them changes (CPU stores into a code page, DMA, CD sector copies).
+ * Runs the game's MIPS from guest RAM; a build contains no game code. Basic
+ * blocks are decoded once into pre-decoded ops (handler pointer + operands)
+ * keyed by PC, and dropped when guest RAM under them changes (CPU stores into
+ * a code page, DMA, CD sector copies).
  *
- * It plugs into the runtime exactly where recompiled code does:
- *  - `call(ctx, addr)` is `recomp_dispatch`: runs the function at `addr` until
- *    it returns, re-entrantly (interrupts and callbacks nest).
- *  - addresses the recompiler replaces or instruments (PsyQ HLE functions,
- *    entry hooks, idle loops, pump-only loops, flagged code patches) come
- *    from the same metadata the recompiler reads (the generated
- *    `vagrant_story_recomp.toml`: addresses and names only), and fire the
- *    same runtime functions;
- *  - backward conditional branches are the same yield points
- *    (`Bios::drainPendingCallbacks`), so VBlank/CD/SPU timing behaves alike.
+ *  - `call(ctx, addr)` runs the function at `addr` until it returns,
+ *    re-entrantly (interrupts and callbacks nest). Everything in the runtime
+ *    reaches it through `ps1_guest_call` (runtime/cpu_exec.h).
+ *  - addresses it replaces or instruments (PsyQ HLE functions, entry hooks,
+ *    idle loops, pump-only loops, flagged code patches) come from the metadata
+ *    file (`generated/vagrant_story_recomp.toml`: addresses and names only),
+ *    and fire the runtime's functions;
+ *  - backward conditional branches are yield points
+ *    (`Bios::drainPendingCallbacks`), so VBlank/CD/SPU timing is deterministic.
  *
  * Portable C++ only (no JIT, no host assembly): it is the executor for
  * Android/arm64 too. Game thread only, except `noteExternalWrite`.
@@ -93,21 +92,6 @@ public:
   };
   Stats stats() const;
 
-  /// Differential test against the recompiled code (also `PS1_DIFF=N`,
-  /// `PS1_DIFF_EVERY=K`): each guest call's callee is run sandboxed here, then
-  /// as recompiled code, and the results compared; the first `perTarget`
-  /// calls of every function, plus every `every`th call (0: none). Off with
-  /// perTarget 0. See docs/notes/interpreter.md.
-  void setDifferential(uint32_t perTarget, uint32_t every);
-  struct DiffStats {
-    uint64_t calls = 0;     // calls seen
-    uint64_t tests = 0;     // sandboxed runs started
-    uint64_t compared = 0;  // ran on both executors and compared
-    uint64_t diverged = 0;  // compared and different
-    uint64_t skipped = 0;   // not comparable (I/O, HLE, idle wait, ...)
-    uint64_t noRecomp = 0;  // no recompiled function at the address
-  };
-  DiffStats diffStats() const;
   /// Cached block count (tests).
   size_t cachedBlocks() const;
 

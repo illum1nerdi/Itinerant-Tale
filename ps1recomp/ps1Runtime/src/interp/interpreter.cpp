@@ -10,13 +10,6 @@
 #include <runtime/ps1_runtime_macros.h>
 #include <runtime/psyq/psyq_registry.h>
 
-// The recompiled side of the differential test (PS1_DIFF): generated with the
-// game's code (recompiled_out.cpp), stubbed in builds without it.
-using recomp_fn_ptr = void (*)(uint8_t *, recomp_context *);
-recomp_fn_ptr recomp_lookup(uint32_t addr);
-recomp_fn_ptr recomp_overlay_lookup(uint8_t *rdram, uint32_t addr);
-void recomp_dispatch(uint8_t *rdram, recomp_context *ctx, uint32_t addr);
-
 #include <fmt/format.h>
 #include <toml.hpp>
 
@@ -74,16 +67,6 @@ struct ZoneGuard {
   }
   ~ZoneGuard() { g_zone.store(prev, std::memory_order_relaxed); }
 };
-
-// Thrown out of a sandboxed (differential-test) run when the function does
-// something that can't be rolled back or repeated: I/O, an HLE or BIOS call,
-// an entry hook, an idle wait, too many instructions.
-struct SandboxAbort {
-  int why;
-};
-enum AbortWhy { kAbIo, kAbHle, kAbBios, kAbHook, kAbIdle, kAbLimit, kAbException, kAbCount };
-const char *const kAbortNames[kAbCount] = {"io", "hle", "bios", "hook", "idle", "limit",
-                                           "exception"};
 
 } // namespace
 
@@ -267,8 +250,6 @@ struct Interpreter::Impl {
   uint32_t jtarget = 0;
   uint32_t ldVal = 0;
   uint32_t retPc = kReturnSentinel; // where the innermost call() returns to
-  uint32_t retSp = 0;    // ... with this $sp (in-place calls only)
-  bool retInPlace = false;
 
   // Block cache.
   std::vector<Block *> table; // by RAM word index
@@ -302,23 +283,6 @@ struct Interpreter::Impl {
   bool statsOn = envOn("PS1_INTERP_STATS");
   bool permissive = envOn("PS1_DISPATCH_PERMISSIVE");
 
-  // Differential test (PS1_DIFF=N): see diffTest().
-  struct Diff {
-    bool on = false;
-    uint32_t perTarget = 0, every = 0;
-    uint64_t calls = 0, tests = 0, pure = 0, noRecomp = 0, diverged = 0, recompThrew = 0;
-    uint64_t aborted[kAbCount] = {};
-    std::unordered_map<uint32_t, uint32_t> tested; // target -> tests run
-    std::unordered_set<uint32_t> divergedAt;
-    std::unordered_set<uint32_t> stubs; // [[stubs]]: not comparable
-    std::vector<uint8_t> preRam, postRam;
-    uint8_t preScratch[1024], postScratch[1024];
-    recomp_context preCtx, postCtx;
-    std::chrono::steady_clock::time_point lastReport = std::chrono::steady_clock::now();
-    bool busy = false;
-  } diff;
-  bool sandbox = false;
-  uint64_t sandboxStart = 0;
   std::chrono::steady_clock::time_point lastReport = std::chrono::steady_clock::now();
   uint64_t lastReportInstr = 0;
 
@@ -326,14 +290,6 @@ struct Interpreter::Impl {
     table.assign(kRamSize / 4, nullptr);
     pageHasCode.assign(kPages, 0);
     pageBlocks.resize(kPages);
-    if (const char *e = std::getenv("PS1_DIFF"); e && *e && std::strcmp(e, "0") != 0) {
-      diff.on = true;
-      diff.perTarget = static_cast<uint32_t>(std::max(1L, std::strtol(e, nullptr, 0)));
-      if (const char *k = std::getenv("PS1_DIFF_EVERY"))
-        diff.every = static_cast<uint32_t>(std::strtoul(k, nullptr, 0));
-      fmt::print("[diff] differential test on: {} tests per function{}\n", diff.perTarget,
-                 diff.every ? fmt::format(", and every {}th call", diff.every) : std::string());
-    }
     if (envOn("PS1_INTERP_PROFILE"))
       startProfiler();
   }
@@ -381,37 +337,23 @@ struct Interpreter::Impl {
   // Runs the guest function at `addr` until it returns (Interpreter::call).
   // Nested calls (interrupts, callbacks, a store that runs one) come from
   // inside an op or a terminator: keep the outer block's latches.
-  // `inPlace` (the differential test's sandbox): keep $ra and stop when
-  // execution reaches it, as the call from guest code would, so what the
-  // callee saves of $ra matches the recompiled run.
-  void callGuest(uint32_t addr, bool inPlace = false) {
+  void callGuest(uint32_t addr) {
     struct Frame {
       Impl &I;
       bool taken;
-      uint32_t jtarget, ldVal, retPc, retSp;
-      bool retInPlace;
+      uint32_t jtarget, ldVal, retPc;
       ~Frame() {
         I.taken = taken;
         I.jtarget = jtarget;
         I.ldVal = ldVal;
         I.retPc = retPc;
-        I.retSp = retSp;
-        I.retInPlace = retInPlace;
         --I.depth;
       }
-    } frame{*this, taken, jtarget, ldVal, retPc, retSp, retInPlace};
+    } frame{*this, taken, jtarget, ldVal, retPc};
     ZoneGuard zone(kZGuest);
     ++depth;
-    if (inPlace) {
-      retPc = r[31];
-      retSp = r[29]; // a recursive call returning to the same address isn't this one
-      retInPlace = true;
-      run(addr, Via::Call);
-      return;
-    }
     const uint32_t ra = r[31];
     r[31] = retPc = kReturnSentinel;
-    retInPlace = false;
     run(addr, Via::Call);
     r[31] = ra;
   }
@@ -533,8 +475,6 @@ struct Interpreter::Impl {
       std::memcpy(&v, scratch + sp, sizeof(T));
       return v;
     }
-    if (sandbox)
-      sandboxIo(a);
     ZoneGuard z(kZIo);
     if constexpr (sizeof(T) == 4)
       return mem->read32(a);
@@ -546,12 +486,6 @@ struct Interpreter::Impl {
   uint32_t rd32(uint32_t a) { return load<uint32_t>(a); }
   uint16_t rd16(uint32_t a) { return load<uint16_t>(a); }
   uint8_t rd8(uint32_t a) { return load<uint8_t>(a); }
-  // In a sandboxed run only RAM and the scratchpad may be touched.
-  void sandboxIo(uint32_t a) {
-    const uint32_t p = ramIndex(a);
-    if (p < 0x1F800000u || p >= 0x1F800400u)
-      throw SandboxAbort{kAbIo};
-  }
   // Stores: RAM straight from here unless the write watchpoint or the write
   // log covers the word (then Memory, as the recompiled path does: I/O,
   // watchpoints, logs). Either way a store into cached code drops the blocks
@@ -575,12 +509,6 @@ struct Interpreter::Impl {
       std::memcpy(scratch + sp, &v, sizeof(T));
       return;
     }
-    // In a test, a watched or logged RAM word would fire host callbacks
-    // (the BIOS's INT2 watchpoint delivers an interrupt): not repeatable.
-    if (sandbox && p < kRamSize)
-      throw SandboxAbort{kAbIo};
-    if (sandbox)
-      sandboxIo(a);
     {
       ZoneGuard z(kZIo);
       if constexpr (sizeof(T) == 4)
@@ -614,10 +542,6 @@ struct Interpreter::Impl {
   Block *compile(uint32_t pc);
   void run(uint32_t pc, Via via);
   void runHooks(const Block *b);
-  void diffTest(uint32_t target);
-  void diffSnapshot(recomp_context &c, std::vector<uint8_t> &ramOut, uint8_t *scratchOut);
-  void diffRestore();
-  void diffReport(bool final);
   [[noreturn]] void fatalTarget(uint32_t pc);
   void report();
 };
@@ -968,7 +892,7 @@ struct Info {
 inline uint32_t bit(uint32_t reg) { return reg ? (1u << reg) : 0u; }
 
 // Decodes one word. `op.fn` is op_none for an instruction that only shapes the
-// block (j). Mirrors ps1Recomp's decoder: an encoding it calls invalid is a
+// block (j). Mirrors the old recompiler's decoder: an encoding it calls invalid is a
 // no-op here too.
 void decode(uint32_t pc, uint32_t w, Op &op, Info &in) {
   const uint32_t opc = w >> 26, rs = (w >> 21) & 31, rt = (w >> 16) & 31, rd = (w >> 11) & 31,
@@ -1463,19 +1387,13 @@ void Interpreter::Impl::run(uint32_t pc, Via via) {
   Block *prev = nullptr;
   int slot = 0;
   for (;;) {
-    if (pc == retPc && (!retInPlace || r[29] == retSp))
+    if (pc == retPc)
       return;
     // Writes reported from outside (DMA...) and a pending flush: one check.
     if (attention.load(std::memory_order_acquire)) [[unlikely]] {
       // seq_cst exchange orders the clear before the drain's lock, so a
       // range reported concurrently is either drained now or re-flags us.
       attention.exchange(false, std::memory_order_seq_cst);
-      if (sandbox) {
-        // Looked at every block while a differential test runs.
-        attention.store(true, std::memory_order_relaxed);
-        if (st.instructions - sandboxStart > 4'000'000)
-          throw SandboxAbort{kAbLimit};
-      }
       drainExternal();
       if (flushPending) {
         if (depth == 1) {
@@ -1517,14 +1435,6 @@ void Interpreter::Impl::run(uint32_t pc, Via via) {
       report();
 
     if (b->special) [[unlikely]] {
-    if (sandbox) {
-      if (b->term == Term::Hle)
-        throw SandboxAbort{kAbHle};
-      if (b->term == Term::Bios)
-        throw SandboxAbort{kAbBios};
-      if (b->hook)
-        throw SandboxAbort{kAbHook};
-    }
     if (b->term == Term::Hle) {
       ++st.hleCalls;
       ZoneGuard z(kZHle);
@@ -1599,12 +1509,7 @@ void Interpreter::Impl::run(uint32_t pc, Via via) {
     case Term::Branch: {
       const bool t = taken; // a yield below may run nested guest code
       if (b->yield && ctx->bios) {
-        if (sandbox) [[unlikely]] {
-          // No clock, no interrupts inside a test (the recompiled run has its
-          // yields suspended too); an idle wait would never end.
-          if (b->yield == kYieldIdle && t)
-            throw SandboxAbort{kAbIdle};
-        } else {
+        {
         ZoneGuard z(kZYield);
         // Where this yield returns to, for a save state taken inside it.
         struct YieldMark {
@@ -1650,199 +1555,18 @@ void Interpreter::Impl::run(uint32_t pc, Via via) {
       via = Via::Jump;
       prev = b;
       slot = 0;
-      // A call (jal: $ra is its return address): the differential test.
-      if (diff.on && r[31] == b->branchPc + 8) [[unlikely]]
-        diffTest(pc);
       break;
     case Term::JumpReg:
       pc = jtarget;
       via = Via::Jump;
       prev = b; // the last target, checked like the others
       slot = 2;
-      if (diff.on && r[31] == b->branchPc + 8) [[unlikely]]
-        diffTest(pc);
       break;
     default:
       prev = nullptr;
       break;
     }
   }
-}
-
-// ---- differential test (PS1_DIFF) -----------------------------------------------
-//
-// At a guest call (jal/jalr) the interpreter runs the callee in a sandbox
-// (RAM and scratchpad only: I/O, HLE/BIOS calls, entry hooks and idle waits
-// abort the test), then rolls RAM, the scratchpad and the registers back and
-// runs the same function as recompiled code with the yield points suspended,
-// compares the two results (GPRs, hi/lo, COP0, GTE, RAM, scratchpad), rolls
-// back again and carries on as if nothing happened. The first divergence per
-// function is printed. See docs/notes/interpreter.md.
-
-void Interpreter::Impl::diffSnapshot(recomp_context &c, std::vector<uint8_t> &ramOut,
-                                     uint8_t *scratchOut) {
-  c = *ctx;
-  ramOut.assign(ram, ram + kRamSize);
-  std::memcpy(scratchOut, mem->scratchpadPtr(), Memory::SCRATCHPAD_SIZE);
-}
-
-void Interpreter::Impl::diffRestore() {
-  // Code pages the test changed: their cached blocks (decoded from the test's
-  // RAM, or still holding what the test overwrote) go.
-  for (uint32_t pg = 0; pg < kPages; ++pg) {
-    if (!pageHasCode[pg])
-      continue;
-    const uint32_t off = pg << kPageShift;
-    if (std::memcmp(ram + off, diff.preRam.data() + off, 1u << kPageShift) != 0)
-      invalidateRange(off, 1u << kPageShift);
-  }
-  std::memcpy(ram, diff.preRam.data(), kRamSize);
-  std::memcpy(mem->scratchpadPtr(), diff.preScratch, Memory::SCRATCHPAD_SIZE);
-  *ctx = diff.preCtx;
-}
-
-void Interpreter::Impl::diffReport(bool final) {
-  const auto now = std::chrono::steady_clock::now();
-  if (!final && now - diff.lastReport < std::chrono::seconds(5))
-    return;
-  diff.lastReport = now;
-  std::string ab;
-  for (int i = 0; i < kAbCount; ++i)
-    if (diff.aborted[i])
-      ab += fmt::format(" {}={}", kAbortNames[i], diff.aborted[i]);
-  fmt::print("[diff] calls={} tests={} compared={} diverged={} functions={} no-recomp={} "
-             "recomp-threw={} skipped:{}\n",
-             diff.calls, diff.tests, diff.pure, diff.diverged, diff.tested.size(), diff.noRecomp,
-             diff.recompThrew, ab.empty() ? " none" : ab);
-}
-
-void Interpreter::Impl::diffTest(uint32_t target) {
-  if (sandbox || diff.busy)
-    return;
-  ++diff.calls;
-  const uint32_t key = normAddr(target);
-  const uint32_t phys = Memory::toPhysical(target);
-  if (phys >= kRamSize)
-    return;
-  uint32_t &n = diff.tested[key];
-  if ((n >= diff.perTarget && !(diff.every && diff.calls % diff.every == 0)) ||
-      diff.stubs.count(key)) {
-    diffReport(false);
-    return;
-  }
-  ++n;
-  if (Block *b = table[phys >> 2]; b && b->pc == target && b->special && !b->words) {
-    ++diff.aborted[b->term == Term::Hle ? kAbHle : b->term == Term::Bios ? kAbBios : kAbHook];
-    return;
-  }
-  if (mem->writeObserversArmed()) { // the recompiled run would fire them
-    ++diff.aborted[kAbIo];
-    return;
-  }
-  recomp_fn_ptr fn = recomp_lookup(key);
-  if (!fn)
-    fn = recomp_overlay_lookup(ram, key);
-  if (!fn) {
-    ++diff.noRecomp;
-    return;
-  }
-  ++diff.tests;
-  diff.busy = true;
-  struct Busy {
-    bool &b;
-    ~Busy() { b = false; }
-  } busyGuard{diff.busy};
-
-  diffSnapshot(diff.preCtx, diff.preRam, diff.preScratch);
-
-  // 1. The interpreter, sandboxed.
-  int why = -1;
-  sandbox = true;
-  sandboxStart = st.instructions;
-  attention.store(true, std::memory_order_relaxed);
-  try {
-    callGuest(target, /*inPlace=*/true);
-  } catch (const SandboxAbort &a) {
-    why = a.why;
-  } catch (...) {
-    why = kAbException;
-  }
-  sandbox = false;
-  if (why >= 0) {
-    ++diff.aborted[why];
-    diffRestore();
-    diffReport(false);
-    return;
-  }
-  diffSnapshot(diff.postCtx, diff.postRam, diff.postScratch);
-  diffRestore();
-
-  // 2. The recompiled function, with nothing delivered meanwhile.
-  bool threw = false;
-  if (ctx->bios)
-    ctx->bios->setYieldsSuspended(true);
-  try {
-    fn(ram, ctx);
-  } catch (...) {
-    threw = true;
-  }
-  if (ctx->bios)
-    ctx->bios->setYieldsSuspended(false);
-  ++diff.pure;
-
-  // 3. Compare.
-  std::string what;
-  int shown = 0;
-  auto reg = [&](const char *name, int i, uint32_t a, uint32_t b) {
-    if (a != b && shown++ < 8)
-      what += fmt::format(" {}{}: interp=0x{:08X} recomp=0x{:08X};", name, i, a, b);
-    return a != b;
-  };
-  bool bad = threw;
-  if (threw)
-    what += " recompiled code threw;";
-  for (int i = 1; i < 32; ++i)
-    bad |= reg("r", i, diff.postCtx.r[i], ctx->r[i]);
-  bad |= reg("hi", 0, diff.postCtx.hi, ctx->hi);
-  bad |= reg("lo", 0, diff.postCtx.lo, ctx->lo);
-  for (int i = 0; i < 16; ++i)
-    bad |= reg("cop0_", i, diff.postCtx.cop0[i], ctx->cop0[i]);
-  for (int i = 0; i < 32; ++i)
-    bad |= reg("gte_d", i, diff.postCtx.cop2d[i], ctx->cop2d[i]);
-  for (int i = 0; i < 32; ++i)
-    bad |= reg("gte_c", i, diff.postCtx.cop2c[i], ctx->cop2c[i]);
-  if (std::memcmp(ram, diff.postRam.data(), kRamSize) != 0) {
-    uint32_t count = 0;
-    for (uint32_t i = 0; i < kRamSize; i += 4) {
-      uint32_t a, b, was;
-      std::memcpy(&a, diff.postRam.data() + i, 4);
-      std::memcpy(&b, ram + i, 4);
-      if (a != b && count++ < 3) {
-        std::memcpy(&was, diff.preRam.data() + i, 4);
-        what += fmt::format(" RAM 0x{:08X}: interp=0x{:08X} recomp=0x{:08X} (was 0x{:08X});",
-                            0x80000000u | i, a, b, was);
-      }
-    }
-    what += fmt::format(" {} RAM words differ;", count);
-    bad = true;
-  }
-  if (std::memcmp(mem->scratchpadPtr(), diff.postScratch, Memory::SCRATCHPAD_SIZE) != 0) {
-    what += " scratchpad differs;";
-    bad = true;
-  }
-  if (threw)
-    ++diff.recompThrew;
-  if (bad) {
-    ++diff.diverged;
-    if (diff.divergedAt.insert(key).second && diff.divergedAt.size() <= 64)
-      fmt::print("[diff] DIVERGED at call #{} of 0x{:08X} (RA=0x{:08X}, a0..a3 0x{:08X} 0x{:08X} "
-                 "0x{:08X} 0x{:08X}):{}\n",
-                 n, key, diff.preCtx.r[31], diff.preCtx.r[4], diff.preCtx.r[5], diff.preCtx.r[6],
-                 diff.preCtx.r[7], what);
-  }
-  // 4. Back to the state before the call; the interpreter now runs it for real.
-  diffRestore();
-  diffReport(false);
 }
 
 // ---- public -----------------------------------------------------------------
@@ -1864,7 +1588,7 @@ void Interpreter::call(recomp_context *ctx, uint32_t addr) {
 
 bool Interpreter::atSafePoint() const {
   const Impl &I = *p_;
-  return I.depth == 1 && I.yieldDepth == 1 && !I.sandbox && !I.diff.busy;
+  return I.depth == 1 && I.yieldDepth == 1;
 }
 uint32_t Interpreter::resumePc() const { return p_->yieldPc; }
 uint8_t Interpreter::resumeVia() const { return p_->yieldVia; }
@@ -1891,8 +1615,6 @@ void Interpreter::resume(recomp_context *ctx, uint32_t pc, uint8_t via) {
   I.jtarget = 0;
   I.ldVal = 0;
   I.retPc = kReturnSentinel;
-  I.retSp = 0;
-  I.retInPlace = false;
   I.yieldDepth = 0;
   I.run(pc, via <= static_cast<uint8_t>(Via::BranchBack) ? static_cast<Via>(via) : Via::Jump);
 }
@@ -1914,24 +1636,6 @@ void Interpreter::flushAll() {
 
 Interpreter::Stats Interpreter::stats() const { return p_->st; }
 
-void Interpreter::setDifferential(uint32_t perTarget, uint32_t every) {
-  p_->diff.on = perTarget > 0;
-  p_->diff.perTarget = perTarget;
-  p_->diff.every = every;
-}
-
-Interpreter::DiffStats Interpreter::diffStats() const {
-  const auto &d = p_->diff;
-  DiffStats s;
-  s.calls = d.calls;
-  s.tests = d.tests;
-  s.compared = d.pure;
-  s.diverged = d.diverged;
-  for (uint64_t n : d.aborted)
-    s.skipped += n;
-  s.noRecomp = d.noRecomp;
-  return s;
-}
 size_t Interpreter::cachedBlocks() const { return p_->liveBlocks; }
 
 void Interpreter::addHle(uint32_t addr, const std::string &name) {
@@ -2038,10 +1742,6 @@ bool Interpreter::loadMetadata(const std::string &path, std::string &err) {
       I.idle.insert(normAddr(addrOf(x.at("address"))));
     for (const auto &x : arr("pump_only"))
       I.pump.insert(normAddr(addrOf(x.at("address"))));
-    // Dispatch-table stubs: the recompiled function looked up by address
-    // there isn't the game's code, so the differential test skips them.
-    for (const auto &x : arr("stubs"))
-      I.diff.stubs.insert(normAddr(addrOf(x.at("address"))));
     for (const auto &x : arr("patches")) {
       PatchInfo pt{addrOf(x.at("expected")), addrOf(x.at("replacement")),
                    x.contains("flag") ? toml::find<std::string>(x, "flag") : ""};

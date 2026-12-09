@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
-"""CPU benchmark: game speed per CPU executor, and the CPU's own ceiling.
+"""CPU benchmark: game speed on the interpreter, and the CPU's own ceiling.
 
     python -I tools/cpu_bench.py                          # both scenes, interp
-    python -I tools/cpu_bench.py --cpu interp,recomp -s 40
     python -I tools/cpu_bench.py --scene battle --device-factor 0.45
 
 Loads a memory-card fixture (game_assets/test_fixtures, see configs/
@@ -49,7 +48,7 @@ def run(scene, cpu, secs, extra_env):
            "--speed", "max", "--shots", "0",
            "--card", os.path.join(REPO, "game_assets", "test_fixtures", SCENES[scene] + ".mcd"),
            "--input", LOAD, "--tag", tag,
-           "--env", f"PS1_CPU={cpu}", "--env", "PS1_SPEED_REPORT=1", "--env", "PS1_METRICS=1"]
+           "--env", "--env", "PS1_SPEED_REPORT=1", "--env", "PS1_METRICS=1"]
     if cpu == "interp":
         cmd += ["--env", "PS1_INTERP_PROFILE=1"]
     for e in extra_env:
@@ -88,7 +87,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--scene", default="wine-cellar,battle", help="wine-cellar, battle (comma list)")
-    ap.add_argument("--cpu", default="interp", help="interp, recomp (comma list)")
+    ap.add_argument("--cpu", default="interp", help="accepted and ignored: interp is the only executor")
     ap.add_argument("-s", "--seconds", type=int, default=40)
     ap.add_argument("--device-factor", type=float, default=0.45,
                     help="target CPU's single-core speed relative to this one")

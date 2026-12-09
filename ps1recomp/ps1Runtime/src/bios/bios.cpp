@@ -18,10 +18,6 @@ extern "C" void ps1_code_epoch_bump(); // dma.cpp
 #include <runtime/platform_compat.h>
 #include <fmt/format.h>
 
-// Forward declare recomp_dispatch (defined in recompiled_out.cpp, global
-// namespace)
-extern void recomp_dispatch(uint8_t *rdram, recomp_context *ctx, uint32_t addr);
-
 namespace ps1::bios {
 
 using detail::readString;
@@ -35,7 +31,7 @@ Bios::Bios(recomp_context &ctx, cdrom::VirtualFs &fs, Memory &mem)
 
   // Set up A0, B0, and C0 sentinel tables at the end of RAM (2MB limit).
   // When a game reads GetXTable()[i] and does `jalr $v0`, $v0 will contain
-  // the sentinel 0x0000X0xx, which recomp_dispatch() maps to the BIOS handler.
+  // the sentinel 0x0000X0xx, which the interpreter maps to the BIOS handler.
   // This covers both direct BIOS calls and indirect calls through stored table
   // pointers (used by some games like Tomba that cache table pointers in BSS).
   //
@@ -861,8 +857,6 @@ void Bios::updatePadBuffers() {
 }
 
 void Bios::idleWait() {
-  if (yieldsSuspended_)
-    return;
   ++idleWaits_;
   // Sleep for the next VBlank only when an interrupt can actually be taken
   // and none is already pending; otherwise this is an ordinary yield (on

@@ -14,11 +14,6 @@
 static const bool s_evtVerbose = (std::getenv("PS1_BIOS_DEBUG") != nullptr);
 #define EVT_LOG(...) do { if (s_evtVerbose) fmt::print(__VA_ARGS__); } while(0)
 
-// Forward declare recomp_dispatch (defined in recompiled_out.cpp, global
-// namespace)
-extern void recomp_dispatch(uint8_t *rdram, recomp_context *ctx,
-                            uint32_t target_pc);
-
 namespace ps1::bios {
 
 
@@ -234,7 +229,7 @@ void EventSystem::triggerEvent(uint32_t classId, uint32_t specId, int64_t dueNs)
       uint32_t oldBits =
           triggeredBits_.fetch_or(1u << i, std::memory_order_release);
       if (ev.mode == 0x1000 && ev.handler != 0) {
-        // Queue for game-thread dispatch instead of calling recomp_dispatch
+        // Queue for game-thread dispatch instead of calling ps1_guest_call
         // directly (which would be thread-unsafe when called from main thread).
         std::lock_guard<std::mutex> lk2(cbMtx_);
         const bool rootCounter = (classId & 0xFFFFFFFCu) == 0xF2000000u;

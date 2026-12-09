@@ -9,8 +9,6 @@
 #include <cstdint>
 #include <cstring>
 
-extern void recomp_dispatch(uint8_t *rdram, recomp_context *ctx, uint32_t addr);
-
 namespace ps1::psyq::guest {
 
 inline uint8_t *ram(recomp_context *ctx) { return ctx->mem->ramPtr(); }

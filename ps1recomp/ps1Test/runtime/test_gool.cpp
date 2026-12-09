@@ -24,8 +24,8 @@
 #include <string>
 
 // Stand-in for the recompiled function a native callout would reach
-// (ps1Test/runtime/test_stubs.cpp).
-extern void (*g_testRecompDispatchHook)(recomp_context *, uint32_t);
+// (cpu_exec.h).
+extern void (*g_testGuestCallHook)(recomp_context *, uint32_t);
 
 namespace {
 
@@ -66,13 +66,13 @@ protected:
     ctx.r[29] = kSp;
     ctx.r[31] = kRaSentinel;
     g_callout = Callout{};
-    g_testRecompDispatchHook = nullptr;
+    g_testGuestCallHook = nullptr;
     ps1::metrics::reset();
     ps1::metrics::setEnabledForTesting(true);
   }
 
   void TearDown() override {
-    g_testRecompDispatchHook = nullptr;
+    g_testGuestCallHook = nullptr;
     ps1::metrics::reset();
     ps1::metrics::setEnabledForTesting(false);
     ps1::emuptr_set_ram(nullptr);
@@ -148,7 +148,7 @@ TEST_F(GoolTest, InterpretsArithmeticThenAbortsOnUnportedOpcode) {
 }
 
 // The whole point of the shim is that everything the VM does not implement
-// stays native code reached through EMU_Invoke -> recomp_dispatch. Opcode 0x21
+// stays native code reached through EMU_Invoke -> ps1_guest_call. Opcode 0x21
 // (angular distance) is the cheapest opcode that makes such a callout: it must
 // arrive at the right address with the operands in A0/A1, and its V0 must come
 // back as the pushed value.
@@ -160,7 +160,7 @@ TEST_F(GoolTest, NativeCalloutReachesRecompDispatchAndReturnsThroughV0) {
   mem.write32(kCode + 0, ins(0x21, regOperand(2), regOperand(3)));
   mem.write32(kCode + 4, ins(0x22)); // terminate (unported, own warning)
 
-  g_testRecompDispatchHook = [](recomp_context *c, uint32_t addr) {
+  g_testGuestCallHook = [](recomp_context *c, uint32_t addr) {
     ++g_callout.calls;
     g_callout.addr = addr;
     g_callout.a0 = c->r[4];
@@ -186,7 +186,7 @@ TEST_F(GoolTest, InterpretationRestoresStackPointerAndReturnAddress) {
   bootObject();
   mem.write32(kCode + 0, ins(0x21, regOperand(2), regOperand(3)));
   mem.write32(kCode + 4, ins(0x25)); // terminate (unported, own warning)
-  g_testRecompDispatchHook = [](recomp_context *c, uint32_t) { c->r[2] = 0; };
+  g_testGuestCallHook = [](recomp_context *c, uint32_t) { c->r[2] = 0; };
 
   interpret();
 

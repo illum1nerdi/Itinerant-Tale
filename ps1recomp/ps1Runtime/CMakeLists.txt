@@ -309,13 +309,6 @@ endif()
 target_include_directories(ps1Runtime_lib PRIVATE ${PS1_SPV_DIR} ${PS1_SHADER_OUT})
 
 # Runtime executable
-# PS1RECOMP_USE_STUB: the stub game-code provider (no recompiled game). The
-# root CMakeLists forces it ON; the recompiler was archived (see
-# docs/notes/recomp-archive-plan.md).
-option(PS1RECOMP_USE_STUB "Use the stub recompiled_out (interpreter-only)" ON)
-
-set(RECOMP_SRC src/recompiled_out_stub.cpp)
-
 if(ANDROID)
     # SDLActivity loads the game as a shared library and calls SDL_main
     # (src/platform/android_main.cpp), which runs main() on a big stack.
@@ -323,13 +316,11 @@ if(ANDROID)
         src/main_host.cpp
         src/ui/native_file_dialog.cpp
         src/platform/android_main.cpp
-        ${RECOMP_SRC}
     )
 else()
     add_executable(ps1Runtime
         src/main_host.cpp
         src/ui/native_file_dialog.cpp
-        ${RECOMP_SRC}
     )
     # The exe's Explorer / taskbar icon (resource id 1), from the project's own
     # procedural icon set (tools/make_app_icons.py).
@@ -356,12 +347,6 @@ target_link_libraries(ps1Runtime
         ps1Analyzer_lib
         toml11::toml11
 )
-# Without the translated game code only the cached interpreter can run the
-# game (docs/notes/interpreter.md): main_host defaults to it. This is the
-# shippable build (Android's `interp` flavour, releases).
-if(RECOMP_SRC STREQUAL "src/recompiled_out_stub.cpp")
-    target_compile_definitions(ps1Runtime PRIVATE PS1RECOMP_NO_GAME_CODE=1)
-endif()
 if(ANDROID)
     target_link_libraries(ps1Runtime PRIVATE android log)
 else()

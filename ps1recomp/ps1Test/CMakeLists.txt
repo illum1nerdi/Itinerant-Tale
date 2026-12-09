@@ -20,7 +20,6 @@ gtest_discover_tests(ps1Analyzer_tests)
 # Runtime Tests
 # ------------------------------------------
 add_executable(ps1Runtime_tests
-    runtime/test_stubs.cpp
     runtime/test_cpu_context.cpp
     runtime/test_emuptr.cpp
     runtime/test_memory.cpp
