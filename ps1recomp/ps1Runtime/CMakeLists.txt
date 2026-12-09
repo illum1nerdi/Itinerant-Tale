@@ -137,6 +137,7 @@ add_library(ps1Runtime_lib STATIC
     src/input/active_device.cpp
     src/input/input_script.cpp
     src/input/bindings.cpp
+    src/input/bindings_rebind.cpp
     src/input/confirm_swap.cpp
     src/input/menu_hold.cpp
     src/input/rumble.cpp
@@ -150,6 +151,7 @@ add_library(ps1Runtime_lib STATIC
     src/ui/first_boot_stills.cpp
     src/ui/game_files_page.cpp
     src/ui/settings_menu.cpp
+    src/ui/controls_menu.cpp
     src/ui/debug_menu.cpp
     src/settings.cpp
     src/step_control.cpp

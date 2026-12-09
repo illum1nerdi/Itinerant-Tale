@@ -31,6 +31,9 @@
 // dedicated map button (touchpad / M; runtime/input/menu_hold.h), and
 // `settings`, the Settings menu on the title screen (its own steps come from
 // PS1_SETTINGS_SCRIPT), and `debug`, the debug menu (debug mode only).
+// `key=<name>` and `pad=<name>` press a real SDL key (SDL's key names: `key=P`,
+// `key=Return`) or controller button (`pad=a`, `pad=leftshoulder`) through the
+// player's bindings, to check that a rebinding reaches the game.
 // Addresses and values take 0x hex or decimal.
 //
 // Waits make menu walks repeatable: game timing drifts between runs, so a
@@ -62,6 +65,12 @@ public:
   /// counter back to the state's: later `+N` steps count from the load.
   static constexpr uint16_t kStateSave = 0xFFFA;
   static constexpr uint16_t kStateLoad = 0xFFF9;
+  /// `key=<SDL key name>` and `pad=<SDL controller button>`: a real key or
+  /// controller button press injected into the host's event queue, so it goes
+  /// through the player's bindings like a press by hand (`key=Z`, `pad=a`).
+  /// The name is in Step::arg.
+  static constexpr uint16_t kSdlKey = 0xFFF8;
+  static constexpr uint16_t kSdlPad = 0xFFF7;
 
   struct Step {
     enum Kind : uint8_t { Press, Wait, Until } kind = Press;
@@ -75,6 +84,7 @@ public:
     uint32_t maxWait = 0;    // Wait: 0 = no limit
     uint16_t retryButton = 0; // Wait: pressed while waiting (0 = none)
     uint32_t retryEvery = 60; // Wait
+    std::string arg;         // kSdlKey / kSdlPad: the SDL name
     std::string text;        // as written, for the log
     // Filled in as the script runs:
     bool resolved = false;
@@ -90,6 +100,7 @@ public:
   struct Event {
     uint16_t button;
     bool down;
+    int step = -1; // index into steps() of the press
   };
   /// Runs one VBlank: resolves the steps that can be resolved now and
   /// returns the presses and releases due at `vblank`. `log` (optional) gets

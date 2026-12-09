@@ -65,6 +65,7 @@ add_executable(ps1Runtime_tests
     runtime/test_menu_hold.cpp
     runtime/test_rumble.cpp
     runtime/test_bindings.cpp
+    runtime/test_controls_menu.cpp
     runtime/test_state_chord.cpp
     runtime/test_load_confirm.cpp
     runtime/test_screen_filter.cpp

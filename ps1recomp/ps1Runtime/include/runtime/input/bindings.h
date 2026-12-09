@@ -118,7 +118,66 @@ public:
   /// Applied by the game layer (runtime/input/confirm_swap.h).
   bool confirmSwap = true;
 
+  // --- In-game rebinding (runtime/ui/controls_menu.h) ---------------------
+
+  /// What the port itself uses a key or controller button for, so it can't
+  /// be bound to a pad button.
+  enum class Reserved {
+    None, Escape, FunctionKey, Modifier, FastForward, Map, BugReport, DebugMenu, Guide,
+  };
+  /// `key`'s reserved use, if any (Esc, the F-keys, Alt and the OS key, and
+  /// this layout's fast-forward / map / bug-report / debug-menu keys).
+  Reserved reservedKey(SDL_Keycode key) const;
+  /// The same for a controller button (by position): Guide, the map button
+  /// and the fast-forward button.
+  Reserved reservedPad(int sdlButton) const;
+
+  enum class Rebind {
+    Ok,           // bound; nothing else was using the input
+    Swapped,      // the input was another button's: they traded inputs
+    TookOver,     // the input was another button's, which now has none
+    Unchanged,    // it was already bound that way
+    Reserved,     // the port uses that input
+    NotRebindable // no such input, or the button can't take this kind
+  };
+  struct RebindOutcome {
+    Rebind result = Rebind::NotRebindable;
+    uint16_t other = 0; // the PS1 button that had the input (Swapped, TookOver)
+    Reserved why = Reserved::None;
+  };
+
+  /// The controller button (by position, as `family`'s pad reports it) that
+  /// presses PS1 `button`, the first in the prompt-icon order; -1 for none.
+  /// The triggers (L2/R2) aren't buttons here: -1.
+  int padButtonFor(uint16_t button, PadFamily family = PadFamily::Generic) const;
+  /// The first key bound to PS1 `button`, or SDLK_UNKNOWN.
+  SDL_Keycode keyFor(uint16_t button) const;
+
+  /// Makes controller button `sdlButton` (as `family`'s pad reports it) press
+  /// PS1 `button`, and nothing else on the controller. If another PS1 button
+  /// had that input, it takes this button's old one (a swap).
+  RebindOutcome rebindPad(uint16_t button, int sdlButton, PadFamily family = PadFamily::Generic);
+  /// Makes `key` press PS1 `button`: it becomes the button's first key (its
+  /// other keys stay). A key another button had trades places.
+  RebindOutcome rebindKey(uint16_t button, SDL_Keycode key);
+
+  /// Puts the keyboard and controller layout back to `baseline`'s (the
+  /// built-in layout plus the game's own defaults); everything else (fast
+  /// forward, prompts, ...) is left alone.
+  void resetLayout(const Bindings &baseline);
+  /// True when both layouts bind every key and controller button alike.
+  bool sameLayout(const Bindings &other) const;
+
+  /// `existing` (a controls.toml, "" for none) with its key and controller
+  /// button bindings made to match this layout. Only what differs from
+  /// `baseline` is written (a changed binding, or "none" for a removed one);
+  /// binding lines that match `baseline` are dropped; every comment, other
+  /// key and other section is kept as it was. A rewritten binding line loses
+  /// its own trailing comment.
+  std::string controlsToml(std::string_view existing, const Bindings &baseline) const;
+
 private:
+  int storageIndex(int sdlButton, PadFamily family) const;
   std::vector<Key> keys_;
   uint16_t pad_[SDL_CONTROLLER_BUTTON_MAX] = {};
 };

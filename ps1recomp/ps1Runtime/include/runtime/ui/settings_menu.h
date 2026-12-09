@@ -22,7 +22,8 @@
 //             speed
 //   Controller button prompts follow (last device / always controller /
 //             always keyboard), vibration (the game's own flag, where it
-//             can be reached)
+//             can be reached), rumble strength, Controls (rebinding screen,
+//             runtime/ui/controls_menu.h)
 //   System    run the First Boot menu again, back to the title
 // (Motion sits after Gameplay so the older page numbers stay put.)
 
@@ -129,6 +130,7 @@ public:
     RumbleStrength, // the host pad's motor strength (always shown)
     PromptsFollow, // which device the button icons follow
     PromptIcons,   // which icon set a pad shows (override)
+    Controls,      // opens the Controls screen (rebinding)
     // Gameplay
     Confirm, Chest, ChestLimits, SaveList, ListPaging, ForestMap, HoldMap, HoldMapMs, FastForwardSpeed,
     TouchControls, TouchOpacity, // Android only
@@ -153,6 +155,8 @@ public:
   bool takeFirstBootRequest();
   /// True once after a volume change: play the preview tone.
   bool takeToneRequest();
+  /// True once after "Controls" was chosen: the host shows the Controls screen.
+  bool takeControlsRequest();
   /// Replaces the values (after the First Boot menu ran again).
   void reset(const PortSettings &v) { values_ = v; }
   /// The host's 60 Hz clock (ticks since the menu opened): the Motion
@@ -185,7 +189,7 @@ private:
   SettingsContext ctx_;
   Category category_ = Category::Video;
   int cursor_ = 0;
-  bool finished_ = false, firstBoot_ = false, tone_ = false;
+  bool finished_ = false, firstBoot_ = false, tone_ = false, controls_ = false;
 };
 
 } // namespace ps1::ui
