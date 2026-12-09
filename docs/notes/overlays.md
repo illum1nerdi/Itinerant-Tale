@@ -1,6 +1,6 @@
 # Overlays
 
-How Vagrant Story's code overlays are recompiled and dispatched.
+How Vagrant Story's code overlays are laid out and tracked. The static recompiler that once compiled them is archived at tag `archive/recompiler-2026-12-08`; the interpreter runs overlays from RAM and uses `[[overlays]]` only to tell which one is resident.
 
 ## Guest side
 
@@ -10,7 +10,9 @@ How Vagrant Story's code overlays are recompiled and dispatched.
 - Overlays use switch jump tables. TITLE's tables sit in the data at the start of the file (e.g. 0x80068828), before its code (0x80068A2C).
 - TITLE has hand-written MDEC routines at the end of its code (from 0x8007244C), reached by `jal` from TITLE itself.
 
-## Recompiler side
+## Metadata and the archived recompiler
+
+The bullets below were written for the recompiler; the game facts in them (bases, shared helpers, jump-table shapes) still hold. `tools/gen_metadata.py` now writes `[[overlays]]` (name, base, binary) from `configs/overlays.txt` and `tools/vsmap.py`; the function lists, `code_ranges`, `recomp_dispatch`/`recomp_overlay_lookup` and `func_`/`overlay_` names described here existed only in the archive.
 
 - `tools/gen_overlays.py` writes `[[overlays]]` for the modules in `configs/overlays.txt`:
   - `code_ranges`: the compiled-code segments of rood-reverse's splat config (addresses and segment types only).

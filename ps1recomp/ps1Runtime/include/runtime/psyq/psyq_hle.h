@@ -3,8 +3,8 @@
  * @file psyq_hle.h
  * @brief PsyQ SDK High-Level Emulation (HLE) interface.
  *
- * When ps1Recomp identifies PsyQ SDK functions by name (via `[stubs]` in the
- * game TOML), it emits calls into this module instead of translating the MIPS.
+ * When the interpreter meets a PsyQ SDK function listed in the metadata TOML
+ * (`[[hle_functions]]`), it calls into this module instead of running the MIPS.
  * This gives VSync, DrawSync, DrawOTag, and display-environment functions
  * correct behaviour without requiring per-game address hacks.
  *

@@ -1,5 +1,5 @@
 // Cached R3000A interpreter (runtime/interp/interpreter.h).
-// Design and the rules it shares with the recompiled path:
+// Design and the rules it inherits from the archived recompiled path:
 // docs/notes/interpreter.md.
 
 #include <runtime/interp/interpreter.h>
@@ -10,8 +10,8 @@
 #include <runtime/ps1_runtime_macros.h>
 #include <runtime/psyq/psyq_registry.h>
 
-// The recompiled side of the differential test (PS1_DIFF): generated with the
-// game's code (recompiled_out.cpp), stubbed in builds without it.
+// The recompiled side of the differential test (PS1_DIFF): the recompiler is
+// archived (tag archive/recompiler-2026-12-08), so the stub answers "none".
 using recomp_fn_ptr = void (*)(uint8_t *, recomp_context *);
 recomp_fn_ptr recomp_lookup(uint32_t addr);
 recomp_fn_ptr recomp_overlay_lookup(uint8_t *rdram, uint32_t addr);
@@ -207,7 +207,7 @@ enum class Term : uint8_t {
 enum Yield : uint8_t { kYieldNone, kYieldDrain, kYieldIdle, kYieldPump };
 
 // How control reached a block: entry hooks fire unless it is a loop's back
-// edge (the recompiled path calls a function's hook on entry, not when a
+// edge (the archived recompiled path called a function's hook on entry, not when a
 // loop inside it branches back to its first instruction).
 enum class Via : uint8_t { Call, Fall, Jump, BranchFwd, BranchBack };
 
@@ -553,7 +553,7 @@ struct Interpreter::Impl {
       throw SandboxAbort{kAbIo};
   }
   // Stores: RAM straight from here unless the write watchpoint or the write
-  // log covers the word (then Memory, as the recompiled path does: I/O,
+  // log covers the word (then Memory, as the archived recompiled path did: I/O,
   // watchpoints, logs). Either way a store into cached code drops the blocks
   // it hits; the page test is one byte load on the fast path.
   template <typename T> void store(uint32_t a, T v) {
@@ -680,7 +680,7 @@ H(h_div) { DO_DIV(I.ctx, r[o.rs], r[o.rt]); }
 H(h_divu) { DO_DIVU(I.ctx, r[o.rs], r[o.rt]); }
 
 // ---- system -----------------------------------------------------------------
-// SYSCALL / BREAK / RFE / COP0 moves exactly as the recompiled path emits them.
+// SYSCALL / BREAK / RFE / COP0 moves exactly as the archived recompiled path emitted them.
 H(h_syscall) {
   (void)o;
   SYSCALL(I.ctx);
@@ -1020,7 +1020,7 @@ void decode(uint32_t pc, uint32_t w, Op &op, Info &in) {
     case 0x19: in.reads = bit(rs) | bit(rt); op.fn = op_multu; return;
     case 0x1A: in.reads = bit(rs) | bit(rt); op.fn = op_div; return;
     case 0x1B: in.reads = bit(rs) | bit(rt); op.fn = op_divu; return;
-    // ADD/SUB wrap like ADDU/SUBU: the recompiled path delivers no overflow trap.
+    // ADD/SUB wrap like ADDU/SUBU: the archived recompiled path delivered no overflow trap.
     case 0x20:
     case 0x21:
       if (rt == 0)
@@ -1111,7 +1111,7 @@ void decode(uint32_t pc, uint32_t w, Op &op, Info &in) {
       return;
     }
     if (rs == 0x10 && fn == 0x10)
-      return; // RFE: a no-op in the recompiled path too
+      return; // RFE: a no-op in the archived recompiled path too
     in.valid = false;
     return;
   case 0x12: // COP2 (GTE)
@@ -1284,8 +1284,8 @@ Block *Interpreter::Impl::compile(uint32_t pc) {
     std::memcpy(&w, ram + p, 4);
     words.push_back(w);
     Dec x;
-    // [[patches]]: the word the recompiler translates instead. Flagged ones
-    // are switched at run time (recomp_flag), as in the generated code.
+    // [[patches]]: the word the archived recompiler translated instead. Flagged ones
+    // are switched at run time (recomp_flag), as the generated code did.
     if (auto pi = patches.find(normAddr(a)); pi != patches.end()) {
       for (const PatchInfo &pt : pi->second) {
         if (w != pt.expected)
@@ -2012,7 +2012,7 @@ bool Interpreter::loadMetadata(const std::string &path, std::string &err) {
       if (h.contains("module")) {
         e.module = toml::find<std::string>(h, "module");
         // Residency: the hook fires only while this overlay's code is at the
-        // address, as the recompiled path runs it only in that overlay's copy.
+        // address, as the archived recompiled path ran it only in that overlay's copy.
         auto it = ovl.find(e.module);
         bool ok = false;
         if (it != ovl.end() && !it->second.binary.empty() && a >= it->second.base) {

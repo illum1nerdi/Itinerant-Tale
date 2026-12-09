@@ -342,7 +342,9 @@ Order matters here. Reach gameplay first, then do controller support **before an
   - *Done when:* the known cases match a reference frame, and a pass through the opening, the first fight and the menus shows no effect that differs from the reference.
 
 ## Phase 3: Enhancements
-- [ ] **Mothball the recompiled build (user decision, 2026-12-08).** It can never ship, so it won't be developed further. The interpreter is the only CPU we develop and test; regress runs `--cpu interp` only.
+- [x] **Mothball the recompiled build (user decision, 2026-12-08).** It can never ship, so it won't be developed further. The interpreter is the only CPU we develop and test; regress runs `--cpu interp` only.
+  - 2026-12-08 done: tag, metadata generator, builds flipped, recompiler deleted, Android single flavour, docs and comments swept (plan steps 0-5, 7).
+  - [ ] **Step 6 left:** runtime cleanup with a reviewer pass: remove `Backend::Recomp`, `PS1_CPU`, `[runtime] cpu`, `PS1_DIFF`, `[[stubs]]`, the `recomp_dispatch` externs, and `OsdBanner::StateNeedsInterp` (still used by the state-save path in `main_host.cpp`); keep the save-state `cpu` byte.
   - **Archive (user choice: tag + remove):** tag `archive/recompiler-2026-12-08` on main, then remove from main the recompiler work and assets (ps1Recomp generator, recomp-only tools such as `regen.py`'s recompile step, recomp CMake paths, `generated/` recomp metadata, recomp-only docs) out of the main build into an archive. First map what the interpreter build still uses from the analyzer and `generated/*.toml` (overlay maps, hook addresses) and keep that. Do it after the in-flight agent branches merge, so they don't conflict.
   - **Plan:** `docs/notes/recomp-archive-plan.md` (7 ordered steps; decisions recorded at its end).
   - **Found while mapping:** overlay `binary_path` points at `../extracted/...`, which isn't shipped, so release builds can't check overlay residency and fire overlay hooks on whatever code sits at those addresses. Fix as part of the metadata generator (step B).

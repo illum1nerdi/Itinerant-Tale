@@ -19,7 +19,7 @@
 #include <cstdio>
 #include <cstdlib>
 
-// Declared by the generated recompiled_out.cpp (and the stub build).
+// Defined by src/recompiled_out_stub.cpp (the recompiler is archived).
 void recomp_dispatch(uint8_t *rdram, recomp_context *ctx, uint32_t addr);
 
 namespace ps1::gool {

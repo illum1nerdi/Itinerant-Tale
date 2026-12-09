@@ -3,8 +3,8 @@
  * @file psyq_registry.h
  * @brief Name-keyed registry for PsyQ HLE implementations.
  *
- * The recompiler emits, for every `[[hle_functions]]` entry produced by
- * ps1Analyzer (Sessao 0.4+), a stub of the form:
+ * For every `[[hle_functions]]` entry in the metadata TOML the interpreter
+ * dispatches by name (the archived recompiler used to emit a stub of the form):
  *
  *   void func_801ABCDE(uint8_t* rdram, recomp_context* ctx) {
  *       psyq_dispatch("libetc_VSync", ctx);
@@ -16,7 +16,7 @@
  * loudly at runtime with the function name and return address.
  *
  * Names follow the canonical `<library>_<basename>` convention from
- * `ps1Analyzer/data/psyq_signatures.toml` (e.g., `libetc_VSync`,
+ * `configs/psyq_matches.toml` (e.g., `libetc_VSync`,
  * `libgpu_PutDispEnv`). They are matched by C-string equality.
  */
 
@@ -39,7 +39,7 @@ void psyq_register(const char *name, PsyqHleFn fn);
 /// includes the call's return address (`ctx->r[31]`) and aborts.
 void psyq_dispatch(const char *name, recomp_context *ctx);
 
-/// Entry hooks ([[entry_hooks]] in the recompiler config): `fn` runs at the
+/// Entry hooks ([[entry_hooks]] in the metadata TOML): `fn` runs at the
 /// start of a translated function, before its body, to observe arguments.
 /// General registers are restored afterwards. An unregistered name warns
 /// once and does nothing.
@@ -215,7 +215,7 @@ void vs_warp_cancel();
 void vs_actions_cancel();
 
 // Runtime flags for flagged code patches (configs/patches.txt, set
-// "flag:<name>"): the recompiler emits both the original and the patched
+// "flag:<name>"): the interpreter keeps both the original and the patched
 // instruction and picks one with recomp_flag("<name>"). Flags come from
 // PS1_FLAGS (comma-separated) and recomp_set_flag (e.g. --skipintro).
 bool recomp_flag(const char *name);

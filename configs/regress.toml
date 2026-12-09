@@ -383,7 +383,7 @@ shots = 0
 # so nothing is keyed to an absolute VBlank: at max speed the VBlanks per game
 # frame differ between the CPU executors (more on the interpreter), and the
 # boot-to-dragon schedule that used to be VBlank-keyed missed its deadline on
-# PS1_CPU=interp.
+# the interpreter.
 from_save = "opening"
 repeat = { cycles = 600, every = 1200, steps = """\
 0:down/30,0:right/30,60:circle,110:circle,160:circle,210:circle,260:circle,\

@@ -69,7 +69,7 @@ constexpr uint32_t ERR_INVALIDRETURN = 0xFFFFFFE7;
 constexpr uint32_t ERR_INVALID = 0xFFFFFFF2;
 inline bool isError(uint32_t x) { return x >= ERR_ALLOCFAILED; }
 
-// Native callouts (Crash SCUS-94900 addresses); all are recompiled
+// Native callouts (Crash SCUS-94900 addresses); all are guest
 // functions reached through recomp_dispatch via EMU_Invoke.
 constexpr uint32_t FN_RAND = 0x8002F6B0;
 constexpr uint32_t FN_TEST_CONTROLS = 0x8001FDC4;

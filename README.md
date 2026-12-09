@@ -1,8 +1,8 @@
 # Itinerant-Tale
 
-**A native PC port of *Vagrant Story* (PS1, 2000), made by static recompilation.**
+**A native PC port of *Vagrant Story* (PS1, 2000), built on a cached MIPS interpreter.**
 
-Itinerant-Tale translates the original PlayStation game code into C++ ahead of time. It then runs that code against a reimplementation of the PS1 hardware. The result is a standalone Windows program, not an emulator running a disc. With native code underneath, we can go beyond the original hardware's limits.
+Itinerant-Tale runs the original PlayStation game code from your own disc through a cached R3000A interpreter, against a reimplementation of the PS1 hardware. No translation of the game's code is shipped. It is a purpose-built port, not a general emulator, so it can go beyond the original hardware's limits. (An earlier static-recompilation approach is archived at git tag `archive/recompiler-2026-12-08`; it is not built.)
 
 Planned enhancements:
 
@@ -25,12 +25,12 @@ Early development. The game is **not playable yet**.
 
 | Milestone | State |
 |---|---|
-| Recompiler framework builds and runs on Windows (MinGW) | ✅ Done |
-| Boot executable recompiled; overlay memory map verified | ✅ Done |
+| Runtime framework builds and runs on Windows (MinGW) | ✅ Done |
+| Boot executable loaded; overlay memory map verified | ✅ Done |
 | Boot code runs (heap, CD init, first GPU draw) | ✅ Done |
 | Interrupts delivered to the game (VSync runs at 60 Hz) | ✅ Done |
 | CD reads through the game's streaming library (title program loads) | ✅ Done |
-| Overlays recompiled and dispatched (title program runs from recompiled code) | ✅ Done |
+| Overlays loaded and run (title program runs) | ✅ Done |
 | Intro movie plays with correct colour (CD streaming and MDEC video decoding) | ✅ Done |
 | Title screen and menu (Sound / New Game / Continue); Start skips the movie | ✅ Done |
 | Vulkan presenter, with automatic fallback to OpenGL | ✅ Done |
@@ -57,7 +57,7 @@ generated/*.toml      interpreter hooks, HLE, patches, overlays (metadata only)
 ItinerantTale.exe
 ```
 
-The recompiler and runtime come from [ps1-recomp](https://github.com/PS1Recomp/ps1-recomp), vendored in [`ps1recomp/`](ps1recomp/) and extended here: a Windows port and Vagrant Story–specific fixes. The game-specific parts are the overlay memory map, the config, the patches and the enhancements. They live in [`configs/`](configs/), [`tools/`](tools/) and the runtime.
+The runtime comes from [ps1-recomp](https://github.com/PS1Recomp/ps1-recomp), vendored in [`ps1recomp/`](ps1recomp/) (its recompiler was removed; see the archive tag above) and extended here: a Windows port and Vagrant Story–specific fixes. The game-specific parts are the overlay memory map, the config, the patches and the enhancements. They live in [`configs/`](configs/), [`tools/`](tools/) and the runtime.
 
 Build instructions, the repository layout and how the repo stays free of game data are in [docs/building.md](docs/building.md).
 
@@ -71,7 +71,7 @@ This setup lets a small project take on a large reverse-engineering job. Every c
 
 This project stands on the work of the PS1 preservation and recompilation community. Special thanks to:
 
-- **[ps1-recomp](https://github.com/PS1Recomp/ps1-recomp)** by Italo Dell Areti: the static recompiler and runtime this project is built on.
+- **[ps1-recomp](https://github.com/PS1Recomp/ps1-recomp)** by Italo Dell Areti: the framework whose runtime this project is built on.
 - **[rood-reverse](https://github.com/ser-pounce/rood-reverse)** by ser-pounce: a decompilation of *Vagrant Story*. Its function names and research made understanding the game's code much faster.
 - **[RecompOne](https://github.com/BlackLabelHQ/RecompOne)**: its interrupt-delivery and overlay-dispatch designs guide our runtime work.
 - **[psxrecomp](https://github.com/mstan/psxrecomp)** by mstan: another PS1 recompiler, and a useful reference for overlays and hardware timing.

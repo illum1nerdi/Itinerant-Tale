@@ -13,8 +13,7 @@
 #include <atomic>
 
 // Bumped by every CD DMA into RAM (and ps1_code_epoch_bump): overlays are loaded from disc this way, so
-// recompiled overlay dispatch (recomp_overlay_lookup in the generated code)
-// re-checks which overlay is resident after it changes. CPU copies don't
+// the interpreter's overlay residency check re-checks which overlay is resident after it changes. CPU copies don't
 // bump it; the dispatch cache also rechecks the first two words on each call.
 static std::atomic<uint32_t> s_codeEpoch{0};
 extern "C" uint32_t ps1_code_epoch() {

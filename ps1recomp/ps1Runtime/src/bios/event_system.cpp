@@ -14,7 +14,7 @@
 static const bool s_evtVerbose = (std::getenv("PS1_BIOS_DEBUG") != nullptr);
 #define EVT_LOG(...) do { if (s_evtVerbose) fmt::print(__VA_ARGS__); } while(0)
 
-// Forward declare recomp_dispatch (defined in recompiled_out.cpp, global
+// Forward declare recomp_dispatch (defined in recompiled_out_stub.cpp, global
 // namespace)
 extern void recomp_dispatch(uint8_t *rdram, recomp_context *ctx,
                             uint32_t target_pc);

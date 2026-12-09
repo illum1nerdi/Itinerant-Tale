@@ -62,7 +62,7 @@ Problems, by cause:
    (a hand-made call), so the callee's `jr ra` goes through dispatch to
    0x800DC274, the caller's epilogue, which wasn't a known entry. Fix: the
    entry `BATTLE:0x800DC274` in `configs/overlay_functions.txt` (as
-   0x800E4908 before it); zone 53 and the full sweep are clean after
+   0x800E4908 before it; the recompiler is archived and the interpreter needs no entry list); zone 53 and the full sweep were clean after
    regen. Guard: regress `warp-quarry-53-3`. Other places that build `ra` by
    hand would show the same miss; the sweep found no other. The static
    sweep in [dispatch-targets.md](dispatch-targets.md) found none either,

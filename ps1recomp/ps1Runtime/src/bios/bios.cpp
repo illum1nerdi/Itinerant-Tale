@@ -18,7 +18,7 @@ extern "C" void ps1_code_epoch_bump(); // dma.cpp
 #include <runtime/platform_compat.h>
 #include <fmt/format.h>
 
-// Forward declare recomp_dispatch (defined in recompiled_out.cpp, global
+// Forward declare recomp_dispatch (defined in recompiled_out_stub.cpp, global
 // namespace)
 extern void recomp_dispatch(uint8_t *rdram, recomp_context *ctx, uint32_t addr);
 
