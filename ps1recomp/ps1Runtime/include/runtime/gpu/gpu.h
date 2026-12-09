@@ -241,6 +241,8 @@ public:
   // Diagnostics (PS1_PRESENT_TIMING): the time the shadow pass took since
   // the last call, in nanoseconds. Enable before the game thread starts.
   void setHiResTiming(bool on) { hrTiming_ = on; }
+  // The wide pass's snow wrap ([widescreen] edge_wrap, docs/notes/hardware-renderer.md).
+  void setEdgeWrap(bool on) { edgeWrap_ = on; }
   // Geometry (Settings "Geometry", PS1_PGXP; ROADMAP "Geometry precision"):
   // Clean (on) draws polygons whose vertices all came from the GTE with the
   // sub-pixel position and depth it projected them at (gtetag::Precise):
@@ -983,6 +985,10 @@ private:
   bool primPrecise_ = false;
   uint32_t vblanks_ = 0; // onVBlank calls (diagnostics)
   uint32_t wideLines3D_ = 0, wideLines2D_ = 0; // wide-pass line segments by class
+  // Snow wrap: matching rectangles (flat, translucent, <= 2x2) drawn into each
+  // wide slot this frame / in its previous frame; the wrap needs a snowfall's worth.
+  bool edgeWrap_ = true;
+  uint32_t edgeWrapped_ = 0; // copies drawn since the last [wide] edge-wrap line
   struct PreciseVert {
     int32_t x, y;
     gtetag::Precise p;
@@ -1046,6 +1052,7 @@ private:
     std::vector<Color16> pix;     // (wsW_ * N) x (kWideRows * N)
   };
   std::array<WideSlot, kWideSlots> wide_;
+  int snowRects_[kWideSlots] = {}, snowPrev_[kWideSlots] = {};
   uint32_t wideClock_ = 0;
   int curSlot_ = -2; // the draw area's slot: -1 none, -2 not looked up yet
   int wholeSlot_ = -1; // the slot of the last whole-buffer draw area (currentSlot)

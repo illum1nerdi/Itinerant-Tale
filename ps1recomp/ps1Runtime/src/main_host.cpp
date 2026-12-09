@@ -973,6 +973,7 @@ static uint32_t g_holdMenuForMapMs = 500;
 // [game] list_paging: L2/R2 page through the menus' item lists
 // (src/psyq/vs_listpage.cpp); default true. PS1_LIST_PAGING=0/1 overrides.
 static bool g_listPaging = true;
+static bool g_edgeWrap = true; // [widescreen] edge_wrap
 // [input] late_poll: drain host input events as late as possible before the
 // guest's pad latch instead of right after the last refresh (display-paced
 // presentation only; runtime/input/late_poll.h). Default false.
@@ -1006,6 +1007,8 @@ static void parseGameOptions(const std::string &text) {
       g_latePoll = toml::find<bool>(doc.at("input"), "late_poll");
     if (doc.contains("game") && doc.at("game").contains("list_paging"))
       g_listPaging = toml::find<bool>(doc.at("game"), "list_paging");
+    if (doc.contains("widescreen") && doc.at("widescreen").contains("edge_wrap"))
+      g_edgeWrap = toml::find<bool>(doc.at("widescreen"), "edge_wrap");
     if (doc.contains("game") && doc.at("game").contains("forest_map"))
       g_forestMap = toml::find<std::string>(doc.at("game"), "forest_map");
     if (doc.contains("audio") && doc.at("audio").contains("volume")) {
@@ -4411,6 +4414,7 @@ int main(int argc, char *argv[]) {
       gpu.setTagOverlay(true);
       fmt::print(stderr, "[display] 3D/2D tag overlay on (green 3D, magenta 2D)\n");
     }
+    gpu.setEdgeWrap(g_edgeWrap);
     ps1::gpu::setWidescreen(a);
     if (ps1::gpu::widescreenOn()) {
       gpu.setWidescreen(ps1::gpu::wideWidth());
