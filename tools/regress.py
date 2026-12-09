@@ -392,6 +392,8 @@ def run(cp, build, fixtures, make=False):
                         + (f": {last[-1][:120]}" if last else ""))
     for chk in cp.get("pixels", []):
         problems += check_pixels(run_dir, log, chk)
+    if cp.get("latency"):
+        problems += check_latency(log, cp["latency"])
     if problems and not EARLY.get(run_dir) and not cp.get("run_full"):
         # Never got to its expects: say where the script got stuck.
         stuck = [l for l in lines  # less the `allow`ed lines
@@ -410,6 +412,24 @@ def script_vsync(log, rx):
         if r.search(m.group(2)):
             return int(m.group(1))
     return None
+
+
+def check_latency(log, lim):
+    """A `latency` check (PS1_LATENCY=1, display paced): every
+    `[latency] paced: ... p50 X, p95 Y, max Z` line (one per 10 s) must be
+    within `p50_max` / `p95_max` / `max_max` ms, and there must be at least
+    `min_lines` of them. A frame queued behind the one on screen adds a whole
+    refresh to every number, so a loose bound still catches it."""
+    rows = re.findall(r"\[latency\] paced:.*?p50 ([\d.]+), p95 ([\d.]+), max ([\d.]+)", log)
+    problems = []
+    if len(rows) < lim.get("min_lines", 1):
+        problems.append(f"latency: {len(rows)} paced report(s), wanted {lim.get('min_lines', 1)}")
+    for n, (p50, p95, mx) in enumerate(rows, 1):
+        for name, val in (("p50", p50), ("p95", p95), ("max", mx)):
+            bound = lim.get(name + "_max")
+            if bound is not None and float(val) > bound:
+                problems.append(f"latency report {n}: {name} {val} ms > {bound} ms")
+    return problems
 
 
 def check_pixels(run_dir, log, chk):
