@@ -539,26 +539,29 @@ struct Img {
   uint8_t px[32 * 32];
 };
 
-// Area-average downscale (PIL's BOX) of rows r0..r1 and columns x0..x1-1.
+// Area-average downscale (PIL's BOX) of rows r0..r1 and columns x0..x1-1 to
+// `nh` rows by ONE uniform factor nh / (rows): the width is the scaled width
+// rounded up, the part of its last column beyond the glyph counts as empty.
 Img scaledGlyph(const uint8_t *src, int x0, int x1, int r0, int r1, int nh) {
   const int h = r1 - r0 + 1, w = x1 - x0;
+  const double inv = double(h) / nh; // source texels per output texel, both axes
   Img g{};
   g.h = nh;
-  g.w = std::max(1, static_cast<int>(std::lround(double(w) * nh / h)));
-  const double sx = double(w) / g.w, sy = double(h) / nh;
+  g.w = std::min(32, static_cast<int>(std::ceil(double(w) / inv - 1e-9)));
   for (int oy = 0; oy < nh; ++oy)
     for (int ox = 0; ox < g.w; ++ox) {
       double sum = 0, wsum = 0;
-      for (int y = static_cast<int>(oy * sy); y < std::ceil((oy + 1) * sy) && y < h; ++y) {
-        const double wy = std::min<double>(y + 1, (oy + 1) * sy) - std::max<double>(y, oy * sy);
-        for (int x = static_cast<int>(ox * sx); x < std::ceil((ox + 1) * sx) && x < w; ++x) {
-          const double wx =
-              std::min<double>(x + 1, (ox + 1) * sx) - std::max<double>(x, ox * sx);
-          sum += wx * wy * src[(r0 + y) * 128 + x0 + x];
+      const double sy0 = oy * inv, sy1 = (oy + 1) * inv, sx0 = ox * inv, sx1 = (ox + 1) * inv;
+      for (int y = static_cast<int>(sy0); y < std::ceil(sy1); ++y) {
+        const double wy = std::min<double>(y + 1, sy1) - std::max<double>(y, sy0);
+        for (int x = static_cast<int>(sx0); x < std::ceil(sx1); ++x) {
+          const double wx = std::min<double>(x + 1, sx1) - std::max<double>(x, sx0);
+          if (y < h && x < w)
+            sum += wx * wy * src[(r0 + y) * 128 + x0 + x];
           wsum += wx * wy;
         }
       }
-      g.px[oy * g.w + ox] = static_cast<uint8_t>(std::lround(wsum > 0 ? sum / wsum : 0));
+      g.px[oy * g.w + ox] = static_cast<uint8_t>(std::floor(wsum > 0 ? sum / wsum + 0.5 : 0));
     }
   return g;
 }
@@ -587,23 +590,50 @@ bool vs_title_compose_settings(const uint8_t *newGame, const uint8_t *cont, cons
   // Facts about the game's art (texel counts of its three pictures).
   if (ink(newGame) != 1108 || ink(cont) != 953 || ink(sound) != 691)
     return false;
-  std::memset(out, 0, 128 * 32);
-  int x = 33;
+  // CONFIG: the big C with the small O N of CONTINUE (cut as one, they overlap
+  // in the art), then F, I, G. No F or G exists at the wheel's size: F is the
+  // small E without its bottom bar (the stem keeps its foot); G is the big G
+  // scaled by one uniform factor to the small capitals' height.
+  uint8_t tmp[128 * 32] = {};
+  int x = 0;
   auto plain = [&](const uint8_t *src, int x0, int x1) {
-    put(out, x, 0, src + x0, x1 - x0, 32, 128);
+    put(tmp, x, 0, src + x0, x1 - x0, 32, 128);
     x += x1 - x0;
   };
-  plain(sound, 38, 49); // S (the big one, as the wheel's own S of SOUND)
-  plain(cont, 94, 102); // E
-  plain(cont, 59, 68);  // T
-  plain(cont, 59, 82);  // T I N
-  // The small G and S don't exist at the wheel's size: the big ones, scaled
-  // down to the small capitals' 12-pixel body.
-  const Img g = scaledGlyph(newGame, 61, 73, 5, 26, 13);
-  put(out, x, 12, g.px, g.w, g.h, g.w);
-  x += g.w - 1;
-  const Img s = scaledGlyph(sound, 38, 49, 1, 26, 14);
-  put(out, x, 12, s.px, s.w, s.h, s.w);
+  plain(cont, 26, 59); // C O N
+  {
+    // E, columns 94..101: rows 20.. lose the bar (columns 99..101); the foot's
+    // right end mirrors its left (column 98 takes column 94's texels).
+    uint8_t e[8 * 32];
+    for (int y = 0; y < 32; ++y)
+      for (int k = 0; k < 8; ++k)
+        e[y * 8 + k] = cont[y * 128 + 94 + k];
+    for (int y = 20; y < 32; ++y) {
+      if (y >= 21 && y <= 23)
+        e[y * 8 + 4] = e[y * 8];
+      for (int k = 5; k < 8; ++k)
+        e[y * 8 + k] = 0;
+    }
+    put(tmp, x, 0, e, 8, 32, 8);
+    x += 8;
+  }
+  plain(cont, 68, 73); // I
+  x += 1;
+  const Img g = scaledGlyph(newGame, 61, 74, 5, 26, 14);
+  put(tmp, x, 12, g.px, g.w, g.h, g.w);
+  // Centred in the 128-texel slot by its ink, like the game's labels.
+  int minX = 128, maxX = -1;
+  for (int i = 0; i < 128 * 32; ++i)
+    if (tmp[i]) {
+      minX = std::min(minX, i % 128);
+      maxX = std::max(maxX, i % 128);
+    }
+  const int shift = (128 - (maxX - minX + 1) + 1) / 2 - minX;
+  std::memset(out, 0, 128 * 32);
+  for (int y = 0; y < 32; ++y)
+    for (int xx = 0; xx < 128; ++xx)
+      if (xx - shift >= 0 && xx - shift < 128)
+        out[y * 128 + xx] = tmp[y * 128 + xx - shift];
   return true;
 }
 

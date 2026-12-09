@@ -1,4 +1,4 @@
-// The title menu's SETTINGS label (src/psyq/vs_title.cpp). The pictures here
+// The title menu's CONFIG label (the wheel's third entry, SETTINGS inside) (src/psyq/vs_title.cpp). The pictures here
 // are made up (patterns with the right texel counts), never the game's art.
 
 #include "runtime/psyq/psyq_registry.h"
@@ -6,6 +6,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <vector>
 
@@ -46,6 +47,7 @@ TEST(VsTitle, ComposedLabelStaysInsideItsCell) {
   EXPECT_GT(ink, 0);
   EXPECT_GE(minX, 20); // the labels are centred in their 128-texel cell
   EXPECT_LE(maxX, 108);
+  EXPECT_LE(std::abs((minX + maxX) / 2 - 64), 2);
   uint8_t again[128 * 32];
   ASSERT_TRUE(vs_title_compose_settings(a.data(), b.data(), c.data(), again));
   EXPECT_EQ(0, std::memcmp(out, again, sizeof out));
