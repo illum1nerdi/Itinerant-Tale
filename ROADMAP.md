@@ -126,7 +126,8 @@ Order matters here. Reach gameplay first, then do controller support **before an
   - **Ready for playtest (2026-12-07):** F12 / L3+R3 reports include `summary.txt`, the RAM log tail, a 5-minute `state.csv` (zone/room/menu/mode/HP/MP) and `events.log` (warnings, errors, CD reads with file names).
     - Crashes write the state/event rings; a 20 s hang writes a report automatically.
     - **Done since (audit 2026-12-09):** player position (merge 54: `vs_battle_actors[0]`+0x44, in state.csv and summary.txt), input replay (merge 60: `inputs.txt`, a one-line `PS1_INPUT_SCRIPT`), save states (merge 35).
-    - **Left:** the user's playtest (the item stays open until they have used it); replay from a mid-game save state; analog axes in the replay (merge 60).
+    - **Done (this branch):** analog axes in `inputs.txt` / `PS1_INPUT_SCRIPT` (`axes=<lxlyrxry>`, written on change); a mid-game report carries `start.state` (rolling raw state every 2.5 min, 3.6 MB each, two kept; ~1.3 MB deflated) and an `inputs.txt` that starts after it; replay with `PS1_REPLAY_CLOCK=1 PS1_STATE_LOAD=start.state PS1_INPUT_SCRIPT=@inputs.txt`. Regress `report-source` / `report-replay` (Wine Cellar position identical).
+    - **Left:** the user's playtest (the item stays open until they have used it).
 - [x] **Fast forward (user request, 2026-12-05; moved up because it speeds up every test run).**
   - **Closed 2026-12-07:**
     - 8×, 16× and max keep starting notes (KON 120–1060/s); checkpoints sound-at-8x and sound-at-max.

@@ -1106,6 +1106,34 @@ expect = ['\[state\] vsync=\d+ slot 1: captured', '\[state\] verify: re-captured
 forbid = ['verify: re-captured state differs', '\[state\] can.t load']
 lit = true
 
+# Bug-report replay (docs/notes/bug-reports.md). The first checkpoint walks in
+# the Wine Cellar with the stick axes moving, takes a report (rolling states
+# every 600 VBlanks so one is in it) and checks it holds start.state and an
+# inputs.txt with axes steps. The second loads that report's start.state, plays
+# its inputs.txt and takes its own report at the same VBlank; tools/regress.py
+# then compares Ashley's position (vs_battle_actors[0]+0x44 -> +0x1C..0x20) in
+# the two state.csv files.
+[[checkpoint]]
+name = "report-source"
+seconds = 60
+shots = 0
+from_save = "wine-cellar"
+input = "+100:axes=80008080/1,+60:axes=80808080/1,+700:up/120,+200:right/150,+200:report"
+env = ["PS1_REPORT_STATE_EVERY=600"]
+expect = ['\[bugreport\] saved ', '\[script\] vsync=\d+ axes 80008080']
+speed = "4"
+
+[[checkpoint]]
+name = "report-replay"
+seconds = 60
+shots = 0
+from_report = "report-source"
+env = []
+expect = ['\[state\] loaded ', '\[script\] vsync=\d+ axes 80008080', '\[bugreport\] saved ']
+forbid = ['\[state\] can.t load']
+tolerance = 16
+speed = "4"
+
 [[checkpoint]]
 name = "state-battle"  # the first fight: attack, save mid-attack, load, back out (cross), open COMMAND
 seconds = 60

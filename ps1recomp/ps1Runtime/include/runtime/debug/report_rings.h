@@ -58,12 +58,15 @@ private:
 };
 
 /// One VBlank of pad input: the first pad's word as InputController::buttonState
-/// gives it (active low, BTN_* bits; 0xFFFF = nothing held). The DualShock's
-/// analog axes are not kept: the game reads a digital pad and the host maps
-/// the sticks to the d-pad before this point.
+/// gives it (active low, BTN_* bits; 0xFFFF = nothing held) and its analog
+/// sticks packed lx | ly << 8 | rx << 16 | ry << 24 (0x80808080 = centred).
+/// The host maps a real stick to the d-pad before the game sees it, so the
+/// axes only move when something sets them (an `axes=` script step).
 struct InputRecord {
   uint32_t vblank = 0;
+  uint32_t axes = kAxesCentred;
   uint16_t pad = 0xFFFF;
+  static constexpr uint32_t kAxesCentred = 0x80808080u;
 };
 
 /// A fixed ring of InputRecords (the last 5 minutes, ~144 KB) for one writer.
@@ -72,9 +75,13 @@ public:
   explicit InputRing(std::size_t capacity);
   std::size_t capacity() const { return cap_; }
   std::size_t size() const { return count_; }
-  void push(uint32_t vblank, uint16_t pad);
+  void push(uint32_t vblank, uint16_t pad, uint32_t axes = InputRecord::kAxesCentred);
   /// The i-th record, oldest first.
   const InputRecord &at(std::size_t i) const { return buf_[(head_ + cap_ - count_ + i) % cap_]; }
+  /// Index of the record for `vblank + 1`, when the ring holds every VBlank
+  /// from there to the newest without a gap (a state load); else size().
+  /// This is where a replay from a state taken at `vblank` starts.
+  std::size_t indexAfter(uint32_t vblank) const;
 
 private:
   std::unique_ptr<InputRecord[]> buf_;
@@ -85,10 +92,13 @@ private:
 /// `<vblank>:<button>/<frames>` step per run of VBlanks a button was held,
 /// comma separated, on one line without a newline, ordered by when each run
 /// ended. A gap in the VBlank numbers (a save state load) ends every run.
+/// Wherever the analog sticks changed (and weren't centred at the start) an
+/// `<vblank>:axes=<lxlyrxry>` step is written, hex, once per change.
+/// `first`: the ring index to start at (a replay from a state taken before it).
 /// Calls write(ctx, chars, len); no allocation, usable from the crash handler.
 void dumpInputScript(const InputRing &ring, void (*write)(void *, const char *, std::size_t),
-                     void *ctx);
-std::string inputScriptText(const InputRing &ring);
+                     void *ctx, std::size_t first = 0);
+std::string inputScriptText(const InputRing &ring, std::size_t first = 0);
 
 /// state.csv header line (with '\n').
 const char *stateCsvHeader();

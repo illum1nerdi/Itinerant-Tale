@@ -31,6 +31,8 @@
 // dedicated map button (touchpad / M; runtime/input/menu_hold.h), and
 // `settings`, the Settings menu on the title screen (its own steps come from
 // PS1_SETTINGS_SCRIPT), and `debug`, the debug menu (debug mode only).
+// `axes=<lxlyrxry>` (four hex bytes, 80 = centred) sets the analog sticks,
+// e.g. `600:axes=80FF8080` (left stick fully down) until the next axes step.
 // `key=<name>` and `pad=<name>` press a real SDL key (SDL's key names: `key=P`,
 // `key=Return`) or controller button (`pad=a`, `pad=leftshoulder`) through the
 // player's bindings, to check that a rebinding reaches the game.
@@ -71,6 +73,12 @@ public:
   /// The name is in Step::arg.
   static constexpr uint16_t kSdlKey = 0xFFF8;
   static constexpr uint16_t kSdlPad = 0xFFF7;
+  /// `axes=<8 hex digits>` (lx ly rx ry, 0x80 = centred): sets the first pad's
+  /// analog sticks from that VBlank on, until the next `axes` step. The text
+  /// is in Step::arg. The bug report writes one wherever the sticks changed.
+  static constexpr uint16_t kAxes = 0xFFF6;
+  /// Parses the `axes` text into lx | ly << 8 | rx << 16 | ry << 24.
+  static bool parseAxes(const std::string &hex, uint32_t &packed);
 
   struct Step {
     enum Kind : uint8_t { Press, Wait, Until } kind = Press;

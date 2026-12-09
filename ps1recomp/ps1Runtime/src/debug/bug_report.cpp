@@ -293,7 +293,13 @@ std::string summaryText(const ReportSummary &s,
   for (const auto &[name, size] : files)
     out += fmt::format("  {:<18} {}\n", name, size);
   out += "\nstate.csv is one row per VBlank for the last 5 minutes. note.txt is yours to fill in.\n";
-  if (s.hasInputs)
+  if (s.hasInputs && s.hasState)
+    out += fmt::format(
+        "start.state is the machine at VBlank {}; inputs.txt replays the pad for VBlanks {}..{} "
+        "from it. Same build only: PS1_REPLAY_CLOCK=1 PS1_STATE_LOAD=start.state "
+        "PS1_INPUT_SCRIPT=@inputs.txt (docs/notes/bug-reports.md).\n",
+        s.inputsFrom - 1, s.inputsFrom, s.inputsTo);
+  else if (s.hasInputs)
     out += fmt::format(
         "inputs.txt replays the pad for VBlanks {}..{}: load a save state taken at or before "
         "VBlank {} (F7), then run with PS1_INPUT_SCRIPT=@inputs.txt (docs/notes/bug-reports.md).\n",
@@ -338,6 +344,17 @@ fs::path BugReportWriter::write(const BugReportCapture &c) const {
   ok &= writeText(dir / "inputs.csv", PadLog::csv(c.inputs));
   if (!c.inputScript.empty())
     ok &= writeText(dir / "inputs.txt", c.inputScript);
+  if (c.stateBody && !c.stateBody->empty()) {
+    // The save-state file (deflated); dropped when it comes out too big.
+    constexpr std::uintmax_t kMaxStateFile = 24u << 20;
+    std::string err;
+    const fs::path sp = dir / "start.state";
+    if (ps1::savestate::writeFile(sp.string(), c.stateInfo, *c.stateBody, err)) {
+      std::error_code sec;
+      if (fs::file_size(sp, sec) > kMaxStateFile)
+        fs::remove(sp, sec);
+    }
+  }
   for (const auto &[name, data] : c.blobs)
     ok &= writeFile(dir / name, data.data(), data.size());
   for (const auto &[name, text] : c.texts)

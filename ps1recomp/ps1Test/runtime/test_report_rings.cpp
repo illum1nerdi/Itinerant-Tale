@@ -212,3 +212,60 @@ TEST(IsEventLine, WarningsAndTaggedLines) {
   EXPECT_FALSE(isEventLine("[pad] keyboard layout:", 2));
   EXPECT_FALSE(isEventLine("[input] controls: built-in layout", 2));
 }
+
+TEST(InputRing, AxesRoundTripThroughTheScript) {
+  InputRing r(200);
+  for (uint32_t v = 1; v <= 40; ++v) {
+    uint32_t axes = InputRecord::kAxesCentred;
+    if (v >= 10 && v < 25)
+      axes = 0x80FF8080u & 0xFFFFFF00u | 0x7F; // lx 7F, ly 80, rx FF, ry 80 (packed ly << 8)
+    if (v >= 25 && v < 30)
+      axes = 0xC0402010u;
+    r.push(v, 0xFFFF, axes);
+  }
+  const std::string text = inputScriptText(r);
+  EXPECT_EQ(text, "10:axes=7F80FF80,25:axes=102040C0,30:axes=80808080");
+  std::vector<std::string> errors;
+  auto script = ps1::input::InputScript::parse(text, &errors);
+  EXPECT_TRUE(errors.empty());
+  uint32_t axes = InputRecord::kAxesCentred;
+  auto read = [](uint32_t) { return uint8_t(0); };
+  for (uint32_t v = 1; v <= 40; ++v) {
+    for (auto &e : script.step(v, read))
+      if (e.down && e.button == ps1::input::InputScript::kAxes)
+        ASSERT_TRUE(ps1::input::InputScript::parseAxes(script.steps()[e.step].arg, axes));
+    EXPECT_EQ(axes, r.at(v - 1).axes) << "vblank " << v;
+  }
+}
+
+TEST(InputRing, CentredSticksWriteNoAxesSteps) {
+  InputRing r(10);
+  r.push(1, 0xFFFF);
+  r.push(2, 0xFFFF & ~(1u << 14));
+  EXPECT_EQ(inputScriptText(r), "2:cross/1");
+}
+
+TEST(InputScript, AxesStepsParseOrAreRejected) {
+  std::vector<std::string> errors;
+  auto s = ps1::input::InputScript::parse("5:axes=00FF8080,6:axes=80,7:axes=ZZ808080", &errors);
+  EXPECT_EQ(s.steps().size(), 1u);
+  EXPECT_EQ(errors.size(), 2u);
+  uint32_t a = 0;
+  EXPECT_TRUE(ps1::input::InputScript::parseAxes("00FF8080", a));
+  EXPECT_EQ(a, 0x8080FF00u);
+}
+
+TEST(InputRing, ReplayStartsRightAfterAStateVblank) {
+  InputRing r(50);
+  for (uint32_t v = 100; v < 110; ++v)
+    r.push(v, v >= 103 ? uint16_t(0xFFFF & ~(1u << 14)) : uint16_t(0xFFFF));
+  EXPECT_EQ(r.indexAfter(101), 2u);
+  EXPECT_EQ(inputScriptText(r, r.indexAfter(101)), "103:cross/7");
+  EXPECT_EQ(r.indexAfter(99), 0u);   // the ring starts right after it
+  EXPECT_EQ(r.indexAfter(98), r.size()); // a hole between the state and the ring
+  EXPECT_EQ(r.indexAfter(109), r.size()); // nothing after it yet
+  r.push(5, 0xFFFF); // a state load: a new timeline
+  r.push(6, 0xFFFF);
+  EXPECT_EQ(r.indexAfter(5), r.size() - 1);
+  EXPECT_EQ(r.indexAfter(101), r.size()); // before the load
+}
