@@ -532,7 +532,7 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - Its look can use the real menu frames and font built from the user's disc into `game_assets/` (see CLAUDE.md), with an original fallback.
   - **Storage:** settings live in a config file next to the save data. Changes apply live where possible, otherwise on restart, with a note saying so.
   - *Done when:* the title menu shows a Settings entry, every category opens and closes with only a controller, and a changed setting survives a restart.
-- [ ] **Settings as a real title-menu entry and an in-game main-menu bar (user request, 2026-12-08).** Replaces the floating "△ Settings" hint.
+- [x] **Settings as a real title-menu entry and an in-game main-menu bar (user request, 2026-12-08).** **Done 2026-12-08 (title: merges 64/66; in-game bar: merge 67).** Nits left: in-game bar label not translated by text packs; late-game ten-row layout unchecked. Replaces the floating "△ Settings" hint.
   - ✅ **Title half merged 2026-12-08 (merge 64)**: composed label at 1x/3x/6x in `C:\tmp\title_settings.png`; checkpoint settings-title-entry; save-state safe.
   - **Title screen:** add SETTINGS as an entry of the title's own menu (alongside NEW GAME / CONTINUE / SOUND), navigated and selected exactly like the others.
     - The title's entries are baked art in four slots, so the label must be built at runtime from the user's disc (the game's own title-menu font/art in `game_assets/`, same colours, glow, spacing and animation), never shipped.
