@@ -17,7 +17,7 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 - **Next ROADMAP items:** Settings in-game main-menu bar + remove SOUND/VIBRATION from the title menu (both after the title half merges); recompiler archive (after the queue, plan in docs/notes/recomp-archive-plan.md); glow timing, frame-rate cap and BFI 60/240 Hz checks with the machine to itself.
 
 ## Feedback from the user (loop runs read this first; newest first)
-- *(none yet)*
+- **2026-12-08: title SETTINGS label looks off.** The "ngs" letters are visibly squashed and don't match the others; use "Config" instead (fits without squashing). Dispatched: CONFIG label, f cut from the game's e, g scaled uniformly from G.
 
 ## Questions for the user
 - **Text-pack auto-wrap overflow (2026-12-08; `C:\tmp\textwrap.png`, local, last frame):** when a translated line wraps to more rows than its balloon holds, the extra row now falls below the balloon (with a warning; `tools/text_wrap.py check` flags it). Should the runtime move the overflow onto a new page (an extra button press the original script never had), or keep it as the pack author\'s job to shorten?
