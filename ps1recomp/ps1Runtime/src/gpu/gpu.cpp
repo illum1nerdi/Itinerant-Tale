@@ -1907,12 +1907,14 @@ void GPU::rasterShadow(const HiResTri &in, const RasterTarget &t) {
     // far UV, which a quad maps one past its last texel) so neighbouring
     // textures in the page never bleed in; an axis with a texture window
     // wraps through the window instead (seamless tiling).
-    int fuLo = 0, fuHi = 0, fvLo = 0, fvHi = 0;
+    int fuLo = 0, fuHi = 0, fvLo = 0, fvHi = 0, fuMax = 0, fvMax = 0;
     if constexpr (kFilt) {
       fuLo = std::min({tri.t[0].u, tri.t[1].u, tri.t[2].u});
-      fuHi = std::max(fuLo, std::max({tri.t[0].u, tri.t[1].u, tri.t[2].u}) - 1);
+      fuMax = std::max({tri.t[0].u, tri.t[1].u, tri.t[2].u});
+      fuHi = std::max(fuLo, fuMax - 1);
       fvLo = std::min({tri.t[0].v, tri.t[1].v, tri.t[2].v});
-      fvHi = std::max(fvLo, std::max({tri.t[0].v, tri.t[1].v, tri.t[2].v}) - 1);
+      fvMax = std::max({tri.t[0].v, tri.t[1].v, tri.t[2].v});
+      fvHi = std::max(fvLo, fvMax - 1);
     }
     // Colour: the four taps averaged over the OPAQUE ones only (weights
     // renormalised: premultiplied by coverage), so a transparent texel
@@ -1933,7 +1935,12 @@ void GPU::rasterShadow(const HiResTri &in, const RasterTarget &t) {
           return fetch(x, y);
         };
         const uint16_t t[4] = {tap(ix, iy), tap(ix + 1, iy), tap(ix, iy + 1), tap(ix + 1, iy + 1)};
-        const uint16_t nearest = t[(tx >= 32768 ? 1 : 0) + (ty >= 32768 ? 2 : 0)];
+        // The nearest texel is what Off samples: clamped to the polygon's
+        // inclusive UV box (the far texel itself is reachable), unlike the
+        // neighbour taps above, which stop one short of the far edge.
+        const int nx = ix + (tx >= 32768 ? 1 : 0), ny = iy + (ty >= 32768 ? 1 : 0);
+        const uint16_t nearest = fetch(wmx ? (nx & 0xFF) : std::clamp(nx, fuLo, fuMax),
+                                       wmy ? (ny & 0xFF) : std::clamp(ny, fvLo, fvMax));
         if (nearest == 0)
           return false;
         const int64_t wt[4] = {int64_t(65536 - tx) * (65536 - ty), int64_t(tx) * (65536 - ty),
@@ -1947,9 +1954,15 @@ void GPU::rasterShadow(const HiResTri &in, const RasterTarget &t) {
           sb += wt[i] * (((t[i] >> 10) & 0x1F) << 3);
           sw += wt[i];
         }
-        r = static_cast<int>(sr / sw);
-        g = static_cast<int>(sg / sw);
-        b = static_cast<int>(sb / sw);
+        if (sw == 0) { // the nearest (a far-edge texel) is opaque, the four taps are not
+          r = (nearest & 0x1F) << 3;
+          g = ((nearest >> 5) & 0x1F) << 3;
+          b = ((nearest >> 10) & 0x1F) << 3;
+        } else {
+          r = static_cast<int>(sr / sw);
+          g = static_cast<int>(sg / sw);
+          b = static_cast<int>(sb / sw);
+        }
         stp = nearest & 0x8000;
         return true;
       } else {

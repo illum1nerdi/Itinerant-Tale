@@ -200,6 +200,49 @@ TEST_F(TextureFilterTest, LeavesVramAlone) {
   EXPECT_EQ(0, std::memcmp(gpu.getVRAM(), off.getVRAM(), 1024 * 512 * 2));
 }
 
+// A 16x8 texture whose columns 0..13 are green, 14 is `c14` and 15 is `c15`;
+// the triangle is mapped to u 0..15 (an inclusive extent: the far texel
+// 15 is reachable, as Off samples it). The hole/opaque picture must match
+// Off whichever of the two last columns is the hole.
+static void farEdgeCase(GPU &gpu, uint16_t c14, uint16_t c15) {
+  gpu.writeGP0(0xA0000000);
+  gpu.writeGP0(xy(512, 0));
+  gpu.writeGP0(xy(16, 8));
+  for (int v = 0; v < 8; ++v)
+    for (int u = 0; u < 16; u += 2) {
+      auto col = [&](int x) { return x == 14 ? c14 : x == 15 ? c15 : uint16_t{0x03E0}; };
+      gpu.writeGP0(static_cast<uint32_t>(col(u)) | (static_cast<uint32_t>(col(u + 1)) << 16));
+    }
+  project(20, 20, 0x8000, 0x8000, 200);
+  project(60, 20, 0x8000, 0x8000, 200);
+  project(20, 60, 0x8000, 0x8000, 200);
+  const uint32_t tpage = (512 / 64) | (2u << 7);
+  gpu.writeGP0(0x25808080);
+  gpu.writeGP0(xy(20, 20));
+  gpu.writeGP0(0x0000);
+  gpu.writeGP0(xy(60, 20));
+  gpu.writeGP0(tpage << 16 | 0x000F);
+  gpu.writeGP0(xy(20, 60));
+  gpu.writeGP0(0x0800);
+}
+
+TEST_F(TextureFilterTest, FarEdgeTexelKeepsTheSilhouette) {
+  const uint16_t kHole = 0, kOpaque = 0x7C00;
+  for (int rev = 0; rev < 2; ++rev) {
+    SetUp();
+    gpu.setTextureFilter(true);
+    farEdgeCase(gpu, rev ? kHole : kOpaque, rev ? kOpaque : kHole);
+    farEdgeCase(off, rev ? kHole : kOpaque, rev ? kOpaque : kHole);
+    int differ = 0;
+    for (int y = 20 * 3; y < 61 * 3; ++y) {
+      const auto on = hiRow(gpu, y), nr = hiRow(off, y);
+      for (size_t x = 0; x < on.size(); ++x)
+        differ += (on[x] != 0) != (nr[x] != 0);
+    }
+    EXPECT_EQ(differ, 0) << "reverse " << rev;
+  }
+}
+
 TEST(TextureFilterSetting, SettingsFileKey) {
   FilterSettings s;
   std::vector<std::string> errors;

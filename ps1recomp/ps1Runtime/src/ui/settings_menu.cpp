@@ -240,6 +240,7 @@ Row SettingsMenu::row(Item it) const {
     break;
   }
   case Item::TextureFilter:
+    r.enabled = v.geometryClean && v.internalRes > 1; // nothing is filtered otherwise
     list("settings.label.texture_filter", v.textureFilter ? 1 : 0, 2,
          tr(kTexFilterIds[v.textureFilter ? 1 : 0]));
     break;
