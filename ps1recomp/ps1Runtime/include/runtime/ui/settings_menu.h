@@ -15,10 +15,13 @@
 //             geometry, aspect ratio, overscan, texture pack
 //   Motion    Classic Framerate, black frame insertion (mode, 240 Hz ratio,
 //             brightness boost; a photosensitivity line while on)
-//   Audio     volume, sound while fast forwarding
+//   Audio     volume, sound while fast forwarding, stereo / mono (the game's
+//             own flag, where it can be reached)
 //   Gameplay  confirm/cancel layout, storage chest, chest limits, save list,
 //             list paging, hold menu for map (and how long), fast-forward
 //             speed
+//   Controller vibration (the game's own flag; a page that is skipped where
+//             the flag can't be reached)
 //   System    run the First Boot menu again, back to the title
 // (Motion sits after Gameplay so the older page numbers stay put.)
 
@@ -57,6 +60,11 @@ struct PortSettings {
   // Audio
   int volumePercent = 50; // 0..100, steps of 10
   bool fastForwardMute = false;
+  /// The game's own sound mode (true: mono) and vibration flag, kept in its
+  /// RAM (vs_main_settings) and its saves. Shown only when
+  /// SettingsContext::gameFlags (the USA disc, on the title).
+  bool monoSound = false;
+  bool vibration = true;
   // Gameplay
   bool confirmModern = true;
   bool chestInstant = true;
@@ -90,11 +98,14 @@ struct SettingsContext {
   /// of 60 Hz and no VRR.
   double displayHz = 60.0;
   bool displayVrr = false;
+  /// The game's sound mode and vibration flag can be reached (they are
+  /// read from and written to its RAM): their rows show.
+  bool gameFlags = false;
 };
 
 class SettingsMenu {
 public:
-  enum class Category { Video, Audio, Gameplay, Motion, System, Count };
+  enum class Category { Video, Audio, Gameplay, Motion, Controller, System, Count };
   /// Rows, by category; the order they are shown in.
   enum class Item {
     // Video
@@ -103,7 +114,9 @@ public:
     InternalRes, Geometry, Aspect, TexturePack, ClassicFramerate, Bfi, BfiRatio, BfiBoost,
     BfiWarning, // a line, not a setting: shown while black frame insertion is on
     // Audio
-    Volume, FastForwardAudio,
+    Volume, FastForwardAudio, SoundMode, // SoundMode: the game's stereo / mono
+    // Controller
+    Vibration, // the game's own vibration flag
     // Gameplay
     Confirm, Chest, ChestLimits, SaveList, ListPaging, ForestMap, HoldMap, HoldMapMs, FastForwardSpeed,
     TouchControls, TouchOpacity, // Android only

@@ -464,6 +464,41 @@ TEST(SettingsMenu, CategoriesCycleWithL1R1) {
   EXPECT_EQ(m.view({}).pageInfo, "5/5");
 }
 
+// The game's own sound mode and vibration flag (title wheel without SOUND and
+// VIBRATION): rows on the Audio and Controller pages where they can be reached.
+TEST(SettingsMenu, GameFlagRowsShowOnlyWhereReachable) {
+  SettingsContext ctx;
+  ctx.gameFlags = true;
+  SettingsMenu m(PortSettings{}, ctx);
+  m.handle(Action::NextPage); // Audio
+  ASSERT_EQ(m.category(), Cat::Audio);
+  ASSERT_EQ(m.items().back(), Item::SoundMode);
+  m.handle(Action::Down);
+  m.handle(Action::Down); // Sound
+  EXPECT_FALSE(m.values().monoSound);
+  m.handle(Action::Right);
+  EXPECT_TRUE(m.values().monoSound);
+  m.handle(Action::Left);
+  EXPECT_FALSE(m.values().monoSound);
+  for (int i = 0; i < 3; ++i)
+    m.handle(Action::NextPage); // Gameplay, Motion, Controller
+  ASSERT_EQ(m.category(), Cat::Controller);
+  ASSERT_EQ(m.items().size(), 1u);
+  EXPECT_TRUE(m.values().vibration);
+  m.handle(Action::Right);
+  EXPECT_FALSE(m.values().vibration);
+  EXPECT_EQ(m.view({}).pageInfo, "5/6");
+
+  // Not reachable (another release, or not on the title): no rows, no page.
+  SettingsMenu n(PortSettings{}, SettingsContext{});
+  n.handle(Action::NextPage);
+  EXPECT_EQ(n.items().size(), 2u);
+  for (int i = 0; i < 20; ++i) {
+    n.handle(Action::NextPage);
+    EXPECT_NE(n.category(), Cat::Controller);
+  }
+}
+
 TEST(SettingsMenu, LeftRightChangeTheRowUnderTheCursor) {
   SettingsMenu m(PortSettings{}, SettingsContext{});
   m.handle(Action::Down); // Scaling

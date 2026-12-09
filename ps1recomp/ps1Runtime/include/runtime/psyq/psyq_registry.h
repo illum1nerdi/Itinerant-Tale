@@ -127,6 +127,12 @@ void vs_title_set_pause_handler(void (*handler)());
 /// The title menu's own SETTINGS entry (a fifth wheel row, art built in RAM
 /// from the disc's own title labels) is up: the "Settings" hint isn't shown.
 bool vs_title_settings_entry_active();
+/// The game's own sound mode (mono) and vibration flags (vs_main_settings),
+/// read from RAM while the title wheel is up on the USA disc. False when they
+/// can't be reached (other release, or not on the title).
+bool vs_title_game_flags(bool *monoSound, bool *vibrationOn);
+/// Writes them where the game reads them (and into its saves).
+void vs_title_set_game_flags(bool monoSound, bool vibrationOn);
 /// VRAM access for the entry's art (game thread): `read` is the live 1024x512
 /// 16-bit VRAM, `write` uploads a rectangle (GPU::writeVramWords).
 void vs_title_set_vram_access(const uint16_t *(*read)(),

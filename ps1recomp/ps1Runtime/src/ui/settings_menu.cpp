@@ -98,6 +98,7 @@ std::string SettingsMenu::categoryName(Category c) {
   case Category::Audio: return tr("settings.category.audio");
   case Category::Gameplay: return tr("settings.category.gameplay");
   case Category::Motion: return tr("settings.category.motion");
+  case Category::Controller: return tr("settings.category.controller");
   case Category::System: return tr("settings.category.system");
   default: return "";
   }
@@ -123,7 +124,16 @@ std::vector<Item> SettingsMenu::items() const {
       v.push_back(Item::BfiWarning);
     return v;
   }
-  case Category::Audio: return {Item::Volume, Item::FastForwardAudio};
+  case Category::Audio: {
+    std::vector<Item> v = {Item::Volume, Item::FastForwardAudio};
+    if (ctx_.gameFlags)
+      v.push_back(Item::SoundMode);
+    return v;
+  }
+  case Category::Controller:
+    if (ctx_.gameFlags)
+      return {Item::Vibration};
+    return {};
   case Category::Gameplay:
     return {Item::Confirm,    Item::Chest,   Item::ChestLimits, Item::SaveList,
             Item::ListPaging, Item::ForestMap, Item::HoldMap, Item::HoldMapMs,
@@ -306,6 +316,11 @@ Row SettingsMenu::row(Item it) const {
            v.volumePercent > 0,
            v.volumePercent < 100);
     break;
+  case Item::SoundMode:
+    onOff("settings.label.sound_mode", !v.monoSound, "settings.value.stereo",
+          "settings.value.mono");
+    break;
+  case Item::Vibration: onOff("settings.label.vibration", v.vibration); break;
   case Item::FastForwardAudio:
     onOff("settings.label.ff_audio", !v.fastForwardMute, "settings.value.ff_play",
           "settings.value.ff_mute");
@@ -410,6 +425,8 @@ void SettingsMenu::change(Item it, int d) {
     break;
   }
   case Item::FastForwardAudio: v.fastForwardMute = right; break;
+  case Item::SoundMode: v.monoSound = right; break;
+  case Item::Vibration: v.vibration = !right; break;
   case Item::Confirm: v.confirmModern = !right; break;
   case Item::Chest: v.chestInstant = !right; break;
   case Item::ChestLimits: v.chestModern = right; break;
@@ -441,9 +458,14 @@ void SettingsMenu::handle(Action a) {
     return;
   case Action::PrevPage:
   case Action::NextPage: {
+    // The next page that has rows (the Controller page is empty where the
+    // game's vibration flag can't be reached).
     const int n = static_cast<int>(Category::Count);
-    const int c = (static_cast<int>(category_) + (a == Action::NextPage ? 1 : n - 1)) % n;
-    category_ = static_cast<Category>(c);
+    int c = static_cast<int>(category_);
+    do {
+      c = (c + (a == Action::NextPage ? 1 : n - 1)) % n;
+      category_ = static_cast<Category>(c);
+    } while (items().empty());
     cursor_ = 0;
     return;
   }
@@ -490,6 +512,8 @@ std::string SettingsMenu::help(Item it) const {
   case Item::BfiWarning: return "";
   case Item::Volume: return tr("settings.help.volume");
   case Item::FastForwardAudio: return tr("settings.help.ff_audio");
+  case Item::SoundMode: return tr("settings.help.sound_mode");
+  case Item::Vibration: return tr("settings.help.vibration");
   case Item::Confirm: return tr("settings.help.confirm");
   case Item::Chest: return tr("settings.help.chest");
   case Item::SaveList: return tr("settings.help.save_list");
@@ -519,8 +543,19 @@ View SettingsMenu::view(const FirstBootIcons &icons) const {
   View v;
   v.title = tr("settings.title");
   v.heading = categoryName(category_);
-  v.pageInfo = fmt::format("{}/{}", static_cast<int>(category_) + 1,
-                           static_cast<int>(Category::Count));
+  {
+    int shown = 0, at = 0;
+    SettingsMenu probe = *this;
+    for (int c = 0; c < static_cast<int>(Category::Count); ++c) {
+      probe.category_ = static_cast<Category>(c);
+      if (probe.items().empty())
+        continue;
+      ++shown;
+      if (static_cast<Category>(c) == category_)
+        at = shown;
+    }
+    v.pageInfo = fmt::format("{}/{}", at, shown);
+  }
   const std::vector<Item> its = items();
   for (Item it : its)
     v.rows.push_back(row(it));
