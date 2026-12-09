@@ -170,8 +170,8 @@ scanline_strength = 0.5
 crt_curvature = 0
 # "crt" only: phosphor glow, from 0 (off) to 1: bright light blooms into the
 # glass around it and fades over a few pictures (a short trail behind bright
-# moving things). Default 0.3; PS1_CRT_GLOW overrides it.
-crt_glow = 0.3
+# moving things). Default 0.15; PS1_CRT_GLOW overrides it.
+crt_glow = 0.15
 # Overscan: "on" hides the border a TV's frame covered (8 columns at each
 # side, 4 lines top and bottom of the 320-wide picture) and scales the rest
 # up to fill, never stretched; in widescreen only the top and bottom, and

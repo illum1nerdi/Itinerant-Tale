@@ -121,8 +121,8 @@ struct FilterParams {
   bool overscan = false;
 };
 
-/// The Phosphor glow setting's default: a light glow.
-constexpr float kCrtGlowDefault = 0.3f;
+/// The Phosphor glow setting's default: a faint glow (0.3 was a bit too bloomy).
+constexpr float kCrtGlowDefault = 0.15f;
 /// The afterglow's per-picture decay, in the presenters' gamma-encoded
 /// colour (0 when the glow is off): the history at a pixel is multiplied by
 /// this each new picture, and the screen shows max(picture, history).

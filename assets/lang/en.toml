@@ -106,7 +106,7 @@ body2 = "Fill screen: the 4:3 picture as large as the screen allows. Neither one
 
 [first_boot.filter]
 heading = "Screen filter"
-body = "How should the picture look? Move over each one to see it on this screen, then pick one."
+body = "How should the picture look? Each change shows on this screen at once."
 
 [first_boot.curvature]
 label = "Curvature"
@@ -115,7 +115,7 @@ label = "Curvature"
 heading = "Storage chest"
 body1 = "Classic: the PS1's limits (32 weapons, 64 blades, 192 gems, 256 items, ...)."
 body2 = "Modern: twice the room. The second half is kept in its own file beside the memory card."
-footnote = "* A savegame using a Modern chest can't be exported to other versions of the game."
+footnote = "* Only items in the extra storage can't be exported to other versions of the game."
 modern = "Modern *"
 
 [first_boot.calibration]

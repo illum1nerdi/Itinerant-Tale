@@ -1546,7 +1546,7 @@ shots = 40
 from_save = "opening"
 input = "wait:0x800F196C=1/3000:triangle@45,+100:circle/10,+150:l3/1"
 env = ["PS1_FIRST_BOOT=1", "PS1_SHOT_WINDOW=1",
-       "PS1_FIRST_BOOT_SCRIPT=down,down,right,down,confirm,down,confirm,down,down,down,down,down,down,confirm,confirm,down,down,confirm"]
+       "PS1_FIRST_BOOT_SCRIPT=down,right,down,confirm,down,down,confirm,confirm,down,down,confirm"]
 expect = ['\[firstboot\] done', '\[display\] aspect ratio 16:9 \(428 wide\) from First Boot',
           'lines vblank (?:[6-9]|\d{2})\d\d: \d{4,} 3D, \d{1,2} 2D, [1-9]\d* battle-sphere']
 allow = ['wait:0x800F196C=1/3000:triangle@45 TIMED OUT']
@@ -1560,6 +1560,6 @@ shots = 40
 from_save = "opening"
 input = "wait:0x800F196C=1/3000:triangle@45,+100:circle/10,+150:l3/1"
 env = ["PS1_FIRST_BOOT=1", "PS1_SHOT_WINDOW=1",
-       "PS1_FIRST_BOOT_SCRIPT=down,down,down,confirm,down,confirm,down,down,down,down,down,down,confirm,confirm,down,down,confirm"]
+       "PS1_FIRST_BOOT_SCRIPT=down,down,confirm,down,down,confirm,confirm,down,down,confirm"]
 expect = ['\[firstboot\] done', 'vsync=\d+ down l3']
 forbid = ['aspect ratio .* from First Boot', 'lines vblank']

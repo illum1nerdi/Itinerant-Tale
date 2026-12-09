@@ -38,6 +38,7 @@ struct FirstBootChoices {
   std::optional<gpu::ScreenFilter> filter;
   gpu::VideoSignal signal = gpu::VideoSignal::Rgb;
   float crtCurvature = 0.0f;
+  float crtGlow = gpu::kCrtGlowDefault; // phosphor glow, 0..1 (CRT only)
   bool confirmModern = true;
   bool chestModern = false;
   float brightness = 0.0f;
@@ -74,6 +75,11 @@ public:
   };
 
   explicit FirstBootMenu(FirstBootChoices initial);
+
+  /// Mid-game (Settings > "Run First Boot again"): the aspect the running
+  /// game was started with. A different pick shows Settings' "(on restart)"
+  /// note, as the aspect only changes at the next start. -1: no note.
+  void setActiveAspect(int a) { activeAspect_ = a; }
 
   void handle(Action a);
 
@@ -118,6 +124,7 @@ private:
   const std::vector<Still> *stills_ = nullptr;
   int still_ = 0;
   Page page_ = Page::Scaling;
+  int activeAspect_ = -1;
   int cursor_ = 0;
   bool save_ = false, finished_ = false;
 };

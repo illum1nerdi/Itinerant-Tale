@@ -1603,6 +1603,7 @@ static ps1::ui::FirstBootChoices currentChoices() {
     c.filter = fs.current();
   c.signal = fs.currentSignal();
   c.crtCurvature = fs.crtCurvature.load(std::memory_order_relaxed);
+  c.crtGlow = fs.crtGlow.load(std::memory_order_relaxed);
   c.aspect = fs.aspectRatio.load(std::memory_order_relaxed);
   c.confirmModern = g_bindings.confirmSwap;
   c.chestModern = g_chestLimits == "modern";
@@ -1640,6 +1641,7 @@ static void applyChoices(const ps1::ui::FirstBootChoices &c, const ChoicesOrigin
   fs.set(c.filter.value_or(origin.filter));
   fs.setSignal(c.signal);
   fs.crtCurvature.store(c.crtCurvature, std::memory_order_relaxed);
+  fs.crtGlow.store(c.crtGlow, std::memory_order_relaxed);
   fs.brightness.store(c.brightness, std::memory_order_relaxed);
   fs.gamma.store(c.gamma, std::memory_order_relaxed);
   g_volume = c.volumePercent == origin.initial.volumePercent
@@ -1669,6 +1671,8 @@ static void storeChoices(const ps1::ui::FirstBootChoices &c,
     g_settings.set("display", "signal", std::string(ps1::gpu::videoSignalName(c.signal)));
   if (c.crtCurvature != before.crtCurvature)
     g_settings.set("display", "crt_curvature", num(c.crtCurvature));
+  if (c.crtGlow != before.crtGlow)
+    g_settings.set("display", "crt_glow", num(c.crtGlow));
   if (c.brightness != before.brightness)
     g_settings.set("display", "brightness", num(c.brightness));
   if (c.gamma != before.gamma)
@@ -2375,10 +2379,13 @@ static void *nativeWindowHandle() {
 // the setup pages (false: only the game-files page, then into the game).
 static bool runFirstBoot(ps1::gpu::Presenter &renderer,
                          std::vector<SDL_GameController *> &gamepads,
-                         const GameFilesNeed *files = nullptr, bool firstBoot = true) {
+                         const GameFilesNeed *files = nullptr, bool firstBoot = true,
+                         bool midGame = false) {
   fmt::print("[firstboot] showing the First Boot menu ({})\n", g_settings.path().string());
   const ps1::ui::FirstBootChoices initial = currentChoices();
   ps1::ui::FirstBootMenu fb(initial);
+  if (midGame) // the wide buffers are set at start-up: Settings' own note
+    fb.setActiveAspect(static_cast<int>(ps1::gpu::widescreen()));
   std::vector<ps1::ui::Still> stills;
   if (!files) {
     stills = firstBootStills(g_firstBootDisc);
@@ -3759,7 +3766,7 @@ static bool runSettingsMenu(ps1::gpu::Presenter &renderer,
     }
     if (sm.takeFirstBootRequest()) {
       fmt::print("[settings] running First Boot again\n");
-      if (!runFirstBoot(renderer, gamepads)) {
+      if (!runFirstBoot(renderer, gamepads, nullptr, true, true)) {
         closed = true; // the window was closed
         return;
       }
@@ -5110,9 +5117,15 @@ int main(int argc, char *argv[]) {
         return 0;
       }
     }
-    if (showFirstBoot && !std::getenv("PS1_ASPECT")) {
-      // The aspect chosen on First Boot starts with the game: the guest has
-      // not run yet, so the wide buffers and the GTE squeeze can still be set.
+    // The aspect chosen on First Boot starts with the game: the guest has not
+    // run yet, so the wide buffers and the GTE squeeze can still be set. A
+    // usable PS1_ASPECT (non-empty and parsing: the start-up test) wins.
+    const bool aspectEnv = [] {
+      const char *e = std::getenv("PS1_ASPECT");
+      ps1::gpu::AspectRatio v;
+      return e && *e && ps1::gpu::parseAspect(e, v);
+    }();
+    if (showFirstBoot && !aspectEnv) {
       const auto a = static_cast<ps1::gpu::AspectRatio>(
           ps1::gpu::filterSettings().aspectRatio.load(std::memory_order_relaxed));
       if (a != ps1::gpu::widescreen()) {
@@ -5120,6 +5133,17 @@ int main(int argc, char *argv[]) {
         gpu.setWidescreen(ps1::gpu::wideWidth());
         fmt::print("[display] aspect ratio {} ({} wide) from First Boot\n", ps1::gpu::aspectName(a),
                    ps1::gpu::wideWidth());
+        applyTouchControls(); // the touch buttons follow the picture's width
+        // Windowed: the window takes the wide picture's size, as at start-up.
+        if (g_hostWindow && ps1::gpu::filterSettings().currentWindowMode() ==
+                                ps1::gpu::WindowMode::Windowed) {
+          const auto ws = windowSizeFor(g_hostWindow, g_windowUserScale, g_windowLeftThird,
+                                        &g_windowDpiScale);
+          SDL_SetWindowSize(g_hostWindow, ws.w, ws.h);
+          if (!g_windowLeftThird)
+            SDL_SetWindowPosition(g_hostWindow, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+          fmt::print("[display] window {}x{} for the wide picture\n", ws.w, ws.h);
+        }
       }
     }
     if (!showFirstBoot && !gate.done) {

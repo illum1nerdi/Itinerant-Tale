@@ -171,6 +171,11 @@ struct Row {
   bool canLeft = true;     // Picker: arrows lit
   bool canRight = true;
   bool enabled = true;
+  /// Drawn at the bottom of the panel (above the footnote), set apart from
+  /// the option rows by a divider and a gap: "Continue", "Start the game".
+  /// Pinned rows come last in `rows`; the cursor still moves through them in
+  /// order.
+  bool pinned = false;
   /// An icon before the label, and cells of icons at the right (each a
   /// fixed width, matching `View::columnHeads`).
   RowIcon labelIcon;

@@ -93,8 +93,12 @@ void FirstBootMenu::enterPage(Page p) {
   page_ = p;
   live_ = chosen_;
   switch (p) {
-  case Page::Scaling: cursor_ = chosen_.scaling == gpu::Scaling::Integer ? 0 : 1; break;
-  case Page::Filter: cursor_ = chosen_.filter ? filterIndex(*chosen_.filter) : -1; break;
+  case Page::Scaling: cursor_ = 0; break;
+  case Page::Filter:
+    cursor_ = 0;
+    if (!live_.filter) // the picker starts on the default (Sharp pixels), shown at once
+      live_.filter = kFilters[0];
+    break;
   case Page::Chest: cursor_ = chosen_.chestModern ? 1 : 0; break;
   case Page::Calibration: cursor_ = 0; break;
   }
@@ -104,31 +108,17 @@ void FirstBootMenu::enterPage(Page p) {
 // seen on this screen).
 void FirstBootMenu::preview() {
   live_ = chosen_;
+  if (page_ == Page::Filter && !live_.filter)
+    live_.filter = kFilters[0];
   if (cursor_ < 0)
     return;
   switch (page_) {
-  case Page::Scaling:
-    if (cursor_ < 2)
-      live_.scaling = cursor_ == 0 ? gpu::Scaling::Integer : gpu::Scaling::Fit;
-    break;
-  case Page::Filter:
-    if (cursor_ < 5)
-      live_.filter = kFilters[cursor_];
-    break;
   default: break;
   }
 }
 
 void FirstBootMenu::choose(int row) {
   switch (page_) {
-  case Page::Scaling:
-    if (row < 2)
-      chosen_.scaling = row == 0 ? gpu::Scaling::Integer : gpu::Scaling::Fit;
-    break;
-  case Page::Filter:
-    if (row < 5)
-      chosen_.filter = kFilters[row];
-    break;
   case Page::Chest: chosen_.chestModern = row == 1; break;
   default: break;
   }
@@ -157,27 +147,32 @@ std::vector<Row> FirstBootMenu::rows() const {
     Row row;
     row.kind = Row::Kind::Action;
     row.label = tr(labelId);
+    row.pinned = true; // Continue / Start the game: the panel's bottom, set apart
     r.push_back(row);
   };
   switch (page_) {
   case Page::Scaling:
-    choice("video.scaling.integer", chosen_.scaling == gpu::Scaling::Integer);
-    choice("video.scaling.fill", chosen_.scaling == gpu::Scaling::Fit);
+    picker("settings.label.scaling",
+           tr(chosen_.scaling == gpu::Scaling::Integer ? "video.scaling.integer" : "video.scaling.fill"),
+           chosen_.scaling != gpu::Scaling::Integer, chosen_.scaling == gpu::Scaling::Integer);
     picker("settings.label.aspect", aspectLabel(chosen_.aspect), chosen_.aspect > 0,
            chosen_.aspect < 3);
     action("common.continue");
     break;
-  case Page::Filter:
-    for (int i = 0; i < 5; ++i)
-      choice(kFilterIds[i], chosen_.filter == kFilters[i]);
+  case Page::Filter: {
+    const int fi = filterIndex(chosen_.filter.value_or(kFilters[0]));
+    picker("preview.filter", tr(kFilterIds[fi]), fi > 0, fi < 4);
     picker("preview.signal", tr(kSignalIds[signalIndex(chosen_.signal)]),
            signalIndex(chosen_.signal) > 0, signalIndex(chosen_.signal) < 4);
     if (chosen_.filter == ScreenFilter::Crt)
       picker("first_boot.curvature.label", tenths(chosen_.crtCurvature, false),
              chosen_.crtCurvature > 0.05f, chosen_.crtCurvature < 0.95f);
+    if (chosen_.filter == ScreenFilter::Crt)
+      picker("settings.label.glow", tenths(chosen_.crtGlow, false), chosen_.crtGlow > 0.05f,
+             chosen_.crtGlow < 0.95f);
     action("common.continue");
-    r.back().enabled = chosen_.filter.has_value(); // a filter has to be picked
     break;
+  }
   case Page::Chest:
     choice("common.classic", !chosen_.chestModern);
     choice("first_boot.chest.modern", chosen_.chestModern);
@@ -210,12 +205,19 @@ void FirstBootMenu::handle(Action a) {
         rs[cursor_].kind != Row::Kind::Picker)
       return;
     const int d = a == Action::Left ? -1 : +1;
-    if (page_ == Page::Scaling) {
+    if (page_ == Page::Scaling && cursor_ == 0) {
+      chosen_.scaling = d < 0 ? gpu::Scaling::Integer : gpu::Scaling::Fit;
+    } else if (page_ == Page::Scaling) {
       chosen_.aspect = std::clamp(chosen_.aspect + d, 0, 3);
-    } else if (page_ == Page::Filter && cursor_ == 5) {
+    } else if (page_ == Page::Filter && cursor_ == 0) {
+      const int fi = filterIndex(chosen_.filter.value_or(kFilters[0]));
+      chosen_.filter = kFilters[std::clamp(fi + d, 0, 4)];
+    } else if (page_ == Page::Filter && cursor_ == 1) {
       chosen_.signal = kSignals[std::clamp(signalIndex(chosen_.signal) + d, 0, 4)];
-    } else if (page_ == Page::Filter) {
+    } else if (page_ == Page::Filter && cursor_ == 2) {
       chosen_.crtCurvature = gpu::stepTenths(chosen_.crtCurvature, d);
+    } else if (page_ == Page::Filter) {
+      chosen_.crtGlow = gpu::stepTenths(chosen_.crtGlow, d);
     } else if (page_ == Page::Calibration && cursor_ == 0) {
       chosen_.brightness =
           gpu::stepTenthsIn(chosen_.brightness, d, gpu::kBrightnessMin, gpu::kBrightnessMax);
@@ -223,7 +225,7 @@ void FirstBootMenu::handle(Action a) {
       chosen_.gamma = gpu::stepTenthsIn(chosen_.gamma, d, gpu::kGammaMin, gpu::kGammaMax);
     }
     save_ = true;
-    live_ = chosen_;
+    preview();
     return;
   }
   case Action::Confirm: {
@@ -234,7 +236,7 @@ void FirstBootMenu::handle(Action a) {
       choose(cursor_);
       if (page_ == Page::Chest) { // two choices and nothing else: on to the next page
         enterPage(Page::Calibration);
-      } else { // its pickers and Continue follow on the same page
+      } else { // its picker and Continue follow on the same page
         live_ = chosen_;
         preview();
       }
@@ -242,6 +244,10 @@ void FirstBootMenu::handle(Action a) {
     }
     if (kind == Row::Kind::Picker)
       return; // Left/Right change a value
+    if (page_ == Page::Filter && !chosen_.filter) { // Continue on the shown default
+      chosen_.filter = kFilters[0];
+      save_ = true;
+    }
     if (page_ == Page::Calibration) { // "Start the game"
       finished_ = true;
       live_ = chosen_;
@@ -280,7 +286,6 @@ View FirstBootMenu::view(const FirstBootIcons &icons, const IconAtlas *atlas,
   // The game's stills when the disc gave us some (L2/R2 flip them), else
   // the procedural scene.
   const Still *still = showsStill() ? &(*stills_)[still_] : nullptr;
-  const int sceneW = still ? kStillW + 4 : 104;
   // Pages with value rows ("Brightness < +0.0 >") keep more room for them.
   const int pickerSceneW = still ? 124 : 104;
   auto scenePreview = [still](Canvas &c, int x, int y, int w, int h) {
@@ -294,6 +299,10 @@ View FirstBootMenu::view(const FirstBootIcons &icons, const IconAtlas *atlas,
     v.heading = tr("first_boot.scaling.heading");
     v.body = {tr("first_boot.welcome.text"), tr("first_boot.scaling.body1"),
               tr("first_boot.scaling.body2")};
+    // Mid-game the aspect changes at the next start: Settings' note, as a
+    // footnote (the row's value has no room for it beside the preview).
+    if (activeAspect_ >= 0 && chosen_.aspect != activeAspect_)
+      v.footnote = tr("settings.label.aspect") + tr("settings.value.on_restart");
     v.previewW = 104;
     const int wideW = gpu::aspectWideWidth(static_cast<gpu::AspectRatio>(live_.aspect));
     v.preview = [wideW](Canvas &c, int x, int y, int w, int h) {
@@ -304,7 +313,7 @@ View FirstBootMenu::view(const FirstBootIcons &icons, const IconAtlas *atlas,
   case Page::Filter:
     v.heading = tr("first_boot.filter.heading");
     v.body = {tr("first_boot.filter.body")};
-    v.previewW = sceneW;
+    v.previewW = pickerSceneW; // the rows (label, value, arrows) need the room
     v.preview = scenePreview;
     break;
   case Page::Chest:
