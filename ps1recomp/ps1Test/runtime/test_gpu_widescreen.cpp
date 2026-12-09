@@ -471,11 +471,13 @@ TEST_F(GpuWidescreenTest, LiveSwitchKeepsTheWidePicture) {
 
 // The battle targeting sphere: green 0x42 segments with one GTE output end and
 // one stepped-off end (GPU::lineNeighbour). The stepped-off end is unsqueezed
-// about OFX; the colour signature keeps HUD lines out.
+// from the matched end; the colour signature keeps HUD lines out.
 TEST_F(GpuWidescreenTest, BattleSphereSegmentWithOneProjectedEndIsThreeD) {
   start();
   gtetag::setOn(true);
-  gtetag::g_lastOfx = 160;
+  gpu.writeGP0(0x02000000); // a clear across the buffer: the margins count
+  gpu.writeGP0(xy(0, 0));
+  gpu.writeGP0(xy(320, 240));
   gtetag::record(xy(100, 50), 50); // squeezed (320/428) from unsqueezed 50
   const uint32_t green = 0x114411;
   auto line = [&](uint32_t colour, uint32_t a, uint32_t b) {
@@ -487,8 +489,30 @@ TEST_F(GpuWidescreenTest, BattleSphereSegmentWithOneProjectedEndIsThreeD) {
   EXPECT_TRUE(gpu.lastPrimitiveWas3D());
   line(green, xy(110, 50), xy(100, 50)); // either way round
   EXPECT_TRUE(gpu.lastPrimitiveWas3D());
-  line(0x0000FF, xy(100, 50), xy(110, 50)); // not the sphere's colour: 2D
+  line(green, xy(200, 90), xy(210, 90)); // no end projected: 2D
   EXPECT_FALSE(gpu.lastPrimitiveWas3D());
-  line(green, xy(200, 80), xy(210, 80)); // no end projected: 2D
+  // Where the free end lands, from the matched end (not from any OFX): a
+  // second matched point, projected about OFX 100 (200 -> 233), with the
+  // free end 10 squeezed pixels to its left: 13 wide pixels (428/320).
+  gtetag::record(xy(200, 80), 233);
+  line(green, xy(200, 80), xy(190, 80));
+  EXPECT_TRUE(gpu.lastPrimitiveWas3D());
+  flip();
+  gpu.snapshotDisplayBuffer();
+  const int m = (428 - 320) / 2;
+  // First line: 50 .. 63 (not the 4:3 100 .. 110).
+  EXPECT_NE(wideAt(gpu, 55 + m, 50), 0u);
+  EXPECT_NE(wideAt(gpu, 62 + m, 50), 0u);
+  EXPECT_EQ(wideAt(gpu, 70 + m, 50), 0u);
+  EXPECT_EQ(wideAt(gpu, 105 + m, 50), 0u);
+  // Second: 220 .. 233 (not 190 .. 200).
+  EXPECT_NE(wideAt(gpu, 225 + m, 80), 0u);
+  EXPECT_NE(wideAt(gpu, 232 + m, 80), 0u);
+  EXPECT_EQ(wideAt(gpu, 195 + m, 80), 0u);
+  EXPECT_EQ(wideAt(gpu, 215 + m, 80), 0u);
+  // The 2D line stays at its 4:3 place (centred).
+  EXPECT_NE(wideAt(gpu, 205 + m, 90), 0u);
+  // Not the sphere's colour (drawn after the snapshot): 2D.
+  line(0x0000FF, xy(100, 50), xy(110, 50));
   EXPECT_FALSE(gpu.lastPrimitiveWas3D());
 }

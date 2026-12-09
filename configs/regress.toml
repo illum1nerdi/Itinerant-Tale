@@ -1409,7 +1409,7 @@ input = "wait:0x800F196C=1/3000:triangle@45,+100:circle/10,+150:l3/1"
 env = ["PS1_ASPECT=16:9"]
 # The sphere is chains of 0x42 line segments whose one end is a GTE output and
 # the other a point the game steps off it: they must be placed as 3D
-# (unsqueezed about OFX, GPU::lineNeighbour) or the sphere is drawn squeezed
+# (unsqueezed from the matched end, GPU::lineNeighbour) or the sphere is drawn squeezed
 # (~80% of the wide pass's line segments were 2D before). After the sphere
 # is up (VBlank 600+) at most two digits of segments per 300 VBlanks are 2D,
 # and the recovered ones are counted.

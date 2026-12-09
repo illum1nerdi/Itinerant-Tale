@@ -416,7 +416,6 @@ void GTE::doRTPS(CPUContext *ctx, uint8_t vecIdx, bool sf, bool lm,
     // about OFX (1/1 at 4:3), and remember the word with its original X.
     const int64_t ofx = static_cast<int64_t>(static_cast<int32_t>(ctx->cop2c[GTE_OFX]));
     const int64_t origFull = sx, orig = sx >> 16;
-    ps1::gpu::gtetag::g_lastOfx = static_cast<int32_t>(ofx >> 16);
     if (ps1::gpu::gtetag::g_squeezeNum != ps1::gpu::gtetag::g_squeezeDen)
       sx = ofx + (sx - ofx) * ps1::gpu::gtetag::g_squeezeNum / ps1::gpu::gtetag::g_squeezeDen;
     pushSXY(ctx, static_cast<int32_t>(sx >> 16), static_cast<int32_t>(sy >> 16));

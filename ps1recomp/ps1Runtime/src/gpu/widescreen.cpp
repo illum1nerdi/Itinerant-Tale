@@ -68,8 +68,6 @@ namespace gtetag {
 
 bool g_on = false;
 int32_t g_squeezeNum = 1, g_squeezeDen = 1;
-int32_t g_lastOfx = 160;
-
 namespace {
 // Open addressing, a few probes; an entry matches while it is at most
 // kMaxAge VBlanks old: the game builds a frame's ordering table during one

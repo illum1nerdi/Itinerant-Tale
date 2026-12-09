@@ -2969,7 +2969,7 @@ void GPU::onVBlank() {
   if (wideActive() && vblanks_ % 300 == 0 && (wideLines3D_ || wideLines2D_)) {
     fmt::print(stderr, "[widescreen] lines vblank {}: {} 3D, {} 2D, {} battle-sphere spans unsqueezed\n", vblanks_,
                wideLines3D_, wideLines2D_, sphereSpans_);
-    wideLines3D_ = wideLines2D_ = 0;
+    wideLines3D_ = wideLines2D_ = sphereSpans_ = 0;
   }
   modelrep::gtecap::tick();
   modelDrawn_.clear();
@@ -5333,7 +5333,7 @@ void GPU::configureWide() {
 // (it is a pixel or a few away), so classify() calls the line 2D and the
 // sphere was drawn squeezed in the wide picture (a never-stretch violation).
 // The other end is linear in the GTE's squeezed X, so it is unsqueezed about
-// OFX directly. Only this colour signature gets the one-end rule: a 3D scene
+// the matched end. Only this colour signature gets the one-end rule: a 3D scene
 // covers most screen positions, so one matching end alone would catch HUD
 // lines by chance.
 void GPU::lineNeighbour(uint32_t opcode, uint32_t cmdWord, const uint32_t *words) {
@@ -5353,8 +5353,10 @@ void GPU::lineNeighbour(uint32_t opcode, uint32_t cmdWord, const uint32_t *words
   if (!sq[ok])
     return;
   const int x = (static_cast<int16_t>(words[miss] & 0xFFFF) << 21) >> 21;
-  const int ofx = gtetag::g_lastOfx;
-  ox[miss] = ofx + (x - ofx) * gtetag::g_squeezeDen / gtetag::g_squeezeNum;
+  // Relative to the matched end: the squeeze is linear in X, so the distance
+  // between two points scales by den / num whatever OFX is.
+  const int xo = (static_cast<int16_t>(words[ok] & 0xFFFF) << 21) >> 21;
+  ox[miss] = ox[ok] + (x - xo) * gtetag::g_squeezeDen / gtetag::g_squeezeNum;
   prim3D_ = true;
   primSqueezed_ = true;
   wideMapN_ = 0;
