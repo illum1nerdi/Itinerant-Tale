@@ -376,7 +376,7 @@ Order matters here. Reach gameplay first, then do controller support **before an
        - Later the hardware renderer moves rasterizing onto the graphics card entirely.
        - Within the software rasterizer, split large primitives by scanline bands across worker threads.
     2. **SPU mixing** on a worker, ahead of the audio callback, fed by register writes timestamped in cycles. **Measured 2026-12-09: not needed.** The mixer already runs on the audio callback thread with a timestamped write queue; `spu` is 0.18-0.23 ms per VBlank (1%) at 1x and ~0.02 ms at max speed, so the game thread gains nothing (`docs/notes/performance.md`, "SPU on a worker").
-    3. **MDEC decode** on a worker, with the DMA completing when the frame is ready.
+    3. **MDEC decode** on a worker, with the DMA completing when the frame is ready. **Measured 2026-12-09: not needed.** `mdec` is 0.3 ms per VBlank (2% of the frame; p95 1.6, max 2.9 ms) at 1x during the intro movie, 0.02 ms at max speed, and 0 outside movies; the movie's larger cost is the guest's CD/XA and copy work (2.3 ms), which an MDEC worker would not move (`docs/notes/performance.md`, "MDEC on a worker").
     4. **CD reads and image decoding** (CHD/ECM) prefetched on a worker.
   - **Keep determinism:** lockstep, regress and save states must give identical results with threading on and off. Every worker change needs a `reviewer` pass (threading).
   - *Done when:* the profile is logged; there is a measured speed-up from the threaded GPU on the desktop and on a handheld-class CPU; and regress gives identical results threaded and unthreaded.
