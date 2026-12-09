@@ -1405,9 +1405,8 @@ static constexpr uint32_t SCANLINES_PER_FRAME = 263;  // NTSC
 // stop the runtime gracefully -- giving the main loop a chance to dump VRAM
 // before the OS reaps us.
 // Stall sampler (PS1_STALL_SAMPLE)
-// No gdb/perf here, but every recompiled MIPS function is a real C++ function
-// with an exported symbol, so a backtrace taken on the game thread names the
-// func_XXXXXXXX it is stuck in.  A watchdog thread pokes SIGPROF at it and
+// No gdb/perf here, so a backtrace taken on the game thread names the host
+// (interpreter) functions it is stuck in.  A watchdog thread pokes SIGPROF at it and
 // prints what the handler captured.
 #if PS1_HAVE_POSIX_SIGNALS
 static void *g_stallFrames[32];
@@ -4911,7 +4910,7 @@ int main(int argc, char *argv[]) {
 
   // Which release is this? A known Vagrant Story serial that isn't the base
   // (USA) release runs on the interpreter with generated/<serial>.toml as its
-  // metadata and address table: the recompiled code and every hook address
+  // metadata and address table: the game code and every hook address
   // are the USA build's (runtime/release.h, docs/notes/international.md).
   // Another game, or no disc: the base release, nothing gated.
   if (fs.image()) {
@@ -4963,7 +4962,7 @@ int main(int argc, char *argv[]) {
 
   // The boot EXE. With the config's exe_path (a dev copy, extracted/) and a
   // mounted disc that is one of the known dumps' releases ([disc]
-  // known_dumps: the release the code was recompiled from), it is read from
+  // known_dumps: the release the game code comes from), it is read from
   // the disc image itself, so the image alone is enough; the file is the
   // fallback. Another release, another game, or a game without a dump table
   // keeps the config's file. An EXE given on the command line is used as given.
@@ -5016,7 +5015,7 @@ int main(int argc, char *argv[]) {
   // Apply [memory_init] pre-initialization
   // Some games need specific PS1 RAM locations pre-initialized before the
   // game code runs (e.g., PsyQ BSS pointer tables that CdInit would normally
-  // set up but can't due to bootstrap timing in the recompiled environment).
+  // set up but can't due to bootstrap timing in the HLE environment).
   if (!config_path.empty()) {
     try {
       auto cfg = toml::parse(config_path);
@@ -5142,7 +5141,7 @@ int main(int argc, char *argv[]) {
   // BSS mirror addresses (per-game polling slots)
   // Phase 2.2 retired the per-game VBlank counter BSS slot in favor of
   // `psyq_state().vsyncCounter` (atomic).  PsyQ HLE reads the singleton.
-  // BUT: recompiled native MIPS code can poll the legacy BSS address
+  // BUT: guest MIPS code can poll the legacy BSS address
   // directly (`MEM_READ32(0x801CF2CC)` in Rayman) -- without a write-
   // through, those polls observe 0 forever and the game thread spins.
   //
@@ -5230,7 +5229,7 @@ int main(int argc, char *argv[]) {
   // pad state) and are out of scope for 3.2.
   //
   // BSS mirror (`vblankCounterMirror`): when set via `[bss_mirrors]`, also
-  // write-through to a PS1 RAM address so recompiled MIPS code that polls
+  // write-through to a PS1 RAM address so guest MIPS code that polls
   // the legacy slot directly keeps working -- see comment block above.
   const bool watchGlobals = std::getenv("PS1_WATCH_GLOBALS") != nullptr;
   const uint32_t autoStartVsync =
@@ -5256,7 +5255,7 @@ int main(int argc, char *argv[]) {
     return comma ? static_cast<uint32_t>(std::strtoul(comma + 1, nullptr, 10)) : 0xFFFFFFFFu;
   }();
   // `PS1_METRICS=<period>` prints a per-<period>-VBlank delta panel: how many
-  // yield points the recompiled code hit, how many reached the drain slow
+  // yield points the guest code hit, how many reached the drain slow
   // path, how many were refused as re-entrant, and where dispatched callback
   // time actually went.  One run answers "is the drain the bottleneck", "is a
   // callback being dispatched in a burst" and "which callback is slow" at
@@ -5345,7 +5344,7 @@ int main(int argc, char *argv[]) {
   //
   // This used to be a 60 Hz thread of its own.  That put the host clock, the
   // pad-buffer refresh and the VRAM snapshot on a different thread from the
-  // recompiled code, and the resulting race corrupted ~180 KB of guest globals
+  // guest code, and the resulting race corrupted ~180 KB of guest globals
   // in a single frame in roughly one run out of four.  It was a Heisenbug:
   // adding any work at all to that thread made it vanish, which is why every
   // probe aimed at it came back clean.  RecompOne -- the reference runtime that
@@ -6696,7 +6695,7 @@ int main(int argc, char *argv[]) {
   // `PS1_WRITE_LOG=<guest addr>[,<max>]`: log every CPU write to that word
   // (value, size, host stack). On Windows the frames print as offsets from
   // the exe base, like the stall sampler, so tools/symbolize.py names the
-  // recompiled guest function that wrote it.
+  // host function that wrote it.
   if (const char *spec = std::getenv("PS1_WRITE_LOG")) {
     const uint32_t addr = static_cast<uint32_t>(std::strtoul(spec, nullptr, 16));
     const char *comma = std::strchr(spec, ',');
@@ -6923,8 +6922,7 @@ int main(int argc, char *argv[]) {
   // Windows stall sampler: suspend the game thread, unwind its stack from
   // the captured context with the x64 unwind tables, and print each frame as
   // an offset from the exe's base. tools/symbolize.py turns the offsets into
-  // recompiled function names (func_XXXXXXXX / overlay_*), so a hang names
-  // the guest loop it is in.
+  // host function names.
   if (const char *everyMs = std::getenv("PS1_STALL_SAMPLE")) {
     const long periodMs = std::max(200L, std::strtol(everyMs, nullptr, 10));
     // An owned duplicate: once the game thread exits, SuspendThread fails

@@ -1,11 +1,11 @@
 ---
 name: smoke-runner
-description: Builds and runs ItinerantTale.exe for a fixed time, then reports how far the game got (status, error census, screenshot evidence). Use after any runtime or recompiler change to verify progress or catch regressions without flooding the caller's context with logs.
+description: Builds and runs ItinerantTale.exe for a fixed time, then reports how far the game got (status, error census, screenshot evidence). Use after any runtime change to verify progress or catch regressions without flooding the caller's context with logs.
 tools: Bash, Read, Grep, Glob
 model: sonnet
 ---
 
-You verify the Vagrant Story recompilation by running it. You never edit source files.
+You verify the Vagrant Story port by running it. You never edit source files.
 
 ## How to run
 

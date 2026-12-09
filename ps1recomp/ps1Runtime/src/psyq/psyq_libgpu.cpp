@@ -342,7 +342,7 @@ void hle_libgpu_checkRECT(recomp_context *ctx) { (void)ctx; }
 //     So the routine 0x80041FDC tail-calls is _addque2 by construction.
 //   * Every caller loads that table and calls slot +0x08. LoadImage
 //     (0x80040484) passes a0 = slot +0x20 (= _dws, 0x800419E4, the address
-//     configs/crash_recomp.toml:528-529 also assigns to libgpu__dws) and
+//     the old crash_recomp.toml also assigned to libgpu__dws) and
 //     a2 = 8 = sizeof(RECT) -- exactly sys.c:280-284's `return
 //     D_800B8920->addque2(D_800B8920->dws, rect, sizeof(RECT), p)`.
 //
@@ -534,7 +534,7 @@ void psyq_register_libgpu_extras() {
   // SetDrawMode(DR_MODE *p, int dfe, int dtd, int tpage, RECT *tw):
   // DR_MODE { u_long tag; u_long code[2]; }; code[0] = GP0(E1) draw mode,
   // code[1] = GP0(E2) texture window. 5th arg (tw) travels on the stack at
-  // sp+16 (o32 ABI) -- confirmed from recompiled_out.cpp's callers of
+  // sp+16 (o32 ABI) -- confirmed from the original callers of
   // func_80041054 (SetDrawMode's HLE'd address), which write the RECT*
   // via MEM_WRITE32(ctx, ctx->r29 + 16, ...) right before the call.
   //

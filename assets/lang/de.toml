@@ -331,7 +331,6 @@ state_empty = "STANDPLATZ {slot} LEER"
 state_failed = "STAND {slot} NICHT GESPEICHERT"
 state_bad = "STAND {slot} BESCHAEDIGT"
 state_mismatch = "STAND {slot} AUS ANDERER VERSION"
-state_needs_interp = "STAENDE BRAUCHEN DEN INTERPRETER"
 state_waiting = "SPEICHERE STAND {slot}..."
 state_confirm = "ERNEUT DRUECKEN: PLATZ {slot} LADEN"
 

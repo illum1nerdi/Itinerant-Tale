@@ -100,7 +100,7 @@ uint32_t EventSystem::waitEvent(uint32_t eventId) {
   }
 
   // Not triggered yet -- on a real PS1, this would spin-wait.
-  // In our HLE, the caller (recompiled code) is in a polling loop
+  // In our HLE, the caller (guest code) is in a polling loop
   // that will call drainPendingCallbacks() before re-checking.
   return 0;
 }

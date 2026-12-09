@@ -94,8 +94,8 @@ enum COP0Reg : uint32_t {
 
 // CPU Context
 
-/// PS1 R3000A CPU state -- used by recompiled code
-/// Fields match what the InstructionEmitter and GteEmitter reference:
+/// PS1 R3000A CPU state -- used by the interpreter and HLE code
+/// The fields the interpreter and HLE code reference:
 ///   ctx->rN, ctx->hi, ctx->lo, ctx->cop0[N], ctx->cop2d[N], ctx->cop2c[N]
 struct CPUContext {
   // General Purpose Registers (r0 = always zero)

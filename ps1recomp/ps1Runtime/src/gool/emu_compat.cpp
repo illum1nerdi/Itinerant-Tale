@@ -4,8 +4,8 @@
  *
  * See `runtime/gool/emu_compat.h` for the rationale. Reads and writes go
  * through `Memory` so scratchpad / MMIO behave; native callouts go
- * through `ps1_guest_call`, which (unlike the c1c interpreter) returns
- * normally because each recompiled function is a real C++ function.
+ * through `ps1_guest_call`, which returns normally once the guest
+ * function has returned.
  */
 
 #include "runtime/cpu_exec.h"
@@ -122,7 +122,7 @@ uint32_t EMU_Invoke(uint32_t address, int argc, ...) noexcept {
   }
   va_end(ap);
 
-  // Static recomp: the target is a C++ function that returns at JR RA.
+  // The guest call returns at the target's JR RA.
   ps1_guest_call(t_rdram, ctx, address);
 
   ctx->r[29] += bytes;   // restore SP

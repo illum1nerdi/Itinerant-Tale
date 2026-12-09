@@ -78,7 +78,6 @@ const char *osdBannerText(OsdBanner banner) {
     text = ui::tr(id, {{"slot", slot}, {"when", when}});
     break;
   }
-  case OsdBanner::StateNeedsInterp: text = ui::tr("osd.state_needs_interp"); break;
   default: return "";
   }
   return text.c_str();

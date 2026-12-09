@@ -331,7 +331,6 @@ state_empty = "RANURA DE ESTADO {slot} VACIA"
 state_failed = "ESTADO {slot} NO GUARDADO"
 state_bad = "ESTADO {slot} DANADO"
 state_mismatch = "ESTADO {slot} DE OTRA VERSION"
-state_needs_interp = "LOS ESTADOS NECESITAN EL INTERPRETE"
 state_waiting = "GUARDANDO ESTADO {slot}..."
 state_confirm = "PULSA OTRA VEZ PARA CARGAR {slot}"
 
