@@ -1158,3 +1158,22 @@ to = 'down l3'
 rgb_min = [200, 150, 0]
 rgb_max = [255, 255, 110]
 min = 500
+
+[[checkpoint]]
+name = "latency-paced"
+# Latency guard (ROADMAP Phase 3 "Low latency"): PS1_LATENCY=1 with the display
+# paced (full-frame BFI makes the presenter paced even at 60 Hz) in the field.
+# The probe's "[latency] paced" lines (guest VBlank -> photon, every 10 s) must
+# show the photon on the next refresh, at most one frame queued: a median of
+# about 13 ms; a second queued frame would add 16.7 ms to every number. Bounds
+# are set well above the measurements (see PROGRESS). `serial`: framerate
+# dependent, so it runs alone after the parallel batch.
+seconds = 40
+shots = 0
+serial = true
+run_full = true
+from_save = "opening"
+input = "wait:0x800F196C=1/1500"
+env = ["PS1_LATENCY=1", "PS1_BFI=full"]
+expect = ['\[latency\] paced']
+latency = { min_lines = 2, p50_max = 16.0, p95_max = 22.0, max_max = 60.0 }
