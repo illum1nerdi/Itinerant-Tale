@@ -9,7 +9,9 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <atomic>
 #include <random>
+#include <thread>
 #include <vector>
 
 using namespace ps1::gpu;
@@ -595,4 +597,92 @@ TEST(GpuInternalResSpan, MatchesThePerSampleReference) {
     }
   }
   EXPECT_GT(drawn, 1000000u);
+}
+
+// Live switching (Settings > Video): the request applies at the next GP0
+// word, drawn blocks are resampled to the new scale, VRAM is untouched.
+TEST_F(GpuInternalResTest, LiveSwitchKeepsDrawnBlocksAndVram) {
+  gpu.setInternalRes(2);
+  gouraudTri(gpu, 0xFF0000, 0x00FF00, 0x0000FF, 50, 5, 120, 80, 20, 100);
+  flatRect(gpu, 0x00FFFF, 200, 150, 30, 20);
+  std::vector<uint8_t> before2;
+  uint32_t w = 0, h = 0;
+  ASSERT_TRUE(gpu.composeHiResDisplay(before2, w, h));
+  ASSERT_EQ(w, 640u);
+  std::vector<uint16_t> vram(1024 * 512);
+  std::memcpy(vram.data(), gpu.getVRAM(), vram.size() * 2);
+
+  gpu.requestInternalRes(4);
+  EXPECT_EQ(gpu.internalRes(), 2); // not applied until the game thread draws
+  EXPECT_EQ(gpu.wantedInternalRes(), 4);
+  gpu.writeGP0(0xE1000200); // any GP0 word
+  EXPECT_EQ(gpu.internalRes(), 4);
+  EXPECT_EQ(std::memcmp(vram.data(), gpu.getVRAM(), vram.size() * 2), 0);
+
+  std::vector<uint8_t> got4;
+  ASSERT_TRUE(gpu.composeHiResDisplay(got4, w, h));
+  ASSERT_EQ(w, 1280u);
+  ASSERT_EQ(h, 960u);
+  // 2x -> 4x is a pixel doubling of what was drawn.
+  size_t bad = 0;
+  for (int y = 0; y < 960; ++y)
+    for (int x = 0; x < 1280; ++x)
+      bad += at(got4, 1280, x, y) != at(before2, 640, x / 2, y / 2);
+  EXPECT_EQ(bad, 0u);
+
+  // Down to 2x again: the same picture back.
+  gpu.requestInternalRes(2);
+  gpu.writeGP0(0xE1000200);
+  std::vector<uint8_t> back2;
+  ASSERT_TRUE(gpu.composeHiResDisplay(back2, w, h));
+  EXPECT_EQ(w, 640u);
+  EXPECT_EQ(back2, before2);
+
+  // To 1x: no shadow. Up again: blocks show their VRAM word.
+  gpu.requestInternalRes(1);
+  gpu.writeGP0(0xE1000200);
+  EXPECT_EQ(gpu.internalRes(), 1);
+  EXPECT_FALSE(gpu.composeHiResDisplay(back2, w, h));
+  gpu.requestInternalRes(3);
+  gpu.writeGP0(0xE1000200);
+  ASSERT_TRUE(gpu.composeHiResDisplay(back2, w, h));
+  EXPECT_EQ(w, 960u);
+  EXPECT_EQ(at(back2, 960, 3 * 70 + 1, 3 * 50 + 2), rgbOf(gpu.getVRAM()[50 * 1024 + 70].raw));
+}
+
+// Drawing after a switch is drawn at the new scale.
+TEST_F(GpuInternalResTest, LiveSwitchThenDraw) {
+  gpu.requestInternalRes(3);
+  flatTri(gpu, 0x0000C0, 3, 3, 90, 20, 30, 70); // the first word applies the switch
+  EXPECT_EQ(gpu.internalRes(), 3);
+  std::vector<uint8_t> rgb;
+  uint32_t w = 0, h = 0;
+  ASSERT_TRUE(gpu.composeHiResDisplay(rgb, w, h));
+  EXPECT_EQ(w, 960u);
+  EXPECT_EQ(h, 720u);
+}
+
+// Snapshots overlapping each other (the VBlank thread's and loadState's, on
+// the game thread) while switches apply: the switch waits for both.
+TEST_F(GpuInternalResTest, SwitchWhileSnapshotsOverlap) {
+  gpu.setInternalRes(4);
+  gouraudTri(gpu, 0xFF0000, 0x00FF00, 0x0000FF, 50, 5, 120, 80, 20, 100);
+  std::atomic<bool> stop{false};
+  auto snapper = [&] {
+    while (!stop.load())
+      gpu.snapshotDisplayBuffer();
+  };
+  std::thread a(snapper), b(snapper);
+  for (int i = 0; i < 300; ++i) {
+    gpu.requestInternalRes(1 + i % 4);
+    gpu.writeGP0(0xE1000200);
+    gpu.snapshotDisplayBuffer(); // the game thread's own, as loadState does
+    gouraudTri(gpu, 0xFF0000, 0x00FF00, 0x0000FF, 50, 5, 120, 80, 20, 100);
+  }
+  stop = true;
+  a.join();
+  b.join();
+  gpu.requestInternalRes(3);
+  gpu.writeGP0(0xE1000200);
+  EXPECT_EQ(gpu.internalRes(), 3);
 }

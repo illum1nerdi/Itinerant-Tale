@@ -1177,3 +1177,33 @@ input = "wait:0x800F196C=1/1500"
 env = ["PS1_LATENCY=1", "PS1_BFI=full"]
 expect = ['\[latency\] paced']
 latency = { min_lines = 2, p50_max = 16.0, p95_max = 22.0, max_max = 60.0 }
+
+# Internal resolution switched live from the Settings menu (the "Settings" bar
+# on the COMMAND menu pauses the game; the new scale applies when it resumes).
+# Wine Cellar: 1x -> 4x -> 2x, one Settings opening each, the second entered with Circle on the bar (PS1_SETTINGS_SCRIPT
+# parts: Video page, Down x7 = Internal resolution, Right/Left, Back). The
+# runtime logs each request; PS1_SHOT_WINDOW=1 writes win_*.ppm shots.
+[[checkpoint]]
+name = "internal-res-live"
+run_full = true
+seconds = 40
+shots = 60
+from_save = "wine-cellar"
+input = """wait:0x800F51C0=0/1500:triangle@45,+90:down,+30:down,+30:down,+30:down,+30:down,+30:down,+30:down,+30:circle,+400:circle,+400:cross,+300:cross"""
+env = ["PS1_SETTINGS_SCRIPT=down,down,down,down,down,down,down,right,right,right,back;down,down,down,down,down,down,down,left,left,back;back", "PS1_SHOT_WINDOW=1"]
+expect = ['\[settings\] Settings menu opened', '\[display\] internal resolution 4x',
+          '\[display\] internal resolution 2x']
+forbid = ['\[settings\] Settings menu closed \(window closed\)']
+
+# The same switch in 16:9, 2x -> 4x: the wide picture is resampled, so it stays
+# wide (never the squeezed 4:3 fallback) right after the switch.
+[[checkpoint]]
+name = "internal-res-live-16x9"
+run_full = true
+seconds = 30
+shots = 30
+from_save = "wine-cellar"
+input = """wait:0x800F51C0=0/1500:triangle@45,+90:down,+30:down,+30:down,+30:down,+30:down,+30:down,+30:down,+30:circle,+400:cross,+300:cross"""
+env = ["PS1_SETTINGS_SCRIPT=down,down,down,down,down,down,down,right,right,back", "PS1_SHOT_WINDOW=1", "PS1_ASPECT=16:9", "PS1_INTERNAL_RES=2"]
+expect = ['\[settings\] Settings menu opened', '\[display\] internal resolution 4x']
+forbid = ['\[settings\] Settings menu closed \(window closed\)']

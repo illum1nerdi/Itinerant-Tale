@@ -438,3 +438,33 @@ TEST(WidescreenLayout, SameHeightForWideAndFourThree) {
     EXPECT_EQ(a.h, b.h);
   }
 }
+
+// Live internal-resolution switch in widescreen: the wide buffer on show is
+// resampled, not cleared, so the picture stays wide (never the squeezed 4:3
+// fallback).
+TEST_F(GpuWidescreenTest, LiveSwitchKeepsTheWidePicture) {
+  start(2);
+  gtetag::setOn(true);
+  gtetag::record(xy(100, 50), 50);
+  gtetag::record(xy(140, 50), 130);
+  gtetag::record(xy(100, 90), 50);
+  flatTri(gpu, 0x0000F8, xy(100, 50), xy(140, 50), xy(100, 90));
+  flip();
+  gpu.snapshotDisplayBuffer();
+  ASSERT_EQ(wideAt(gpu, 125 + 54, 51), kRed);
+  for (int n : {4, 3, 2}) {
+    gpu.requestInternalRes(n);
+    gpu.writeGP0(0xE1000000); // a GP0 word applies it
+    ASSERT_EQ(gpu.internalRes(), n);
+    gpu.snapshotDisplayBuffer();
+    std::vector<Color16> vram;
+    DisplayState ds;
+    std::vector<uint8_t> tc;
+    std::shared_ptr<const HiResFrame> f;
+    gpu.copyDisplaySnapshot(vram, ds, tc, f);
+    ASSERT_TRUE(f && f->direct);
+    EXPECT_EQ(f->n, static_cast<uint32_t>(n));
+    EXPECT_EQ(f->w, 428u);
+    EXPECT_EQ(wideAt(gpu, 125 + 54, 51), kRed);
+  }
+}

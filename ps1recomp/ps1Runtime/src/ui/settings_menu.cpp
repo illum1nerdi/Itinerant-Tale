@@ -245,10 +245,7 @@ Row SettingsMenu::row(Item it) const {
   case Item::InternalRes: {
     const int i = indexOf(kInternalRes, v.internalRes);
     list("settings.label.internal_res", i, 4,
-         tr("settings.value.internal_res",
-            {{"value", v.internalRes},
-             {"note", v.internalRes != ctx_.activeInternalRes ? tr("settings.value.on_restart")
-                                                              : std::string()}}));
+         tr("settings.value.internal_res", {{"value", v.internalRes}, {"note", std::string()}}));
     break;
   }
   case Item::Aspect: {
