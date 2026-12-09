@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <gtest/gtest.h>
+#include <runtime/gpu/screen_filter.h>
 #include <runtime/input/input.h>
 #include <runtime/ui/first_boot.h>
 #include <runtime/ui/first_boot_stills.h>
@@ -1110,7 +1111,7 @@ TEST(SettingsMenu, GlowAndOverscan) {
   };
   ASSERT_LT(at(Item::Glow), static_cast<int>(its.size()));
   EXPECT_EQ(at(Item::Glow), at(Item::Curvature) + 1);
-  EXPECT_EQ(at(Item::Overscan), at(Item::Aspect) + 1);
+  EXPECT_EQ(at(Item::Overscan), at(Item::Cutscene43) + 1);
   EXPECT_FLOAT_EQ(m.values().crtGlow, ps1::gpu::kCrtGlowDefault);
   EXPECT_FALSE(m.values().overscan);
   // Not the CRT: the glow row is dimmed and skipped.
@@ -1332,4 +1333,40 @@ TEST(FilterPreview, DrawsAPanelOverThePictureAtTheBottom) {
   ASSERT_EQ(pr.size(), 3u);
   EXPECT_EQ(pr[1].label, "Keep");
   EXPECT_EQ(pr[2].label, "Cancel");
+}
+
+// 4:3 cutscenes: an On/Off row right after the aspect ratio, On by default,
+// greyed at 4:3 (nothing to switch), live at the widescreen ratios.
+TEST(SettingsMenu, Cutscene43Row) {
+  PortSettings s;
+  EXPECT_TRUE(s.cutscene43);
+  SettingsMenu m(s, SettingsContext{});
+  const auto its = m.items();
+  const auto at = [&](Item it) {
+    return static_cast<int>(std::find(its.begin(), its.end(), it) - its.begin());
+  };
+  ASSERT_LT(at(Item::Cutscene43), static_cast<int>(its.size()));
+  EXPECT_EQ(at(Item::Cutscene43), at(Item::Aspect) + 1);
+  EXPECT_FALSE(m.view(FirstBootIcons{}).rows[at(Item::Cutscene43)].enabled); // 4:3
+  s.aspectRatio = 1; // 16:9
+  SettingsMenu w(s, SettingsContext{});
+  EXPECT_TRUE(w.view(FirstBootIcons{}).rows[at(Item::Cutscene43)].enabled);
+  while (w.items()[w.cursor()] != Item::Cutscene43)
+    w.handle(Action::Down);
+  w.handle(Action::Right);
+  EXPECT_FALSE(w.values().cutscene43);
+  w.handle(Action::Left);
+  EXPECT_TRUE(w.values().cutscene43);
+}
+
+TEST(SettingsMenu, Cutscene43Toml) {
+  ps1::gpu::FilterSettings fs;
+  std::vector<std::string> errors;
+  EXPECT_TRUE(fs.cutscene43.load());
+  EXPECT_EQ(ps1::gpu::applyDisplayToml("[display]\ncutscenes_4_3 = \"off\"\n", fs, errors), 1);
+  EXPECT_FALSE(fs.cutscene43.load());
+  EXPECT_EQ(ps1::gpu::applyDisplayToml("[display]\ncutscenes_4_3 = true\n", fs, errors), 1);
+  EXPECT_TRUE(fs.cutscene43.load());
+  EXPECT_EQ(ps1::gpu::applyDisplayToml("[display]\ncutscenes_4_3 = 3\n", fs, errors), 0);
+  EXPECT_FALSE(errors.empty());
 }

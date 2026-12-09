@@ -749,6 +749,27 @@ to = 'down l3'
 to_offset = -1
 min_width = 428
 
+# The same cinematic with Settings -> Video "4:3 cutscenes" Off
+# (PS1_CUTSCENES_43=0): detection still logs the cutscene, but the picture
+# stays widened (428 wide) the whole way.
+[[checkpoint]]
+name = "cutscene-16x9-off"
+seconds = 25
+from_save = "opening"
+state_load = """1300:start/20,1800:circle/20,2400:circle/20,wait:0x800EB9AF=1/4000"""
+state_wait = "wait:0x800EB9AF=1/600"
+input = "wait:0x800EB9AF=0/1500,+300:l3/1"
+env = ["PS1_ASPECT=16:9", "PS1_CUTSCENES_43=0"]
+shots = 10
+expect = ['\[display\] 4:3 cutscenes: off', '\[display\] widescreen 16:9 \(428 wide\)',
+          'cutscene started: 4:3', 'wait:0x800EB9AF=0/1500 met']
+[[checkpoint.pixels]]
+name = "cinematic stays wide with the toggle off"
+image = "hires"
+from = 'down circle|wait:0x800EB9AF=1/600 met'
+to = 'wait:0x800EB9AF=0/1500 met'
+to_offset = -10
+min_width = 428
 # The two framebuffer bugs of the 2026-12-06 play test, checked on screen
 # (`pixels`, tools/regress.py check_pixels; docs/notes/framebuffer-effects.md).
 # Minimap: before adcd35f its DR_AREA was empty and only its red border
