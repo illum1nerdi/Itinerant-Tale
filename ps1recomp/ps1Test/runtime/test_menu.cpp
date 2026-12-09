@@ -838,6 +838,54 @@ TEST(SettingsMenu, ClassicFramerateAndBlackFrameInsertion) {
   }
 }
 
+// Frame-rate cap row (Motion): Display, 60, 90, 120, 144, 240; steps both
+// ways and stops at the ends; shows it is ignored while BFI / Classic
+// Framerate hold the display's rate.
+TEST(SettingsMenu, FrameRateCap) {
+  auto toMotion = [](SettingsMenu &m) {
+    while (m.category() != Cat::Motion)
+      m.handle(Action::NextPage);
+  };
+  auto row = [](const SettingsMenu &m, Item it) {
+    const auto its = m.items();
+    const auto i = std::find(its.begin(), its.end(), it) - its.begin();
+    return i < static_cast<long>(its.size()) ? m.view({}).rows[i] : Row{};
+  };
+  SettingsContext ctx;
+  ctx.displayHz = 120.0;
+  SettingsMenu m(PortSettings{}, ctx);
+  toMotion(m);
+  while (m.cursor() < 0 || m.items()[m.cursor()] != Item::FrameCap)
+    m.handle(Action::Down);
+  EXPECT_EQ(row(m, Item::FrameCap).value, "Display");
+  EXPECT_TRUE(row(m, Item::FrameCap).enabled);
+  const int want[] = {60, 90, 120, 144, 240, 240};
+  for (int w : want) {
+    m.handle(Action::Right);
+    EXPECT_EQ(m.values().frameCap, w);
+  }
+  EXPECT_EQ(row(m, Item::FrameCap).value, "240 Hz");
+  for (int i = 0; i < 7; ++i)
+    m.handle(Action::Left);
+  EXPECT_EQ(m.values().frameCap, 0);
+  m.handle(Action::Right);
+  EXPECT_EQ(row(m, Item::FrameCap).value, "60 Hz");
+  // Classic Framerate at 120 Hz paces the display: the cap is ignored.
+  PortSettings p;
+  p.frameCap = 90;
+  p.classicFramerate = true;
+  SettingsMenu m2(p, ctx);
+  toMotion(m2);
+  EXPECT_NE(row(m2, Item::FrameCap).value.find("not while"), std::string::npos)
+      << row(m2, Item::FrameCap).value;
+  // An invalid stored value reads as Display.
+  PortSettings q;
+  q.frameCap = 77;
+  SettingsMenu m3(q, ctx);
+  toMotion(m3);
+  EXPECT_EQ(row(m3, Item::FrameCap).value, "Display");
+}
+
 // Dithering is one three-way choice; the internal resolution shows when it
 // takes effect.
 TEST(SettingsMenu, DitheringAndInternalResolution) {

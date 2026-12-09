@@ -127,7 +127,7 @@ std::vector<Item> SettingsMenu::items() const {
     return v;
   }
   case Category::Motion: {
-    std::vector<Item> v = {Item::ClassicFramerate, Item::Bfi, Item::BfiRatio, Item::BfiBoost};
+    std::vector<Item> v = {Item::ClassicFramerate, Item::FrameCap, Item::Bfi, Item::BfiRatio, Item::BfiBoost};
     if (values_.bfi != 0) // the photosensitivity warning, while BFI is on
       v.push_back(Item::BfiWarning);
     return v;
@@ -294,6 +294,20 @@ Row SettingsMenu::row(Item it) const {
     break;
   }
   case Item::ClassicFramerate: onOff("settings.label.classic_framerate", v.classicFramerate); break;
+  case Item::FrameCap: {
+    const int i = indexOf(gpu::kFrameCaps, gpu::snapFrameCap(v.frameCap));
+    const int cap = gpu::kFrameCaps[i];
+    std::string value = cap == 0 ? tr("settings.value.cap_display")
+                                 : tr("settings.value.cap_hz", {{"value", cap}});
+    // BFI and Classic Framerate pace presents to the display and hold its
+    // rate: the cap waits for them to go off.
+    if (cap != 0 && ctx_.displayHz > 0 &&
+        gpu::wantsPacing({static_cast<gpu::BfiMode>(std::clamp(v.bfi, 0, 2)), v.classicFramerate}) &&
+        gpu::refreshMultiple(ctx_.displayHz) > 0 && !ctx_.displayVrr)
+      value = tr("settings.value.cap_inactive", {{"value", value}});
+    list("settings.label.frame_cap", i, gpu::kFrameCapCount, value);
+    break;
+  }
   case Item::Bfi: {
     const std::string hz = fmt::format("{}", static_cast<int>(std::lround(ctx_.displayHz)));
     const int cur = std::clamp(v.bfi, 0, 2);
@@ -457,6 +471,10 @@ void SettingsMenu::change(Item it, int d) {
     break;
   }
   case Item::ClassicFramerate: v.classicFramerate = !right; break;
+  case Item::FrameCap:
+    v.frameCap = gpu::kFrameCaps[std::clamp(
+        indexOf(gpu::kFrameCaps, gpu::snapFrameCap(v.frameCap)) + d, 0, gpu::kFrameCapCount - 1)];
+    break;
   case Item::Bfi: {
     // The next mode this display can run, that way.
     for (int m = std::clamp(v.bfi, 0, 2) + d; m >= 0 && m <= 2; m += d)
@@ -566,6 +584,7 @@ std::string SettingsMenu::help(Item it) const {
   case Item::Cutscene43: return tr("settings.help.cutscene43");
   case Item::TexturePack: return tr("settings.help.texture_pack");
   case Item::ClassicFramerate: return tr("settings.help.classic_framerate");
+  case Item::FrameCap: return tr("settings.help.frame_cap");
   case Item::Bfi: return tr("settings.help.bfi");
   case Item::BfiRatio: return tr("settings.help.bfi_ratio");
   case Item::BfiBoost: return tr("settings.help.bfi_boost");

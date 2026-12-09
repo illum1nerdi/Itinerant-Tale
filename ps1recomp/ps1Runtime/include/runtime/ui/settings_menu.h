@@ -61,6 +61,7 @@ struct PortSettings {
   int bfi = 0;       // a gpu::BfiMode (live)
   int bfiLit240 = 1; // Full frame at 240 Hz: 1 (1+3) or 2 (2+2)
   int bfiBoost = 0;  // percent: 0, 25, 50
+  int frameCap = 0;  // gpu::kFrameCaps: 0 = display, else 60..240 (live)
   // Audio
   int volumePercent = 50; // 0..100, steps of 10
   bool fastForwardMute = false;
@@ -127,7 +128,7 @@ public:
     // Video
     DisplayMode, Scaling, Overscan, Filter, Scanlines, Signal, Curvature, Glow, Brightness,
     Gamma, Dither,
-    InternalRes, Geometry, TextureFilter, Aspect, Cutscene43, TexturePack, ClassicFramerate, Bfi, BfiRatio, BfiBoost,
+    InternalRes, Geometry, TextureFilter, Aspect, Cutscene43, TexturePack, ClassicFramerate, FrameCap, Bfi, BfiRatio, BfiBoost,
     BfiWarning, // a line, not a setting: shown while black frame insertion is on
     // Audio
     Volume, FastForwardAudio, SoundMode, // SoundMode: the game's stereo / mono

@@ -1288,6 +1288,74 @@ env = ["PS1_LATENCY=1", "PS1_BFI=full"]
 expect = ['\[latency\] paced']
 latency = { min_lines = 2, p50_max = 16.0, p95_max = 22.0, max_max = 60.0 }
 
+# Frame-rate cap (ROADMAP Phase 3 "Frame-rate cap setting"): fast forward held
+# in the field (8x, so the guest offers more pictures than any cap) with
+# PS1_FRAME_CAP set; the host's "[framecap] 10 s" lines must show the present
+# rate on the cap, within 5%, wherever the guest offered at least 1.15x the
+# cap. PS1_FRAME_CAP_UNCLAMPED keeps a display below the cap from lowering it.
+# 144 and 240 check the ceiling only (`floor = false`): at 8x fast forward the host
+# presents at most about 130-230 Hz here (compose + upload + swap per frame),
+# below those caps, so the present rate is capacity-bound, not cap-bound. `serial`: framerate dependent.
+[[checkpoint]]
+name = "frame-cap-60"
+seconds = 60
+shots = 0
+serial = true
+run_full = true
+from_save = "opening"
+input = "wait:0x800F196C=1/1500,+60:ff/12000"
+env = ["PS1_FRAME_CAP=60", "PS1_FRAME_CAP_UNCLAMPED=1", "PS1_FF_SPEED=8"]
+expect = ['\[framecap\] cap 60 Hz']
+framecap = { cap = 60, min_lines = 3, min_saturated = 1, tolerance = 0.05 }
+
+[[checkpoint]]
+name = "frame-cap-90"
+seconds = 60
+shots = 0
+serial = true
+run_full = true
+from_save = "opening"
+input = "wait:0x800F196C=1/1500,+60:ff/12000"
+env = ["PS1_FRAME_CAP=90", "PS1_FRAME_CAP_UNCLAMPED=1", "PS1_FF_SPEED=8"]
+expect = ['\[framecap\] cap 90 Hz']
+framecap = { cap = 90, min_lines = 3, min_saturated = 1, tolerance = 0.05 }
+
+[[checkpoint]]
+name = "frame-cap-120"
+seconds = 60
+shots = 0
+serial = true
+run_full = true
+from_save = "opening"
+input = "wait:0x800F196C=1/1500,+60:ff/12000"
+env = ["PS1_FRAME_CAP=120", "PS1_FRAME_CAP_UNCLAMPED=1", "PS1_FF_SPEED=8"]
+expect = ['\[framecap\] cap 120 Hz']
+framecap = { cap = 120, min_lines = 3, min_saturated = 1, tolerance = 0.05 }
+
+[[checkpoint]]
+name = "frame-cap-144"
+seconds = 60
+shots = 0
+serial = true
+run_full = true
+from_save = "opening"
+input = "wait:0x800F196C=1/1500,+60:ff/12000"
+env = ["PS1_FRAME_CAP=144", "PS1_FRAME_CAP_UNCLAMPED=1", "PS1_FF_SPEED=8"]
+expect = ['\[framecap\] cap 144 Hz']
+framecap = { cap = 144, min_lines = 3, min_saturated = 0, tolerance = 0.05, floor = false }
+
+[[checkpoint]]
+name = "frame-cap-240"
+seconds = 60
+shots = 0
+serial = true
+run_full = true
+from_save = "opening"
+input = "wait:0x800F196C=1/1500,+60:ff/12000"
+env = ["PS1_FRAME_CAP=240", "PS1_FRAME_CAP_UNCLAMPED=1", "PS1_FF_SPEED=8"]
+expect = ['\[framecap\] cap 240 Hz']
+framecap = { cap = 240, min_lines = 3, min_saturated = 0, tolerance = 0.05, floor = false }
+
 # Internal resolution switched live from the Settings menu (the "Settings" bar
 # on the COMMAND menu pauses the game; the new scale applies when it resumes).
 # Wine Cellar: 1x -> 4x -> 2x, one Settings opening each, the second entered with Circle on the bar (PS1_SETTINGS_SCRIPT

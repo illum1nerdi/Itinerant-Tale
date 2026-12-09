@@ -214,6 +214,17 @@ int applyDisplayToml(std::string_view text, FilterSettings &s, std::vector<std::
         continue;
       }
       s.bfiBoost.store(static_cast<int>(v.as_integer()), std::memory_order_relaxed);
+    } else if (name == "frame_cap") {
+      int cap = -1;
+      if (v.is_string() && v.as_string() == "display")
+        cap = 0;
+      else if (v.is_integer())
+        cap = static_cast<int>(v.as_integer());
+      if (cap < 0 || snapFrameCap(cap) != cap) {
+        errors.push_back(fmt::format("{}: expected \"display\", 60, 90, 120, 144 or 240", where));
+        continue;
+      }
+      s.frameCap.store(cap, std::memory_order_relaxed);
     } else if (name == "classic_framerate") {
       if (!v.is_boolean()) {
         errors.push_back(fmt::format("{}: expected true or false", where));

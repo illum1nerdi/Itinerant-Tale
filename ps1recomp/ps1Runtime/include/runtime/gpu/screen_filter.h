@@ -180,6 +180,9 @@ struct FilterSettings {
   std::atomic<int> bfiLit240{1};
   std::atomic<int> bfiBoost{0};
   std::atomic<bool> classicFramerate{false};
+  /// Frame-rate cap (frame_pacing.h kFrameCaps; live): 0 = display, else the
+  /// most pictures per second the host presents (unpaced path).
+  std::atomic<int> frameCap{0};
 
   ScreenFilter current() const {
     return static_cast<ScreenFilter>(filter.load(std::memory_order_relaxed));
@@ -229,7 +232,7 @@ FilterSettings &filterSettings();
 
 /// Applies controls.toml's [display] table (`filter`, `scanline_strength`,
 /// `crt_curvature`, `crt_glow`, `overscan`, `brightness`, `gamma`, `signal`, `mode`, `scaling`, `dithering`, `geometry`, `internal_resolution`, `aspect_ratio`, `cutscenes_4_3`, `black_frame_insertion`, `bfi_ratio`, `bfi_boost`,
-/// `classic_framerate`; the retired `true_color`
+/// `classic_framerate`, `frame_cap` (0 or "display", 60, 90, 120, 144, 240); the retired `true_color`
 /// and `dither` keys are accepted and ignored) to `s`. Bad entries are described in `errors` and
 /// skipped. Returns the number of entries applied.
 int applyDisplayToml(std::string_view text, FilterSettings &s, std::vector<std::string> &errors);
