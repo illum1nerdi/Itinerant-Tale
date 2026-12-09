@@ -597,7 +597,7 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - Rendered at runtime from the disc through a private software GPU; cached in ignored `game_assets/first_boot/`.
     - L2/R2 flips stills on every preview page.
     - Dither share of changed pixels: room 40%, Dragon 15%, Ashley 4%.
-    - **Left:** Ashley's weapon; internal-res stills; a dither page once the three-way Dithering setting lands.
+    - **Left:** Ashley's weapon (done 2026-12-09: the still is Ashley with his Short Sword, OBJ/10.WEP, framed waist-up; the earlier faceless look was the SHP texture read from the wrong offset, now fixed); internal-res stills; a dither page once the three-way Dithering setting lands.
   - **Game files first (user decision, 2026-12-07):** if no game files (disc image) are found at start-up, First Boot's very first page asks for their location, and nothing else can continue until valid files are given.
     - Every later page and the game itself need the disc.
     - **Page:** a controller-navigable file/folder browser in the toolkit, plus an optional native file dialog for mouse users.

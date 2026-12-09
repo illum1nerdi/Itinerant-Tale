@@ -124,6 +124,8 @@ struct Face {
   int v[4] = {};
   uint8_t u[4] = {}, t[4] = {}; // texel coordinates (t: v)
   uint8_t rgb[4][3] = {};       // vertex colours, 0x80 = neutral
+  bool both = false;            // drawn from both sides (flag bit 0)
+  uint8_t tex = 0;              // 0: the model's texture, 1: the weapon's
 };
 
 struct Model {
@@ -134,6 +136,10 @@ struct Model {
   int texW = 0, texH = 0;
   std::vector<uint16_t> palette; // up to 256 entries
   Bytes texels;                  // texW * texH
+  // A held weapon (attachWeapon): its own 8-bit texture and palette.
+  int tex2W = 0, tex2H = 0;
+  std::vector<uint16_t> palette2;
+  Bytes texels2;
 };
 
 std::optional<Model> parseShp(const uint8_t *data, size_t size) {
@@ -175,6 +181,7 @@ std::optional<Model> parseShp(const uint8_t *data, size_t size) {
     if (t0 == 0x24 || t0 == 0x2C) {
       f.n = t0 == 0x24 ? 3 : 4;
       len = r.u8(o + 1);
+      f.both = r.u8(o + 2) & 1;
       for (int k = 0; k < f.n; ++k) {
         f.v[k] = r.u16(o + 4 + 2 * k) / 4;
         f.u[k] = r.u8(o + 4 + 2 * f.n + 2 * k);
@@ -216,19 +223,100 @@ std::optional<Model> parseShp(const uint8_t *data, size_t size) {
   }
   // The texture, after the magic section.
   size_t t = magic + 8 + r.u32(magic + 4);
-  const uint32_t texSize = r.u32(t);
+  // u32 (not the section's length: the texels follow the palettes by count),
+  // flags, w/2, h/2, n; n * 4 bytes of palettes, then w * h texel bytes.
   m.texW = r.u8(t + 5) * 2;
   m.texH = r.u8(t + 6) * 2;
+  const size_t nClut = size_t{r.u8(t + 7)} * 2; // palette words
   const size_t pixels = static_cast<size_t>(m.texW) * m.texH;
-  if (!r.ok || pixels == 0 || texSize < 8 + pixels || !r.has(t, texSize))
-    return std::nullopt;
-  const size_t colours = std::min<size_t>((texSize - 8 - pixels) / 2, 256);
-  for (size_t i = 0; i < colours; ++i)
+  const size_t texelsAt = t + 8 + 2 * nClut;
+  if (!r.ok || pixels == 0 || !(r.u8(t + 4) & 1) || !r.has(texelsAt, pixels))
+    return std::nullopt; // only 8-bit textures (a model sharing another's has none)
+  for (size_t i = 0; i < std::min<size_t>(nClut, 256); ++i)
     m.palette.push_back(r.u16(t + 8 + 2 * i));
-  const size_t texelsAt = t + texSize - pixels;
   m.texels.assign(data + texelsAt, data + texelsAt + pixels);
   if (!r.ok || m.faces.empty())
     return std::nullopt;
+  return m;
+}
+
+// A WEP (a weapon): "H01", bones u8, groups u8, face counts at 6/8/10; at
+// 0x40 the offsets (from 0x10) of the texture, the groups, the vertices and
+// the faces; 0x10-byte bones from 0x50 (s32 length, s8 parent); faces as the
+// SHP's first kind. The texture: u32, flags, w/2, h/2, a size code (48:
+// 16 shared colours + 32 per material palette; 96: 32 + 64), the shared
+// colours, seven material palettes and the 8-bit texels. Palette 0 is
+// the shared colours then the first material's.
+std::optional<Model> parseWep(const uint8_t *data, size_t size) {
+  Reader r(data, size);
+  if (size < 0x60 || std::memcmp(data, "H01", 3) != 0)
+    return std::nullopt;
+  Model m;
+  const int nb = r.u8(4), ng = r.u8(5);
+  if (nb == 0 || ng == 0)
+    return std::nullopt;
+  const size_t faceCount = size_t{r.u16(6)} + r.u16(8) + r.u16(10);
+  const size_t texAt = 0x10 + size_t{r.u32(0x40)}, groupsAt = 0x10 + size_t{r.u32(0x44)},
+               vertsAt = 0x10 + size_t{r.u32(0x48)}, facesAt = 0x10 + size_t{r.u32(0x4C)};
+  for (int i = 0; i < nb; ++i) {
+    m.boneLen.push_back(r.s32(0x50 + 16 * i));
+    m.boneParent.push_back(r.s8(0x50 + 16 * i + 4));
+  }
+  std::vector<std::pair<int, int>> groups;
+  for (int i = 0; i < ng; ++i)
+    groups.emplace_back(r.s16(groupsAt + 4 * i), r.u16(groupsAt + 4 * i + 2));
+  if (!r.ok)
+    return std::nullopt;
+  const int nv = groups.back().second;
+  size_t g = 0;
+  for (int i = 0; i < nv; ++i) {
+    while (g < groups.size() && i >= groups[g].second)
+      ++g;
+    const size_t at = vertsAt + 8 * static_cast<size_t>(i);
+    m.verts.push_back({double(r.s16(at)), double(r.s16(at + 2)), double(r.s16(at + 4))});
+    const int bone = g < groups.size() ? groups[g].first : 0;
+    m.vertBone.push_back(bone >= 0 && bone < nb ? bone : 0);
+  }
+  size_t o = facesAt;
+  for (size_t i = 0; i < faceCount && r.ok; ++i) {
+    Face f;
+    const uint8_t t0 = r.u8(o);
+    if (t0 != 0x24 && t0 != 0x2C)
+      return std::nullopt;
+    f.n = t0 == 0x24 ? 3 : 4;
+    const size_t len = r.u8(o + 1);
+    f.both = r.u8(o + 2) & 1;
+    bool inRange = true;
+    for (int k = 0; k < f.n; ++k) {
+      f.v[k] = r.u16(o + 4 + 2 * k) / 4;
+      f.u[k] = r.u8(o + 4 + 2 * f.n + 2 * k);
+      f.t[k] = r.u8(o + 5 + 2 * f.n + 2 * k);
+      f.rgb[k][0] = f.rgb[k][1] = f.rgb[k][2] = 0x80;
+      inRange = inRange && f.v[k] < nv;
+    }
+    if (len < 16)
+      return std::nullopt;
+    if (inRange)
+      m.faces.push_back(f);
+    o += len;
+  }
+  m.texW = r.u8(texAt + 5) * 2;
+  m.texH = r.u8(texAt + 6) * 2;
+  const int code = r.u8(texAt + 7);
+  const size_t common = code == 48 ? 16 : 32, per = code == 48 ? 32 : 64;
+  if (!r.ok || (code != 48 && code != 96) || m.texW == 0 || m.texH != 32 || !(r.u8(texAt + 4) & 1))
+    return std::nullopt;
+  size_t q = texAt + 8;
+  for (size_t i = 0; i < common; ++i)
+    m.palette.push_back(r.u16(q + 2 * i));
+  q += 2 * common;
+  for (size_t i = 0; i < per; ++i)
+    m.palette.push_back(r.u16(q + 2 * i));
+  q += 2 * per * 7;
+  const size_t pixels = static_cast<size_t>(m.texW) * m.texH;
+  if (!r.has(q, pixels) || m.faces.empty())
+    return std::nullopt;
+  m.texels.assign(data + q, data + q + pixels);
   return m;
 }
 
@@ -264,33 +352,71 @@ std::optional<std::vector<V3>> parseSeqPose(const uint8_t *data, size_t size, in
   return pose;
 }
 
-// Model-space vertices in the pose (PS1 axes: y down).
-std::vector<V3> posed(const Model &m, const std::vector<V3> &pose) {
+// A bone's world frame: its rotation and where it starts.
+struct Frames {
+  std::vector<M3> rot;
+  std::vector<V3> pos;
+};
+
+Frames boneFrames(const Model &m, const std::vector<V3> &pose) {
   const int nb = static_cast<int>(m.boneLen.size());
-  std::vector<M3> rot(nb);
-  std::vector<V3> pos(nb);
+  Frames f;
+  f.rot.resize(nb);
+  f.pos.resize(nb);
   std::vector<int> done(nb, 0);
   std::function<void(int, int)> build = [&](int i, int depth) {
     if (done[i] || depth > nb)
       return;
-    const M3 own = rotZ(pose[i].z) * rotY(pose[i].y) * rotX(pose[i].x);
+    const M3 own = i < static_cast<int>(pose.size())
+                       ? rotZ(pose[i].z) * rotY(pose[i].y) * rotX(pose[i].x)
+                       : M3{};
     const int p = m.boneParent[i];
     if (p >= 0 && p < nb && p != i) {
       build(p, depth + 1);
-      rot[i] = rot[p] * own;
-      pos[i] = pos[p] + rot[p] * V3{-double(m.boneLen[p]), 0, 0};
+      f.rot[i] = f.rot[p] * own;
+      f.pos[i] = f.pos[p] + f.rot[p] * V3{-double(m.boneLen[p]), 0, 0};
     } else {
-      rot[i] = own;
+      f.rot[i] = own;
     }
     done[i] = 1;
   };
+  for (int i = 0; i < nb; ++i)
+    build(i, 0);
+  return f;
+}
+
+// Model-space vertices in the pose (PS1 axes: y down).
+std::vector<V3> posed(const Model &m, const Frames &f) {
   std::vector<V3> out;
   for (size_t v = 0; v < m.verts.size(); ++v) {
     const int b = m.vertBone[v];
-    build(b, 0);
-    out.push_back(pos[b] + rot[b] * m.verts[v]);
+    out.push_back(f.pos[b] + f.rot[b] * m.verts[v]);
   }
   return out;
+}
+
+// Puts `wep` in the model's hand: its root sits on the body's weapon bone
+// (22, whose pose in the animation turns the blade). Its faces join the body's,
+// drawn with the second texture.
+constexpr int kWeaponBone = 22;
+void attachWeapon(Model &body, const Frames &bodyFrames, const Model &wep, std::vector<V3> &pts) {
+  if (kWeaponBone >= static_cast<int>(bodyFrames.rot.size()))
+    return;
+  const Frames wf = boneFrames(wep, {}); // the weapon's own bones keep their rest pose
+  const M3 &hr = bodyFrames.rot[kWeaponBone];
+  const V3 &hp = bodyFrames.pos[kWeaponBone];
+  const int base = static_cast<int>(pts.size());
+  for (const V3 &v : posed(wep, wf))
+    pts.push_back(hp + hr * v);
+  for (Face f : wep.faces) {
+    for (int k = 0; k < f.n; ++k)
+      f.v[k] += base;
+    f.tex = 1;
+    body.faces.push_back(f);
+  }
+  body.tex2W = wep.texW, body.tex2H = wep.texH;
+  body.palette2 = wep.palette;
+  body.texels2 = wep.texels;
 }
 
 // --- Drawing through the GPU -------------------------------------------------
@@ -379,6 +505,7 @@ struct Backdrop {
 };
 constexpr int kBackdropTexX = 768, kBackdropTexY = 256, kBackdropClutY = 508;
 constexpr int kModelTexX = 640, kModelTexY = 0, kModelClutY = 504;
+constexpr int kWeaponTexX = 704, kWeaponClutY = 505; // beside the model's texture
 
 void drawBackdrop(Gp0 &gp, const Backdrop *bd, bool dither) {
   gp.setup(dither);
@@ -400,6 +527,9 @@ void drawBackdrop(Gp0 &gp, const Backdrop *bd, bool dither) {
 struct Camera {
   double yaw = 0, pitch = 0;
   double fill = 0.9; // the share of the still the subject spans
+  // 1: the whole subject fits; less: only the top share of its height does
+  // (a bust shot; the rest runs off the bottom).
+  double focus = 1.0;
 };
 
 // Projects `pts` (PS1 axes) for `view`, fitted into the still: screen x, y
@@ -430,6 +560,16 @@ Projected project(const std::vector<V3> &pts, const Camera &view, double distanc
     minX = std::min(minX, px), maxX = std::max(maxX, px);
     minY = std::min(minY, py), maxY = std::max(maxY, py);
   }
+  if (view.focus < 1.0) { // fit the top band only
+    const double band = minY + view.focus * (maxY - minY);
+    maxY = band;
+    minX = 1e18, maxX = -1e18;
+    for (size_t i = 0; i < out.sx.size(); ++i)
+      if (out.sy[i] <= band) {
+        minX = std::min(minX, out.sx[i]);
+        maxX = std::max(maxX, out.sx[i]);
+      }
+  }
   const double s = std::min(kStillW * view.fill / std::max(maxX - minX, 1e-9),
                             kStillH * view.fill / std::max(maxY - minY, 1e-9));
   const double ox = kStillW / 2.0 - s * (minX + maxX) / 2.0;
@@ -452,6 +592,15 @@ void drawModel(Gp0 &gp, const Model &m, const std::vector<V3> &pts, const Camera
   std::vector<uint16_t> clut(m.palette);
   clut.resize(256, 0);
   gp.upload(0, kModelClutY, 256, 1, clut.data());
+  if (!m.texels2.empty()) {
+    std::vector<uint16_t> tex2(m.texels2.size() / 2);
+    for (size_t i = 0; i < tex2.size(); ++i)
+      tex2[i] = static_cast<uint16_t>(m.texels2[2 * i] | m.texels2[2 * i + 1] << 8);
+    gp.upload(kWeaponTexX, 0, m.tex2W / 2, m.tex2H, tex2.data());
+    std::vector<uint16_t> clut2(m.palette2);
+    clut2.resize(256, 0);
+    gp.upload(0, kWeaponClutY, 256, 1, clut2.data());
+  }
   gp.setup(dither);
 
   const Projected pr = project(pts, view, 4.0);
@@ -480,15 +629,17 @@ void drawModel(Gp0 &gp, const Model &m, const std::vector<V3> &pts, const Camera
     order.emplace_back(-z / m.faces[i].n, i);
   }
   std::sort(order.begin(), order.end());
-  const uint32_t clutWord = static_cast<uint32_t>(kModelClutY << 6) << 16;
-  const uint32_t tpage = static_cast<uint32_t>((kModelTexX / 64) | (kModelTexY / 256) << 4 | 1u << 7)
-                         << 16;
+  const uint32_t clutWords[2] = {static_cast<uint32_t>(kModelClutY << 6) << 16,
+                                 static_cast<uint32_t>(kWeaponClutY << 6) << 16};
+  const uint32_t tpages[2] = {
+      static_cast<uint32_t>((kModelTexX / 64) | (kModelTexY / 256) << 4 | 1u << 7) << 16,
+      static_cast<uint32_t>((kWeaponTexX / 64) | 1u << 7) << 16};
   for (const auto &[negZ, i] : order) {
     const Face &f = m.faces[i];
     // Back faces: the game culls them (single-sided polygons).
     const double ax = pr.sx[f.v[1]] - pr.sx[f.v[0]], ay = pr.sy[f.v[1]] - pr.sy[f.v[0]];
     const double bx = pr.sx[f.v[2]] - pr.sx[f.v[0]], by = pr.sy[f.v[2]] - pr.sy[f.v[0]];
-    if ((ax * by - ay * bx) * flip > 0)
+    if (!f.both && (ax * by - ay * bx) * flip > 0)
       continue;
     uint32_t words[12];
     int nw = 0;
@@ -502,7 +653,7 @@ void drawModel(Gp0 &gp, const Model &m, const std::vector<V3> &pts, const Camera
       words[nw++] = xy(static_cast<int>(std::lround(pr.sx[v])),
                        static_cast<int>(std::lround(pr.sy[v])));
       const uint32_t uv = static_cast<uint32_t>(f.t[k]) << 8 | f.u[k];
-      words[nw++] = uv | (k == 0 ? clutWord : k == 1 ? tpage : 0u);
+      words[nw++] = uv | (k == 0 ? clutWords[f.tex] : k == 1 ? tpages[f.tex] : 0u);
     }
     words[0] |= static_cast<uint32_t>(f.n == 3 ? 0x34 : 0x3C) << 24;
     for (int k = 0; k < nw; ++k)
@@ -733,8 +884,9 @@ std::vector<Still> renderFirstBootStills(const DiscFileReader &read, std::string
     note("no save screen backdrop (TITLE/TITLE.PRG): models on black");
 
   auto modelStill = [&](const std::string &name, const uint8_t *shp, size_t shpSize,
-                        const uint8_t *seq, size_t seqSize, const Camera &view) {
-    const auto m = parseShp(shp, shpSize);
+                        const uint8_t *seq, size_t seqSize, const Camera &view,
+                        const Bytes *weapon = nullptr) {
+    auto m = parseShp(shp, shpSize);
     if (!m) {
       note(name + ": the model doesn't parse");
       return;
@@ -744,7 +896,14 @@ std::vector<Still> renderFirstBootStills(const DiscFileReader &read, std::string
       note(name + ": the animation doesn't parse");
       return;
     }
-    const std::vector<V3> pts = posed(*m, *pose);
+    const Frames frames = boneFrames(*m, *pose);
+    std::vector<V3> pts = posed(*m, frames);
+    if (weapon) {
+      if (const auto w = parseWep(weapon->data(), weapon->size()))
+        attachWeapon(*m, frames, *w, pts);
+      else
+        note(name + ": the weapon doesn't parse");
+    }
     out.push_back(renderLooks(name, [&](Gp0 &gp) {
       const bool dither = true; // the game's E1 asks for it; the setting decides
       drawBackdrop(gp, backdrop ? &*backdrop : nullptr, dither);
@@ -752,9 +911,15 @@ std::vector<Still> renderFirstBootStills(const DiscFileReader &read, std::string
     }));
   };
 
-  // Ashley: OBJ/00.SHP in the first pose of OBJ/00_COM.SEQ.
-  if (const auto shp = read("OBJ/00.SHP"), seq = read("OBJ/00_COM.SEQ"); shp && seq)
-    modelStill("Ashley", shp->data(), shp->size(), seq->data(), seq->size(), {0.45, 0.12, 0.9});
+  // Ashley: OBJ/00.SHP (the model the field draws: its texture is the one
+  // the game uploads for him) in the first pose of OBJ/00_COM.SEQ (the
+  // standing idle), the Short Sword (OBJ/10.WEP, the one he starts with)
+  // in his right hand; framed from the waist up so the face reads.
+  if (const auto shp = read("OBJ/00.SHP"), seq = read("OBJ/00_COM.SEQ"); shp && seq) {
+    const auto wep = read("OBJ/10.WEP");
+    modelStill("Ashley", shp->data(), shp->size(), seq->data(), seq->size(),
+               {0.55, 0.08, 0.95, 0.76}, wep ? &*wep : nullptr);
+  }
   else
     note("Ashley: OBJ/00.SHP or OBJ/00_COM.SEQ missing");
 
