@@ -163,3 +163,22 @@ Extension lengths seen: New Game 5, 6, 2, 2, 2, 6 and one of 48 VBlanks (vsync 1
 The first version of this change (all of steps 1-4) cut the zone warp to 301 ms, but that gain was the visible fades running at 8x, not black-screen waiting; the warp has no step-3 slack, so it does not change now.
 
 Possible next steps (not done): faster fades (user decision), a higher `[load_turbo] speed` (the host needs only ~0.33 ms per VBlank at max; it touches the music-tempo compensation), or a loader patch that queues more per frame.
+
+## SPU on a worker: measured, not worth doing (2026-12-09)
+
+Question (ROADMAP Phase 3 "Performance and multi-core"): is moving SPU mixing to a worker, fed by cycle-stamped register writes, worth it?
+
+Finding: **the mixer is already off the game thread.** `SPU::generateSamples` runs on the SDL audio callback thread; the game thread only appends register writes to a queue (`pending_`, stamped with the wall time of the write; replayed in order inside the mix) under a mutex. The `spu` profile column is therefore audio-thread time, never part of `wall`. Only in lockstep (`PS1_STEP`) does the game thread mix, and that is a test mode. What stays on the game thread is the queue append and the few exact register reads (ENDX, SPUSTAT), which are cheap.
+
+Measure: `python -I tools/regress.py -j 1 --env PS1_PROFILE=1 --env PS1_SPU_STATS=1 perf-field perf-field-max perf-fight perf-fight-max` (1x internal res; last 5 s window; ms per VBlank avg/p95/max on the audio thread):
+
+| Scene | Speed | spu avg/p95/max | % of 16.67 ms | game-thread wall | Run |
+|---|---|---|---|---|---|
+| Wine Cellar | 1x | 0.18 / 0.39 / 0.66 | 1% | 16.67 (x1.0) | 20261209-131640-regress-perf-field |
+| Wine Cellar | max | 0.01 / 0.00 / 0.47 | 0% | 0.97 (x17.2) | 20261209-131705-regress-perf-field-max |
+| Fight | 1x | 0.23 / 0.48 / 0.83 | 1% | 16.72 (x1.0) | 20261209-131730-regress-perf-fight |
+| Fight | max | 0.02 / 0.00 / 0.47 | 0% | 0.75 (x22.2) | 20261209-131756-regress-perf-fight-max |
+
+At max speed the mixer still produces audio at real time (it is paced by the device), so per guest VBlank it is ~0.02 ms. Game-thread cost of SPU work is below the profile's resolution. A movie was not measured (no regress checkpoint plays one; tests skip the opening); XA decode runs in the CD path, not the mixer.
+
+Recommendation: do not build `PS1_SPU_THREAD`. It would add a second queue, cycle stamps and sync points for ENDX/IRQ reads, with a determinism risk in lockstep and save states, for no game-thread gain. Revisit only if a handheld shows the audio callback missing deadlines (underruns), which is a callback-budget problem (mixing 24 voices at 44.1 kHz), not a game-thread one.
