@@ -566,8 +566,9 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - pages: display, scaling, filter, signal, curvature, confirm/cancel, chest limits, brightness/gamma, volume.
     - Skipped for debug and scripted runs.
     - Headless shots via `PS1_FIRST_BOOT_SCRIPT`.
+  - **Pages added 2026-12-09:** the Display page (Full screen / Window) and Scaling page (Integer / Fill screen) already existed and share the Settings > Video strings and `[display]` values (a test pins the labels); a Controller-check page (page 9 of 10) now shows the detected pad and the icon family on show (Xbox for any pad SDL can't place) and lights each button as it is pressed (pad, keyboard, triggers). Start continues; the other pad buttons only light up so they can be tested; Enter/Esc work on the keyboard. Script verb `hold:cross+l1` for captures.
   - **Left:**
-    - widescreen, window size and controller-check pages;
+    - widescreen page (waits for widescreen itself); window size page;
     - real disc art;
     - user questions in PROGRESS.
   - **When:** it shows **before anything else**: before the PS1 logos, the Square logo and the intro movie (user requirement).

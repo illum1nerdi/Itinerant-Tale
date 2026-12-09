@@ -259,7 +259,7 @@ TEST(FirstBoot, CurvatureOnlyWithCrt) {
   m.handle(Action::Confirm);
   m.handle(Action::Confirm);
   const int count = m.pageCount();
-  EXPECT_EQ(count, 9);
+  EXPECT_EQ(count, 10);
   EXPECT_EQ(m.pageNumber(), 3);
   for (int i = 0; i < 4; ++i) // onto "CRT TV" (index 3)
     m.handle(Action::Down);
@@ -323,11 +323,106 @@ TEST(FirstBoot, WalksToTheEndAndFinishes) {
   EXPECT_TRUE(m.takeToneRequest());
   EXPECT_FALSE(m.takeToneRequest());
   m.handle(Action::Confirm);
+  ASSERT_EQ(m.page(), Page::Controller);
+  m.handle(Action::Confirm);
   ASSERT_EQ(m.page(), Page::Done);
   EXPECT_EQ(m.pageNumber(), m.pageCount());
   EXPECT_FALSE(m.finished());
   m.handle(Action::Confirm);
   EXPECT_TRUE(m.finished());
+}
+
+namespace {
+// The pad icons the host hands over: every button, named by its role.
+FirstBootIcons padIcons() {
+  namespace in = ps1::input;
+  FirstBootIcons i;
+  i.pad = {{in::BTN_CROSS, "face_bottom"}, {in::BTN_CIRCLE, "face_right"},
+           {in::BTN_SQUARE, "face_left"},  {in::BTN_TRIANGLE, "face_top"},
+           {in::BTN_L1, "l1"},             {in::BTN_R1, "r1"},
+           {in::BTN_L2, "l2"},             {in::BTN_R2, "r2"},
+           {in::BTN_START, "start"},       {in::BTN_SELECT, "select"}};
+  return i;
+}
+FirstBootMenu atController() {
+  auto m = fresh();
+  for (int i = 0; i < 20 && m.page() != Page::Controller; ++i) {
+    if (m.page() == Page::Filter)
+      m.handle(Action::Down); // nothing is preselected there
+    m.handle(Action::Confirm);
+  }
+  return m;
+}
+} // namespace
+
+// The Display and Scaling pages offer the same options, in the same words,
+// as Settings > Video (shared string ids), and Scaling's Fill is Fit.
+TEST(FirstBoot, DisplayAndScalingRowsUseTheSettingsWords) {
+  auto m = fresh();
+  View v = m.view({}, nullptr, "");
+  ASSERT_EQ(v.rows.size(), 2u);
+  EXPECT_EQ(v.rows[0].label, tr("video.display.fullscreen"));
+  EXPECT_EQ(v.rows[1].label, tr("video.display.window"));
+  m.handle(Action::Confirm);
+  v = m.view({}, nullptr, "");
+  ASSERT_EQ(v.rows.size(), 2u);
+  EXPECT_EQ(v.rows[0].label, tr("video.scaling.integer"));
+  EXPECT_EQ(v.rows[1].label, tr("video.scaling.fill"));
+}
+
+TEST(FirstBoot, ControllerPageReportsThePadAndItsFamily) {
+  auto m = atController();
+  EXPECT_TRUE(m.capturesButtons());
+  EXPECT_EQ(m.pageNumber(), m.pageCount() - 1);
+  View v = m.view(padIcons(), nullptr, "xbox");
+  ASSERT_GE(v.body.size(), 2u);
+  EXPECT_NE(v.body[0].find("No controller"), std::string::npos) << v.body[0];
+  ControllerInfo info;
+  info.present = true;
+  info.name = "8BitDo Pro 2";
+  info.family = "xbox";
+  m.setController(info);
+  v = m.view(padIcons(), nullptr, "xbox");
+  EXPECT_NE(v.body[0].find("8BitDo Pro 2"), std::string::npos) << v.body[0];
+  EXPECT_NE(v.body[0].find("Xbox"), std::string::npos) << v.body[0];
+  info.family = "playstation";
+  m.setController(info);
+  EXPECT_NE(m.view(padIcons(), nullptr, "playstation").body[0].find("PlayStation"),
+            std::string::npos);
+  // Nothing on the page needs a pad: the keyboard's Enter (Confirm) and Esc
+  // (Back) work, and the layout fits.
+  EXPECT_TRUE(layoutProblems(v).empty());
+  m.handle(Action::Back);
+  EXPECT_EQ(m.page(), Page::Volume);
+}
+
+TEST(FirstBoot, ControllerPageLightsHeldButtons) {
+  namespace in = ps1::input;
+  auto m = atController();
+  Canvas idle, held;
+  idle.clear({0, 0, 0});
+  held.clear({0, 0, 0});
+  const View v = m.view(padIcons(), nullptr, "xbox");
+  ASSERT_TRUE(v.preview);
+  v.preview(idle, 20, 100, 280, 70);
+  m.setHeld(in::BTN_CROSS | in::BTN_L1);
+  EXPECT_EQ(m.held(), in::BTN_CROSS | in::BTN_L1);
+  m.view(padIcons(), nullptr, "xbox").preview(held, 20, 100, 280, 70);
+  EXPECT_NE(idle.rgb, held.rgb); // the pressed buttons light up
+  m.setHeld(0);
+  Canvas again;
+  again.clear({0, 0, 0});
+  m.view(padIcons(), nullptr, "xbox").preview(again, 20, 100, 280, 70);
+  EXPECT_EQ(idle.rgb, again.rgb);
+}
+
+TEST(FirstBoot, ControllerPageFallsBackToTextWithoutIcons) {
+  auto m = atController();
+  m.setHeld(ps1::input::BTN_START);
+  Canvas c;
+  c.clear({0, 0, 0});
+  m.view(padIcons(), nullptr, "xbox").preview(c, 20, 100, 280, 70); // no atlas: no crash
+  EXPECT_EQ(m.view(padIcons(), nullptr, "xbox").prompts.size(), 1u);
 }
 
 TEST(FirstBoot, BackOnTheFirstPageStays) {
