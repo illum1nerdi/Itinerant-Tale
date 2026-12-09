@@ -123,7 +123,7 @@ std::vector<Item> SettingsMenu::items() const {
 #endif
         Item::Scaling,    Item::Filter, Item::Scanlines,  Item::Signal,
         Item::Curvature,  Item::Glow, Item::Brightness, Item::Gamma, Item::Dither,
-        Item::InternalRes, Item::Geometry, Item::TextureFilter, Item::Aspect, Item::Overscan, Item::TexturePack};
+        Item::InternalRes, Item::Geometry, Item::TextureFilter, Item::Aspect, Item::Cutscene43, Item::Overscan, Item::TexturePack};
     return v;
   }
   case Category::Motion: {
@@ -276,6 +276,10 @@ Row SettingsMenu::row(Item it) const {
                                                          : std::string()}}));
     break;
   }
+  case Item::Cutscene43:
+    r.enabled = v.aspectRatio != 0; // nothing to switch at 4:3
+    onOff("settings.label.cutscene43", v.cutscene43);
+    break;
   case Item::TexturePack: {
     // None, then each pack found; a configured pack that is missing shows
     // by its name at the end.
@@ -441,6 +445,7 @@ void SettingsMenu::change(Item it, int d) {
   case Item::Geometry: v.geometryClean = !right; break;
   case Item::InternalRes: v.internalRes = step(kInternalRes, v.internalRes, d); break;
   case Item::Aspect: v.aspectRatio = step(kAspects, v.aspectRatio, d); break;
+  case Item::Cutscene43: v.cutscene43 = !right; break;
   case Item::TexturePack: {
     std::vector<std::string> packs{std::string()};
     packs.insert(packs.end(), ctx_.texturePacks.begin(), ctx_.texturePacks.end());
@@ -558,6 +563,7 @@ std::string SettingsMenu::help(Item it) const {
   case Item::Geometry: return tr("settings.help.geometry");
   case Item::InternalRes: return tr("settings.help.internal_res");
   case Item::Aspect: return tr("settings.help.aspect");
+  case Item::Cutscene43: return tr("settings.help.cutscene43");
   case Item::TexturePack: return tr("settings.help.texture_pack");
   case Item::ClassicFramerate: return tr("settings.help.classic_framerate");
   case Item::Bfi: return tr("settings.help.bfi");

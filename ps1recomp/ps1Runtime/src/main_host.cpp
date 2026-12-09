@@ -2788,6 +2788,7 @@ static ps1::ui::PortSettings currentPortSettings() {
   s.textureFilter = fs.textureFilter.load(std::memory_order_relaxed);
   s.internalRes = fs.internalRes.load(std::memory_order_relaxed);
   s.aspectRatio = fs.aspectRatio.load(std::memory_order_relaxed);
+  s.cutscene43 = fs.cutscene43.load(std::memory_order_relaxed);
   s.texturePack = ps1::gpu::texrep::controller().pack();
   s.classicFramerate = fs.classicFramerate.load(std::memory_order_relaxed);
   s.bfi = fs.bfi.load(std::memory_order_relaxed);
@@ -2949,6 +2950,11 @@ static void applyPortSettings(const ps1::ui::PortSettings &s, const ps1::ui::Por
     put("display", "aspect_ratio", std::string(name));
     if (s.aspectRatio != static_cast<int>(ps1::gpu::widescreen()))
       fmt::print("[display] aspect ratio {} from the next start\n", name);
+  }
+  if (s.cutscene43 != was.cutscene43) {
+    // Live: vs_widescreen_frame reads it every frame.
+    fs.cutscene43.store(s.cutscene43, std::memory_order_relaxed);
+    put("display", "cutscenes_4_3", std::string(s.cutscene43 ? "on" : "off"));
   }
   if (s.texturePack != was.texturePack) {
     // Live: the game thread loads the pack's index before its next draw.
@@ -4164,6 +4170,11 @@ int main(int argc, char *argv[]) {
         fmt::print(stderr, "[display] PS1_ASPECT: expected 4:3, 16:9, 16:10 or 21:9, got '{}'\n",
                    e);
       }
+    }
+    if (const char *e = std::getenv("PS1_CUTSCENES_43"); e && *e) {
+      const bool on = std::strcmp(e, "0") != 0;
+      ps1::gpu::filterSettings().cutscene43.store(on, std::memory_order_relaxed);
+      fmt::print(stderr, "[display] 4:3 cutscenes: {}\n", on ? "on" : "off");
     }
     if (const char *e = std::getenv("PS1_TAG_OVERLAY"); e && *e && std::strcmp(e, "0") != 0) {
       gpu.setTagOverlay(true);

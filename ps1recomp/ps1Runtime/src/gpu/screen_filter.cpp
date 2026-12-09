@@ -270,6 +270,15 @@ int applyDisplayToml(std::string_view text, FilterSettings &s, std::vector<std::
         continue;
       }
       (b ? s.brightness : s.gamma).store(static_cast<float>(d), std::memory_order_relaxed);
+    } else if (name == "cutscenes_4_3") {
+      bool on = true;
+      if (v.is_boolean())
+        on = v.as_boolean();
+      else if (!v.is_string() || !parseOnOff(v.as_string(), on)) {
+        errors.push_back(fmt::format("{}: expected \"on\" or \"off\"", where));
+        continue;
+      }
+      s.cutscene43.store(on, std::memory_order_relaxed);
     } else if (name == "overscan") {
       bool on = false;
       if (v.is_boolean())

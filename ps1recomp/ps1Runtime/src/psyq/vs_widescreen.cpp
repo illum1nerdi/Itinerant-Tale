@@ -9,6 +9,7 @@
 // and no frame mixes squeezed and 4:3 projections.
 
 #include "runtime/gpu/gpu.h"
+#include "runtime/gpu/screen_filter.h"
 #include "runtime/memory.h"
 #include "runtime/psyq/psyq_registry.h"
 #include "runtime/state_io.h"
@@ -61,7 +62,8 @@ bool vs_cutscene_43(bool battleResident) {
   // starts wide.
   if (!battleResident)
     g_cutscene.store(false, std::memory_order_relaxed);
-  return g_cutscene.load(std::memory_order_relaxed);
+  return g_cutscene.load(std::memory_order_relaxed) &&
+         ps1::gpu::filterSettings().cutscene43.load(std::memory_order_relaxed);
 }
 
 void vs_widescreen_frame(recomp_context *ctx) {
@@ -101,7 +103,10 @@ void vs_widescreen_frame(recomp_context *ctx) {
                cur ? "4:3" : "wide");
   }
   // Every frame: the VBlank's menu poll may have set it in between.
-  gpu->setPillarbox(cur || vs_fullscreen_menu(rd8(ctx, kMenuState)));
+  // The detection above keeps running with the setting off, so switching it
+  // on mid-cutscene cuts to 4:3 at once.
+  gpu->setPillarbox((cur && ps1::gpu::filterSettings().cutscene43.load(std::memory_order_relaxed)) ||
+                    vs_fullscreen_menu(rd8(ctx, kMenuState)));
 }
 
 // Save states (runtime/save_state.h): whether a cinematic is on (4:3).

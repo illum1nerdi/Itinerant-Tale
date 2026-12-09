@@ -55,6 +55,7 @@ struct PortSettings {
   bool geometryClean = true; // Clean (sub-pixel, perspective) or Original
   int internalRes = 1; // 1..4; applied live
   int aspectRatio = 0; // a gpu::AspectRatio; takes effect on the next start
+  bool cutscene43 = true; // 4:3 cutscenes in widescreen (live)
   std::string texturePack; // a folder in texture_packs/; "" for none (live)
   bool classicFramerate = false; // 30 fps output (live)
   int bfi = 0;       // a gpu::BfiMode (live)
@@ -126,7 +127,7 @@ public:
     // Video
     DisplayMode, Scaling, Overscan, Filter, Scanlines, Signal, Curvature, Glow, Brightness,
     Gamma, Dither,
-    InternalRes, Geometry, TextureFilter, Aspect, TexturePack, ClassicFramerate, Bfi, BfiRatio, BfiBoost,
+    InternalRes, Geometry, TextureFilter, Aspect, Cutscene43, TexturePack, ClassicFramerate, Bfi, BfiRatio, BfiBoost,
     BfiWarning, // a line, not a setting: shown while black frame insertion is on
     // Audio
     Volume, FastForwardAudio, SoundMode, // SoundMode: the game's stereo / mono

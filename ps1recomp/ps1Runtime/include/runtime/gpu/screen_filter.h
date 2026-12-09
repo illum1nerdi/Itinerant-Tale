@@ -165,6 +165,10 @@ struct FilterSettings {
   /// The aspect ratio (an AspectRatio, widescreen.h; 0 = 4:3): read at
   /// start-up only (PS1_ASPECT overrides it).
   std::atomic<int> aspectRatio{0};
+  /// 4:3 cutscenes (widescreen only; live): true (the default) shows scripted
+  /// cutscenes pillarboxed 4:3, false leaves them widened. PS1_CUTSCENES_43=0/1
+  /// overrides it.
+  std::atomic<bool> cutscene43{true};
   /// Brightness (-1..1) and gamma (0.5..2); neutral 0 and 1 (F8 / F10).
   std::atomic<float> brightness{0.0f};
   std::atomic<float> gamma{1.0f};
@@ -224,7 +228,7 @@ struct FilterSettings {
 FilterSettings &filterSettings();
 
 /// Applies controls.toml's [display] table (`filter`, `scanline_strength`,
-/// `crt_curvature`, `crt_glow`, `overscan`, `brightness`, `gamma`, `signal`, `mode`, `scaling`, `dithering`, `geometry`, `internal_resolution`, `aspect_ratio`, `black_frame_insertion`, `bfi_ratio`, `bfi_boost`,
+/// `crt_curvature`, `crt_glow`, `overscan`, `brightness`, `gamma`, `signal`, `mode`, `scaling`, `dithering`, `geometry`, `internal_resolution`, `aspect_ratio`, `cutscenes_4_3`, `black_frame_insertion`, `bfi_ratio`, `bfi_boost`,
 /// `classic_framerate`; the retired `true_color`
 /// and `dither` keys are accepted and ignored) to `s`. Bad entries are described in `errors` and
 /// skipped. Returns the number of entries applied.
