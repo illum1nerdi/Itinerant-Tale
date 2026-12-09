@@ -33,6 +33,7 @@ The `.git/` paths are never committed and are shared by every worktree.
    - For each branch with a report in `.git/loop-reports/`, read the report and look at its contact sheet: one or two images.
    - Get a `reviewer` pass if the change is risky (CLAUDE.md lists what counts).
    - Merge with `--no-ff`, then build. Run the unit tests and `python -I tools/regress.py -j 2`; interp is the default.
+   - Regress save states live in `game_assets/test_fixtures/states`, shared by every worktree through the junction. They are keyed by exe hash, so parallel worktrees with different builds coexist; only states unused for 12 h (or oldest beyond 2 GB, never within the last hour) are pruned. Nothing else to clean up by hand.
    - If everything passes, add a PROGRESS entry, then commit and push following CLAUDE.md.
    - Move the report to `.git/loop-reports/merged/`.
    - Send the user the branch's contact sheet (`SendUserFile`, display render) with a one-line caption saying what's on it. Do the same for any new contact sheet a run produces.

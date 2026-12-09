@@ -25,7 +25,10 @@ A from_save checkpoint starts from a save state (PS1_STATE_LOAD) instead of
 walking the title and LOAD screens: a state is made on the interpreter from
 each fixture's card right after "Game loaded." and cached under
 game_assets/test_fixtures/states, keyed by the exe, card and load script (an
-unchanged build reuses it across runs); each checkpoint loads it at the first
+unchanged build reuses it across runs). Different builds (worktrees) coexist
+there: nothing is deleted because another build made a state; only entries
+unused for 12 h are pruned (and oldest-first beyond a 2 GB cap, never anything
+touched within the last hour). A state is written atomically (os.replace); each checkpoint loads it at the first
 VBlank. The card is still copied in. Checkpoints with their own
 `load` or a `from_card` (they test loading) keep the card path, as does
 --no-state; a checkpoint failing from a state is retried from the card and
@@ -211,6 +214,46 @@ def state_key(fx, fixtures, load):
     return h.hexdigest()[:16]
 
 
+STATE_MAX_AGE_H = 12.0   # states untouched this long are pruned
+STATE_CACHE_CAP = 2 << 30  # total bytes; oldest go first beyond this
+STATE_PROTECT_S = 3600   # never prune anything touched within the last hour
+
+
+def prune_states(cache, now=None, max_age_h=None, cap=None, protect_s=None):
+    """Prune the shared states cache by age and size. States are keyed by build
+    (the exe hash is in the file name), so builds living side by side in
+    different worktrees never delete each other's: only entries not used for
+    max_age_h are removed, then oldest-first while over cap, and anything
+    touched within protect_s (possibly in use right now) is always kept.
+    Returns the removed paths."""
+    now = time.time() if now is None else now
+    max_age_h = STATE_MAX_AGE_H if max_age_h is None else max_age_h
+    cap = STATE_CACHE_CAP if cap is None else cap
+    protect_s = STATE_PROTECT_S if protect_s is None else protect_s
+    ents = []
+    for f in glob.glob(os.path.join(cache, "*.state")):
+        try:
+            st = os.stat(f)
+        except OSError:
+            continue
+        ents.append([st.st_mtime, st.st_size, f])
+    ents.sort()
+    removed = []
+    total = sum(e[1] for e in ents)
+    for mt, sz, f in ents:
+        age = now - mt
+        if age < protect_s:
+            continue
+        if age > max_age_h * 3600 or total > cap:
+            try:
+                os.remove(f)
+                removed.append(f)
+                total -= sz
+            except OSError:
+                pass  # in use by another process
+    return removed
+
+
 def make_state(name, fx, fixtures, load):
     """Play the fixture's load script (or `load`) on the interpreter and save a
     state of the loaded field to a file kept for this run. Returns an error or None."""
@@ -221,10 +264,13 @@ def make_state(name, fx, fixtures, load):
     if os.path.exists(dst):
         # An unchanged build, card and load script: reuse the state.
         STATES[name] = dst
+        try:
+            os.utime(dst)  # LRU: a reused state is fresh
+        except OSError:
+            pass
         print(f"  save state '{name}' reused ({key})", flush=True)
         return None
-    for old in glob.glob(os.path.join(cache, name + "-*.state")):
-        os.remove(old)  # made by another build
+    prune_states(cache)  # old entries only; never another live build's
     d = os.path.join(REPO, "runs", f"_states-{os.getpid()}")
     os.makedirs(d, exist_ok=True)
     cp = {"name": "state-" + name.replace("@", "-"), "seconds": 60, "speed": "8", "shots": 0,
