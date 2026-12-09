@@ -1461,7 +1461,12 @@ static void loadTurboUpdate(const ps1::Memory &mem) {
   const bool gateOpen =
       !interactive || std::find(c.gateValues.begin(), c.gateValues.end(),
                                 c.gateWord ? mem.read32(c.gateWord) : 0) != c.gateValues.end();
-  const bool loading = busy && gateOpen;
+  // In an interactive module the whole transition counts, not only the blocking
+  // reads: after the last file the game still waits out frame-counted steps
+  // (~30-50 VBlanks of black screen with no I/O, 0.5-0.8 s at 1x) that no
+  // sector rate can shorten. PS1_LOAD_TURBO_IO_ONLY=1: only while reading.
+  static const bool ioOnly = std::getenv("PS1_LOAD_TURBO_IO_ONLY") != nullptr;
+  const bool loading = interactive && !ioOnly ? gateOpen : (busy && gateOpen);
   const auto now = std::chrono::steady_clock::now();
   using std::chrono::duration_cast;
   using std::chrono::milliseconds;

@@ -137,3 +137,26 @@ Hypothesis: the game thread's `gpu` rises 0.5-0.7 ms at K = 4 because `ShadowQ::
 | Wine Cellar, 1x speed | 1 (after) | | 1.33 | |
 
 Result: only about 0.1 ms (inside run-to-run noise). The notify was not the main cost. `gpu` grows with K (1.33, 1.40, 1.74) which looks like memory-bandwidth / cache contention from more threads writing `hrVram_`/`hrTag_` and replaying the plot log, not lock traffic. Batching several jobs per publish was considered and not done: `shadowFlush` is called after every GP0 command so that a snapshot from another thread sees that command's 1x writes, and publishing later would break that guarantee.
+
+## Where load time goes per sector (2026-12-09, load turbo follow-up)
+
+Question (ROADMAP "Fast loading", "still open"): with fast loading the game takes at most ~380 sectors/s, so is the limit the host (guest copy loops, CD/DMA emulation, MDEC)? Method: `PS1_PROFILE=1`, `PS1_MOVIE_STATS=1`, the `[load-turbo]` log lines, runs at 1x and at `--speed max` with `PS1_LOAD_TURBO=0`.
+
+Findings (interpreter, this PC, other agents' games running, so treat ms as +-10%):
+
+- **Not the host.** At `--speed max` (no pacing, no turbo) the whole New Game transition (~157 guest VBlanks, ~800 sectors, 21 files) ran in 51 ms wall; a 373-sector VBlank window took ~15 ms wall, so all host work per sector (guest copy loops, the CD controller, the DMA, the bank and delivery hooks) is at most ~40 us, i.e. 25,000 sectors/s of headroom against the ~380 sectors/s the game consumes at 1x (`runs/20261209-111222-base-ng-max`). The guest CPU during these loads is 0.1-0.4 ms per VBlank at 1x. The `capped` figure in `PS1_MOVIE_STATS` is the game's own per-frame ReadN pacing (one chunk of ~20 sectors per guest VBlank), not host time.
+- **At 1x the load is counted in guest VBlanks**, not sectors: the loader issues one read per frame and, after the last file, BATTLE's transition waits out ~48 frame-counted VBlanks (`vs_battle_screenTransitionStep` 3, then 7; no I/O, black screen) that no sector rate can shorten (`runs/20261209-111547-before-ng`, `PS1_LOAD_TRACE=1`).
+- **The load turbo (8x) was only on while `cdQueueCount`/`disk.state` were busy**, so those ~48 VBlanks (and the gaps) ran at 1x: ~0.5 s of a 0.94 s New Game transition, ~0.7 s of a 1.0 s zone warp.
+- **Movie (intro, `--full-intro`, 1x; `runs/20261209-111306-base-movie`):** per VBlank guest 0.9 ms (5%, mostly the game's own VLC decode in the interpreter), mdec 0.23 ms, snapshot 0.17 ms; 15 decodes/s, 150 sectors/s read, 131 delivered/s, 0 stall, 0 drops: 7% of one core at 1x. About 0.45 ms per sector, no host bottleneck, so nothing changed here.
+
+Change: while the game is in an interactive module (BATTLE resident) the turbo now covers the whole transition (the step word in {1,2,3,4}), not only the blocking reads. `PS1_LOAD_TURBO_IO_ONLY=1` gives the old behaviour for A/B. Deterministic runs are unaffected: the guest sees the same VBlank/IRQ order, only host wall time changes, and only while the turbo is already allowed.
+
+| Measure (1x, `[load-turbo] transition`) | before (IO only) | after | Runs |
+|---|---|---|---|
+| New Game (title START to field) | 936 ms | 443-455 ms | before-ng 20261209-112756, after-ng 20261209-113037 |
+| Zone warp (debug warp 9:0 to 40:0) | 1003 ms | 301 ms | before-warp 20261209-112926, after-warp 20261209-113303 |
+| Continue from a save (zone entry) | 160 ms | 174 ms | unchanged (this load is not an "interactive" transition) |
+| Sectors/s the guest consumes | ~380 (capped, 1x, no turbo) | unchanged | the bound is per-frame reads |
+| Intro movie decode | 0.23 ms mdec + 0.9 ms guest per VBlank | unchanged | base-movie |
+
+Possible next steps (not done): a higher `[load_turbo] speed` (the host needs only ~0.33 ms per VBlank at max, so 16x is possible, but it touches the music-tempo compensation and is a settings/feel decision), or a loader patch that queues more per frame.
