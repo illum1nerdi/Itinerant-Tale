@@ -1234,3 +1234,51 @@ input = """wait:0x800F51C0=0/1500:triangle@45,+90:down,+30:down,+30:down,+30:dow
 env = ["PS1_SETTINGS_SCRIPT=down,down,down,down,down,down,down,right,right,back", "PS1_SHOT_WINDOW=1", "PS1_ASPECT=16:9", "PS1_INTERNAL_RES=2"]
 expect = ['\[settings\] Settings menu opened', '\[display\] internal resolution 4x']
 forbid = ['\[settings\] Settings menu closed \(window closed\)']
+
+# PS1_PROFILE=1 (docs/notes/performance.md): the per-frame host-time breakdown
+# is logged. The four perf-* checkpoints below are also the baseline runs:
+# run one with `--env PS1_INTERNAL_RES=4` for 4x; "-max" runs at max speed
+# (CPU-bound), the others at real time. Only the log line is checked here.
+[[checkpoint]]
+name = "perf-field"
+seconds = 25
+run_full = true
+shots = 0
+speed = "1"
+from_save = "wine-cellar"
+input = "wait:0x800F196C=1/1500"
+env = ["PS1_PROFILE=1", "PS1_PROFILE_SECS=5"]
+expect = ['\[profile\] v=\d+ res=\dx n=\d+ wall ', 'wait:0x800F196C=1/1500 met']
+
+[[checkpoint]]
+name = "perf-field-max"
+seconds = 25
+run_full = true
+shots = 0
+speed = "max"
+from_save = "wine-cellar"
+input = "wait:0x800F196C=1/1500"
+env = ["PS1_PROFILE=1", "PS1_PROFILE_SECS=5"]
+expect = ['\[profile\] v=\d+ res=\dx n=\d+ wall ', 'wait:0x800F196C=1/1500 met']
+
+[[checkpoint]]
+name = "perf-fight"
+seconds = 25
+run_full = true
+shots = 0
+speed = "1"
+from_save = "opening"
+input = "wait:0x800F51C0=0/1500:triangle@45"
+env = ["PS1_PROFILE=1", "PS1_PROFILE_SECS=5"]
+expect = ['\[profile\] v=\d+ res=\dx n=\d+ wall ', 'wait:0x800F51C0=0/1500:triangle@45 met']
+
+[[checkpoint]]
+name = "perf-fight-max"
+seconds = 25
+run_full = true
+shots = 0
+speed = "max"
+from_save = "opening"
+input = "wait:0x800F51C0=0/1500:triangle@45"
+env = ["PS1_PROFILE=1", "PS1_PROFILE_SECS=5"]
+expect = ['\[profile\] v=\d+ res=\dx n=\d+ wall ', 'wait:0x800F51C0=0/1500:triangle@45 met']

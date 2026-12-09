@@ -113,6 +113,7 @@ add_executable(ps1Runtime_tests
     runtime/test_psyq_libc.cpp
     runtime/test_psyq_state.cpp
     runtime/test_metrics.cpp
+    runtime/test_profile.cpp
     runtime/test_golden_frame.cpp
     runtime/test_gte_ops.cpp
     runtime/test_gpu_primitives.cpp
