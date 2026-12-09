@@ -12,6 +12,8 @@
 #include "runtime/metrics.h"
 #include <algorithm>
 #include <thread>
+#include <condition_variable>
+#include <deque>
 #include <atomic>
 #include <array>
 #include <cstdio>
@@ -73,6 +75,8 @@ Color24 extractColor24(uint32_t word) {
 } // namespace
 
 GPU::GPU() {
+  if (const char *e = std::getenv("PS1_SHADOW_THREAD"); e && *e)
+    shadowThreadWanted_ = std::strcmp(e, "0") != 0;
   vram_.resize(VRAM_WIDTH * VRAM_HEIGHT);
   displayVram_.resize(VRAM_WIDTH * VRAM_HEIGHT);
   reset();
@@ -89,6 +93,7 @@ GPU::GPU() {
 }
 
 GPU::~GPU() {
+  shadowStop();
   std::lock_guard<std::mutex> lock(recordMutex_);
   if (std::FILE *f = recordFile_.exchange(nullptr))
     std::fclose(f);
@@ -181,6 +186,7 @@ void GPU::reset() {
 void GPU::setInternalRes(int scale) {
   scale = std::clamp(scale, 1, 4);
   const int old = hrScale_;
+  shadowJoin(); // the worker is idle while the buffers are swapped
   // A live switch keeps what was drawn: every block whose tag is current is
   // resampled (nearest) to the new scale; the rest shows its VRAM word.
   std::vector<Color16> oldPix;
@@ -192,6 +198,8 @@ void GPU::setInternalRes(int scale) {
   hrScale_ = scale;
   hrRetag_ = false;
   roomZ_.clear(); // regions made at the old scale
+  if (scale == 1)
+    shadowStop();
   if (scale == 1) {
     hrVram_.clear();
     hrVram_.shrink_to_fit();
@@ -201,6 +209,8 @@ void GPU::setInternalRes(int scale) {
     hrVram_.assign(static_cast<size_t>(VRAM_WIDTH) * VRAM_HEIGHT * scale * scale, Color16{0});
     hrTag_.resize(vram_.size());
     resetHiResTags();
+    if (shadowThreadWanted_ && !sq_)
+      shadowStart();
     if (!oldPix.empty()) {
       const size_t n = scale, o = old, hwN = VRAM_WIDTH * n, hwO = VRAM_WIDTH * o;
       for (size_t y = 0; y < VRAM_HEIGHT; ++y)
@@ -251,6 +261,7 @@ void GPU::applyInternalRes() {
   const int want = hrScaleReq_.exchange(0, std::memory_order_acq_rel);
   if (want == 0 || want == hrScale_)
     return;
+  shadowJoin(); // (setInternalRes joins too; do it before holding the snapshot out)
   // Keep the VBlank snapshot (which reads the shadow buffers and the wide
   // slots) out while they are swapped: it sets hrSnapBusy_ and then looks at
   // hrSwitching_; we set hrSwitching_ and then look at hrSnapBusy_.
@@ -264,6 +275,10 @@ void GPU::applyInternalRes() {
 void GPU::resetHiResTags() {
   if (hrScale_ <= 1)
     return;
+  if (sq_) { // the worker's queue is moot: drain it, take VRAM as it is now
+    shadowJoin();
+    shadowResync();
+  }
   // A tag that can't match: every block shows its VRAM word until drawn.
   for (size_t i = 0; i < vram_.size(); ++i)
     hrTag_[i] = static_cast<uint16_t>(~vram_[i].raw);
@@ -616,6 +631,7 @@ void GPU::texLookup(uint16_t tpage, uint16_t clut, int uLo, int uHi, int vLo, in
 
 void GPU::shadowSpriteRep(const Vertex &v, int w, int h, int uBase, int vBase, bool raw,
                           bool blend, int cR, int cG, int cB) {
+  shadowJoin();
   const int n = hrScale_;
   const int x0 = std::max(v.x, drawAreaX1_), x1 = std::min(v.x + w - 1, drawAreaX2_);
   const int y0 = std::max(v.y, drawAreaY1_), y1 = std::min(v.y + h - 1, drawAreaY2_);
@@ -663,11 +679,242 @@ void GPU::shadowSpriteRep(const Vertex &v, int w, int h, int uBase, int vBase, b
   }
 }
 
+GPU::RasterEnv GPU::liveEnv() const {
+  RasterEnv e;
+  e.vram = vram_.data();
+  e.tags = const_cast<uint16_t *>(hrTag_.data());
+  e.hrBase = const_cast<Color16 *>(hrVram_.data());
+  e.n = hrScale_;
+  e.maskCheck = maskCheck_;
+  e.maskSet = maskSet_;
+  e.dither = ditherEnable_ && ditherActive();
+  e.hrDither = hrDither_.load(std::memory_order_relaxed);
+  e.texFilter = texFilter_.load(std::memory_order_relaxed);
+  e.matOnly = hrMaterializeOnly_;
+  e.blendMode = blendMode_;
+  e.wmx = texWindowMaskX_;
+  e.wmy = texWindowMaskY_;
+  e.wox = texWindowOffsetX_ & texWindowMaskX_;
+  e.woy = texWindowOffsetY_ & texWindowMaskY_;
+  e.rawOx = texWindowOffsetX_;
+  e.rawOy = texWindowOffsetY_;
+  return e;
+}
+
 void GPU::hiResTriangle(const HiResTri &tri) {
   const int n = hrScale_;
   rasterShadow(tri, {hrVram_.data(), static_cast<size_t>(VRAM_WIDTH) * n,
                      static_cast<size_t>(VRAM_HEIGHT) * n, drawAreaX1_ * n, drawAreaY1_ * n,
-                     drawAreaX2_ * n + n - 1, drawAreaY2_ * n + n - 1, true, 0, 0});
+                     drawAreaX2_ * n + n - 1, drawAreaY2_ * n + n - 1, true, 0, 0},
+               liveEnv());
+}
+
+
+// ---- The shadow worker --------------------------------------------------
+struct GPU::ShadowQ {
+  struct Job {
+    uint64_t seq = 0;
+    bool tri = false;
+    HiResTri t;
+    RasterEnv env;
+    int clipX0 = 0, clipY0 = 0, clipX1 = 0, clipY1 = 0; // in samples
+    int rx0 = 0, ry0 = 0, rx1 = 1023, ry1 = 511;        // VRAM pixels the job can touch
+    std::vector<PlotRec> plots;
+    size_t bytes = 0;
+  };
+  std::mutex mu;     // the queue and the counters
+  std::mutex workMu; // held while a job runs (the worker is then not idle)
+  std::condition_variable cvWork, cvDone, cvSpace;
+  std::deque<Job> q; // oldest first; the job being run stays at the front
+  uint64_t submitted = 0, done = 0;
+  size_t bytes = 0;
+  bool stop = false;
+  std::thread th;
+  static constexpr size_t kMaxBytes = 16u << 20;
+  void submit(Job &&j) {
+    std::unique_lock<std::mutex> l(mu);
+    if (bytes >= kMaxBytes) {
+      ps1::prof::Scope wait_(ps1::prof::ShadowWait);
+      cvSpace.wait(l, [&] { return bytes < kMaxBytes; });
+    }
+    j.seq = ++submitted;
+    bytes += j.bytes;
+    q.push_back(std::move(j));
+    l.unlock();
+    cvWork.notify_one();
+  }
+};
+
+void GPU::shadowStart() {
+  if (sq_)
+    return;
+  sq_ = std::make_unique<ShadowQ>();
+  plotLog_.clear();
+  shadowResync();
+  ShadowQ *q = sq_.get();
+  q->th = std::thread([this, q] {
+    for (;;) {
+      ShadowQ::Job *j;
+      {
+        std::unique_lock<std::mutex> l(q->mu);
+        q->cvWork.wait(l, [&] { return q->stop || !q->q.empty(); });
+        if (q->q.empty())
+          return; // stopping, and nothing left
+        j = &q->q.front();
+      }
+      {
+        std::lock_guard<std::mutex> w(q->workMu);
+        if (j->tri) {
+          RasterEnv env = j->env;
+          env.vram = wv_.data();
+          env.tags = hrTag_.data();
+          env.hrBase = hrVram_.data();
+          const size_t n = static_cast<size_t>(env.n);
+          rasterShadow(j->t,
+                       {hrVram_.data(), static_cast<size_t>(VRAM_WIDTH) * n,
+                        static_cast<size_t>(VRAM_HEIGHT) * n, j->clipX0, j->clipY0, j->clipX1,
+                        j->clipY1, true, 0, 0},
+                       env);
+        } else {
+          Color16 *wv = wv_.data();
+          uint16_t *tag = hrTag_.data();
+          for (const PlotRec &r : j->plots) {
+            const uint32_t idx = r.idxMode & 0x3FFFFFFFu;
+            wv[idx].raw = r.newv;
+            const bool retag = r.idxMode >> 31, check = (r.idxMode >> 30) & 1;
+            tag[idx] = retag && (!check || tag[idx] == r.oldv) ? r.newv
+                                                               : static_cast<uint16_t>(~r.newv);
+          }
+        }
+      }
+      {
+        std::lock_guard<std::mutex> l(q->mu);
+        q->bytes -= j->bytes;
+        q->q.pop_front();
+        ++q->done;
+      }
+      q->cvDone.notify_all();
+      q->cvSpace.notify_all();
+    }
+  });
+}
+
+void GPU::shadowStop() {
+  if (!sq_)
+    return;
+  shadowJoin();
+  {
+    std::lock_guard<std::mutex> l(sq_->mu);
+    sq_->stop = true;
+  }
+  sq_->cvWork.notify_all();
+  sq_->th.join();
+  sq_.reset();
+  wv_.clear();
+  wv_.shrink_to_fit();
+  plotLog_.clear();
+}
+
+void GPU::shadowResync() { wv_.assign(vram_.begin(), vram_.end()); }
+
+void GPU::shadowFlush() {
+  if (!sq_ || plotLog_.empty())
+    return;
+  ShadowQ::Job j;
+  const size_t had = plotLog_.size();
+  j.plots = std::move(plotLog_);
+  plotLog_.clear();
+  plotLog_.reserve(std::min<size_t>(had + had / 4, 1u << 16)); // about what the next one needs
+  j.rx0 = plotMinX_;
+  j.rx1 = plotMaxX_;
+  j.ry0 = plotMinY_;
+  j.ry1 = plotMaxY_;
+  j.bytes = sizeof(ShadowQ::Job) + j.plots.size() * sizeof(PlotRec);
+  sq_->submit(std::move(j));
+}
+
+void GPU::shadowJoin() {
+  if (!sq_)
+    return;
+  shadowFlush();
+  std::unique_lock<std::mutex> l(sq_->mu);
+  const uint64_t target = sq_->submitted;
+  if (sq_->done >= target)
+    return;
+  ps1::prof::Scope wait_(ps1::prof::ShadowWait);
+  sq_->cvDone.wait(l, [&] { return sq_->done >= target; });
+}
+
+void GPU::shadowWaitRect(int x0, int y0, int x1, int y1) {
+  if (!sq_)
+    return;
+  if (sqIsOwner())
+    shadowFlush();
+  std::unique_lock<std::mutex> l(sq_->mu);
+  uint64_t target = 0;
+  for (auto it = sq_->q.rbegin(); it != sq_->q.rend(); ++it)
+    if (it->rx0 <= x1 && it->rx1 >= x0 && it->ry0 <= y1 && it->ry1 >= y0) {
+      target = it->seq;
+      break;
+    }
+  if (sq_->done >= target)
+    return;
+  ps1::prof::Scope wait_(ps1::prof::ShadowWait);
+  sq_->cvDone.wait(l, [&] { return sq_->done >= target; });
+}
+
+void GPU::shadowWaitDisplay(const DisplayState &ds) {
+  if (!sq_)
+    return;
+  uint32_t dw = 0, dh = 0;
+  displaySize(ds, dw, dh);
+  const uint32_t x0 = ds.x0 % VRAM_WIDTH, y0 = ds.y0 % VRAM_HEIGHT;
+  if (dw == 0 || dh == 0 || x0 + dw > VRAM_WIDTH || y0 + dh > VRAM_HEIGHT)
+    shadowWaitRect(0, 0, VRAM_WIDTH - 1, VRAM_HEIGHT - 1); // wraps: the whole of VRAM
+  else
+    shadowWaitRect(static_cast<int>(x0), static_cast<int>(y0), static_cast<int>(x0 + dw - 1),
+                   static_cast<int>(y0 + dh - 1));
+}
+
+void GPU::shadowQueueTri(const HiResTri &tri) {
+  // The rectangle of VRAM pixels its samples can fall in: the vertices
+  // (sub-pixel ones lie within a pixel of their whole pixel) and the drawing
+  // area. One that could wrap a row is the whole of VRAM.
+  int minX = std::min({tri.v[0].x, tri.v[1].x, tri.v[2].x}) - 2;
+  int maxX = std::max({tri.v[0].x, tri.v[1].x, tri.v[2].x}) + 2;
+  int minY = std::min({tri.v[0].y, tri.v[1].y, tri.v[2].y}) - 2;
+  int maxY = std::max({tri.v[0].y, tri.v[1].y, tri.v[2].y}) + 2;
+  minX = std::max(minX, drawAreaX1_);
+  minY = std::max(minY, drawAreaY1_);
+  maxX = std::min(maxX, drawAreaX2_);
+  maxY = std::min(maxY, drawAreaY2_);
+  if (minX > maxX || minY > maxY)
+    return; // nothing of it is inside the drawing area
+  sqOwner_.store(std::hash<std::thread::id>{}(std::this_thread::get_id()), std::memory_order_relaxed);
+  shadowFlush(); // the plots of earlier primitives come first
+  ShadowQ::Job j;
+  j.tri = true;
+  j.t = tri;
+  j.env = liveEnv();
+  j.env.live = false;
+  const int n = hrScale_;
+  j.clipX0 = drawAreaX1_ * n;
+  j.clipY0 = drawAreaY1_ * n;
+  j.clipX1 = drawAreaX2_ * n + n - 1;
+  j.clipY1 = drawAreaY2_ * n + n - 1;
+  if (minX < 0 || minY < 0 || maxX > 1023 || maxY > 511) {
+    j.rx0 = 0;
+    j.ry0 = 0;
+    j.rx1 = 1023;
+    j.ry1 = 511;
+  } else {
+    j.rx0 = minX;
+    j.ry0 = minY;
+    j.rx1 = maxX;
+    j.ry1 = maxY;
+  }
+  j.bytes = sizeof(ShadowQ::Job);
+  sq_->submit(std::move(j));
 }
 
 void GPU::shadowTriangle(const HiResTri &in) {
@@ -677,7 +924,12 @@ void GPU::shadowTriangle(const HiResTri &in) {
   // A vertex without data sits on its whole pixel (fraction one half, which
   // the raster's half-pixel shift puts exactly there), and the triangle then
   // maps its texture affinely (persp off).
-  if (in.textured && modelrep::gtecap::g_on &&
+  // The replacement paths (a model pack, a texture replacement) work on the
+  // shadow buffers directly: the worker finishes first, then they run inline.
+  const bool modelsOn = modelrep::gtecap::g_on; // read once: the join and the queue agree
+  if (sq_ && ((in.textured && texUse_.rep) || modelsOn))
+    shadowJoin();
+  if (in.textured && modelsOn &&
       (roomPoly(in) || (texUse_.tex && modelPoly(in)) || charPoly(in)))
     return; // a replaced model's polygon: the replacement draws instead
   HiResTri tri = in;
@@ -728,8 +980,12 @@ void GPU::shadowTriangle(const HiResTri &in) {
     for (Color24 &c : tri.c)
       c = {255, 0, 255};
   }
-  if (hiResActive())
-    hiResTriangle(tri);
+  if (hiResActive()) {
+    if (sq_ && !tri.rep && !modelsOn)
+      shadowQueueTri(tri);
+    else
+      hiResTriangle(tri);
+  }
   if (wideActive())
     wideTriangle(tri);
 }
@@ -1366,6 +1622,7 @@ bool GPU::suppressModelPoly(const HiResTri &in) {
 
 void GPU::drawModel(const modelrep::Model &m, const ModelInst &inst,
                     const modelrep::gtecap::Snap &s, Color24 light, int blend) {
+  shadowJoin();
   const int n = hrScale_;
   if (hiResActive()) // the VRAM-shaped shadow: squeezed X, as the GTE drew
     rasterModel(m, inst, s, light,
@@ -1749,7 +2006,7 @@ void GPU::swapWinding(HiResTri &t) {
   std::swap(t.iz[1], t.iz[2]);
 }
 
-void GPU::rasterShadow(const HiResTri &in, const RasterTarget &t) {
+void GPU::rasterShadow(const HiResTri &in, const RasterTarget &t, const RasterEnv &env) {
   // PS1_PRESENT_TIMING: the shadow pass's own cost.
   struct Timer {
     const GPU &g;
@@ -1764,7 +2021,7 @@ void GPU::rasterShadow(const HiResTri &in, const RasterTarget &t) {
     }
   } timer{*this, hrTiming_ ? std::chrono::steady_clock::now()
                            : std::chrono::steady_clock::time_point{}};
-  const int n = hrScale_;
+  const int n = env.n;
   // Vertices in units of 1/S sample: S = 1 for whole PS1 pixels, kSub for
   // Clean geometry's sub-pixel vertices. Those are moved half a pixel up
   // and left, so they sit around the whole pixel the console draws them at
@@ -1835,7 +2092,7 @@ void GPU::rasterShadow(const HiResTri &in, const RasterTarget &t) {
   // A replacement room drawn this VBlank (roomZ_): the samples where it is
   // nearer than this polygon stay as they are. 1/z is linear over the
   // screen, so a plane through the three vertices gives it at each sample.
-  const modelrep::depth::Buffer *rd = tri.hasIz ? roomZLive(t.pix) : nullptr;
+  const modelrep::depth::Buffer *rd = tri.hasIz && env.live ? roomZLive(t.pix) : nullptr;
   modelrep::depth::Plane zPlane;
   if (rd) {
     const double px[3] = {static_cast<double>(a.x) / S, static_cast<double>(b.x) / S,
@@ -1848,16 +2105,16 @@ void GPU::rasterShadow(const HiResTri &in, const RasterTarget &t) {
       rd = nullptr;
   }
   // What is fixed for the triangle, out of the sample loop.
-  const bool hrDitherOn = hrDither_.load(std::memory_order_relaxed);
-  const bool dither = ditherEnable_ && ditherActive();
+  const bool hrDitherOn = env.hrDither;
+  const bool dither = env.dither;
   const uint32_t tpX = (tri.tpage & 0xF) * 64, tpY = ((tri.tpage >> 4) & 1) * 256;
   const uint32_t depth = (tri.tpage >> 7) & 3;
   const uint32_t clutX = (tri.clut & 0x3F) * 16;
   const size_t clutRow = static_cast<size_t>(((tri.clut >> 6) & 0x1FF) % VRAM_HEIGHT) * VRAM_WIDTH;
   // The E2 texture window (sampleTexel's; a no-op when mask and offset are 0).
-  const int wmx = texWindowMaskX_, wox = texWindowOffsetX_ & texWindowMaskX_;
-  const int wmy = texWindowMaskY_, woy = texWindowOffsetY_ & texWindowMaskY_;
-  const Color16 *vram = vram_.data();
+  const int wmx = env.wmx, wox = env.wox;
+  const int wmy = env.wmy, woy = env.woy;
+  const Color16 *vram = env.vram;
   auto fetch = [&](int u, int v) -> uint16_t { // sampleTexel
     u = (u & ~wmx) | wox;
     v = (v & ~wmy) | woy;
@@ -1976,12 +2233,12 @@ void GPU::rasterShadow(const HiResTri &in, const RasterTarget &t) {
       rs.init(*tri.rep, tri.repU0, tri.repV0, std::min({tri.t[0].u, tri.t[1].u, tri.t[2].u}),
               std::max({tri.t[0].u, tri.t[1].u, tri.t[2].u}),
               std::min({tri.t[0].v, tri.t[1].v, tri.t[2].v}),
-              std::max({tri.t[0].v, tri.t[1].v, tri.t[2].v}), n, wmx, texWindowOffsetX_, wmy,
-              texWindowOffsetY_);
+              std::max({tri.t[0].v, tri.t[1].v, tri.t[2].v}), n, wmx, env.rawOx, wmy,
+              env.rawOy);
     // Locals: stores through the shadow row could otherwise alias them.
-    const bool raw = tri.raw, blend = tri.blend, maskCheck = maskCheck_;
-    const bool matOnly = hrMaterializeOnly_;
-    const uint16_t flat = tri.flat.raw, maskSet = maskSet_;
+    const bool raw = tri.raw, blend = tri.blend, maskCheck = env.maskCheck;
+    const bool matOnly = env.matOnly;
+    const uint16_t flat = tri.flat.raw, maskSet = env.maskSet;
     auto dNum = [&](int q0, int q1, int q2) {
       return e[0].ey * q0 + e[1].ey * q1 + e[2].ey * q2;
     };
@@ -2183,8 +2440,14 @@ void GPU::rasterShadow(const HiResTri &in, const RasterTarget &t) {
         // A block is made current once; its other samples on this row skip it.
         const uint32_t idx = pixRow + static_cast<uint32_t>(px);
         if (tags && idx != lastIdx) {
-          if (hrTag_[idx] != vram[idx].raw)
-            materializeHiRes(idx);
+          if (env.tags[idx] != vram[idx].raw) { // materializeHiRes, on the env's buffers
+            const uint16_t w = vram[idx].raw;
+            const size_t hwn = static_cast<size_t>(VRAM_WIDTH) * n;
+            const size_t bx = idx % VRAM_WIDTH, by = idx / VRAM_WIDTH;
+            for (int j = 0; j < n; ++j)
+              std::fill_n(env.hrBase + (by * n + j) * hwn + bx * n, n, Color16{w});
+            env.tags[idx] = w;
+          }
           lastIdx = idx;
         }
         if (matOnly)
@@ -2199,7 +2462,7 @@ void GPU::rasterShadow(const HiResTri &in, const RasterTarget &t) {
         // texel's bit 15 is set (as the 1x rasterizers).
         Color16 o{out};
         if (blend && (!kTex || (out & 0x8000)))
-          o = applyBlend(o, dst);
+          o = applyBlendMode(env.blendMode, o, dst);
         o.raw |= maskSet;
         dst = o;
       }
@@ -2209,8 +2472,7 @@ void GPU::rasterShadow(const HiResTri &in, const RasterTarget &t) {
   using F = std::false_type;
   // Texture filtering: textured 3D polygons (Clean geometry's tagged ones),
   // not sprites or 2D quads, and not a replacement texture.
-  const bool filt = tri.textured && !tri.rep && tri.precise && hrScale_ > 1 &&
-                    texFilter_.load(std::memory_order_relaxed);
+  const bool filt = tri.textured && !tri.rep && tri.precise && n > 1 && env.texFilter;
   if (tri.textured && tri.rep) {
     if (tri.precise && tri.persp)
       tri.gouraud ? raster(T{}, T{}, T{}, T{}, F{}) : raster(T{}, F{}, T{}, T{}, F{});
@@ -2242,6 +2504,12 @@ bool GPU::hiResDisplayable(const DisplayState &ds) const {
 void GPU::buildHiResFrame(const DisplayState &ds, HiResFrame &f) const {
   uint32_t dw = 0, dh = 0;
   displaySize(ds, dw, dh);
+  // With the worker: the jobs that can touch the display area are done (the
+  // later ones don't touch it), and the words come from the worker's VRAM,
+  // which agrees with the tags. (Game thread: the snapshot and the tests.)
+  if (sq_)
+    const_cast<GPU *>(this)->shadowWaitDisplay(ds);
+  const Color16 *vramWords = sq_ ? wv_.data() : vram_.data();
   const uint32_t n = static_cast<uint32_t>(hrScale_);
   f.n = n;
   f.w = dw;
@@ -2257,10 +2525,10 @@ void GPU::buildHiResFrame(const DisplayState &ds, HiResFrame &f) const {
     const uint32_t line = ((ds.y0 + y) % VRAM_HEIGHT) * VRAM_WIDTH, x0 = ds.x0 % VRAM_WIDTH;
     uint16_t *word = f.word.data() + static_cast<size_t>(y) * dw;
     uint16_t *tag = f.tag.data() + static_cast<size_t>(y) * dw;
-    std::memcpy(word, &vram_[line + x0], firstW * 2);
+    std::memcpy(word, &vramWords[line + x0], firstW * 2);
     std::memcpy(tag, &hrTag_[line + x0], firstW * 2);
     if (firstW < dw) {
-      std::memcpy(word + firstW, &vram_[line], (dw - firstW) * 2);
+      std::memcpy(word + firstW, &vramWords[line], (dw - firstW) * 2);
       std::memcpy(tag + firstW, &hrTag_[line], (dw - firstW) * 2);
     }
     for (uint32_t j = 0; j < n; ++j) {
@@ -2521,6 +2789,7 @@ void GPU::writeVramWords(int x, int y, int w, int h, const uint16_t *words) {
       }
   }
   texSource(x, y, w, h, words, static_cast<size_t>(w));
+  shadowFlush();
 }
 
 void GPU::snapshotDisplayBuffer() {
@@ -2796,6 +3065,7 @@ void GPU::writeGP0(uint32_t val) {
     vramTransfer_.transferWordsRemaining--;
     if (vramTransfer_.transferWordsRemaining == 0) {
       vramTransfer_.isWritingToVRAM = false;
+      shadowFlush();
       const size_t n = static_cast<size_t>(vramTransfer_.width) * vramTransfer_.height;
       texSource(static_cast<int>(vramTransfer_.destX), static_cast<int>(vramTransfer_.destY),
                 static_cast<int>(vramTransfer_.width), static_cast<int>(vramTransfer_.height),
@@ -3076,6 +3346,7 @@ void GPU::writeGP0(uint32_t val) {
     {
       ps1::prof::Scope prof_(ps1::prof::Gpu);
       executeGP0Command();
+      shadowFlush(); // so a snapshot from another thread sees this command's 1x writes
     }
     commandQueue_.clear();
     isCommandExecuting_ = false;
@@ -3754,7 +4025,7 @@ Color16 GPU::shade(int r, int g, int b, int x, int y, bool dither, uint16_t stp)
   return c;
 }
 
-Color16 GPU::applyBlend(Color16 fg, Color16 bg) {
+Color16 GPU::applyBlendMode(int mode, Color16 fg, Color16 bg) {
   int rF = (fg.raw & 0x1F) << 3;
   int gF = ((fg.raw >> 5) & 0x1F) << 3;
   int bF = ((fg.raw >> 10) & 0x1F) << 3;
@@ -3765,7 +4036,7 @@ Color16 GPU::applyBlend(Color16 fg, Color16 bg) {
 
   int rOut = rF, gOut = gF, bOut = bF;
 
-  switch (blendMode_) {
+  switch (mode) {
   case 0: // 0.5 * B + 0.5 * F
     rOut = (rB + rF) / 2;
     gOut = (gB + gF) / 2;
@@ -4414,6 +4685,8 @@ void GPU::executeFillRect() {
     return e && *e && *e != '0';
   }();
   const bool probeFill = probe && hrScale_ > 1 && w >= 256 && h >= 200;
+  if (probeFill)
+    shadowJoin();
   for (uint32_t dy = 0; dy < h; ++dy) {
     for (uint32_t dx = 0; dx < w; ++dx) {
       uint32_t px = (x + dx) % VRAM_WIDTH;
@@ -4435,6 +4708,8 @@ void GPU::executeFillRect() {
       }
     }
   }
+  if (probeFill && sq_)
+    shadowResync(); // the worker's VRAM follows the write above
   if (wideActive())
     wideFill(static_cast<int>(x), static_cast<int>(y), static_cast<int>(w), static_cast<int>(h),
              c16);
@@ -5362,7 +5637,7 @@ void GPU::wideTriangle(const HiResTri &tri) {
                        static_cast<int64_t>(t.v[2].y - t.v[0].y) * (t.v[1].x - t.v[0].x);
   if (area < 0)
     swapWinding(t);
-  rasterShadow(t, wideTarget(s));
+  rasterShadow(t, wideTarget(s), liveEnv());
   if (prim3D_ && primSqueezed_)
     wide_[s].n3d.fetch_add(1, std::memory_order_relaxed);
 }

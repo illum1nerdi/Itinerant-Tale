@@ -17,7 +17,7 @@ namespace {
 using clk = std::chrono::steady_clock;
 
 constexpr double kBudgetMs = 1000.0 / 60.0;
-const char *const kNames[kStageCount] = {"gpu", "shadow", "mdec", "snapshot", "idle", "spu",
+const char *const kNames[kStageCount] = {"gpu", "shadow", "swait", "mdec", "snapshot", "idle", "spu",
                                          "present"};
 
 struct Window {

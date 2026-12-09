@@ -27,6 +27,7 @@
 #include <array>
 #include <memory>
 #include <mutex>
+#include <thread>
 #include <vector>
 #include "runtime/state_io.h"
 
@@ -181,6 +182,16 @@ public:
   void requestInternalRes(int scale) {
     hrScaleReq_.store(scale < 1 ? 1 : (scale > 4 ? 4 : scale), std::memory_order_release);
   }
+  // Shadow worker (docs/notes/performance.md): with the scale above 1, the
+  // N x shadow pass of polygons runs on one worker thread, in submission
+  // order, so the game thread only queues it. Default on; PS1_SHADOW_THREAD=0
+  // (or setShadowThread(false), before setInternalRes) keeps the inline path.
+  // The picture is the same either way, sample for sample.
+  void setShadowThread(bool on) { shadowThreadWanted_ = on; }
+  bool shadowThread() const { return sq_ != nullptr; }
+  // Waits until the worker has drained its queue (game thread). Everything
+  // that reads or swaps the shadow buffers outside the queue calls it.
+  void shadowJoin();
   // The scale in use (published after a switch), safe from any thread.
   int internalRes() const { return hrScalePub_.load(std::memory_order_acquire); }
   // The scale in use once pending requests have applied.
@@ -374,7 +385,8 @@ public:
   }
 
   // Helper methods
-  Color16 applyBlend(Color16 fg, Color16 bg);
+  Color16 applyBlend(Color16 fg, Color16 bg) { return applyBlendMode(blendMode_, fg, bg); }
+  static Color16 applyBlendMode(int mode, Color16 fg, Color16 bg);
 
   // Save states (section "GPU "): VRAM, GPUSTAT/GPUREAD, the GP0 queue and
   // partial command, draw/display environment, VRAM transfer. Game thread, at
@@ -612,12 +624,16 @@ private:
       return;
     c.raw |= maskSet_;
     vram_[idx] = c;
-    if (hrScale_ > 1) // a polygon's own 1x pass keeps its shadow block
+    if (hrScale_ > 1) { // a polygon's own 1x pass keeps its shadow block
       // (Clean geometry: the shadow pass need not cover every pixel the 1x
       // pass draws, so a block it left stale is dropped, not re-tagged.)
-      hrTag_[idx] = hrRetag_ && (!hrRetagCheck_ || hrTag_[idx] == old)
-                        ? c.raw
-                        : static_cast<uint16_t>(~c.raw);
+      if (sq_) // the shadow worker owns the tags: it applies this in order
+        logPlot(idx, old, c.raw, hrRetag_, hrRetagCheck_);
+      else
+        hrTag_[idx] = hrRetag_ && (!hrRetagCheck_ || hrTag_[idx] == old)
+                          ? c.raw
+                          : static_cast<uint16_t>(~c.raw);
+    }
     if (tagOverlay_)
       cls_[idx] = primClass_;
   }
@@ -637,6 +653,56 @@ private:
   std::mutex snapMutex_; // one snapshot at a time (they share hrSpare_)
   void applyInternalRes();
   void snapshotDisplayBufferImpl(bool hiAllowed);
+  // Shadow worker. While sq_ is set, the worker owns hrVram_, hrTag_ and
+  // wv_ (a copy of VRAM that follows vram_ through the queue, so a texture
+  // fetch sees VRAM as it was when its polygon was submitted). The game
+  // thread queues each polygon's shadow pass (HiResTri + the draw state it
+  // reads) and every VRAM write plot() and forgetHiRes() make (idx, old, new,
+  // how to re-tag), flushed in order before the next polygon, at a snapshot
+  // and at a join. It touches the three buffers itself only after shadowJoin().
+  struct ShadowQ;
+  struct PlotRec {
+    uint32_t idxMode; // idx | retag << 31 | check << 30
+    uint16_t oldv, newv;
+  };
+  std::unique_ptr<ShadowQ> sq_;
+  bool shadowThreadWanted_ = true;
+  // The producer (the thread that last logged a plot or queued a polygon): a
+  // snapshot from it flushes the log first; one from another thread (tests)
+  // waits for what is queued and leaves the log alone.
+  std::atomic<size_t> sqOwner_{0};
+  bool sqIsOwner() const {
+    return sqOwner_.load(std::memory_order_relaxed) ==
+           std::hash<std::thread::id>{}(std::this_thread::get_id());
+  }
+  std::vector<Color16> wv_;
+  std::vector<PlotRec> plotLog_;
+  int plotMinX_ = 0, plotMaxX_ = -1, plotMinY_ = 0, plotMaxY_ = -1; // the log's rows and columns
+  void logPlot(uint32_t idx, uint16_t old, uint16_t nw, bool retag, bool check) {
+    const int x = static_cast<int>(idx & (VRAM_WIDTH - 1)), y = static_cast<int>(idx / VRAM_WIDTH);
+    if (plotLog_.empty()) {
+      sqOwner_.store(std::hash<std::thread::id>{}(std::this_thread::get_id()),
+                     std::memory_order_relaxed);
+      plotMinX_ = plotMaxX_ = x;
+      plotMinY_ = plotMaxY_ = y;
+    } else {
+      plotMinX_ = std::min(plotMinX_, x);
+      plotMaxX_ = std::max(plotMaxX_, x);
+      plotMinY_ = std::min(plotMinY_, y);
+      plotMaxY_ = std::max(plotMaxY_, y);
+    }
+    plotLog_.push_back({idx | (retag ? 0x80000000u : 0u) | (check ? 0x40000000u : 0u), old, nw});
+    if (plotLog_.size() >= (1u << 16))
+      shadowFlush();
+  }
+  void shadowFlush();             // the plot log as a job
+  void shadowStart();             // make sq_ (the worker) and wv_
+  void shadowStop();              // join, then end the worker
+  void shadowResync();            // wv_ = vram_ (after a join)
+  // Waits for every queued job that can touch the VRAM rectangle (1x pixels,
+  // inclusive; x0 > x1 means the whole of VRAM wraps).
+  void shadowWaitRect(int x0, int y0, int x1, int y1);
+  void shadowWaitDisplay(const DisplayState &ds);
   bool hrRetag_ = false;
   bool hrRetagCheck_ = false; // the shadow pass was a Clean-geometry one
   std::atomic<bool> pgxp_{false};
@@ -656,8 +722,12 @@ private:
   // Whether `ds` gets an N x picture (see kHiResMaxW).
   bool hiResDisplayable(const DisplayState &ds) const;
   void forgetHiRes(uint32_t idx) {
-    if (hrScale_ > 1)
-      hrTag_[idx] = static_cast<uint16_t>(~vram_[idx].raw);
+    if (hrScale_ > 1) {
+      if (sq_)
+        logPlot(idx, 0, vram_[idx].raw, false, false);
+      else
+        hrTag_[idx] = static_cast<uint16_t>(~vram_[idx].raw);
+    }
     if (tagOverlay_)
       cls_[idx] = 0;
   }
@@ -693,6 +763,8 @@ private:
     int repU0 = 0, repV0 = 0;
   };
   void hiResTriangle(const HiResTri &tri);
+  // The shadow pass of `tri` as a worker job (state taken now).
+  void shadowQueueTri(const HiResTri &tri);
   // Swaps vertices 1 and 2 with their attributes (the winding).
   static void swapWinding(HiResTri &t);
   // Runs a polygon's shadow pass (when on and true colour is off) and arms
@@ -715,7 +787,22 @@ private:
     bool tags;
     int dOffX, dOffY;
   };
-  void rasterShadow(const HiResTri &tri, const RasterTarget &t);
+  // The draw state a shadow pass reads, taken when its polygon is
+  // submitted (the worker's jobs carry theirs).
+  struct RasterEnv {
+    const Color16 *vram = nullptr; // textures, CLUTs, tag checks
+    uint16_t *tags = nullptr;      // the VRAM-shaped shadow's tags
+    Color16 *hrBase = nullptr;     // ... and its samples
+    int n = 1;
+    bool maskCheck = false, dither = false, hrDither = false, texFilter = false, matOnly = false;
+    uint16_t maskSet = 0;
+    int blendMode = 0;
+    int wmx = 0, wmy = 0, wox = 0, woy = 0; // E2 texture window (mask, offset & mask)
+    int rawOx = 0, rawOy = 0;               // ... and the offsets as set
+    bool live = true; // the game thread's own pass (a room's depth may apply)
+  };
+  RasterEnv liveEnv() const;
+  void rasterShadow(const HiResTri &tri, const RasterTarget &t, const RasterEnv &env);
   // Texture dump and replacement (runtime/gpu/texture_replace.h): the
   // sources the game uploaded or copied, and what the primitive being drawn
   // samples (texLookup).
