@@ -1094,7 +1094,9 @@ static ps1::SettingsFile g_settings;
 // Rumble: the game's DualShock motor bytes (runtime/input/rumble.h) go to the
 // open pads. settings.toml [controller] rumble (bool) and rumble_strength
 // (0-100); PS1_RUMBLE=0|1 and PS1_RUMBLE_STRENGTH override them.
+static ps1::input::RumbleState *g_rumbleState = nullptr; // for the Settings menu
 static void configureRumble(ps1::input::RumbleState &r) {
+  g_rumbleState = &r;
   bool on = g_settings.getBool("controller", "rumble", true);
   int pct = static_cast<int>(g_settings.getNumber("controller", "rumble_strength", 100));
   if (const char *e = std::getenv("PS1_RUMBLE"); e && *e)
@@ -2720,6 +2722,8 @@ static ps1::ui::PortSettings currentPortSettings() {
       s.vibration = vib;
     }
   }
+  if (g_rumbleState)
+    s.rumbleStrength = g_rumbleState->strength();
   s.confirmModern = g_confirmModern.load(std::memory_order_relaxed);
   s.chestInstant = g_storageChest == "instant";
   s.chestModern = g_chestLimits == "modern";
@@ -2882,6 +2886,11 @@ static void applyPortSettings(const ps1::ui::PortSettings &s, const ps1::ui::Por
   }
   if (s.monoSound != was.monoSound || s.vibration != was.vibration)
     vs_title_set_game_flags(s.monoSound, s.vibration); // the game's RAM, hence its saves
+  if (s.rumbleStrength != was.rumbleStrength && g_rumbleState) {
+    g_rumbleState->configure(g_rumbleState->enabled(), s.rumbleStrength);
+    put("controller", "rumble_strength", static_cast<int64_t>(s.rumbleStrength));
+    fmt::print("[rumble] strength {}%\n", g_rumbleState->strength());
+  }
   if (s.promptsFollow != was.promptsFollow) {
     static const char *const kFollow[] = {"last", "controller", "keyboard"};
     const int m = std::clamp(s.promptsFollow, 0, 2);

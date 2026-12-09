@@ -580,8 +580,9 @@ TEST(SettingsMenu, GameFlagRowsShowOnlyWhereReachable) {
   for (int i = 0; i < 3; ++i)
     m.handle(Action::NextPage); // Gameplay, Motion, Controller
   ASSERT_EQ(m.category(), Cat::Controller);
-  ASSERT_EQ(m.items().size(), 3u);
-  ASSERT_EQ(m.items().back(), Item::Vibration);
+  ASSERT_EQ(m.items().size(), 4u);
+  ASSERT_EQ(m.items().back(), Item::RumbleStrength);
+  ASSERT_EQ(m.items()[2], Item::Vibration);
   m.handle(Action::Down);
   m.handle(Action::Down); // Vibration
   EXPECT_TRUE(m.values().vibration);
@@ -593,11 +594,33 @@ TEST(SettingsMenu, GameFlagRowsShowOnlyWhereReachable) {
   // keeps only the rows that don't need the game's flags.
   SettingsMenu n(PortSettings{}, SettingsContext{});
   n.handle(Action::NextPage);
-  EXPECT_EQ(n.items().size(), 2u);
   for (int i = 0; i < 3; ++i)
     n.handle(Action::NextPage); // Gameplay, Motion, Controller
   ASSERT_EQ(n.category(), Cat::Controller);
-  EXPECT_EQ(n.items(), (std::vector<Item>{Item::PromptsFollow, Item::PromptIcons}));
+  EXPECT_EQ(n.items(),
+            (std::vector<Item>{Item::PromptsFollow, Item::PromptIcons, Item::RumbleStrength}));
+}
+
+// Host rumble strength: Off / 25 / 50 / 75 / 100, always on the Controller page.
+TEST(SettingsMenu, RumbleStrengthStepsAndShowsOff) {
+  SettingsMenu m(PortSettings{}, SettingsContext{});
+  for (int i = 0; i < 4; ++i)
+    m.handle(Action::NextPage); // Controller
+  ASSERT_EQ(m.category(), Cat::Controller);
+  m.handle(Action::Down);
+  m.handle(Action::Down); // Rumble strength (no game flags: third row)
+  EXPECT_EQ(m.values().rumbleStrength, 100);
+  EXPECT_FALSE(m.view({}).rows.at(2).canRight);
+  m.handle(Action::Left);
+  EXPECT_EQ(m.values().rumbleStrength, 75);
+  m.handle(Action::Left);
+  m.handle(Action::Left);
+  EXPECT_EQ(m.values().rumbleStrength, 25);
+  m.handle(Action::Left);
+  EXPECT_EQ(m.values().rumbleStrength, 0);
+  m.handle(Action::Left);
+  EXPECT_EQ(m.values().rumbleStrength, 0);
+  EXPECT_FALSE(m.view({}).rows.at(2).canLeft);
 }
 
 // "Button icons": Automatic, Xbox, PlayStation, Nintendo, Generic (the only

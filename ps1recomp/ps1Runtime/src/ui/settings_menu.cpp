@@ -37,6 +37,7 @@ constexpr int kInternalRes[] = {1, 2, 3, 4};
 constexpr int kAspects[] = {0, 1, 2, 3}; // gpu::AspectRatio
 constexpr const char *kBfiIds[] = {"video.bfi.off", "video.bfi.full", "video.bfi.beam"};
 constexpr int kBoosts[] = {0, 25, 50};
+constexpr int kRumbleSteps[] = {0, 25, 50, 75, 100};
 constexpr const char *kIconSetIds[] = {"settings.value.icons_auto", "settings.value.icons_xbox",
                                        "settings.value.icons_playstation",
                                        "settings.value.icons_nintendo",
@@ -138,8 +139,8 @@ std::vector<Item> SettingsMenu::items() const {
   }
   case Category::Controller:
     if (ctx_.gameFlags)
-      return {Item::PromptsFollow, Item::PromptIcons, Item::Vibration};
-    return {Item::PromptsFollow, Item::PromptIcons};
+      return {Item::PromptsFollow, Item::PromptIcons, Item::Vibration, Item::RumbleStrength};
+    return {Item::PromptsFollow, Item::PromptIcons, Item::RumbleStrength};
   case Category::Gameplay:
     return {Item::Confirm,    Item::Chest,   Item::ChestLimits, Item::SaveList,
             Item::ListPaging, Item::ForestMap, Item::HoldMap, Item::HoldMapMs,
@@ -327,6 +328,13 @@ Row SettingsMenu::row(Item it) const {
           "settings.value.mono");
     break;
   case Item::Vibration: onOff("settings.label.vibration", v.vibration); break;
+  case Item::RumbleStrength: {
+    const int i = indexOf(kRumbleSteps, v.rumbleStrength);
+    list("settings.label.rumble_strength", i, 5,
+         v.rumbleStrength == 0 ? tr("common.off")
+                               : tr("settings.value.percent", {{"value", v.rumbleStrength}}));
+    break;
+  }
   case Item::PromptIcons: {
     const int i = std::clamp(v.promptIcons, 0, 4);
     list("settings.label.prompt_icons", i, 5, tr(kIconSetIds[i]));
@@ -443,6 +451,7 @@ void SettingsMenu::change(Item it, int d) {
   case Item::FastForwardAudio: v.fastForwardMute = right; break;
   case Item::SoundMode: v.monoSound = right; break;
   case Item::Vibration: v.vibration = !right; break;
+  case Item::RumbleStrength: v.rumbleStrength = step(kRumbleSteps, v.rumbleStrength, d); break;
   case Item::PromptIcons: v.promptIcons = std::clamp(v.promptIcons + d, 0, 4); break;
   case Item::PromptsFollow: v.promptsFollow = std::clamp(v.promptsFollow + d, 0, 2); break;
   case Item::Confirm: v.confirmModern = !right; break;
@@ -476,8 +485,7 @@ void SettingsMenu::handle(Action a) {
     return;
   case Action::PrevPage:
   case Action::NextPage: {
-    // The next page that has rows (the Controller page is empty where the
-    // game's vibration flag can't be reached).
+    // The next page that has rows.
     const int n = static_cast<int>(Category::Count);
     int c = static_cast<int>(category_);
     do {
@@ -532,6 +540,7 @@ std::string SettingsMenu::help(Item it) const {
   case Item::FastForwardAudio: return tr("settings.help.ff_audio");
   case Item::SoundMode: return tr("settings.help.sound_mode");
   case Item::Vibration: return tr("settings.help.vibration");
+  case Item::RumbleStrength: return tr("settings.help.rumble_strength");
   case Item::PromptsFollow: return tr("settings.help.prompts_follow");
   case Item::PromptIcons: return tr("settings.help.prompt_icons");
   case Item::Confirm: return tr("settings.help.confirm");
