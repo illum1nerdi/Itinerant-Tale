@@ -549,6 +549,18 @@ TEST(SettingsMenu, ButtonPromptsFollowStepsThroughItsThreeModes) {
   EXPECT_EQ(m.values().promptsFollow, 0);
 }
 
+TEST(SettingsMenu, DisplayModeRowSwitchesFullscreenAndWindow) {
+  SettingsMenu m(PortSettings{}, SettingsContext{});
+  ASSERT_EQ(m.items()[m.cursor()], Item::DisplayMode); // first Video row
+  EXPECT_EQ(m.values().windowMode, ps1::gpu::WindowMode::Fullscreen);
+  m.handle(Action::Right);
+  EXPECT_EQ(m.values().windowMode, ps1::gpu::WindowMode::Windowed);
+  m.handle(Action::Right); // the end: stays
+  EXPECT_EQ(m.values().windowMode, ps1::gpu::WindowMode::Windowed);
+  m.handle(Action::Left);
+  EXPECT_EQ(m.values().windowMode, ps1::gpu::WindowMode::Fullscreen);
+}
+
 TEST(SettingsMenu, LeftRightChangeTheRowUnderTheCursor) {
   SettingsMenu m(PortSettings{}, SettingsContext{});
   m.handle(Action::Down); // Scaling

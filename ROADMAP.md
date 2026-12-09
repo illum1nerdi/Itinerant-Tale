@@ -808,8 +808,8 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - **Tests stay windowed:** smoke forces windowed. `PS1_SHOT_WINDOW` captures the window.
     - **Checks:** reviewer fixes applied; 1376 tests and regress 5/5 on main.
     - **Still open:**
-      - the controller-reachable Video-menu switch (Settings menu);
       - testing on a real 1080p panel and a handheld.
+    - **Video-menu switch (done):** Settings > Video has Display (Full screen / Window) and Scaling (Integer / Fill screen = Fit 4:3; no stretch mode exists); both apply live, persist to `[display] mode/scaling`, reachable with a controller alone. Test `SettingsMenu.DisplayModeRowSwitchesFullscreenAndWindow`; contact sheet `C:\tmp\display_modes.png`.
 
 - [ ] **ON HOLD: model replacement (user decision, 2026-12-08). Lowest priority: do not start or continue any part of it until the user says otherwise.** Don't dispatch it, don't pick it as the next item, and don't fix its follow-ups.
   - Done before the hold: WEP weapons (merge 42), SHP characters (merge 48), the MPD room dumper (merge 52), runtime MPD rooms (merge 56) and room depth ordering + near-plane clip (merge 57). Notes and the "Left" list: `docs/notes/model-replacement.md`.
