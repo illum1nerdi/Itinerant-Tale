@@ -2,15 +2,15 @@
 """Build and run the Android app (docs/android.md).
 
   python -I tools/android.py fetch              SDL2 source -> android/third_party/SDL2
-  python -I tools/android.py build [--flavor interp|recomp] [--abi x86_64] [--release]
-  python -I tools/android.py install [--flavor interp|recomp] [--release]
+  python -I tools/android.py build [--abi x86_64] [--release]
+  python -I tools/android.py install [--release]
   python -I tools/android.py check-no-game-code [--release]   the interp APK has no game code
   python -I tools/android.py run [--disc PATH] [--env NAME=value ...] [--args "..."]
   python -I tools/android.py shot OUT.png        screenshot from the device
 
-Flavours: `interp` (default) is the shippable APK, the runtime without the
-recompiled code (the cached interpreter runs the game from the player's
-disc). `recomp` is archived (the recompiler was removed; ROADMAP step 5). Nothing either
+There is one build: the runtime with the cached interpreter, no game code.
+(The old `--flavor` argument is accepted and ignored; the `recomp` flavour was
+removed with the recompiler, archive step 5.) Nothing this
 produces is committed: android/build/, android/app/build/, android/.gradle/
 and android/third_party/ are ignored.
 """
@@ -81,10 +81,9 @@ def fetch(_args) -> None:
 
 def build(args) -> None:
     fetch(args)
-    if args.flavor == "recomp":
-        sys.exit("the recomp flavour is archived: the recompiler was removed (archive/recompiler-2026-12-08); use interp")
+    flavor_note(args)
     env = dict(os.environ, ANDROID_HOME=str(sdk_root()))
-    task = f"assemble{args.flavor.capitalize()}{'Release' if args.release else 'Debug'}"
+    task = "assembleRelease" if args.release else "assembleDebug"
     cmd = [gradle(), "-p", str(ANDROID), task, "--console=plain"]
     if args.abi:
         cmd.append(f"-Pabi={args.abi}")
@@ -96,16 +95,22 @@ def build(args) -> None:
     sys.exit(subprocess.call(cmd, env=env))
 
 
-def apk_path(flavor: str, release: bool) -> Path:
+def flavor_note(args) -> None:
+    if getattr(args, "flavor", None) not in (None, "interp"):
+        sys.exit(f"--flavor {args.flavor}: the recomp flavour was removed (archive/recompiler-2026-12-08); "
+                 "there is only the interpreter build")
+
+
+def apk_path(release: bool) -> Path:
     kind = "release" if release else "debug"
-    return (ANDROID / "app" / "build" / "outputs" / "apk" / flavor / kind /
-            f"app-{flavor}-{kind}.apk")
+    return ANDROID / "app" / "build" / "outputs" / "apk" / kind / f"app-{kind}.apk"
 
 
 def install(args) -> None:
-    apk = apk_path(args.flavor, args.release)
+    flavor_note(args)
+    apk = apk_path(args.release)
     if not apk.exists():
-        sys.exit(f"{apk} not found: run `tools/android.py build --flavor {args.flavor}` first")
+        sys.exit(f"{apk} not found: run `tools/android.py build` first")
     sys.exit(subprocess.call([adb(), "install", "-r", str(apk)]))
 
 
@@ -117,17 +122,15 @@ GAME_CODE_RE = re.compile(rb"func_[0-9A-Fa-f]{8}|overlay_[A-Z0-9]+__[0-9A-Fa-f]{
 def check_no_game_code(args) -> None:
     """The interp APK's native libraries contain no recompiled game code.
 
-    Two checks per libItinerantTale.so: no symbol or string a translated
+    Per libItinerantTale.so: no symbol or string a translated
     function would leave (func_XXXXXXXX, overlay_NAME__XXXXXXXX), in the
     stripped library in the APK and in the unstripped one Gradle kept; and the
-    size, next to the recomp flavour's when one was built (the translation is
-    most of that library).
+    size.
     """
-    apk = apk_path("interp", args.release)
+    apk = apk_path(args.release)
     if not apk.exists():
-        sys.exit(f"{apk} not found: run `tools/android.py build --flavor interp` first")
+        sys.exit(f"{apk} not found: run `tools/android.py build` first")
     kind = "release" if args.release else "debug"
-    other = apk_path("recomp", args.release)
     problems = 0
     with zipfile.ZipFile(apk) as z:
         libs = [n for n in z.namelist() if n.endswith("/libItinerantTale.so")]
@@ -138,16 +141,12 @@ def check_no_game_code(args) -> None:
             abi = name.split("/")[1]
             hits = sorted(set(GAME_CODE_RE.findall(data)))
             full = list((ANDROID / "app" / "build" / "intermediates").glob(
-                f"cxx/**/interp{kind.capitalize()}*/**/obj/{abi}/libItinerantTale.so")) or list(
+                f"cxx/**/{kind}*/**/obj/{abi}/libItinerantTale.so")) or list(
                 (ANDROID / "app" / "build" / "intermediates").glob(
-                    f"*/interp{kind.capitalize()}/**/{abi}/libItinerantTale.so"))
+                    f"*/{kind}/**/{abi}/libItinerantTale.so"))
             for f in full[:1]:
                 hits += sorted(set(GAME_CODE_RE.findall(f.read_bytes())) - set(hits))
             size = f"{len(data) / 1e6:.1f} MB"
-            if other.exists():
-                with zipfile.ZipFile(other) as oz:
-                    if name in oz.namelist():
-                        size += f" (recomp flavour: {oz.getinfo(name).file_size / 1e6:.1f} MB)"
             status = "OK" if not hits else "GAME CODE FOUND"
             print(f"{name}: {size}, {len(hits)} recompiled-function names"
                   f"{' (unstripped copy checked too)' if full else ''}: {status}")
@@ -183,15 +182,14 @@ def main() -> None:
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("fetch").set_defaults(fn=fetch)
     b = sub.add_parser("build")
-    b.add_argument("--flavor", choices=["interp", "recomp"], default="interp",
-                   help="interp: shippable, no game code (default); recomp: development")
+    b.add_argument("--flavor", help=argparse.SUPPRESS)  # old; only "interp" accepted
     b.add_argument("--abi", help="one ABI only (arm64-v8a or x86_64)")
     b.add_argument("--release", action="store_true")
     b.add_argument("--version-name", help="versionName (release packaging)")
     b.add_argument("--version-code", help="versionCode (release packaging)")
     b.set_defaults(fn=build)
     i = sub.add_parser("install")
-    i.add_argument("--flavor", choices=["interp", "recomp"], default="interp")
+    i.add_argument("--flavor", help=argparse.SUPPRESS)
     i.add_argument("--release", action="store_true")
     i.set_defaults(fn=install)
     c = sub.add_parser("check-no-game-code")

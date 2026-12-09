@@ -6,7 +6,7 @@
 
 Everything goes under dist/ (ignored by git). Both packages are
 interpreter-only: no generated/recompiled_out.cpp is linked, the Windows exe
-is built with the stub (unconditional) and the APK is the `interp` flavour.
+is built with the stub (unconditional) and the APK is the single interpreter build.
 tools/check_no_game_code.py runs on the result and the package is not
 produced if it fails. In CI (no disc) the byte-pattern half of that check is
 skipped automatically because extracted/ does not exist.
@@ -175,10 +175,10 @@ def android(args) -> Path:
     code = max(1, nums[0] * 10000 + nums[1] * 100 + nums[2])
     tool = REPO / "tools" / "android.py"
     if not args.no_build:
-        run([sys.executable, "-I", tool, "build", "--flavor", "interp", "--release",
+        run([sys.executable, "-I", tool, "build", "--release",
              "--version-name", v, "--version-code", str(code)])
-    apk = (REPO / "android" / "app" / "build" / "outputs" / "apk" / "interp" / "release" /
-           "app-interp-release.apk")
+    apk = (REPO / "android" / "app" / "build" / "outputs" / "apk" / "release" /
+           "app-release.apk")
     if not apk.exists():
         sys.exit(f"{apk} not found")
     check_no_game_code(apk)

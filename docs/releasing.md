@@ -12,7 +12,7 @@ game code and no game data is inside either (the user's decision, ROADMAP
   is game-derived and **must never be published**. Every build now links the
   stub instead (the recompiler is archived at tag
   `archive/recompiler-2026-12-08`), so desktop builds are interpreter-only; Android
-  ships the `interp` flavour. Do not ship the Android `recomp` flavour or
+  is a single interpreter build. Do not ship
   anything built from an old checkout with `recompiled_out.cpp` present.
 - Nothing from the disc goes in a package: no disc images, `extracted/`,
   `game_assets/`, saves, or recompiled code. `package_release.py` refuses to
@@ -44,7 +44,7 @@ Run on every artifact, by `package_release.py` automatically:
    skips it automatically.
 
 `tools/android.py check-no-game-code` additionally checks the unstripped
-`.so` Gradle kept and compares sizes with the recomp flavour. The check is
+`.so` Gradle kept. The check is
 validated both ways: the development exe fails it, the release exe passes.
 
 ## Windows
@@ -74,7 +74,7 @@ Verify by unzipping into a clean folder and running with only
 python -I tools/package_release.py android --version 0.1.0
 ```
 
-Runs `tools/android.py build --flavor interp --release` (arm64-v8a and
+Runs `tools/android.py build --release` (arm64-v8a and
 x86_64; needs the toolchain in docs/android.md), checks the APK, and copies it
 to `dist/ItinerantTale-<V>-android.apk`. versionName is the version,
 versionCode is `major*10000 + minor*100 + patch`.

@@ -1,24 +1,18 @@
 # Android build
 
 The ROADMAP's "Android build" item. The app is the desktop runtime built with
-the NDK and run through SDL's Android glue (`SDLActivity`), in two flavours:
+the NDK and run through SDL's Android glue (`SDLActivity`). There is one build
+(the old `interp`/`recomp` flavours are gone: the recompiler is archived at tag
+`archive/recompiler-2026-12-08`): the runtime with the stub for the recompiled
+code, running the game with the cached interpreter
+(docs/notes/interpreter.md) from the player's disc, so the APK contains **no
+game code**. `tools/android.py check-no-game-code` checks it: no translated
+function's name (`func_XXXXXXXX`, `overlay_NAME__XXXXXXXX`) in the stripped or
+the unstripped library.
 
-- **`interp`** (the default, the shippable shape): the runtime with the
-  recompiled code's stub (`PS1RECOMP_USE_STUB=ON`). The cached interpreter
-  (docs/notes/interpreter.md) runs the game from the player's disc, so the
-  APK contains **no game code**; `PS1_CPU=recomp` is ignored there.
-  `tools/android.py check-no-game-code` checks it: no translated function's
-  name (`func_XXXXXXXX`, `overlay_NAME__XXXXXXXX`) in the stripped or the
-  unstripped library, and its size next to the recomp flavour's.
-- **`recomp`** (development): the runtime plus the locally generated
-  `generated/recompiled_out.cpp`. That APK contains the compiled translation
-  of the game's code, so it is game-derived like `recompiled_out.cpp`: keep
-  it on your own machine and devices, never publish it.
-
-Both carry **no game data**: the player picks their own disc image on first
+It carries **no game data**: the player picks their own disc image on first
 launch, and everything derived from it (`game_assets/`, saves, settings) is
-created on the device. Both have the same application id (installing one
-replaces the other; the app's data stays).
+created on the device.
 
 Never commit an APK, the Android build folders or anything under
 `android/third_party/` (all ignored).
@@ -30,7 +24,7 @@ Never commit an APK, the Android build folders or anything under
   picked with the system picker, the dump check passes through the
   descriptor, First Boot, title; a later launch reopens the saved document
   and goes straight to the title. A save fixture loads into the Wine Cellar.
-  Both flavours run at full speed there (60 VBlanks/s). Not yet tried on an
+  It runs at full speed there (60 VBlanks/s). Not yet tried on an
   arm64 device (the arm64 build compiles and links).
 - ABIs: `arm64-v8a` (handhelds) and `x86_64` (the emulator).
 - **Presenter: Vulkan, with GLES 3.0 as the fallback.** The OpenGL
@@ -75,8 +69,8 @@ emulator image, plus about 6.5 GB for the AVD's disks):
 
 ```
 python -I tools/android.py fetch               # SDL 2.32.10 source -> android/third_party/SDL2
-python -I tools/android.py build               # interp flavour, both ABIs; --abi x86_64 for the emulator only
-python -I tools/android.py check-no-game-code  # the interp APK has no recompiled code
+python -I tools/android.py build               # both ABIs; --abi x86_64 for the emulator only
+python -I tools/android.py check-no-game-code  # the APK has no recompiled code
 python -I tools/android.py install
 ```
 
@@ -85,7 +79,7 @@ python -I tools/android.py install
 top-level CMake project. On Android `ps1Runtime` is a shared library
 (`libItinerantTale.so`) instead of an executable. Native code is always built
 Release (a `-O0` build is far too slow to play), even in the debug APK. The
-APK is `android/app/build/outputs/apk/<flavour>/debug/app-<flavour>-debug.apk`.
+APK is `android/app/build/outputs/apk/debug/app-debug.apk`.
 The interpreter's metadata (`generated/vagrant_story_recomp.toml`: addresses
 and names only) is packed with the configs.
 
