@@ -16,17 +16,17 @@ ported_from = "SLUS-01040"
 "input.first_person_flag" = "0x800F1E4C"  # 6/6 refs
 "load_turbo.busy_word" = "0x80050458"  # 4/4 refs
 "load_turbo.gate_word" = "0x800F3030"  # 16/16 refs
-"load_turbo.module_word0" = "0x8009718C"  # unique w16
+"load_turbo.module_word0" = "0x8009798C"  # unique w16
 "load_turbo.module_word0.value" = "0x3C071F80"  # word
-"load_turbo.module_word1" = "0x800C8C94"  # unique w16
+"load_turbo.module_word1" = "0x800C9494"  # unique w16
 "load_turbo.module_word1.value" = "0x27BDFFD8"  # word
 "load_turbo.state_byte" = "0x80055D08"  # 28/28 refs
 "load_turbo.tick_u16" = "0x8002F54C"  # 3/3 refs
 "timing.gpu_env_addr" = "0x80033444"  # 3/3 refs
-"vs.battle_exec_return" = "0x80079910"  # unique w16
+"vs.battle_exec_return" = "0x8007A110"  # unique w16
 "vs.control_mode" = "0x800F2F54"  # 28/28 refs
 "vs.menu_state" = "0x800F67A8"  # 5/5 refs
-"vs.title_wheel_return" = "0x80071648"  # unique w16
+"vs.title_wheel_return" = "0x80071E48"  # unique w16
 
 [overlay_dispatch]
 verify_resident = true
@@ -293,14 +293,14 @@ address = "0x80043940"  # USA 0x80043940, unique w8
 
 [[entry_hooks]]
 name = "vs_title_menu"
-address = "0x800708A0"  # USA 0x8007093C, unique w8
+address = "0x800710A0"  # USA 0x8007093C, unique w8
 module = "TITLE"
 
 [[idle_loops]]
 address = "0x8001F8BC"  # BOOT, unique w16
 
 [[idle_loops]]
-address = "0x8006F3D4"  # TITLE, unique w16
+address = "0x8006FBD4"  # TITLE, unique w16
 
 [[pump_only]]
 address = "0x8002579C"  # BOOT, unique w16
@@ -308,7 +308,7 @@ address = "0x8002579C"  # BOOT, unique w16
 [[patches]]
 set = "flag:saveanywhere"
 module = "BATTLE"
-address = "0x8008A4C8"  # USA 0x8008A578, unique w16
+address = "0x8008ACC8"  # USA 0x8008A578, unique w16
 expected = "0x00001021"
 replacement = "0x24020001"
 flag = "saveanywhere"
@@ -316,7 +316,7 @@ flag = "saveanywhere"
 [[patches]]
 set = "flag:saveanywhere"
 module = "BATTLE"
-address = "0x8008A4F8"  # USA 0x8008A5A8, unique w16
+address = "0x8008ACF8"  # USA 0x8008A5A8, unique w16
 expected = "0x00001021"
 replacement = "0x24020001"
 flag = "saveanywhere"
@@ -324,24 +324,24 @@ flag = "saveanywhere"
 [[patches]]
 set = "flag:saveanywhere"
 module = "BATTLE"
-address = "0x8008A508"  # USA 0x8008A5B8, unique w16
+address = "0x8008AD08"  # USA 0x8008A5B8, unique w16
 expected = "0x00001021"
 replacement = "0x24020001"
 flag = "saveanywhere"
 
 [[overlays]]
 name = "TITLE"
-ram_base = 0x80068800
+ram_base = 0x80069000
 binary_path = "../extracted/SLPS-02377/TITLE/TITLE.PRG"
 
 [[overlays]]
 name = "BATTLE"
-ram_base = 0x80068800
+ram_base = 0x80069000
 binary_path = "../extracted/SLPS-02377/BATTLE/BATTLE.PRG"
 
 [[overlays]]
 name = "ENDING"
-ram_base = 0x80068800
+ram_base = 0x80069000
 binary_path = "../extracted/SLPS-02377/ENDING/ENDING.PRG"
 
 [[overlays]]
@@ -792,8 +792,11 @@ binary_path = "../extracted/SLPS-02377/MENU/MENUF.PRG"
 "vs_open_menu" = "0x800CACD0: USA-only hook"
 "vs_chest_rows" = "0x801005E0: USA-only hook"
 "vs_list_page" = "0x80100A5C: USA-only hook"
+"vs_title_wheel_vsync" = "0x8001F6C4: USA-only hook"
 "vs_forest_map_scene" = "0x801046B0: USA-only hook"
 "vs_forest_map_labels" = "0x801082A8: USA-only hook"
 "vs_forest_minimap" = "0x80098F8C: USA-only hook"
 "vs_forest_map_spread" = "0x801060E0: USA-only hook"
+"vs_text_box" = "0x800C6BF0: USA-only hook"
+"vs_text_menu_item" = "0x800C8E5C: USA-only hook"
 "patch skipintro@0x8006F634" = "0x8006F634: code changed"
