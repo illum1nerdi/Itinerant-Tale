@@ -163,6 +163,7 @@ video = "Video"
 audio = "Audio"
 gameplay = "Spiel"
 motion = "Bewegung"
+controller = "Controller"
 system = "System"
 
 [settings.label]
@@ -198,6 +199,8 @@ touch = "Touch-Tasten"
 touch_opacity = "Touch-Deckkraft"
 first_boot = "Ersten Start wiederholen"
 back_to_title = "Zurück zum Titel"
+sound_mode = "Klang"
+vibration = "Vibration"
 
 [settings.value]
 ff_play = "Ton an"
@@ -218,6 +221,8 @@ bfi_needs_refresh_classic = "Aus (60/120 Hz, jetzt {hz})"
 bfi_needs_fixed = "Aus (nicht mit variabler Rate)"
 bfi_inactive = "{value} (inaktiv, {hz} Hz)"
 boost = "+{value} %"
+stereo = "Stereo"
+mono = "Mono"
 
 [settings.help]
 display = "Vollbild oder Fenster. Auch F11 oder Alt+Enter wechselt."
@@ -257,6 +262,9 @@ first_boot = "Zeigt die Einrichtungsseiten des ersten Starts erneut, ab der erst
 back_to_title = "Schließt die Einstellungen. Jede Änderung ist schon gespeichert."
 
 # --- Debug menu (debug mode only) --------------------------------------------
+sound_mode = "Die eigene Klang-Einstellung des Spiels: Stereo oder Mono. Sie wird mit dem Spielstand gespeichert."
+vibration = "Die eigene Vibrations-Einstellung des Spiels: an oder aus. Sie wird mit dem Spielstand gespeichert."
+
 [debug]
 title = "DEBUG"
 

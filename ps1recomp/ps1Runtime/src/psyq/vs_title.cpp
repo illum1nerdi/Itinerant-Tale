@@ -16,11 +16,21 @@
 // with it (the title's idle-timeout counts VBlanks), so the title carries on
 // exactly as it was.
 //
-// The fifth wheel entry, SETTINGS
+// SOUND and VIBRATION are gone from the wheel (ROADMAP "Remove SOUND and
+// VIBRATION from the title menu"): the wheel is NEW GAME / CONTINUE /
+// SETTINGS, and the game's two flags (vs_main_settings.monoSound and
+// .vibrationOn, 0x8006002A / 0x8006002B) are set from the port Settings
+// menu's Audio and Controller pages (vs_title_game_flags below). The three
+// entries are laid on a ring of six slots (0, 1, 8, 2, 3, 9: the entries
+// twice, the second set sharing the first's pictures) so five slots are
+// always up and the wheel animates exactly like the game's own.
+//
+// The third wheel entry, SETTINGS
 // -------------------------------
 // The game's title has ten text "slots" (menuItemStates, 0x800EFDF8, 8 bytes
 // each); the wheel uses 0-3, the Vibration/Sound submenus 4-7, and slots 8 and
-// 9 are art-only leftovers ("Easy" and "Normal"). Slot 8 becomes SETTINGS:
+// 9 are art-only leftovers ("Easy" and "Normal"). Slot 8 becomes SETTINGS
+// (slot 9 its twin; slots 2 and 3 become twins of NEW GAME and CONTINUE):
 //   - its label (a 128x32 4-bit picture at VRAM (800,480)) is composed in RAM,
 //     at the first wheel frame of each title visit, from letters of the
 //     game's own NEW GAME / CONTINUE / SOUND pictures (all the letters but
@@ -30,15 +40,13 @@
 //     table entries point at it).
 //   - the colours, the diagonal wheel, the fades and the glow are all the
 //     game's: slot 8 is drawn by the same code as the others.
-// The wheel's rotation is done here instead of by the game (a ring of five
-// instead of four): at VSync(-1) in the wheel loop (after the pad read, before
+// The wheel's rotation is done here instead of by the game (a ring of three
+// entries on six slots instead of four): at VSync(-1) in the wheel loop (after the pad read, before
 // the game decodes buttons) the hook takes the d-pad, moves the slots exactly
 // as the game's own code does (setMenuItemFadeIn + Upper/Lower + ten
 // drawAndSyncTitleMenu), and keeps the game's menuItem register ($s2) at the
-// slot the selection means, so Cross/Start on NEW GAME, CONTINUE, VIBRATION
-// and SOUND are the game's own code. For SOUND the hook swaps slots 0 and 8
-// around the call (the submenu animates "slot 0" as the entry below it) and
-// swaps back when it returns.
+// slot the selection means, so Cross/Start on NEW GAME and CONTINUE
+// are the game's own code.
 // Only the base release (USA); elsewhere the hint stays.
 
 #include "runtime/cpu_context.h"
@@ -71,10 +79,33 @@ uint32_t vsyncNow() {
   return ps1::psyq::psyq_state().vsyncCounter.load(std::memory_order_relaxed);
 }
 
+// vs_main_settings (0x80060020): monoSound at +10, vibrationOn at +11; the
+// game's own setMonoSound, vibrationOnEffect and Sound_SetCdMixVolume.
+constexpr uint32_t kMonoSound = 0x8006002A, kVibrationOn = 0x8006002B;
+constexpr uint32_t kFnSetMono = 0x800468BC, kFnVibrationOnEffect = 0x800438C8;
+constexpr uint32_t kFnSetCdMixVolume = 0x80013230;
+uint8_t *g_ram = nullptr; // guest RAM, seen at the wheel's hooks
+
+// Runs the host's Settings menu with the game paused, then makes the game
+// take up the sound mode and vibration flag the menu may have written (the
+// speaker mode lives in the SPU's setup: the game's own setMonoSound).
+void runSettings(recomp_context *ctx) {
+  using namespace ps1::psyq::guest;
+  const uint8_t vib = rd8(ctx, kVibrationOn);
+  if (g_pauseHandler)
+    g_pauseHandler();
+  const uint8_t mono = rd8(ctx, kMonoSound), vib2 = rd8(ctx, kVibrationOn);
+  callGuest(ctx, kFnSetMono, mono);
+  callGuest(ctx, kFnSetCdMixVolume, 0x7F);
+  if (vib2 != 0 && vib == 0)
+    callGuest(ctx, kFnVibrationOnEffect, 0); // the pad's confirming buzz
+}
+
 void hook_title_menu(recomp_context *ctx) {
   const uint32_t ret = wheelFrameReturn();
   if (ret == 0 || ctx->r[31] != ret)
     return;
+  g_ram = ps1::psyq::guest::ram(ctx);
   const uint32_t now = vsyncNow();
   g_wheelVsync.store(now, std::memory_order_relaxed);
   g_wheelSeen.store(true, std::memory_order_relaxed);
@@ -82,8 +113,7 @@ void hook_title_menu(recomp_context *ctx) {
     return;
   if (static_cast<int32_t>(g_requestUntil.load(std::memory_order_relaxed) - now) < 0)
     return; // asked too long ago (the title has moved on since)
-  if (g_pauseHandler)
-    g_pauseHandler();
+  runSettings(ctx);
 }
 
 // ---- the SETTINGS entry ----------------------------------------------------
@@ -109,9 +139,13 @@ enum { kEnabled = 0, kState = 1, kTextSat = 2, kOutSat = 3, kTextPos = 4, kTarge
        kOutPos = 6, kBlend = 7 };
 enum { kStatic = 0, kUpper = 1, kLower = 2 };
 
-// The ring of wheel entries, in order; the slot each one is.
-constexpr int kRing[5] = {0, 1, 2, 3, 8};
-constexpr int kSettingsIdx = 4;
+// The ring: three entries (NEW GAME, CONTINUE, SETTINGS) twice over on six
+// slots, in order; the slot each position is. Position p is entry p % 3.
+// Slot 3, which sat above NEW GAME in the game's own four-slot fade-in, is a
+// SETTINGS twin, so the wheel looks right from its first frame.
+constexpr int kRingN = 6;
+constexpr int kRing[kRingN] = {0, 1, 3, 2, 9, 8};
+constexpr int kSettingsEntry = 2;
 
 const uint16_t *(*g_vramRead)() = nullptr;
 void (*g_vramWrite)(int, int, int, int, const uint16_t *) = nullptr;
@@ -123,6 +157,8 @@ struct Entry {
   bool resync = false;  // a submenu was entered: put the ring back on return
   uint32_t quietUntil = 0; // ignore Cross/Start until this VBlank (after Settings)
   bool tried = false;   // built (or refused) for this visit to the title
+  uint32_t builtAt = 0; // the VBlank of the build done during the fade-in (0: none)
+  int earlyTries = 0;   // fade-in attempts, while the pictures may not be loaded yet
 };
 Entry g_e;
 std::atomic<bool> g_entryActive{false};
@@ -133,7 +169,7 @@ bool quietActive(uint32_t quietUntil, uint32_t now) {
   return d > 0 && d <= 20;
 }
 
-int ringAt(int i) { return kRing[((i % 5) + 5) % 5]; }
+int ringAt(int i) { return kRing[((i % kRingN) + kRingN) % kRingN]; }
 
 uint32_t stateAddr(int slot, int field) { return kStates + slot * 8 + field; }
 
@@ -182,20 +218,6 @@ void normalize(recomp_context *ctx, int v) {
   }
 }
 
-void swapSlots(recomp_context *ctx, int a, int b) {
-  using namespace ps1::psyq::guest;
-  for (int i = 0; i < 8; i += 4) {
-    const uint32_t x = rd32(ctx, kStates + a * 8 + i), y = rd32(ctx, kStates + b * 8 + i);
-    wr32(ctx, kStates + a * 8 + i, y);
-    wr32(ctx, kStates + b * 8 + i, x);
-  }
-  for (uint32_t t : kTables) {
-    const uint32_t x = rd32(ctx, t + a * 4), y = rd32(ctx, t + b * 4);
-    wr32(ctx, t + a * 4, y);
-    wr32(ctx, t + b * 4, x);
-  }
-}
-
 // Reads one 4-bit 128x32 label from VRAM at halfword (hx, 480).
 void readLabel(const uint16_t *vram, int hx, uint8_t *out) {
   for (int y = 0; y < 32; ++y)
@@ -229,16 +251,25 @@ bool buildEntry(recomp_context *ctx) {
       words[y * 32 + k] = w;
     }
   g_vramWrite(800, 480, 32, 32, words);
-  // Slot 8's glow: the VIBRATION glow (slot 2).
-  for (Table t : {kOutUvs, kOutTpages, kOutWhs, kOutXys})
-    wr32(ctx, kTables[t] + 8 * 4, rd32(ctx, kTables[t] + 2 * 4));
+  // The tables, once per load of TITLE: slot 8's glow is the VIBRATION glow
+  // (slot 2's); then the twins (3-entry ring on six slots) copy their
+  // originals: slot 2 <- 0, slot 9 <- 1, slot 3 <- 8.
+  if (rd32(ctx, kTables[kTextUvs] + 3 * 4) != kTextUvs8) {
+    for (Table t : {kOutUvs, kOutTpages, kOutWhs, kOutXys})
+      wr32(ctx, kTables[t] + 8 * 4, rd32(ctx, kTables[t] + 2 * 4));
+    const int twin[3][2] = {{2, 0}, {9, 1}, {3, 8}};
+    for (const auto &tw : twin)
+      for (uint32_t t : kTables)
+        wr32(ctx, t + tw[0] * 4, rd32(ctx, t + tw[1] * 4));
+  }
   return true;
 }
 
 // The game's menuItem register ($s2) follows the selection (any slot for
 // SETTINGS: its Cross/Start is cleared before the game looks).
 void setMenuItem(recomp_context *) {
-  psyq_entry_hook_set_reg(18, static_cast<uint32_t>(ringAt(g_e.v) == 8 ? 3 : ringAt(g_e.v)));
+  const int entry = g_e.v % 3;
+  psyq_entry_hook_set_reg(18, static_cast<uint32_t>(entry == kSettingsEntry ? 3 : entry));
 }
 
 void drawFrames(recomp_context *ctx, int n) {
@@ -251,8 +282,7 @@ constexpr uint32_t kMoveBits = 0x9000 | 0x6100, kConfirmBits = 0x820;
 void openSettings(recomp_context *ctx) {
   ps1::psyq::guest::callGuest(ctx, kFnSelectSfx);
   fmt::print("[title] SETTINGS entry selected\n");
-  if (g_pauseHandler)
-    g_pauseHandler();
+  runSettings(ctx);
   g_e.quietUntil = vsyncNow() + 20;
 }
 
@@ -271,8 +301,33 @@ void move(recomp_context *ctx, int dir) {
     for (int k = -2; k <= 1; ++k)
       setMotion(ctx, ringAt(v + k), kLower, 32);
   }
-  g_e.v = ((v + dir) % 5 + 5) % 5;
+  g_e.v = ((v + dir) % kRingN + kRingN) % kRingN;
   drawFrames(ctx, 10);
+}
+
+// The fade-in (the game's own code, before the wheel loop) shows the slots it
+// knows: slot 3 above NEW GAME would be SOUND. So the tables and the label are
+// made at the first VSync once the menu has started (slot 0 up, slot 8 not
+// yet) and the pictures are in VRAM; the wheel's first frame lays the ring.
+void earlyBuild(recomp_context *ctx) {
+  using namespace ps1::psyq::guest;
+  if (g_e.earlyTries > 240)
+    return;
+  if (g_e.tried && !g_e.built)
+    return; // refused: the wheel hook's gap rule lets it retry
+  if (g_e.builtAt != 0 && vsyncNow() - g_e.builtAt < 1200)
+    return; // already made for this visit
+  if (rd32(ctx, kSigAddrA) != kSigWordA || rd32(ctx, kSigAddrB) != kSigWordB)
+    return; // TITLE isn't resident
+  if (rd8(ctx, stateAddr(0, kEnabled)) == 0 || rd8(ctx, stateAddr(8, kEnabled)) != 0)
+    return;
+  ++g_e.earlyTries;
+  if (buildEntry(ctx)) {
+    g_e.tried = true;
+    g_e.built = true;
+    g_e.builtAt = vsyncNow();
+    g_e.earlyTries = 0;
+  }
 }
 
 } // namespace
@@ -280,43 +335,42 @@ void move(recomp_context *ctx, int dir) {
 // Entry hook on VSync, seen with the caller's $ra: the wheel loop's VSync(-1).
 static void vs_title_wheel_vsync(recomp_context *ctx) {
   using namespace ps1::psyq::guest;
-  if (ctx->r[31] != kWheelVsyncRa || !ps1::release::isBase())
+  if (!ps1::release::isBase())
     return;
+  if (ctx->r[31] != kWheelVsyncRa) {
+    earlyBuild(ctx);
+    return;
+  }
   if (rd32(ctx, kSigAddrA) != kSigWordA || rd32(ctx, kSigAddrB) != kSigWordB)
     return; // not TITLE's wheel loop
+  g_ram = ram(ctx);
   const uint32_t now = vsyncNow();
   const uint32_t last = g_wheelVsync.load(std::memory_order_relaxed);
   g_wheelVsync.store(now, std::memory_order_relaxed);
   g_wheelSeen.store(true, std::memory_order_relaxed);
   if (now - last > 600) // the wheel was gone for long: a refused entry may retry
     g_e.tried = false;
-  // The Sound-submenu swap lives in guest RAM: read it from there (a state
-  // saved in the submenu and loaded in a fresh process has it, the host not).
-  if (vs_title_ram_swapped(rd32(ctx, kTables[kTextUvs]), rd32(ctx, kTables[kTextUvs] + 32))) {
-    g_e.swapped = true;
-    g_e.resync = true;
-    g_e.built = true;
-    g_entryActive.store(true, std::memory_order_relaxed);
-  }
-
   // A fresh start of the wheel (the game cleared every slot): build the entry.
-  if (rd8(ctx, stateAddr(8, kEnabled)) == 0 && !g_e.swapped && !(g_e.tried && !g_e.built)) {
+  if (rd8(ctx, stateAddr(8, kEnabled)) == 0 && !(g_e.tried && !g_e.built)) {
+    const bool early = g_e.built && g_e.builtAt != 0 && now - g_e.builtAt < 1200;
     g_e.tried = true;
-    g_e.built = false;
-    g_entryActive.store(false, std::memory_order_relaxed);
-    if (buildEntry(ctx)) {
+    if (!early) {
+      g_e.built = false;
+      g_entryActive.store(false, std::memory_order_relaxed);
+    }
+    if (early || buildEntry(ctx)) {
       g_e.built = true;
-      g_e.v = static_cast<int>(ctx->r[18] & 3);
+      g_e.v = ctx->r[18] == 1 ? 1 : 0; // NEW GAME, or CONTINUE when a save exists
       normalize(ctx, g_e.v);
       g_entryActive.store(true, std::memory_order_relaxed);
-      fmt::print("[title] SETTINGS entry built (slot 8), wheel of five\n");
+      fmt::print("[title] SETTINGS entry built (slot 8), wheel of three\n");
     } else {
       fmt::print("[title] SETTINGS entry off: the title art isn't the known one\n");
     }
   }
-  // A state loaded with the five-row wheel up: slot 8 is already ours.
+  // A state loaded with the three-entry wheel up: slots 3 and 8 are ours.
   if (!g_e.built && rd8(ctx, stateAddr(8, kEnabled)) != 0 &&
-      rd32(ctx, kTables[kOutUvs] + 8 * 4) == rd32(ctx, kTables[kOutUvs] + 2 * 4) &&
+      rd32(ctx, kTables[kTextUvs] + 3 * 4) == kTextUvs8 &&
       rd32(ctx, kTables[kTextUvs] + 8 * 4) == kTextUvs8) {
     g_e.built = true;
     g_entryActive.store(true, std::memory_order_relaxed);
@@ -324,22 +378,13 @@ static void vs_title_wheel_vsync(recomp_context *ctx) {
   if (!g_e.built)
     return;
 
-  if (!g_e.swapped && !g_e.resync) { // the selection is the slot resting at 64
-    for (int i = 0; i < 5; ++i)
+  { // the selection is the slot resting at 64
+    for (int i = 0; i < kRingN; ++i)
       if (rd8(ctx, stateAddr(kRing[i], kTextPos)) == 64 &&
           rd8(ctx, stateAddr(kRing[i], kState)) == kStatic) {
         g_e.v = i;
         break;
       }
-  }
-
-  if (g_e.resync) {
-    if (g_e.swapped) {
-      swapSlots(ctx, 0, 8);
-      g_e.swapped = false;
-    }
-    normalize(ctx, g_e.v);
-    g_e.resync = false;
   }
 
   // The game's menuItem register follows the selection (any slot for SETTINGS:
@@ -360,17 +405,10 @@ static void vs_title_wheel_vsync(recomp_context *ctx) {
       wr32(ctx, kButtons, b & ~kConfirmBits);
       return;
     }
-    if (g_e.v == kSettingsIdx) {
+    if (g_e.v % 3 == kSettingsEntry) {
       wr32(ctx, kButtons, b & ~kConfirmBits);
       openSettings(ctx);
       return;
-    }
-    if (g_e.v == 3) { // SOUND: the submenu animates slot 0 as the entry below
-      swapSlots(ctx, 0, 8);
-      g_e.swapped = true;
-      g_e.resync = true;
-    } else if (g_e.v == 2) {
-      g_e.resync = true;
     }
   }
 }
@@ -411,6 +449,25 @@ bool vs_title_menu_active() {
 void vs_title_settings_request(uint32_t forVblanks) {
   g_requestUntil.store(vsyncNow() + forVblanks, std::memory_order_relaxed);
   g_requested.store(true, std::memory_order_release);
+}
+
+bool vs_title_game_flags(bool *monoSound, bool *vibrationOn) {
+  if (!g_ram || !ps1::release::isBase() || !vs_title_menu_active())
+    return false;
+  if (monoSound)
+    *monoSound = g_ram[kMonoSound & 0x1FFFFF] != 0;
+  if (vibrationOn)
+    *vibrationOn = g_ram[kVibrationOn & 0x1FFFFF] != 0;
+  return true;
+}
+
+void vs_title_set_game_flags(bool monoSound, bool vibrationOn) {
+  if (!g_ram || !ps1::release::isBase())
+    return;
+  g_ram[kMonoSound & 0x1FFFFF] = monoSound ? 1 : 0;
+  g_ram[kVibrationOn & 0x1FFFFF] = vibrationOn ? 1 : 0;
+  fmt::print("[title] game flags: sound {} vibration {}\n", monoSound ? "mono" : "stereo",
+             vibrationOn ? "on" : "off");
 }
 
 void vs_title_set_pause_handler(void (*handler)()) { g_pauseHandler = handler; }

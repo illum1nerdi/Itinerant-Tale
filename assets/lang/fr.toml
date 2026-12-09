@@ -163,6 +163,7 @@ video = "Vidéo"
 audio = "Audio"
 gameplay = "Jeu"
 motion = "Mouvement"
+controller = "Manette"
 system = "Système"
 
 [settings.label]
@@ -198,6 +199,8 @@ touch = "Boutons tactiles"
 touch_opacity = "Opacité tactile"
 first_boot = "Relancer le premier lancement"
 back_to_title = "Retour au titre"
+sound_mode = "Son"
+vibration = "Vibration"
 
 [settings.value]
 ff_play = "Lecture"
@@ -218,6 +221,8 @@ bfi_needs_refresh_classic = "Non (60/120 Hz, {hz} ici)"
 bfi_needs_fixed = "Non (pas en fréquence variable)"
 bfi_inactive = "{value} (inactif, {hz} Hz)"
 boost = "+{value} %"
+stereo = "Stéréo"
+mono = "Mono"
 
 [settings.help]
 display = "Plein écran ou fenêtre. F11 ou Alt+Entrée bascule aussi."
@@ -257,6 +262,9 @@ first_boot = "Affiche de nouveau les pages de configuration du premier lancement
 back_to_title = "Ferme les Réglages. Chaque changement est déjà enregistré."
 
 # --- Debug menu (debug mode only) --------------------------------------------
+sound_mode = "Le réglage sonore du jeu lui-même : stéréo ou mono. Il est sauvegardé avec la partie."
+vibration = "Le réglage de vibration du jeu lui-même : activé ou non. Il est sauvegardé avec la partie."
+
 [debug]
 title = "DÉBOGAGE"
 

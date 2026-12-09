@@ -163,6 +163,7 @@ video = "Vídeo"
 audio = "Audio"
 gameplay = "Juego"
 motion = "Movimiento"
+controller = "Mando"
 system = "Sistema"
 
 [settings.label]
@@ -198,6 +199,8 @@ touch = "Botones táctiles"
 touch_opacity = "Opacidad táctil"
 first_boot = "Repetir el primer inicio"
 back_to_title = "Volver al título"
+sound_mode = "Sonido"
+vibration = "Vibración"
 
 [settings.value]
 ff_play = "Suena"
@@ -218,6 +221,8 @@ bfi_needs_refresh_classic = "No (60/120 Hz, ahora {hz})"
 bfi_needs_fixed = "No (no con frecuencia variable)"
 bfi_inactive = "{value} (inactivo, {hz} Hz)"
 boost = "+{value} %"
+stereo = "Estéreo"
+mono = "Mono"
 
 [settings.help]
 display = "Pantalla completa o ventana. F11 o Alt+Intro también lo alterna."
@@ -257,6 +262,9 @@ first_boot = "Muestra de nuevo las páginas de configuración del primer inicio,
 back_to_title = "Cierra Ajustes. Cada cambio ya está guardado."
 
 # --- Debug menu (debug mode only) --------------------------------------------
+sound_mode = "El ajuste de sonido del propio juego: estéreo o mono. Se guarda con la partida."
+vibration = "El ajuste de vibración del propio juego: sí o no. Se guarda con la partida."
+
 [debug]
 title = "DEPURACIÓN"
 

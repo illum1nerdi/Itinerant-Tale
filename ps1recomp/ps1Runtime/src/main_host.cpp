@@ -2642,6 +2642,14 @@ static ps1::ui::PortSettings currentPortSettings() {
   s.volumePercent =
       std::clamp(static_cast<int>(std::lround(g_volume.load() * 10.0 / 256.0)) * 10, 0, 100);
   s.fastForwardMute = g_fastForwardMute.load(std::memory_order_relaxed);
+  // The game's own sound mode and vibration flag (readable on the USA title).
+  {
+    bool mono = false, vib = true;
+    if (vs_title_game_flags(&mono, &vib)) {
+      s.monoSound = mono;
+      s.vibration = vib;
+    }
+  }
   s.confirmModern = g_confirmModern.load(std::memory_order_relaxed);
   s.chestInstant = g_storageChest == "instant";
   s.chestModern = g_chestLimits == "modern";
@@ -2802,6 +2810,8 @@ static void applyPortSettings(const ps1::ui::PortSettings &s, const ps1::ui::Por
     g_volume = volumeFromUnit(s.volumePercent / 100.0);
     put("audio", "volume", s.volumePercent / 100.0);
   }
+  if (s.monoSound != was.monoSound || s.vibration != was.vibration)
+    vs_title_set_game_flags(s.monoSound, s.vibration); // the game's RAM, hence its saves
   if (s.fastForwardMute != was.fastForwardMute) {
     g_fastForwardMute = s.fastForwardMute;
     put("fast_forward", "audio", std::string(s.fastForwardMute ? "mute" : "play"));
@@ -2935,6 +2945,7 @@ static bool runSettingsMenu(ps1::gpu::Presenter &renderer,
   ctx.activeInternalRes = g_gpu ? g_gpu->internalRes() : 1;
   ctx.activeAspect = static_cast<int>(ps1::gpu::widescreen());
   ctx.texturePacks = ps1::gpu::texrep::Controller::listPacks();
+  ctx.gameFlags = vs_title_game_flags(nullptr, nullptr);
   {
     const auto &ps = ps1::gpu::pacingShared();
     const int mhz = ps.refreshMilliHz.load(std::memory_order_relaxed);
