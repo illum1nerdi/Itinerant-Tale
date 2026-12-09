@@ -1281,14 +1281,18 @@ from_save = "wine-cellar"
 input = """wait:0x800F51C0=0/1500:triangle@45,+90:down,+30:down,+30:down,+30:down,+30:down,+30:down,+30:down,+30:circle,+400:circle,+400:cross,+300:cross"""
 env = ["PS1_SETTINGS_SCRIPT=down,down,confirm,back;down,down,confirm,back;back",
        "PS1_FILTER_PREVIEW_SCRIPT=right,right,right,up,right,right,down,down,right,right,right,confirm;right,down,left,left,back;back"]
-expect = ['\[filterpreview\] opened on filter', '\[settings\] display\.filter = "crt"',
+expect = ['\[filterpreview\] opened on filter',
+          '\[menubar\] COMMAND menu opening: kept the pre-menu frame \(vblank \d+\)',
+          '\[filterpreview\] background: pre-menu frame vblank \d+',
+          '\[filterpreview\] menu strip differs from the paused frame: [1-9]\d* px',
+          '\[settings\] display\.filter = "crt"',
           '\[settings\] display\.crt_curvature = 0\.2', '\[settings\] display\.signal = "composite"',
           '\[filterpreview\] kept: filter crt signal composite curvature 0\.2',
           '\[settings\] display\.filter = "lcd"', '\[settings\] display\.signal = "svideo"',
           '\[filterpreview\] cancelled, restored: filter crt signal composite curvature 0\.2']
 forbid = ['\[filterpreview\] closed \(window closed\)',
           '\[settings\] Settings menu closed \(window closed\)',
-          '\[filterpreview\] no game picture']
+          '\[filterpreview\] no game picture', '\[filterpreview\] background: current frame']
 
 # PS1_PROFILE=1 (docs/notes/performance.md): the per-frame host-time breakdown
 # is logged. The four perf-* checkpoints below are also the baseline runs:

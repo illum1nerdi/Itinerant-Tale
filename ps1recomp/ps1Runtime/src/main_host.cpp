@@ -3294,11 +3294,56 @@ static bool runControlsMenu(ps1::gpu::Presenter &renderer,
   return done;
 }
 
-// The paused game's last picture on the menus' 320x240 canvas: the display
-// area as the window showed it (1x), at its own pixel size when it fits and
-// shrunk by one uniform factor when it does not (never stretched), centred on
-// black. Game thread paused. False (black) when there is nothing to show.
-static bool gameFrameCanvas(ps1::ui::Canvas &c) {
+// The display as the window shows it (1x), kept by the game thread when the
+// COMMAND menu starts opening (vs_menubar.cpp's open handler): the last
+// picture without the menu, for the in-game live preview's background.
+// Written on the game thread, read by the main thread only while the game is
+// paused (g_settingsPause), so no lock. One composeDisplaySnapshot per
+// opening; nothing runs per frame.
+struct PreMenuFrame {
+  std::vector<uint8_t> rgb;
+  uint32_t w = 0, h = 0, vblank = 0;
+  bool valid = false;
+};
+static PreMenuFrame g_preMenu;
+// The Settings menu was opened from the COMMAND menu bar (not from the title):
+// only then is g_preMenu this session's picture.
+static std::atomic<bool> g_settingsFromCommandMenu{false};
+
+static void capturePreMenuFrame() {
+  g_preMenu.valid = false;
+  if (!g_gpu)
+    return;
+  static std::vector<ps1::gpu::Color16> vram;
+  ps1::gpu::DisplayState ds;
+  uint32_t w = 0, h = 0;
+  ps1::gpu::composeDisplaySnapshot(*g_gpu, vram, ds, g_preMenu.rgb, w, h);
+  if (ds.blanked || w == 0 || h == 0 || g_preMenu.rgb.size() < static_cast<size_t>(w) * h * 3)
+    return;
+  g_preMenu.w = w;
+  g_preMenu.h = h;
+  g_preMenu.vblank = ps1::psyq::psyq_state().vsyncCounter.load(std::memory_order_relaxed);
+  g_preMenu.valid = true;
+  fmt::print("[menubar] COMMAND menu opening: kept the pre-menu frame (vblank {})\n",
+             g_preMenu.vblank);
+}
+
+static void pauseFromCommandMenu() {
+  g_settingsFromCommandMenu.store(true, std::memory_order_release);
+  pauseGameForSettings();
+  g_settingsFromCommandMenu.store(false, std::memory_order_release);
+}
+
+// The paused game's picture on the menus' 320x240 canvas: the pre-menu frame
+// when the preview was reached from the COMMAND menu and one was kept, else
+// the display area as the window showed it (1x). At its own pixel size when it
+// fits and shrunk by one uniform factor when it does not (never stretched),
+// centred on black. Game thread paused. False (black) when there is nothing
+// to show. `source` names where it came from (for the log); `menuAreaDiff`
+// counts the pixels of the COMMAND list's strip (x 194.., y 18..190) that
+// differ from the current frame (-1: not measured).
+static bool gameFrameCanvas(ps1::ui::Canvas &c, std::string *source = nullptr,
+                            int *menuAreaDiff = nullptr) {
   c.clear({0, 0, 0});
   if (!g_gpu)
     return false;
@@ -3307,8 +3352,30 @@ static bool gameFrameCanvas(ps1::ui::Canvas &c) {
   std::vector<uint8_t> rgb;
   uint32_t w = 0, h = 0;
   ps1::gpu::composeDisplaySnapshot(*g_gpu, vram, ds, rgb, w, h);
-  if (ds.blanked || w == 0 || h == 0 || rgb.size() < static_cast<size_t>(w) * h * 3)
-    return false;
+  const bool haveNow =
+      !(ds.blanked || w == 0 || h == 0 || rgb.size() < static_cast<size_t>(w) * h * 3);
+  if (g_settingsFromCommandMenu.load(std::memory_order_acquire) && g_preMenu.valid) {
+    if (source)
+      *source = fmt::format("pre-menu frame vblank {}", g_preMenu.vblank);
+    if (menuAreaDiff && haveNow && w == g_preMenu.w && h == g_preMenu.h) {
+      int n = 0;
+      for (uint32_t y = h * 18 / 240; y < h * 190 / 240; ++y)
+        for (uint32_t x = w * 194 / 320; x < w; ++x) {
+          const size_t i = (static_cast<size_t>(y) * w + x) * 3;
+          n += (rgb[i] != g_preMenu.rgb[i] || rgb[i + 1] != g_preMenu.rgb[i + 1] ||
+                rgb[i + 2] != g_preMenu.rgb[i + 2]);
+        }
+      *menuAreaDiff = n;
+    }
+    w = g_preMenu.w;
+    h = g_preMenu.h;
+    rgb = g_preMenu.rgb;
+  } else {
+    if (!haveNow)
+      return false;
+    if (source)
+      *source = "current frame";
+  }
   const double s = std::min(1.0, std::min(double(c.w) / w, double(c.h) / h));
   const int dw = std::max(1, static_cast<int>(w * s)), dh = std::max(1, static_cast<int>(h * s));
   const int ox = (c.w - dw) / 2, oy = (c.h - dh) / 2;
@@ -3342,9 +3409,15 @@ static bool runFilterPreview(ps1::gpu::Presenter &renderer,
   fmt::print("[filterpreview] opened on {}\n",
              which == ps1::ui::PreviewRequest::Signal ? "signal" : "filter");
   ps1::ui::Canvas background;
-  const bool haveFrame = gameFrameCanvas(background);
+  std::string source;
+  int menuDiff = -1;
+  const bool haveFrame = gameFrameCanvas(background, &source, &menuDiff);
   if (!haveFrame)
     fmt::print("[filterpreview] no game picture to show\n");
+  else
+    fmt::print("[filterpreview] background: {}\n", source);
+  if (menuDiff >= 0)
+    fmt::print("[filterpreview] menu strip differs from the paused frame: {} px\n", menuDiff);
   HostMenu menu;
   menu.tag = "filterpreview";
   menu.scriptEnv = "PS1_FILTER_PREVIEW_SCRIPT";
@@ -6735,7 +6808,8 @@ int main(int argc, char *argv[]) {
 
   // The Settings menu pauses the title from the game thread (vs_title.cpp).
   vs_title_set_pause_handler(&pauseGameForSettings);
-  vs_menubar_set_pause_handler(&pauseGameForSettings);
+  vs_menubar_set_pause_handler(&pauseFromCommandMenu);
+  vs_menubar_set_open_handler(&capturePreMenuFrame);
 
   // Launch game thread (Android: with a desktop-sized stack; bionic's is 1 MB)
 #if defined(__ANDROID__)

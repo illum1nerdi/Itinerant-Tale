@@ -128,6 +128,10 @@ void psyq_register_menubar();
 /// Called on the game thread when the bar is chosen; returns once the Settings
 /// menu is closed (the game is paused meanwhile).
 void vs_menubar_set_pause_handler(void (*handler)());
+/// Called on the game thread when the COMMAND menu starts opening from the
+/// field / battle (before its first frame is drawn): the picture on screen
+/// is still menu-free.
+void vs_menubar_set_open_handler(void (*handler)());
 /// One frame of the bar's selection logic (pure; unit-tested). flags: the
 /// game's menuFlags (rows 0-9); sel: the game's selected row; the buttons are
 /// this frame's d-pad repeats and presses as the game reads them.

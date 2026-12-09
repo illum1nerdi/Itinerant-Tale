@@ -72,6 +72,7 @@ constexpr uint32_t kUp = 1u << 12, kDown = 1u << 14; // PADLup, PADLdown
 constexpr uint32_t kCancelTri = 1u << 4, kCircle = 1u << 5, kCancelCross = 1u << 6;
 
 void (*g_pauseHandler)() = nullptr;
+void (*g_openHandler)() = nullptr;
 
 uint32_t itemAddr(uint32_t base, int i) { return base + kItemSize * i; }
 
@@ -111,7 +112,15 @@ bool itemsValid(uint32_t base) { return base >= 0x80000000u && base < 0x80200000
 
 // The COMMAND list's per-frame update (mode 0), before the game's own.
 void hook_menubar(recomp_context *ctx) {
-  if (ctx->r[4] != 0 || !ps1::release::isBase())
+  if (!ps1::release::isBase())
+    return;
+  // Mode 2 is the opening from the field / battle (the game's menu-open call,
+  // BATTLE 5BF94.c ~3165, right after it sets menuFlags); mode 1 is MAINMENU
+  // coming back from a submenu. At mode 2 the displayed picture is the last
+  // frame without the COMMAND menu: the host keeps a copy for the live preview.
+  if (ctx->r[4] == 2 && g_openHandler)
+    g_openHandler();
+  if (ctx->r[4] != 0)
     return;
   const uint32_t base = rd32(ctx, kMenuItems);
   if (!itemsValid(base))
@@ -272,3 +281,4 @@ void psyq_register_menubar() {
 }
 
 void vs_menubar_set_pause_handler(void (*handler)()) { g_pauseHandler = handler; }
+void vs_menubar_set_open_handler(void (*handler)()) { g_openHandler = handler; }
