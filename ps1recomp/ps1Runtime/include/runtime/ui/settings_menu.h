@@ -51,7 +51,7 @@ struct PortSettings {
   float gamma = 1.0f;
   gpu::DitherStyle dithering = gpu::DitherStyle::Original;
   bool geometryClean = true; // Clean (sub-pixel, perspective) or Original
-  int internalRes = 1; // 1..4; takes effect on the next start
+  int internalRes = 1; // 1..4; applied live
   int aspectRatio = 0; // a gpu::AspectRatio; takes effect on the next start
   std::string texturePack; // a folder in texture_packs/; "" for none (live)
   bool classicFramerate = false; // 30 fps output (live)

@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include "runtime/metrics.h"
 #include <algorithm>
+#include <thread>
 #include <atomic>
 #include <array>
 #include <cstdio>
@@ -178,6 +179,15 @@ void GPU::reset() {
 
 void GPU::setInternalRes(int scale) {
   scale = std::clamp(scale, 1, 4);
+  const int old = hrScale_;
+  // A live switch keeps what was drawn: every block whose tag is current is
+  // resampled (nearest) to the new scale; the rest shows its VRAM word.
+  std::vector<Color16> oldPix;
+  std::vector<uint16_t> oldTag;
+  if (old > 1 && scale > 1 && old != scale && hrVram_.size() == static_cast<size_t>(VRAM_WIDTH) * VRAM_HEIGHT * old * old) {
+    oldPix = std::move(hrVram_);
+    oldTag = std::move(hrTag_);
+  }
   hrScale_ = scale;
   hrRetag_ = false;
   if (scale == 1) {
@@ -189,11 +199,40 @@ void GPU::setInternalRes(int scale) {
     hrVram_.assign(static_cast<size_t>(VRAM_WIDTH) * VRAM_HEIGHT * scale * scale, Color16{0});
     hrTag_.resize(vram_.size());
     resetHiResTags();
+    if (!oldPix.empty()) {
+      const size_t n = scale, o = old, hwN = VRAM_WIDTH * n, hwO = VRAM_WIDTH * o;
+      for (size_t y = 0; y < VRAM_HEIGHT; ++y)
+        for (size_t x = 0; x < VRAM_WIDTH; ++x) {
+          const size_t idx = y * VRAM_WIDTH + x;
+          if (oldTag[idx] != vram_[idx].raw)
+            continue;
+          hrTag_[idx] = vram_[idx].raw;
+          for (size_t j = 0; j < n; ++j)
+            for (size_t i = 0; i < n; ++i)
+              hrVram_[(y * n + j) * hwN + x * n + i] =
+                  oldPix[(y * o + j * o / n) * hwO + x * o + i * o / n];
+        }
+    }
   }
   updateTagging();
   configureWide();
+  hrScalePub_.store(scale, std::memory_order_release);
   std::lock_guard<std::mutex> lock(displayMutex_);
   displayHi_.reset();
+}
+
+void GPU::applyInternalRes() {
+  const int want = hrScaleReq_.exchange(0, std::memory_order_acq_rel);
+  if (want == 0 || want == hrScale_)
+    return;
+  // Keep the VBlank snapshot (which reads the shadow buffers and the wide
+  // slots) out while they are swapped: it sets hrSnapBusy_ and then looks at
+  // hrSwitching_; we set hrSwitching_ and then look at hrSnapBusy_.
+  hrSwitching_.store(true, std::memory_order_seq_cst);
+  while (hrSnapBusy_.load(std::memory_order_seq_cst))
+    std::this_thread::yield();
+  setInternalRes(want);
+  hrSwitching_.store(false, std::memory_order_seq_cst);
 }
 
 void GPU::resetHiResTags() {
@@ -2372,6 +2411,13 @@ void GPU::writeVramWords(int x, int y, int w, int h, const uint16_t *words) {
 }
 
 void GPU::snapshotDisplayBuffer() {
+  hrSnapBusy_.store(true, std::memory_order_seq_cst);
+  // While the game thread swaps the shadow buffers, this frame shows 1x.
+  snapshotDisplayBufferImpl(!hrSwitching_.load(std::memory_order_seq_cst));
+  hrSnapBusy_.store(false, std::memory_order_seq_cst);
+}
+
+void GPU::snapshotDisplayBufferImpl(bool hiAllowed) {
   // Internal resolution: the display area's shadow samples, copied before
   // taking the lock into a frame no consumer holds (the composition to RGB
   // runs later, on the presenter's thread). The game thread may be drawing
@@ -2382,6 +2428,8 @@ void GPU::snapshotDisplayBuffer() {
   // picture instead (wideShown); the overlay (setTagOverlay) shows 1x.
   // kind: -1 none, -2 the N x picture, else the wide slot.
   auto kindOf = [&](const DisplayState &ds) {
+    if (!hiAllowed)
+      return -1;
     if (const int s = wideShown(ds); s >= 0)
       return s;
     return hiResDisplayable(ds) && !tagOverlay_ && !explicitDisplayOff_ &&

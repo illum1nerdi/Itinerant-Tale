@@ -2769,11 +2769,12 @@ static void applyPortSettings(const ps1::ui::PortSettings &s, const ps1::ui::Por
     put("display", "geometry", std::string(s.geometryClean ? "clean" : "original"));
   }
   if (s.internalRes != was.internalRes) {
-    // Startup only: the shadow buffer is sized before the game draws.
+    // Live: the game thread swaps the shadow buffers at its next GP0 word.
     fs.internalRes.store(s.internalRes, std::memory_order_relaxed);
     put("display", "internal_resolution", static_cast<int64_t>(s.internalRes));
-    if (!g_gpu || g_gpu->internalRes() != s.internalRes)
-      fmt::print("[display] internal resolution {}x from the next start\n", s.internalRes);
+    if (g_gpu)
+      g_gpu->requestInternalRes(s.internalRes);
+    fmt::print("[display] internal resolution {}x\n", s.internalRes);
   }
   if (s.aspectRatio != was.aspectRatio) {
     // Startup only: the GTE squeeze and the wide buffers are set before the
@@ -3017,7 +3018,7 @@ static bool runSettingsMenu(ps1::gpu::Presenter &renderer,
   fmt::print("[settings] Settings menu opened ({})\n", g_settings.path().string());
   ps1::ui::SettingsContext ctx;
   ctx.chestHalf2Saved = chestHalf2Saved();
-  ctx.activeInternalRes = g_gpu ? g_gpu->internalRes() : 1;
+  ctx.activeInternalRes = g_gpu ? g_gpu->wantedInternalRes() : 1;
   ctx.activeAspect = static_cast<int>(ps1::gpu::widescreen());
   ctx.texturePacks = ps1::gpu::texrep::Controller::listPacks();
   ctx.gameFlags = vs_title_game_flags(nullptr, nullptr);
@@ -3033,6 +3034,20 @@ static bool runSettingsMenu(ps1::gpu::Presenter &renderer,
   HostMenu menu;
   menu.tag = "settings";
   menu.scriptEnv = "PS1_SETTINGS_SCRIPT";
+  // A script with ';' parts: the Nth opening runs the Nth part (as the debug
+  // menu's does); one without runs whole at every opening.
+  static int opening = 0;
+  if (const char *e = std::getenv("PS1_SETTINGS_SCRIPT"); e && std::strchr(e, ';')) {
+    std::string all = e, part;
+    size_t p = 0;
+    for (int n = 0; n <= opening && p <= all.size(); ++n) {
+      const size_t q = std::min(all.find(';', p), all.size());
+      part = n == opening ? all.substr(p, q - p) : std::string();
+      p = q + 1;
+    }
+    menu.script = part.empty() ? std::string("back,back,back") : part;
+  }
+  ++opening;
   menu.shotsEnv = "PS1_SETTINGS_SHOTS";
   menu.shotPrefix = "settings";
   menu.handle = [&](ps1::ui::Action a) {

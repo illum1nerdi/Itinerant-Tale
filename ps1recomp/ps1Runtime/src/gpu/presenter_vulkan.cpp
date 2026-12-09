@@ -1033,10 +1033,10 @@ bool PresenterVulkan::init(const std::string &windowTitle) {
 
   // Staging buffer, persistently mapped.
   VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-  if (gpu_.internalRes() > 1) {
-    v.srcW = std::max(kSrcW, GPU::kHiResMaxW);
-    v.srcH = std::max(kSrcH, GPU::kHiResMaxH);
-  }
+  // Always sized for the largest N x picture: the internal resolution can be
+  // switched live (GPU::requestInternalRes).
+  v.srcW = std::max(kSrcW, GPU::kHiResMaxW);
+  v.srcH = std::max(kSrcH, GPU::kHiResMaxH);
   bci.size = static_cast<VkDeviceSize>(v.srcW) * v.srcH * 4;
   bci.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
   bci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;

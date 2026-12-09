@@ -174,7 +174,20 @@ public:
   // Off (1) by default; not combined with true colour yet (true colour wins).
   // Call before the game thread starts drawing (PS1_INTERNAL_RES).
   void setInternalRes(int scale);
-  int internalRes() const { return hrScale_; }
+  // Live switch (Settings > Video), from any thread: the game thread applies
+  // it at its next GP0 word (applyInternalRes). Blocks drawn at the old scale
+  // are resampled to the new one; the VBlank snapshot shows 1x for the few
+  // microseconds the buffers are swapped.
+  void requestInternalRes(int scale) {
+    hrScaleReq_.store(scale < 1 ? 1 : (scale > 4 ? 4 : scale), std::memory_order_release);
+  }
+  // The scale in use (published after a switch), safe from any thread.
+  int internalRes() const { return hrScalePub_.load(std::memory_order_acquire); }
+  // The scale in use once pending requests have applied.
+  int wantedInternalRes() const {
+    const int r = hrScaleReq_.load(std::memory_order_acquire);
+    return r ? r : internalRes();
+  }
   /// Texture sources being tracked (texture_replace.h), and the textured
   /// primitives looked up / found in one / drawn with a replacement.
   size_t textureSourceCount() const { return texSrc_.size(); }
@@ -461,6 +474,8 @@ private:
   // Applies a pending setTrueColor (game thread: every GP0 word); on
   // switching on, every pixel's colour starts as its VRAM word's.
   void syncTrueColor() {
+    if (hrScaleReq_.load(std::memory_order_relaxed) != 0)
+      applyInternalRes();
     const bool want = trueColorReq_.load(std::memory_order_relaxed);
     if (want != trueColor_)
       applyTrueColor(want);
@@ -607,6 +622,16 @@ private:
   // equals the VRAM word. hrRetag_ is set while a polygon's 1x pass runs
   // after its shadow pass, so plot() re-tags instead of dropping the block.
   int hrScale_ = 1;
+  // Live switching: hrScalePub_ mirrors hrScale_ for other threads;
+  // hrScaleReq_ is a pending request (0 = none). hrSwitching_/hrSnapBusy_
+  // keep the VBlank snapshot out of the buffers while the game thread
+  // swaps them (a store/load handshake, both sides seq_cst).
+  std::atomic<int> hrScalePub_{1};
+  std::atomic<int> hrScaleReq_{0};
+  std::atomic<bool> hrSwitching_{false};
+  std::atomic<bool> hrSnapBusy_{false};
+  void applyInternalRes();
+  void snapshotDisplayBufferImpl(bool hiAllowed);
   bool hrRetag_ = false;
   bool hrRetagCheck_ = false; // the shadow pass was a Clean-geometry one
   std::atomic<bool> pgxp_{false};

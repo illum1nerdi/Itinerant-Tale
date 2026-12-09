@@ -711,7 +711,7 @@ TEST(SettingsMenu, DitheringAndInternalResolution) {
   m.handle(Action::Down);
   m.handle(Action::Right);
   EXPECT_EQ(m.values().internalRes, 3);
-  EXPECT_EQ(m.view({}).rows[res].value, "3x (on restart)");
+  EXPECT_EQ(m.view({}).rows[res].value, "3x");
   m.handle(Action::Right);
   m.handle(Action::Right);
   EXPECT_EQ(m.values().internalRes, 4);

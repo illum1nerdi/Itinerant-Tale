@@ -373,7 +373,7 @@ Order matters here. Reach gameplay first, then do controller support **before an
 - [ ] **Hardware renderer.** Replace the VRAM-upload presenter with a GPU renderer that consumes GP0 primitives directly. This is required for widescreen and internal resolution scaling. Vulkan first, OpenGL as the fallback (see the Vulkan presenter item in Phase 1).
   - **Design 2026-12-07:** `docs/notes/hardware-renderer.md`, a hybrid: 1x VRAM stays authoritative, polygons also draw into an N× display buffer; nine increments.
     - **Increment 1 merged:** `PS1_INTERNAL_RES=2..4`, off by default, filmstrip shots only; 7 tests; regress 45/45.
-    - **Audit 2026-12-09:** increments 1, 2 (presenters at N×, merges 12-14), 6, 7, 8 and 9 are done (table in `docs/notes/hardware-renderer.md`). Open: 3 (switching live: Internal resolution is a restart setting), 4 (GPU replay), 5 (texture filtering).
+    - **Audit 2026-12-09:** increments 1, 2 (presenters at N×, merges 12-14), 6, 7, 8 and 9 are done (table in `docs/notes/hardware-renderer.md`). Open: 4 (GPU replay), 5 (texture filtering). **Increment 3 done 2026-12-09:** Internal resolution switches live from Settings > Video (resampled shadow, snapshot handshake; regress `internal-res-live`).
   - Phase 3a: internal resolution scaling (2x/4x/native), with VRAM kept in sync for readbacks.
   - Phase 3b: optional texture filtering, and a dithering toggle (the F2 hook exists).
 - [ ] **Geometry precision: original wobble and PGXP-style de-wobbling (user goal).** A setting with two modes; the clean mode is the default.

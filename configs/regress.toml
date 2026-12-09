@@ -1158,3 +1158,20 @@ to = 'down l3'
 rgb_min = [200, 150, 0]
 rgb_max = [255, 255, 110]
 min = 500
+
+# Internal resolution switched live from the Settings menu (the "Settings" bar
+# on the COMMAND menu pauses the game; the new scale applies when it resumes).
+# Wine Cellar: 1x -> 4x -> 2x, one Settings opening each, the second entered with Circle on the bar (PS1_SETTINGS_SCRIPT
+# parts: Video page, Down x7 = Internal resolution, Right/Left, Back). The
+# runtime logs each request; PS1_SHOT_WINDOW=1 writes win_*.ppm shots.
+[[checkpoint]]
+name = "internal-res-live"
+run_full = true
+seconds = 40
+shots = 60
+from_save = "wine-cellar"
+input = """wait:0x800F51C0=0/1500:triangle@45,+90:down,+30:down,+30:down,+30:down,+30:down,+30:down,+30:down,+30:circle,+400:circle,+400:cross,+300:cross"""
+env = ["PS1_SETTINGS_SCRIPT=down,down,down,down,down,down,down,right,right,right,back;down,down,down,down,down,down,down,left,left,back;back", "PS1_SHOT_WINDOW=1"]
+expect = ['\[settings\] Settings menu opened', '\[display\] internal resolution 4x',
+          '\[display\] internal resolution 2x']
+forbid = ['\[settings\] Settings menu closed \(window closed\)']
