@@ -12,6 +12,7 @@ This file lists all code in this repository that came from other projects, and t
   - the Windows/MinGW port (`platform_compat.h`, `gl_loader.h`, SDL main handling, stack size, stdio buffering)
   - an external recompiled-source build option
   - game-specific runtime fixes
+- **What remains (2026-12-08):** `ps1Runtime/` (the runtime and its HLE/GPU/SPU/CDROM/interpreter), `ps1Test/` (runtime tests plus the ELF-parser test), `ps1Analyzer/` reduced to `elf_parser` (the ELF loader), `third_party/`, `LICENSE` and `README.md`. The static recompiler (`ps1Recomp/`), the analyzer proper, the GUI studio (`ps1Interface/`), the upstream `tools/`, `configs/examples/` and the recompiler docs were removed. They stay available, with full history, at git tag `archive/recompiler-2026-12-08`, which is also the source offer for the removed GPL code. The subtree is frozen: no further upstream pulls.
 
 ### rood-reverse symbol names (`tools/symbols/`)
 - **Source:** https://github.com/ser-pounce/rood-reverse (local clone in `external/rood-reverse`, commit 4e5fed7)
@@ -62,7 +63,7 @@ We studied these projects for ideas, designs and documented facts about the PS1 
 | [psxrecomp](https://github.com/mstan/psxrecomp) | PolyForm Noncommercial | Ideas only |
 | [recomp-ui](https://github.com/RetroPortingToolKit/recomp-ui) | MIT | Candidate UI framework (not yet used) |
 | [vagrantstory_recomp](https://github.com/riotashley81-jpg/vagrantstory_recomp) | None stated | Ideas only |
-| [VagrantStory-Port](https://github.com/AliGothenburg/VagrantStory-Port) | None stated | Ideas only (e.g. verifying which overlay is resident by its bytes before dispatching; our implementation is in `ps1recomp/ps1Recomp/src/main.cpp`) |
+| [VagrantStory-Port](https://github.com/AliGothenburg/VagrantStory-Port) | None stated | Ideas only (e.g. verifying which overlay is resident by its bytes before dispatching; our implementation is in `tools/gen_metadata.py` and the interpreter's overlay fingerprints) |
 | [Macross VF-X2 Recomp](https://github.com/Tzeentchnet/Macross-VFX2-Recomp) | GPL-3.0 | Ideas (enhancement techniques) |
 | [DisruptorRecomp](https://github.com/RecompTeam/DisruptorRecomp) | MIT (except `framework/patches`, non-commercial) | Ideas |
 | [Simpsons Wrestling Recompiled](https://github.com/TekRantGaming/simpsons-wrestling-recompiled) | GPL-3.0 | Ideas |

@@ -39,14 +39,7 @@ add_subdirectory(third_party/libchdr EXCLUDE_FROM_ALL)
 
 # Project components
 add_subdirectory(ps1Analyzer)
-add_subdirectory(ps1Recomp)
 add_subdirectory(ps1Runtime)
-
-# GUI Studio (optional, disabled by default — requires SDL2 + OpenGL)
-option(PS1RECOMP_BUILD_INTERFACE "Build ps1Interface GUI studio" OFF)
-if(PS1RECOMP_BUILD_INTERFACE)
-    add_subdirectory(ps1Interface)
-endif()
 
 # Tests (optional, enabled by default)
 option(PS1RECOMP_GOOL "Build the Crash Bandicoot GOOL interpreter tests" ON)
@@ -66,7 +59,7 @@ endif()
 find_package(Doxygen OPTIONAL_COMPONENTS dot)
 if(DOXYGEN_FOUND)
     set(DOXYGEN_PROJECT_NAME        "ps1-recomp")
-    set(DOXYGEN_PROJECT_BRIEF       "PlayStation 1 static recompiler — MIPS R3000A to native C++")
+    set(DOXYGEN_PROJECT_BRIEF       "PlayStation 1 runtime (cached MIPS R3000A interpreter, HLE BIOS, GPU/SPU/CDROM)")
     set(DOXYGEN_EXTRACT_ALL         NO)
     set(DOXYGEN_EXTRACT_STATIC      YES)
     set(DOXYGEN_GENERATE_HTML       YES)
@@ -78,7 +71,6 @@ if(DOXYGEN_FOUND)
     set(DOXYGEN_STRIP_FROM_PATH     ${CMAKE_SOURCE_DIR})
     doxygen_add_docs(docs
         ${CMAKE_SOURCE_DIR}/ps1Runtime/include/runtime
-        ${CMAKE_SOURCE_DIR}/ps1Recomp/include
         ${CMAKE_SOURCE_DIR}/ps1Analyzer/include
         COMMENT "Generating API documentation -> docs/api/html/index.html"
     )
