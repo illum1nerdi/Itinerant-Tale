@@ -540,7 +540,7 @@ Order matters here. Reach gameplay first, then do controller support **before an
   - **In-game:** a "Settings" bar on the main menu screen (the one with Status / Items / etc.), drawn like the game's other bars (same frame, font, cursor and sounds), opening the port settings over the paused game.
     - Again only if it matches the native bars. Pause semantics: the game stays paused; settings that need a restart say so.
   - *Done when:* side-by-side shots show the new entries indistinguishable in style from the originals at 1x and 3x. The title entry and the in-game bar open Settings with only a controller. Regress covers both.
-- [ ] **Remove SOUND and VIBRATION from the title menu (user request, 2026-12-08).** Both are set from their own categories in the port's Settings menu (Audio, Controller) instead.
+- [x] **Remove SOUND and VIBRATION from the title menu (user request, 2026-12-08).** **Done 2026-12-08 (merge 66).** Both are set from their own categories in the port's Settings menu (Audio, Controller) instead.
   - Hide the two entries so the title menu's cursor skips them and the remaining entries close up, with the same spacing and animation as the original. Do this together with the SETTINGS-entry work above: both rebuild the title menu's slot layout.
   - The game's own sound mode (stereo/mono) and vibration flag must still be honoured: Settings writes them where the game reads them, so saves and in-game behaviour are unchanged.
   - *Done when:* title-screen shots at 1x and 3x show no SOUND/VIBRATION entries and no gaps. The Settings Audio and Controller pages change the same game flags, checked in RAM. Regress covers the title menu.
@@ -815,6 +815,7 @@ Order matters here. Reach gameplay first, then do controller support **before an
   - **Original spec:** match the game's model data by hash at load time and draw the replacement mesh (glTF, with its own textures and higher poly count) with the original skeleton/animation where it has one. Needs mapping the game's model formats (rood-reverse has the file formats).
 
 ## Known issues / parking lot
+- **Japanese disc: the `vs_title_menu` entry hook never fires (found 2026-12-08, merge 66 fix worker).** On SLPS-02377 (interp) the title boots unmodified, F1/△ logs the Settings request, but the hook is never called, so Settings can't open from the title there (it works on the EU disc). Likely a failing residency fingerprint or a wrong JP address for `vs.title_wheel_return` in `configs/release_addresses.toml`. Pre-existing, not caused by merge 66.
 - ~~**GPU: rectangle (sprite) vertices should be 11-bit signed too** (reviewer, merge 59).~~ **Done 2026-12-08 (merge 61).** `executeRect` (gpu.cpp) still decodes them as int16, so a sprite at x word 0x07F0 draws at 2032 instead of -16. Put it in its own commit and re-pin the true-colour fuzz hash.
 - ~~**Freeze after loading a save / stairs scene**~~ **Resolved 2026-12-06: not a runtime bug.**
   - **Cause:** the scenes after the dragon (the "Lea Monde" title card, N_LEA.GIM at LBA 135431) only advance on a button press. The checkpoint's scripted presses ended at a fixed VBlank, so long fights left the run sitting there.
