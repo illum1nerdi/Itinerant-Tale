@@ -4965,6 +4965,7 @@ int main(int argc, char *argv[]) {
     vs_savelist_load_state(r);
     vs_confirm_load_state(r);
     vs_widescreen_load_state(r);
+    vs_title_load_state();
     vs_warp_cancel();
     vs_actions_cancel();
   };
