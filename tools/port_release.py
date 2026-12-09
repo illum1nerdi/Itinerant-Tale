@@ -407,6 +407,10 @@ def port_release(serial, write=True, coverage=False):
 def function_coverage(us_meta, us_mods, rel_mods):
     """How many USA function starts match uniquely, per module (a census)."""
     starts = collections.defaultdict(list)
+    if "functions" not in us_meta:
+        raise SystemExit("--coverage needs the analyzer's [[functions]] table, which "
+                         "tools/gen_metadata.py no longer writes (recompiler archived at tag "
+                         "archive/recompiler-2026-12-08)")
     for fn in us_meta["functions"]:
         starts["BOOT"].append(int(fn["address"], 16))
     for o in us_meta["overlays"]:

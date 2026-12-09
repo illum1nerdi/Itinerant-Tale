@@ -321,3 +321,26 @@ The user chose the archive form (tag `archive/recompiler-2026-12-08`, then remov
 - **GOOL / Crash code: removed with step C** (the `recomp_dispatch` refactor, with a reviewer pass), not in the first deletion pass.
 - **Rename the metadata TOML** (e.g. `vagrant_story_runtime.toml`) in its own commit after step 6, together with the Android staging and packaging paths.
 - **Order:** start only after the in-flight agent branches (glow, models, text, international, state-started tests) have merged. Take a stub-build interp regress baseline first.
+
+## Step 2 done (2026-12-08): metadata generator
+
+- `tools/gen_metadata.py` replaces `regen.py`'s metadata half. It writes only the tables
+  `Interpreter::loadMetadata` reads, to the same path. Sources: `configs/psyq_matches.toml`
+  (new, frozen: 136 analyzer `[[hle_functions]]` plus the 13 `[[stubs]]`), `hle_disable.txt`,
+  `hle_enable.txt`, `entry_hooks.txt`, `patches.txt`, `idle_loops.txt`, `pump_only.txt`,
+  `overlays.txt` + `tools/vsmap.py`. It does not import `gen_overlays.py` (which drags in
+  `dispatch_targets.py` and the recompiler-only function lists); that pair can go in step 3.
+- `tools/diff_metadata.py` diffs two such files on the interpreter-read tables and fields
+  (`--old-git HEAD` compares with the tracked copy). Output is 42 KB instead of 198 KB.
+- Corrections to this plan: entry hooks are 33, not 28 (and the tracked toml was stale: its
+  hook order differed from `entry_hooks.txt`, harmless because only the order within one
+  address matters). `hle_disable.txt` could not be un-applied (the analyzer's original
+  `hle` flags are gone), so the frozen file holds the post-disable flags; the generator
+  still applies the list, which is a no-op for those entries.
+- `tools/port_release.py --coverage` needs the analyzer's `[[functions]]` table and now
+  says so; the rest of that tool reads only tables kept here.
+- `binary_path` residency (ROADMAP "found while mapping") is NOT fixed by the generator: the
+  runtime opens that file to take a 16-byte code fingerprint, and the release has no
+  `extracted/`. Fingerprints can't be written into the tracked/shipped toml (they are game
+  code). The fix is a runtime one: take the fingerprint from the mounted disc image (or the
+  first load of the overlay) in `interpreter.cpp`. Left for step 6 or its own item.
