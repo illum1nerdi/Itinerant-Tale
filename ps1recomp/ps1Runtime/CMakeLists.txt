@@ -141,6 +141,7 @@ add_library(ps1Runtime_lib STATIC
     src/input/bindings_rebind.cpp
     src/input/confirm_swap.cpp
     src/input/menu_hold.cpp
+    src/input/late_poll.cpp
     src/input/rumble.cpp
     src/mdec/mdec.cpp
     src/timers/timers.cpp

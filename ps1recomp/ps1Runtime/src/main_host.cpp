@@ -61,6 +61,7 @@
 #include <runtime/input/input_script.h>
 #include <runtime/debug/bug_report.h>
 #include <runtime/input/menu_hold.h>
+#include <runtime/input/late_poll.h>
 #include <runtime/input/load_confirm.h>
 #include <runtime/input/state_chord.h>
 #include <runtime/debug/log_level.h>
@@ -972,6 +973,15 @@ static uint32_t g_holdMenuForMapMs = 500;
 // [game] list_paging: L2/R2 page through the menus' item lists
 // (src/psyq/vs_listpage.cpp); default true. PS1_LIST_PAGING=0/1 overrides.
 static bool g_listPaging = true;
+// [input] late_poll: drain host input events as late as possible before the
+// guest's pad latch instead of right after the last refresh (display-paced
+// presentation only; runtime/input/late_poll.h). Default false.
+// PS1_LATE_POLL=0|1 overrides; PS1_LATE_POLL_LEAD_US (default 1500) is how
+// long before the predicted latch the drain runs.
+static bool g_latePoll = false;
+static int64_t g_latePollLeadNs = 1'500'000;
+// Latency probe (PS1_LATENCY=1): how stale host input is at each pad latch.
+static ps1::input::PollProbe g_pollProbe;
 // [game] forest_map: "modern" (default; Snowfly Forest exits on the map
 // screen and minimap are labelled, src/psyq/vs_forestmap.cpp) or "classic".
 // PS1_FOREST_MAP overrides.
@@ -992,6 +1002,8 @@ static void parseGameOptions(const std::string &text) {
     if (doc.contains("game") && doc.at("game").contains("hold_menu_for_map_ms"))
       g_holdMenuForMapMs = static_cast<uint32_t>(
           std::clamp<int64_t>(toml::find<int64_t>(doc.at("game"), "hold_menu_for_map_ms"), 100, 3000));
+    if (doc.contains("input") && doc.at("input").contains("late_poll"))
+      g_latePoll = toml::find<bool>(doc.at("input"), "late_poll");
     if (doc.contains("game") && doc.at("game").contains("list_paging"))
       g_listPaging = toml::find<bool>(doc.at("game"), "list_paging");
     if (doc.contains("game") && doc.at("game").contains("forest_map"))
@@ -2507,6 +2519,31 @@ public:
     forceVrr_ = vrr && *vrr && std::strcmp(vrr, "0") != 0;
     if (const char *p = std::getenv("PS1_PRESENT_LOG"))
       logPath_ = p;
+    if (const char *e = std::getenv("PS1_LATE_POLL"); e && *e)
+      g_latePoll = std::string(e) != "0" && std::string(e) != "false" && std::string(e) != "off";
+    if (const char *e = std::getenv("PS1_LATE_POLL_LEAD_US"); e && *e)
+      g_latePollLeadNs = std::clamp<int64_t>(std::atoll(e), 200, 8000) * 1000;
+    latePoll_ = g_latePoll;
+    fmt::print("[input] late poll: {} (lead {} us)\n", latePoll_ ? "on" : "off",
+               g_latePollLeadNs / 1000);
+  }
+
+  // Late input polling (runtime/input/late_poll.h): called at the top of the
+  // host loop, before the SDL event drain. Paced, it sleeps until just before
+  // the next predicted guest VBlank (the pad latch), so the drain brings in
+  // what arrived while the loop waited. Unpaced the loop already drains every
+  // millisecond; nothing to gain, nothing done.
+  void latePollWait(ps1::gpu::Presenter &r) {
+    if (!latePoll_ || !r.paced() || fastForwardActive())
+      return;
+    const int64_t now = ps1::gpu::steadyNowNs();
+    const uint32_t v = ps1::psyq::psyq_state().vsyncCounter.load(std::memory_order_acquire);
+    const int64_t wait = ps1::input::latePollWaitNs(
+        now, ps1::gpu::vblankTime(v),
+        ps1::gpu::pacingShared().slotPeriodNs.load(std::memory_order_relaxed), g_latePollLeadNs,
+        clock_.periodNs());
+    if (wait > 0)
+      preciseSleepUntil(std::chrono::steady_clock::time_point(std::chrono::nanoseconds(now + wait)));
   }
   ~PacedPresenting() { flushLog(); }
 
@@ -2743,6 +2780,34 @@ private:
                  lat_.back());
       lat_.clear();
     }
+    if (latency_) {
+      auto in = g_pollProbe.take();
+      if (!in.empty()) {
+        auto stat = [&](auto get, double &avg, double &p50, double &p95, double &mx) {
+          std::vector<double> v;
+          for (const auto &x : in)
+            v.push_back(get(x));
+          std::sort(v.begin(), v.end());
+          double sum = 0;
+          for (double d : v)
+            sum += d;
+          avg = sum / v.size();
+          p50 = v[v.size() / 2];
+          p95 = v[v.size() * 95 / 100];
+          mx = v.back();
+        };
+        double a1, b1, c1, d1, a2, b2, c2, d2, a3, b3, c3, d3;
+        stat([](const auto &x) { return x.drainToLatchMs; }, a1, b1, c1, d1);
+        stat([](const auto &x) { return x.expectedMs; }, a2, b2, c2, d2);
+        stat([](const auto &x) { return x.worstMs; }, a3, b3, c3, d3);
+        fmt::print("[latency] input (late poll {}, {}): over {} pad latches: last event drain -> "
+                   "latch avg {:.2f} ms, p50 {:.2f}, p95 {:.2f}, max {:.2f}; expected press -> "
+                   "pad read delay avg {:.2f}, p50 {:.2f}, p95 {:.2f}, max {:.2f}; worst-case "
+                   "delay avg {:.2f}, p95 {:.2f}\n",
+                   latePoll_ ? "on" : "off", r.paced() ? "paced" : "unpaced", in.size(), a1, b1,
+                   c1, d1, a2, b2, c2, d2, a3, c3);
+      }
+    }
     flushLog();
   }
 
@@ -2768,7 +2833,7 @@ private:
   ps1::gpu::RefreshPlan plan_;
   double sdlHz_ = 60.0;
   uint64_t queriedMs_ = 0;
-  bool vrr_ = false, forceVrr_ = false, latency_ = false;
+  bool vrr_ = false, forceVrr_ = false, latency_ = false, latePoll_ = false;
   int64_t wakeNs_ = 0;
   uint32_t elapsed_ = 1;
   uint32_t lastV_ = 0, lastX_ = 0xFFFFFFFF, lastY_ = 0xFFFFFFFF, lastLatencyV_ = 0;
@@ -6749,6 +6814,9 @@ int main(int argc, char *argv[]) {
             });
       gpu.onVBlank();
       input.latchFrame();
+      if (ps1::gpu::pacingShared().latency.load(std::memory_order_relaxed) &&
+          currentSpeed() <= 1.01)
+        g_pollProbe.noteLatch(ps1::gpu::steadyNowNs());
       bios.updatePadBuffers();
       pumpGameRumble(memory, input, rumbleActuators);
     }
@@ -7332,6 +7400,7 @@ int main(int argc, char *argv[]) {
     // 1. Poll SDL2 Events.  Wait at most 1 ms for one, so a key press reaches
     // the pad within a millisecond instead of after the next presented frame.
     serviceRumble(input.rumble(), gamepads);
+    paced.latePollWait(renderer);
     SDL_Event event;
     if (!renderer.paced())
       SDL_WaitEventTimeout(nullptr, 1);
@@ -7721,6 +7790,7 @@ int main(int argc, char *argv[]) {
     // 2. Render -- only when the guest has produced a new frame. Paced
     // (black frame insertion, Classic Framerate): once per display refresh,
     // as the cadence says (frame_pacing.h, PacedPresenting).
+    g_pollProbe.noteDrain(ps1::gpu::steadyNowNs());
     const bool pacedNow = paced.update(renderer, static_cast<bool>(step));
     if (pacedNow)
       paced.beforeRender(renderer, gpu);

@@ -269,6 +269,16 @@ list_paging = true
 # PS1_FOREST_MAP overrides this.
 forest_map = "modern"
 
+[input]
+# Late input polling (default false). With display-paced presentation (black frame
+# insertion or Classic Framerate on) the host reads your keys and pad once per
+# display refresh, up to a frame before the game reads the pad. true: it waits
+# until just before the game's next pad read and reads then, so a press that
+# lands in that wait counts in this frame. No effect without display pacing
+# (the unpaced loop already reads every millisecond). PS1_LATE_POLL=0|1 overrides;
+# PS1_LATE_POLL_LEAD_US (default 1500) is how long before the read it happens.
+late_poll = false
+
 [menus]
 # Which button confirms in the game's menus, prompts and card screens:
 #   "modern"    the default: Cross (the bottom button) confirms and Circle
