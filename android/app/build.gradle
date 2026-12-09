@@ -1,13 +1,9 @@
 // Itinerant Tale for Android. See docs/android.md; tools/android.py fetches
 // SDL's source into android/third_party/ and runs this build.
 //
-// Two flavours (docs/android.md):
-//   interp  the shippable APK: the runtime with the recompiled code's stub;
-//           the cached interpreter runs the game from the player's disc, so
-//           the APK contains no game code (tools/android.py check-no-game-code).
-//   recomp  development: the runtime plus generated/recompiled_out.cpp,
-//           compiled from the local file. Game-derived: never share it.
-// Either APK carries no game data: the player picks their own disc image
+// One build: the runtime with the cached interpreter (the recompiler was
+// archived; docs/android.md). The APK contains no game code (tools/android.py
+// check-no-game-code) and carries no game data: the player picks their own disc image
 // with the system file picker on first launch.
 
 plugins {
@@ -38,8 +34,8 @@ android {
         versionName "${project.findProperty("itVersionName") ?: "0.1"}"
         externalNativeBuild {
             cmake {
-                // Release native code even in a debug APK: -O0 recompiled
-                // code is far too slow to play.
+                // Release native code even in a debug APK: -O0 build
+                // is far too slow to play.
                 arguments "-DCMAKE_BUILD_TYPE=Release",
                           "-DSDL2_SOURCE_DIR=${sdlDir.absolutePath.replace('\\', '/')}",
                           "-DANDROID_STL=c++_static"
@@ -48,26 +44,6 @@ android {
         }
         ndk {
             abiFilters "arm64-v8a", "x86_64"
-        }
-    }
-
-    flavorDimensions "cpu"
-    productFlavors {
-        interp {
-            dimension "cpu"
-            externalNativeBuild {
-                cmake {
-                    arguments "-DPS1RECOMP_USE_STUB=ON"
-                }
-            }
-        }
-        recomp {
-            dimension "cpu"
-            externalNativeBuild {
-                cmake {
-                    arguments "-DPS1RECOMP_USE_STUB=OFF"
-                }
-            }
         }
     }
 
