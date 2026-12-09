@@ -171,6 +171,31 @@ TEST_F(GpuWidescreenTest, TwoDStaysCentredAndThreeDUnsqueezes) {
   EXPECT_EQ(gpu.getVRAM()[51 * 1024 + 95].raw, 0u);
 }
 
+// A cinematic has no HUD (docs/notes/widescreen-cutscenes.md, D1): 2D pieces
+// near its top corners (the sky's tile mosaic) stay centred, so neighbouring
+// tiles still touch. In the field they anchor to the picture's corners.
+TEST_F(GpuWidescreenTest, CinematicTopCornerPiecesStayCentred) {
+  start();
+  gtetag::setOn(true);
+  gpu.setCutscene(true);
+  gpu.writeGP0(0x02000000);
+  gpu.writeGP0(xy(0, 0));
+  gpu.writeGP0(xy(320, 240));
+  gtetag::record(xy(100, 50), 50); // (a 3D piece makes it a wide frame)
+  gtetag::record(xy(140, 50), 130);
+  gtetag::record(xy(100, 90), 50);
+  flatTri(gpu, 0x0000F8, xy(100, 50), xy(140, 50), xy(100, 90));
+  flatRect(gpu, 0x00F800, 10, 10, 20, 10);  // top-left
+  flatRect(gpu, 0x00F800, 290, 10, 20, 10); // top-right
+  flip();
+  gpu.snapshotDisplayBuffer();
+  const int m = (428 - 320) / 2;
+  EXPECT_EQ(wideAt(gpu, 10 + m, 10), kGreen);
+  EXPECT_EQ(wideAt(gpu, 10, 10), 0u);
+  EXPECT_EQ(wideAt(gpu, 290 + m, 10), kGreen);
+  EXPECT_EQ(wideAt(gpu, 428 - 11, 10), 0u);
+}
+
 // A black credits or text page (docs/notes/widescreen-cutscenes.md, D2): in a
 // cinematic, a frame whose 4:3 picture is almost all black shows only what the
 // 4:3 picture shows, so 3D that lands in the margins (the backdrop strip's

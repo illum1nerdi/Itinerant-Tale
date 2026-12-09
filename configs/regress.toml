@@ -421,6 +421,12 @@ name = "black pages stay black beside the picture"
 min_pages = 10
 black = 85
 max_lit = 20
+# D1: the sky, city and cathedral backdrops (a mosaic of 32 px tiles) have no
+# black rectangles inside the lit picture that the 4:3 picture lacks
+# (`holes`, tools/regress.py check_holes).
+[[checkpoint.holes]]
+name = "backdrops have no holes"
+min_lit = 20
 
 # Sound keeps playing at high speed: in the first fight the sound driver keeps
 # keying notes on (at least 100 key-ons in one second of PS1_SPU_STATS; about

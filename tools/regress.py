@@ -498,6 +498,8 @@ def run(cp, build, fixtures, make=False):
         problems += check_pixels(run_dir, log, chk)
     for chk in cp.get("pages", []):
         problems += check_pages(run_dir, chk)
+    for chk in cp.get("holes", []):
+        problems += check_holes(run_dir, chk)
     if cp.get("latency"):
         problems += check_latency(log, cp["latency"])
     if cp.get("framecap"):
@@ -669,6 +671,68 @@ def check_pages(run_dir, chk):
             problems.append(f"{name}: {lit_n} lit pixels in the margins of {os.path.basename(path)}")
     if pages < chk.get("min_pages", 1):
         problems.append(f"{name}: {pages} black pages found (want {chk.get('min_pages', 1)})")
+    return problems
+
+
+def _hole_rows(img, min_run, edge, flanked=True):
+    """The sampled rows (every 4th) of a grayscale image that hold a near-black
+    run of at least `min_run` pixels, with bright pixels (> `edge`) on both
+    sides when `flanked`."""
+    px = list(img.getdata())
+    w, rows = img.width, set()
+    for y in range(0, img.height, 4):
+        row = px[y * w:(y + 1) * w]
+        x = 0
+        while x < w:
+            if row[x] >= 3:
+                x += 1
+                continue
+            e = x
+            while e < w and row[e] < 3:
+                e += 1
+            if e - x >= min_run and (not flanked or (
+                    x >= 3 and e + 3 <= w and min(row[x - 3:x]) > edge and
+                    min(row[e:e + 3]) > edge)):
+                rows.add(y)
+            x = e
+    return rows
+
+
+def check_holes(run_dir, chk):
+    """A `holes` check (widened cinematic backdrops, docs/notes/
+    widescreen-cutscenes.md D1): a black rectangle inside a lit picture. A
+    shot is holey when its widened picture (hires_N.png) has at least `rows` (default 6)
+    sampled rows (every 4th) with a black run of at least `run` pixels (default
+    24) between lit pixels, not counting rows where the 4:3 picture
+    (disp_N.png) has such a black run too (the game draws that black itself). At most `max_shots` (default 0) such shots; at
+    least `min_lit` (default 20) widened shots must be examined.
+    """
+    name = chk.get("name", "holes")
+    try:
+        from PIL import Image
+    except ImportError:
+        return [f"{name}: Pillow is not installed (pip install pillow)"]
+    bad, lit, problems = [], 0, []
+    for path in sorted(glob.glob(os.path.join(run_dir, "shots", "hires_*.png"))):
+        m = re.match(r"hires_(\d+)\.png$", os.path.basename(path))
+        disp = os.path.join(run_dir, "shots", f"disp_{m.group(1)}.png") if m else None
+        if not disp or not os.path.exists(disp):
+            continue
+        d = Image.open(disp).convert("L")
+        h = Image.open(path).convert("L")
+        if h.width <= 320:
+            continue
+        lit += 1
+        run, edge = chk.get("run", 24), chk.get("edge", 35)
+        # (rows whose 4:3 picture is black over a run too are the game's own,
+        # like the streaks of a transition)
+        own = _hole_rows(d, run, edge, flanked=False)
+        if len(_hole_rows(h, run, edge) - own) >= chk.get("rows", 6):
+            bad.append(m.group(1))
+    if len(bad) > chk.get("max_shots", 0):
+        problems.append(f"{name}: black holes in the widened picture of shots {', '.join(bad[:12])}")
+    if lit < chk.get("min_lit", 20):
+        problems.append(f"{name}: only {lit} widened shots examined (want {chk.get('min_lit', 20)})")
     return problems
 
 
