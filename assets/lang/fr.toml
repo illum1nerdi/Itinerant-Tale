@@ -331,7 +331,6 @@ state_empty = "EMPLACEMENT {slot} VIDE"
 state_failed = "ETAT {slot} NON SAUVE"
 state_bad = "ETAT {slot} ENDOMMAGE"
 state_mismatch = "ETAT {slot} D'UNE AUTRE VERSION"
-state_needs_interp = "LES ETATS DEMANDENT L'INTERPRETEUR"
 state_waiting = "SAUVEGARDE DE L'ETAT {slot}..."
 state_confirm = "REAPPUYEZ POUR CHARGER {slot}"
 

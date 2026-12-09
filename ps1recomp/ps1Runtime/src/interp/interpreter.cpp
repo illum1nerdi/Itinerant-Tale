@@ -1,5 +1,5 @@
 // Cached R3000A interpreter (runtime/interp/interpreter.h).
-// Design and the rules it shares with the recompiled path:
+// Design and the rules it follows:
 // docs/notes/interpreter.md.
 
 #include <runtime/interp/interpreter.h>
@@ -190,7 +190,7 @@ enum class Term : uint8_t {
 enum Yield : uint8_t { kYieldNone, kYieldDrain, kYieldIdle, kYieldPump };
 
 // How control reached a block: entry hooks fire unless it is a loop's back
-// edge (the recompiled path calls a function's hook on entry, not when a
+// edge (a function's hook fires on entry, not when a
 // loop inside it branches back to its first instruction).
 enum class Via : uint8_t { Call, Fall, Jump, BranchFwd, BranchBack };
 
@@ -487,7 +487,7 @@ struct Interpreter::Impl {
   uint16_t rd16(uint32_t a) { return load<uint16_t>(a); }
   uint8_t rd8(uint32_t a) { return load<uint8_t>(a); }
   // Stores: RAM straight from here unless the write watchpoint or the write
-  // log covers the word (then Memory, as the recompiled path does: I/O,
+  // log covers the word (then Memory: I/O,
   // watchpoints, logs). Either way a store into cached code drops the blocks
   // it hits; the page test is one byte load on the fast path.
   template <typename T> void store(uint32_t a, T v) {
@@ -604,7 +604,7 @@ H(h_div) { DO_DIV(I.ctx, r[o.rs], r[o.rt]); }
 H(h_divu) { DO_DIVU(I.ctx, r[o.rs], r[o.rt]); }
 
 // ---- system -----------------------------------------------------------------
-// SYSCALL / BREAK / RFE / COP0 moves exactly as the recompiled path emits them.
+// SYSCALL / BREAK / RFE / COP0 moves exactly as the original CPU does.
 H(h_syscall) {
   (void)o;
   SYSCALL(I.ctx);
@@ -892,8 +892,8 @@ struct Info {
 inline uint32_t bit(uint32_t reg) { return reg ? (1u << reg) : 0u; }
 
 // Decodes one word. `op.fn` is op_none for an instruction that only shapes the
-// block (j). Mirrors the old recompiler's decoder: an encoding it calls invalid is a
-// no-op here too.
+// block (j). An encoding the old recompiler's decoder called invalid is a
+// no-op here.
 void decode(uint32_t pc, uint32_t w, Op &op, Info &in) {
   const uint32_t opc = w >> 26, rs = (w >> 21) & 31, rt = (w >> 16) & 31, rd = (w >> 11) & 31,
                  sa = (w >> 6) & 31, fn = w & 63;
@@ -944,7 +944,7 @@ void decode(uint32_t pc, uint32_t w, Op &op, Info &in) {
     case 0x19: in.reads = bit(rs) | bit(rt); op.fn = op_multu; return;
     case 0x1A: in.reads = bit(rs) | bit(rt); op.fn = op_div; return;
     case 0x1B: in.reads = bit(rs) | bit(rt); op.fn = op_divu; return;
-    // ADD/SUB wrap like ADDU/SUBU: the recompiled path delivers no overflow trap.
+    // ADD/SUB wrap like ADDU/SUBU: no overflow trap is delivered.
     case 0x20:
     case 0x21:
       if (rt == 0)
@@ -1010,7 +1010,7 @@ void decode(uint32_t pc, uint32_t w, Op &op, Info &in) {
     op.fn = op_bgtz;
     op.imm = pc + 4 + (simm << 2);
     return;
-  case 0x08: // ADDI (no overflow trap, as recompiled)
+  case 0x08: // ADDI (no overflow trap)
   case 0x09:
     op.imm = simm;
     if (rs == 0)
@@ -1035,7 +1035,7 @@ void decode(uint32_t pc, uint32_t w, Op &op, Info &in) {
       return;
     }
     if (rs == 0x10 && fn == 0x10)
-      return; // RFE: a no-op in the recompiled path too
+      return; // RFE: a no-op here
     in.valid = false;
     return;
   case 0x12: // COP2 (GTE)
@@ -1149,7 +1149,7 @@ Block *Interpreter::Impl::compile(uint32_t pc) {
   const uint32_t phys = Memory::toPhysical(pc);
   ++st.compiled;
 
-  // BIOS vectors and their sentinels (recomp_dispatch steps 1, 4, 5).
+  // BIOS vectors and their sentinels (the old recomp_dispatch steps 1, 4, 5).
   int biosKind = -1;
   if (pc == 0 || phys == 0)
     biosKind = kBiosNull;
@@ -1208,8 +1208,8 @@ Block *Interpreter::Impl::compile(uint32_t pc) {
     std::memcpy(&w, ram + p, 4);
     words.push_back(w);
     Dec x;
-    // [[patches]]: the word the recompiler translates instead. Flagged ones
-    // are switched at run time (recomp_flag), as in the generated code.
+    // [[patches]]: the word executed instead. Flagged ones
+    // are switched at run time (recomp_flag).
     if (auto pi = patches.find(normAddr(a)); pi != patches.end()) {
       for (const PatchInfo &pt : pi->second) {
         if (w != pt.expected)
@@ -1716,7 +1716,7 @@ bool Interpreter::loadMetadata(const std::string &path, std::string &err) {
       if (h.contains("module")) {
         e.module = toml::find<std::string>(h, "module");
         // Residency: the hook fires only while this overlay's code is at the
-        // address, as the recompiled path runs it only in that overlay's copy.
+        // address, as the hook is meant for that overlay's copy only.
         auto it = ovl.find(e.module);
         bool ok = false;
         if (it != ovl.end() && !it->second.binary.empty() && a >= it->second.base) {

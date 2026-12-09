@@ -1,8 +1,8 @@
 #pragma once
 
 // ps1Runtime -- Runtime Macros
-// These macros are emitted by InstructionEmitter and GteEmitter.
-// They bridge recompiled C++ code -> runtime Memory/GTE subsystems.
+// These helpers were written for the old recompiler's emitted code; the interpreter now uses them.
+// They bridge the interpreter and HLE code -> runtime Memory/GTE subsystems.
 
 #include <cstdint>
 #include <cstdio>
@@ -15,7 +15,7 @@
 #include <runtime/memory.h>
 
 // Memory Access Macros
-// Used by InstructionEmitter for LB/LH/LW/SB/SH/SW
+// Used for LB/LH/LW/SB/SH/SW
 
 #define MEM_READ8(ctx, addr) (ctx)->mem->read8(addr)
 #define MEM_READ16(ctx, addr) (ctx)->mem->read16(addr)
@@ -132,7 +132,7 @@ inline void DO_DIVU(ps1::CPUContext *ctx, uint32_t rs, uint32_t rt) {
 }
 
 // GTE Register Access
-// Used by GteEmitter for MFC2/MTC2/CFC2/CTC2
+// Used for MFC2/MTC2/CFC2/CTC2
 
 inline uint32_t gte_read_data(ps1::CPUContext *ctx, uint8_t reg) {
   return ps1::GTE::readData(ctx, reg);

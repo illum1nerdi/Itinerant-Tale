@@ -331,7 +331,6 @@ state_empty = "SLOT STATO {slot} VUOTO"
 state_failed = "STATO {slot} NON SALVATO"
 state_bad = "STATO {slot} DANNEGGIATO"
 state_mismatch = "STATO {slot} DI UN'ALTRA VERSIONE"
-state_needs_interp = "GLI STATI RICHIEDONO L'INTERPRETE"
 state_waiting = "SALVO LO STATO {slot}..."
 state_confirm = "PREMI ANCORA PER CARICARE {slot}"
 

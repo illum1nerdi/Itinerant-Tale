@@ -151,8 +151,8 @@ void Bios::queueCdromEvent(uint8_t cdIntType) {
   }
 
   // Inline-drain when the push originates from the game thread itself
-  // (recompiled MIPS port writes -> cdromCtrl.writeRegister -> this
-  // callback fires synchronously on the game thread).  Recompiled PsyQ
+  // (guest MIPS port writes -> cdromCtrl.writeRegister -> this
+  // callback fires synchronously on the game thread).  The guest PsyQ
   // kernel polls BSS mirrors right after the port write -- without the
   // inline drain, triggerCdromEvent would only run later (next yield
   // point) and the polling loop would observe stale mirror state.
@@ -202,7 +202,7 @@ void Bios::triggerCdromEvent(uint8_t cdIntType) {
   // RAM variables.  The PsyQ CdSync / CdControl polling functions then check
   // these variables instead of reading CDROM hardware registers directly.
   //
-  // In our recompiled environment the exception handler never runs, so we
+  // In our HLE environment the exception handler never runs, so we
   // HLE the relevant writes here.  Phase 2.3 moved cdSyncByte/cdReadyByte
   // out of per-game BSS into `psyq_state()` (atomic uint8_t), so VSync-style
   // cooperative polling works without configuring a memory address.  The
@@ -326,7 +326,7 @@ void Bios::triggerCdromEvent(uint8_t cdIntType) {
 
   // BSS write-through (Phase 2.3 fallout): when the per-game TOML
   // declares `[bss_mirrors]` cd_sync_byte / cd_ready_byte, mirror the
-  // atomic value into PS1 RAM so recompiled native MIPS that polls the
+  // atomic value into PS1 RAM so guest MIPS that polls the
   // legacy BSS slot directly (Rayman PsyQ CdReset at 0x801CF1D8 / 0x801CF1DC)
   // observes the new state.  Single byte per slot -- same width as the
   // pre-2.3 BIOS handler used to write.
@@ -352,7 +352,7 @@ void Bios::triggerCdromEvent(uint8_t cdIntType) {
   //
   // We emulate this by DEFERRING the customExceptionExit dispatch: queue the
   // CD interrupt type, and fire the longjmp from drainPendingCallbacks() --
-  // which the recompiler inserts into polling loops.  This gives the game time
+  // which the interpreter runs at its drain yield points.  This gives the game time
   // to set up its polling state before the longjmp fires.
   //
   // Do NOT defer customExceptionExit for CD interrupts.
@@ -452,7 +452,7 @@ void Bios::triggerVBlankEvent() {
   //
   // Since SysEnqIntRP is stubbed (we don't build the handler chain),
   // we QUEUE this callback for the game thread.  Dispatching it directly
-  // from the main thread would be a data race on the shared recomp_context.
+  // from the main thread would be a data race on the shared recomp_context (the guest CPU state).
   // The game thread's drainPendingCallbacks() will dispatch it safely.
   //
   uint32_t swapCb = ps1::psyq::psyq_state().gpuSwapCb;
@@ -506,8 +506,8 @@ void Bios::drainPendingCallbacksSlow() {
   if (vsyncPtr_ == nullptr)
     vsyncPtr_ = &ps1::psyq::psyq_state().vsyncCounter;
 
-  // A dispatched callback runs recompiled game code, and the recompiler injects
-  // a drain at every backward branch -- so a callback with a loop in it calls
+  // A dispatched callback runs guest game code, and the interpreter yields to
+  // a drain at backward branches -- so a callback with a loop in it calls
   // back into here and gets dispatched again, without bound. Measured in Crash
   // Bandicoot: the sound-engine tick `func_800466A0` re-entered ~165k times per
   // dispatch, 561 million nested calls against 153 thousand real yield points,
@@ -1058,7 +1058,7 @@ void Bios::deliverNativeIrq() {
 // The buffer's PC is usually not a function entry. PsyQ libetc's startIntr
 // does `if (setjmp(buf)) trapIntr();`, so the PC is the instruction after the
 // setjmp call: `beq v0, zero, skip` (falls through, v0 = 1), its delay slot,
-// then `jal trapIntr`. Recompiled code can only be entered at a function, so
+// then `jal trapIntr`. Guest code is entered here at a function, so
 // call the jal target directly. Any other shape is dispatched as-is.
 uint32_t Bios::nativeIrqTarget(uint32_t pc) {
   if (pc == lastIrqResumePc_)
@@ -1074,7 +1074,7 @@ uint32_t Bios::nativeIrqTarget(uint32_t pc) {
     fmt::print("[IRQ] HookEntryInt resumes at 0x{:08X}: setjmp guard, "
                "handler 0x{:08X}\n", pc, target);
   } else {
-    // Entering mid-function cannot work in recompiled code; say so loudly.
+    // Entering mid-function cannot work here; say so loudly.
     fmt::print(stderr,
                "[IRQ] HookEntryInt resumes at 0x{:08X}, not the libetc setjmp "
                "guard: dispatching it as-is will likely fail\n", pc);

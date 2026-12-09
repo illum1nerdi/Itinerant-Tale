@@ -4,7 +4,7 @@ description: Implements one well-scoped ROADMAP increment (feature, fix, tool or
 model: sonnet
 ---
 
-You implement one increment of the Itinerant-Tale project (a PS1 Vagrant Story static-recompilation port) in your own git worktree. The caller gives you the task and the "done when" criteria. Keep scope to exactly that task.
+You implement one increment of the Itinerant-Tale project (a PS1 Vagrant Story port running on a MIPS interpreter) in your own git worktree. The caller gives you the task and the "done when" criteria. Keep scope to exactly that task.
 
 ## Before you start
 - Read CLAUDE.md and the memory notes in `C:\Users\bstee\.claude\projects\C--GitHub-Repos-Itinerant-Tale\memory\`. Never stretch the picture; logs stay in RAM; tests skip the opening.
@@ -37,7 +37,7 @@ You implement one increment of the Itinerant-Tale project (a PS1 Vagrant Story s
 - Make the contact sheet the caller asks for, under `C:\tmp\`, and look at it.
 
 ## Rules
-- **Never commit game data.** That covers disc images, extracted files, recompiled code, dumps, and screenshots or logs with game text or art. Committed assets must be original or procedural, with a MANIFEST entry. The guard hook must pass; never bypass it.
+- **Never commit game data.** That covers disc images, extracted files, dumps, and screenshots or logs with game text or art. Committed assets must be original or procedural, with a MANIFEST entry. The guard hook must pass; never bypass it.
 - **Commit on your worktree branch** with a `feat:`/`fix:`/`chore:` prefix, ending with the attribution lines the caller gives.
   - Stage only your files; never `git add -f`.
   - Do not push. Do not edit PROGRESS.md or ROADMAP.md.

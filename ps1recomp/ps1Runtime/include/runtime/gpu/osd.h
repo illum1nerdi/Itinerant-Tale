@@ -32,7 +32,6 @@ enum class OsdBanner : int {
   StateFailed,      // "STATE 3 NOT SAVED"
   StateBad,         // "STATE 3 IS DAMAGED"
   StateMismatch,    // "STATE 3 IS FROM ANOTHER BUILD"
-  StateNeedsInterp, // "SAVE STATES NEED THE INTERPRETER"
   StateConfirm,     // "PRESS AGAIN TO LOAD SLOT 3" (+ its thumbnail)
   StateWaiting,     // "SAVING STATE 3..."
 };

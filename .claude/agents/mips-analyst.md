@@ -15,7 +15,6 @@ You analyze Vagrant Story (USA, SLUS-01040) PS1 code. You never edit source file
 - Names: `tools/symbols/<MODULE>.txt` (from rood-reverse). `disasm.py` prints them as labels and call comments and accepts a name instead of an address. Names marked `heuristic` are bare function starts. Prefer these names in your report.
 - Memory map and overlay names: `tools/vsmap.py`. BOOT is at 0x80010000. BATTLE, TITLE and ENDING share 0x80068800. MAINMENU, INITBTL and SCREFF2 share 0x800F9800. MENU0-F share 0x80102800. Shared ranges need `-m`.
 - PsyQ library matches (names for SDK functions): `generated/vagrant_story_recomp.toml` (`[[hle_functions]]`, `name`/`address`)
-- Recompiled C++ for a function, useful for checking translation bugs: grep `generated/recompiled_out.cpp` for `func_<ADDR>` or `overlay_<NAME>__<ADDR>`
 - PS1 hardware reference: https://psx-spx.consoledev.net/. Use it for I/O registers (0x1F801xxx), GTE ops and the GPU command set.
 
 ## Method

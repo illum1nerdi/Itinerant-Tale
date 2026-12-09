@@ -1,9 +1,9 @@
 # Guarded code patches: <set> <module> <address> <expected> <replacement>  # note
-# The recompiler swaps the word it translates and fails the build when the
-# original word differs from <expected> or the address is in no function.
+# The interpreter runs the replacement word and the metadata generator fails when the
+# original word differs from <expected>.
 # Overlay verification still compares the original bytes. Sets: "default"
 # is always applied; others only when gen_metadata.py is given that set.
-# "flag:<name>" sets are always compiled in and switched at run time by that
+# "flag:<name>" sets are always loaded and switched at run time by that
 # flag (recomp_flag; e.g. --skipintro sets "skipintro").
 # Hooks that observe a function's arguments are configs/entry_hooks.txt.
 
