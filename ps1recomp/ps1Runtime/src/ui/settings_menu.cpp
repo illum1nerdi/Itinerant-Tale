@@ -37,6 +37,12 @@ constexpr int kInternalRes[] = {1, 2, 3, 4};
 constexpr int kAspects[] = {0, 1, 2, 3}; // gpu::AspectRatio
 constexpr const char *kBfiIds[] = {"video.bfi.off", "video.bfi.full", "video.bfi.beam"};
 constexpr int kBoosts[] = {0, 25, 50};
+constexpr const char *kIconSetIds[] = {"settings.value.icons_auto", "settings.value.icons_xbox",
+                                       "settings.value.icons_playstation",
+                                       "settings.value.icons_nintendo",
+                                       "settings.value.icons_generic"};
+constexpr const char *kPromptIds[] = {"settings.value.prompts_last", "settings.value.prompts_controller",
+                                      "settings.value.prompts_keyboard"};
 
 template <typename T, size_t N> int indexOf(const T (&arr)[N], T v) {
   for (size_t i = 0; i < N; ++i)
@@ -132,8 +138,8 @@ std::vector<Item> SettingsMenu::items() const {
   }
   case Category::Controller:
     if (ctx_.gameFlags)
-      return {Item::Vibration};
-    return {};
+      return {Item::PromptsFollow, Item::PromptIcons, Item::Vibration};
+    return {Item::PromptsFollow, Item::PromptIcons};
   case Category::Gameplay:
     return {Item::Confirm,    Item::Chest,   Item::ChestLimits, Item::SaveList,
             Item::ListPaging, Item::ForestMap, Item::HoldMap, Item::HoldMapMs,
@@ -321,6 +327,16 @@ Row SettingsMenu::row(Item it) const {
           "settings.value.mono");
     break;
   case Item::Vibration: onOff("settings.label.vibration", v.vibration); break;
+  case Item::PromptIcons: {
+    const int i = std::clamp(v.promptIcons, 0, 4);
+    list("settings.label.prompt_icons", i, 5, tr(kIconSetIds[i]));
+    break;
+  }
+  case Item::PromptsFollow: {
+    const int i = std::clamp(v.promptsFollow, 0, 2);
+    list("settings.label.prompts_follow", i, 3, tr(kPromptIds[i]));
+    break;
+  }
   case Item::FastForwardAudio:
     onOff("settings.label.ff_audio", !v.fastForwardMute, "settings.value.ff_play",
           "settings.value.ff_mute");
@@ -427,6 +443,8 @@ void SettingsMenu::change(Item it, int d) {
   case Item::FastForwardAudio: v.fastForwardMute = right; break;
   case Item::SoundMode: v.monoSound = right; break;
   case Item::Vibration: v.vibration = !right; break;
+  case Item::PromptIcons: v.promptIcons = std::clamp(v.promptIcons + d, 0, 4); break;
+  case Item::PromptsFollow: v.promptsFollow = std::clamp(v.promptsFollow + d, 0, 2); break;
   case Item::Confirm: v.confirmModern = !right; break;
   case Item::Chest: v.chestInstant = !right; break;
   case Item::ChestLimits: v.chestModern = right; break;
@@ -514,6 +532,8 @@ std::string SettingsMenu::help(Item it) const {
   case Item::FastForwardAudio: return tr("settings.help.ff_audio");
   case Item::SoundMode: return tr("settings.help.sound_mode");
   case Item::Vibration: return tr("settings.help.vibration");
+  case Item::PromptsFollow: return tr("settings.help.prompts_follow");
+  case Item::PromptIcons: return tr("settings.help.prompt_icons");
   case Item::Confirm: return tr("settings.help.confirm");
   case Item::Chest: return tr("settings.help.chest");
   case Item::SaveList: return tr("settings.help.save_list");

@@ -425,6 +425,16 @@ int Bindings::applyToml(std::string_view text, std::vector<std::string> &errors)
           errors.push_back(fmt::format("{}: expected \"last\", \"controller\" or \"keyboard\"", where));
           continue;
         }
+      } else if (name == "icons") {
+        // The player's override of the button set (never "game": that is
+        // `style`). Generic is reachable only here.
+        if (s != "auto" && s != "xbox" && s != "playstation" && s != "nintendo" &&
+            s != "generic") {
+          errors.push_back(fmt::format(
+              "{}: expected auto, xbox, playstation, nintendo or generic", where));
+          continue;
+        }
+        promptStyle = s;
       } else if (name == "style") {
         if (s != "auto" && s != "xbox" && s != "playstation" && s != "nintendo" &&
             s != "generic" && s != "game") {

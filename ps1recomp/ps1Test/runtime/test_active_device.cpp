@@ -19,7 +19,7 @@ ActiveDeviceTracker onGamepad() {
 TEST(ActiveDevice, StartsOnTheKeyboard) {
   ActiveDeviceTracker t;
   EXPECT_EQ(t.device(), PromptDevice::Keyboard);
-  EXPECT_EQ(t.padFamily(), PadFamily::Generic);
+  EXPECT_EQ(t.padFamily(), PadFamily::Xbox);
 }
 
 TEST(ActiveDevice, AButtonPressSwitchesImmediately) {
@@ -129,8 +129,9 @@ TEST(ActiveDevice, SdlControllerTypesMapToFamilies) {
   EXPECT_EQ(padFamilyFromSdlType(SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_PRO), PadFamily::Nintendo);
   EXPECT_EQ(padFamilyFromSdlType(SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_JOYCON_PAIR),
             PadFamily::Nintendo);
-  EXPECT_EQ(padFamilyFromSdlType(SDL_CONTROLLER_TYPE_UNKNOWN), PadFamily::Generic);
-  EXPECT_EQ(padFamilyFromSdlType(SDL_CONTROLLER_TYPE_VIRTUAL), PadFamily::Generic);
+  EXPECT_EQ(padFamilyFromSdlType(SDL_CONTROLLER_TYPE_UNKNOWN), PadFamily::Xbox);
+  EXPECT_EQ(padFamilyFromSdlType(SDL_CONTROLLER_TYPE_VIRTUAL), PadFamily::Xbox);
+  EXPECT_EQ(padFamilyFromSdlType(12345), PadFamily::Xbox);
 }
 
 TEST(ActiveDevice, UnpluggingTheLastPadGoesBackToTheKeyboard) {

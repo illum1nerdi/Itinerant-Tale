@@ -83,7 +83,7 @@ private:
 
   ActiveDeviceConfig config_;
   PromptDevice last_;
-  PadFamily family_ = PadFamily::Generic;
+  PadFamily family_ = PadFamily::Xbox; // Generic only by the icons override
   bool active_ = false;       // a press or switch has happened
   uint64_t lastActiveMs_ = 0; // last press on, or switch to, the current device
   std::deque<Motion> motion_;

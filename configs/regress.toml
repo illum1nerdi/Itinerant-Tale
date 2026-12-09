@@ -834,7 +834,7 @@ forbid = ['\[settings\] Settings menu closed \(window closed\)', 'SETTINGS entry
 # CONTINUE / SETTINGS on a ring of six slots. The game's own flags
 # (vs_main_settings.monoSound 0x8006002A, .vibrationOn 0x8006002B) are set from
 # the Settings Audio (R1, down, down: Sound, Right = mono) and Controller (R1
-# x4 more: Vibration, Right = off) pages; the RAM reads prove the game sees
+# x3 more, then Down past Button prompts follow: Vibration, Right = off) pages; the RAM reads prove the game sees
 # them. Down wraps NEW GAME -> SETTINGS (the third entry) and back, Start then
 # begins NEW GAME (0x800F51C0 reads 0x3F once the opening has loaded).
 [[checkpoint]]
@@ -842,7 +842,7 @@ name = "title-no-sound-vibration"
 seconds = 40
 shots = 0
 input = "wait:0x800EFDF8=1/3000,+200:up,+200:start,wait:0x8006002B=0/600,wait:0x8006002A=1/600,+200:down,+200:start,wait:0x800F51C0=0x3F/3000"
-env = ["PS1_SETTINGS_SCRIPT=r1,down,down,right,r1,r1,r1,right,back"]
+env = ["PS1_SETTINGS_SCRIPT=r1,down,down,right,r1,r1,r1,down,right,back"]
 expect = ['\[title\] SETTINGS entry built .*wheel of three', '\[title\] SETTINGS entry selected',
           '\[title\] game flags: sound mono vibration on',
           '\[title\] game flags: sound mono vibration off',

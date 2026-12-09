@@ -573,6 +573,11 @@ static bool fastForwardActive() {
   return g_fastForwardHeld.load(std::memory_order_relaxed) ||
          g_fastForwardScript.load(std::memory_order_relaxed);
 }
+// [prompts] follow, live (a ps1::input::PromptMode): the Settings menu sets it,
+// the SDL loop hands it to its ActiveDeviceTracker.
+static std::atomic<int> g_promptMode{0};
+// The icon-set menu index of g_bindings.promptStyle (settings_menu.h promptIcons).
+static const char *const kIconStyles[] = {"auto", "xbox", "playstation", "nintendo", "generic"};
 static std::atomic<bool> g_fastForwardMute{false}; // controls.toml [fast_forward] audio
 // Which button icons the game thread paints into VRAM: -1 the game's own,
 // 0 keyboard, 1 + PadFamily for a pad. Written by the event loop.
@@ -2642,6 +2647,10 @@ static ps1::ui::PortSettings currentPortSettings() {
   s.volumePercent =
       std::clamp(static_cast<int>(std::lround(g_volume.load() * 10.0 / 256.0)) * 10, 0, 100);
   s.fastForwardMute = g_fastForwardMute.load(std::memory_order_relaxed);
+  s.promptsFollow = g_promptMode.load(std::memory_order_relaxed);
+  for (int i = 0; i < 5; ++i)
+    if (g_bindings.promptStyle == kIconStyles[i])
+      s.promptIcons = i;
   // The game's own sound mode and vibration flag (readable on the USA title).
   {
     bool mono = false, vib = true;
@@ -2812,6 +2821,18 @@ static void applyPortSettings(const ps1::ui::PortSettings &s, const ps1::ui::Por
   }
   if (s.monoSound != was.monoSound || s.vibration != was.vibration)
     vs_title_set_game_flags(s.monoSound, s.vibration); // the game's RAM, hence its saves
+  if (s.promptsFollow != was.promptsFollow) {
+    static const char *const kFollow[] = {"last", "controller", "keyboard"};
+    const int m = std::clamp(s.promptsFollow, 0, 2);
+    g_bindings.prompts.mode = static_cast<ps1::input::PromptMode>(m);
+    g_promptMode.store(m, std::memory_order_relaxed);
+    put("prompts", "follow", std::string(kFollow[m]));
+  }
+  if (s.promptIcons != was.promptIcons) {
+    const int i = std::clamp(s.promptIcons, 0, 4);
+    g_bindings.promptStyle = kIconStyles[i]; // the loops publish it when the menu closes
+    put("prompts", "icons", std::string(kIconStyles[i]));
+  }
   if (s.fastForwardMute != was.fastForwardMute) {
     g_fastForwardMute = s.fastForwardMute;
     put("fast_forward", "audio", std::string(s.fastForwardMute ? "mute" : "play"));
@@ -3592,6 +3613,7 @@ int main(int argc, char *argv[]) {
   if (!std::getenv("PS1_FF_SPEED"))
     g_ffSpeed = g_bindings.fastForwardSpeed;
   g_fastForwardMute = g_bindings.fastForwardMute;
+  g_promptMode = static_cast<int>(g_bindings.prompts.mode);
   printPadBindings();
 
   // Initialize all hardware subsystems
@@ -7078,6 +7100,9 @@ int main(int argc, char *argv[]) {
       touchHeld = hostTouchButtons();
       g_audioPaused.store(false, std::memory_order_relaxed);
       (settingsWaits ? g_settingsPause : g_debugPause).store(2, std::memory_order_release);
+      // The Settings menu may have changed "Button prompts follow".
+      promptDevice.setMode(
+          static_cast<ps1::input::PromptMode>(g_promptMode.load(std::memory_order_relaxed)));
       publishPrompts();
       continue;
     }
