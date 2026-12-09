@@ -450,6 +450,8 @@ def run(cp, build, fixtures, make=False):
                         + (f": {last[-1][:120]}" if last else ""))
     for chk in cp.get("pixels", []):
         problems += check_pixels(run_dir, log, chk)
+    for chk in cp.get("pages", []):
+        problems += check_pages(run_dir, chk)
     if cp.get("latency"):
         problems += check_latency(log, cp["latency"])
     if problems and not EARLY.get(run_dir) and not cp.get("run_full"):
@@ -541,6 +543,47 @@ def check_pixels(run_dir, log, chk):
         if n < chk.get("min", 0) or n > chk.get("max", 1 << 30):
             problems.append(f"{name}: {n} matching pixels in {os.path.basename(path)} "
                             f"(want {chk.get('min', 0)}..{chk.get('max', 'any')})")
+    return problems
+
+
+def check_pages(run_dir, chk):
+    """A `pages` check (widened black pages, docs/notes/widescreen-cutscenes.md
+    D2): a shot whose 4:3 picture (disp_N.png) is at least `black` (default 85)
+    percent pure black is a credits or text page; its widened picture
+    (hires_N.png) must then be black outside the centre 4:3: at most `max_lit`
+    pixels brighter than `lit` (default 24) in the side margins (the columns
+    left of x = (width - 320) / 2 and right of x = (width + 320) / 2). At least
+    `min_pages` such shots must exist, so a run that never reaches a page fails."""
+    name = chk.get("name", "pages")
+    try:
+        from PIL import Image
+    except ImportError:
+        return [f"{name}: Pillow is not installed (pip install pillow)"]
+    pages, problems = 0, []
+    for path in sorted(glob.glob(os.path.join(run_dir, "shots", "hires_*.png"))):
+        m = re.match(r"hires_(\d+)\.png$", os.path.basename(path))
+        disp = os.path.join(run_dir, "shots", f"disp_{m.group(1)}.png") if m else None
+        if not disp or not os.path.exists(disp):
+            continue
+        d = Image.open(disp).convert("RGB")
+        dp = d.get_flattened_data() if hasattr(d, "get_flattened_data") else d.getdata()
+        if 100 * sum(1 for px in dp if px == (0, 0, 0)) < chk.get("black", 85) * d.width * d.height:
+            continue
+        img = Image.open(path).convert("RGB")
+        if img.width <= 320:
+            continue
+        pages += 1
+        m0 = (img.width - 320) // 2
+        lit = chk.get("lit", 24)
+        lit_n = 0
+        for box in ((0, 0, m0, img.height), (img.width - m0, 0, img.width, img.height)):
+            crop = img.crop(box)
+            px = crop.get_flattened_data() if hasattr(crop, "get_flattened_data") else crop.getdata()
+            lit_n += sum(1 for r, g, b in px if max(r, g, b) > lit)
+        if lit_n > chk.get("max_lit", 20):
+            problems.append(f"{name}: {lit_n} lit pixels in the margins of {os.path.basename(path)}")
+    if pages < chk.get("min_pages", 1):
+        problems.append(f"{name}: {pages} black pages found (want {chk.get('min_pages', 1)})")
     return problems
 
 

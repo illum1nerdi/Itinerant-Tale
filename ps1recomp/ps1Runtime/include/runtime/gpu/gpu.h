@@ -281,6 +281,9 @@ public:
   // shows a squeezed frame. Game thread; inert at 4:3.
   void setPillarbox(bool on);
   bool pillarbox() const { return pillarbox_; }
+  // A cinematic is on (vs_widescreen_frame; kept with the 4:3 cutscene setting off):
+  // its black credits and text pages keep black side margins (blackPageMargins).
+  void setCutscene(bool on) { cutscene_.store(on, std::memory_order_relaxed); }
   // Increment 6's diagnostic (PS1_TAG_OVERLAY): the snapshot's 1x picture is
   // tinted by what drew each pixel, green for 3D (GTE output), magenta for
   // 2D, and shown instead of any N x or wide picture. Call before drawing.
@@ -967,6 +970,7 @@ private:
   // Whether a vertex of the 3D primitive was projected squeezed (only those
   // make a frame wide); setPillarbox's state.
   bool primSqueezed_ = false, pillarbox_ = false;
+  std::atomic<bool> cutscene_{false};
   uint8_t primClass_ = 1; // the overlay's class: 0 none, 1 2D, 2 3D
   std::vector<uint8_t> cls_; // per VRAM pixel, while the overlay is on
   struct WideVert {
@@ -1094,6 +1098,8 @@ private:
   // The snapshot's wide slot for `ds`, or -1 (4:3).
   int wideShown(const DisplayState &ds) const;
   void buildWideFrame(const DisplayState &ds, int slot, HiResFrame &f) const;
+  // A black 2D page (credits, text) keeps the side margins black: see .cpp.
+  void blackPageMargins(const DisplayState &ds, HiResFrame &f) const;
   void tintOverlay(const DisplayState &ds);
 
   bool maskCheck_ = false;

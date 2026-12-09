@@ -6089,6 +6089,51 @@ void GPU::buildWideFrame(const DisplayState &ds, int slot, HiResFrame &f) const 
   const size_t count = static_cast<size_t>(f.w) * n * dh * n;
   f.pix.resize(count);
   std::memcpy(f.pix.data(), wide_[slot].pix.data(), count * 2);
+  blackPageMargins(ds, f);
+}
+
+void GPU::blackPageMargins(const DisplayState &ds, HiResFrame &f) const {
+  // Credits and text pages are a black screen with a few glyphs. The game
+  // builds them in place (the display never flips), a full-screen clear and
+  // then the backdrop's tile mosaic (14 x 7 gouraud tiles of 32 px, 448 px
+  // wide, textured from a VRAM strip it only blackens under the 4:3 window)
+  // and the glyph quads, all squeezed 3D primitives. The wide pass widens the
+  // mosaic, so its outer tiles show that strip's stale pixels (the previous
+  // room) beside the page, and bits of them inside; at 4:3 the window never
+  // shows them. In a cinematic (no HUD there), a frame whose 4:3 picture is
+  // at least 85% black is such a page: its wide picture shows what the 4:3
+  // one shows, so black stays black in the margins and between the glyphs.
+  // (Textured black is 0x8000: the opaque bit is not colour.)
+  constexpr int kRows = 224;
+  if (!cutscene_.load(std::memory_order_relaxed) || ds.x0 + 320 > VRAM_WIDTH || ds.y0 + kRows > VRAM_HEIGHT || f.h < kRows)
+    return;
+  int black = 0;
+  for (int y = 0; y < kRows; ++y) {
+    const Color16 *row = &vram_[static_cast<size_t>(ds.y0 + y) * VRAM_WIDTH + ds.x0];
+    for (int x = 0; x < 320; ++x)
+      black += (row[x].raw & 0x7FFF) == 0;
+  }
+  if (black * 100 < 320 * kRows * 85) // (pages measure 89..100%, dark rooms up to 65%)
+    return;
+  // The 4:3 pixels that are not black, with their neighbours (the glyphs'
+  // edges at N x): everything else of the wide picture goes black.
+  std::vector<uint8_t> keep(320 * kRows, 0);
+  for (int y = 0; y < kRows; ++y)
+    for (int x = 0; x < 320; ++x)
+      if (vram_[static_cast<size_t>(ds.y0 + y) * VRAM_WIDTH + ds.x0 + x].raw & 0x7FFF)
+        for (int dy = std::max(0, y - 1); dy <= std::min(kRows - 1, y + 1); ++dy)
+          for (int dx = std::max(0, x - 1); dx <= std::min(319, x + 1); ++dx)
+            keep[static_cast<size_t>(dy) * 320 + dx] = 1;
+  const int n = static_cast<int>(f.n), W = static_cast<int>(f.w) * n;
+  for (int Y = 0; Y < kRows * n; ++Y) {
+    uint16_t *row = f.pix.data() + static_cast<size_t>(Y) * W;
+    const uint8_t *krow = &keep[static_cast<size_t>(Y / n) * 320];
+    for (int X = 0; X < W; ++X) {
+      const int cx = X / n - wsM_;
+      if (cx < 0 || cx >= 320 || !krow[cx])
+        row[X] = 0;
+    }
+  }
 }
 
 void GPU::tintOverlay(const DisplayState &ds) {
