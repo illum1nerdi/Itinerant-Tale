@@ -9,7 +9,9 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <atomic>
 #include <random>
+#include <thread>
 #include <vector>
 
 using namespace ps1::gpu;
@@ -658,4 +660,29 @@ TEST_F(GpuInternalResTest, LiveSwitchThenDraw) {
   ASSERT_TRUE(gpu.composeHiResDisplay(rgb, w, h));
   EXPECT_EQ(w, 960u);
   EXPECT_EQ(h, 720u);
+}
+
+// Snapshots overlapping each other (the VBlank thread's and loadState's, on
+// the game thread) while switches apply: the switch waits for both.
+TEST_F(GpuInternalResTest, SwitchWhileSnapshotsOverlap) {
+  gpu.setInternalRes(4);
+  gouraudTri(gpu, 0xFF0000, 0x00FF00, 0x0000FF, 50, 5, 120, 80, 20, 100);
+  std::atomic<bool> stop{false};
+  auto snapper = [&] {
+    while (!stop.load())
+      gpu.snapshotDisplayBuffer();
+  };
+  std::thread a(snapper), b(snapper);
+  for (int i = 0; i < 300; ++i) {
+    gpu.requestInternalRes(1 + i % 4);
+    gpu.writeGP0(0xE1000200);
+    gpu.snapshotDisplayBuffer(); // the game thread's own, as loadState does
+    gouraudTri(gpu, 0xFF0000, 0x00FF00, 0x0000FF, 50, 5, 120, 80, 20, 100);
+  }
+  stop = true;
+  a.join();
+  b.join();
+  gpu.requestInternalRes(3);
+  gpu.writeGP0(0xE1000200);
+  EXPECT_EQ(gpu.internalRes(), 3);
 }

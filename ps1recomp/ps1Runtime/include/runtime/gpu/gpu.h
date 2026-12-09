@@ -629,7 +629,8 @@ private:
   std::atomic<int> hrScalePub_{1};
   std::atomic<int> hrScaleReq_{0};
   std::atomic<bool> hrSwitching_{false};
-  std::atomic<bool> hrSnapBusy_{false};
+  std::atomic<int> hrSnapBusy_{0}; // snapshots in progress (VBlank thread, loadState)
+  std::mutex snapMutex_; // one snapshot at a time (they share hrSpare_)
   void applyInternalRes();
   void snapshotDisplayBufferImpl(bool hiAllowed);
   bool hrRetag_ = false;
