@@ -168,6 +168,7 @@ add_library(ps1Runtime_lib STATIC
     src/psyq/vs_confirm.cpp
     src/psyq/vs_listpage.cpp
     src/psyq/vs_title.cpp
+    src/psyq/vs_menubar.cpp
     src/psyq/vs_savelist.cpp
     src/psyq/vs_text.cpp
     src/psyq/vs_text_codec.cpp

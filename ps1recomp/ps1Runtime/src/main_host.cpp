@@ -6253,6 +6253,7 @@ int main(int argc, char *argv[]) {
 
   // The Settings menu pauses the title from the game thread (vs_title.cpp).
   vs_title_set_pause_handler(&pauseGameForSettings);
+  vs_menubar_set_pause_handler(&pauseGameForSettings);
 
   // Launch game thread (Android: with a desktop-sized stack; bionic's is 1 MB)
 #if defined(__ANDROID__)

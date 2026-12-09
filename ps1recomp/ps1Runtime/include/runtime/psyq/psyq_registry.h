@@ -22,6 +22,7 @@
 
 #include "runtime/cpu_context.h"
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -113,6 +114,30 @@ void vs_widescreen_frame(recomp_context *ctx);
 /// The confirm/cancel layout in use (modern: Cross confirms in menus), for
 /// the Quick Manual's icons (vs_confirm.cpp).
 void vs_confirm_set_modern(bool modern);
+/// Vagrant Story in-game COMMAND menu: the "Settings" bar (src/psyq/vs_menubar.cpp).
+void psyq_register_menubar();
+/// Called on the game thread when the bar is chosen; returns once the Settings
+/// menu is closed (the game is paused meanwhile).
+void vs_menubar_set_pause_handler(void (*handler)());
+/// One frame of the bar's selection logic (pure; unit-tested). flags: the
+/// game's menuFlags (rows 0-9); sel: the game's selected row; the buttons are
+/// this frame's d-pad repeats and presses as the game reads them.
+struct BarIn {
+  uint16_t flags = 0;
+  int sel = 0;
+  bool onBar = false;
+  bool up = false, down = false, confirm = false, cancel = false;
+};
+struct BarStep {
+  bool onBar = false;
+  int sel = 0;
+  bool takeDirections = false; // hide Up/Down from the game this frame
+  bool takeConfirm = false;    // hide the confirm press from the game
+  bool change = false;         // play the cursor-moved sound
+  bool select = false;         // play the confirm sound
+  bool open = false;           // open the port's Settings menu
+};
+BarStep vs_menubar_step(const BarIn &in);
 /// Vagrant Story title screen (src/psyq/vs_title.cpp): the Settings menu.
 void psyq_register_title_settings();
 /// TITLE's main menu wheel is up and waiting for input (drawn within the last
