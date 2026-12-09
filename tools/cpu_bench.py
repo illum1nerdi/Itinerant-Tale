@@ -48,7 +48,7 @@ def run(scene, cpu, secs, extra_env):
            "--speed", "max", "--shots", "0",
            "--card", os.path.join(REPO, "game_assets", "test_fixtures", SCENES[scene] + ".mcd"),
            "--input", LOAD, "--tag", tag,
-           "--env", "--env", "PS1_SPEED_REPORT=1", "--env", "PS1_METRICS=1"]
+           "--env", "PS1_SPEED_REPORT=1", "--env", "PS1_METRICS=1"]
     if cpu == "interp":
         cmd += ["--env", "PS1_INTERP_PROFILE=1"]
     for e in extra_env:
