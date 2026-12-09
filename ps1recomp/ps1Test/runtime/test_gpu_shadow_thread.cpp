@@ -258,27 +258,33 @@ private:
   }
 };
 
-// Runs `o` on the inline path and on the worker and compares every frame.
+// Runs `o` on the inline path and on K workers (1, 2 and 4: one worker, and
+// the bands split two and four ways) and compares every frame.
 void expectSame(Opts o, const char *what) {
-  std::vector<uint64_t> a, b;
+  std::vector<uint64_t> a;
   {
     GPU g;
     g.setShadowThread(false);
     a = Driver(g, o).run();
     EXPECT_FALSE(g.shadowThread());
   }
-  {
-    GPU g;
-    g.setShadowThread(true);
-    b = Driver(g, o).run();
-    if (o.scale > 1 && !o.switchScales)
-      EXPECT_TRUE(g.shadowThread()) << what;
+  for (int k : {1, 2, 4}) {
+    std::vector<uint64_t> b;
+    {
+      GPU g;
+      g.setShadowThreads(k);
+      b = Driver(g, o).run();
+      if (o.scale > 1 && !o.switchScales) {
+        EXPECT_TRUE(g.shadowThread()) << what;
+        EXPECT_EQ(g.shadowThreadCount(), k) << what;
+      }
+    }
+    ASSERT_EQ(a.size(), b.size()) << what << " K=" << k;
+    for (size_t i = 0; i < a.size(); ++i)
+      ASSERT_EQ(a[i], b[i]) << what << ": K=" << k << " scale " << o.scale << " seed " << o.seed
+                            << " entry " << i << " (frame " << i / 3 << ", "
+                            << (i % 3 == 0 ? "snapshot" : i % 3 == 1 ? "live" : "vram") << ")";
   }
-  ASSERT_EQ(a.size(), b.size()) << what;
-  for (size_t i = 0; i < a.size(); ++i)
-    ASSERT_EQ(a[i], b[i]) << what << ": scale " << o.scale << " seed " << o.seed << " entry " << i
-                          << " (frame " << i / 3 << ", " << (i % 3 == 0 ? "snapshot" : i % 3 == 1 ? "live" : "vram")
-                          << ")";
 }
 
 } // namespace
@@ -356,9 +362,9 @@ TEST(GpuShadowThread, EnvSwitchTurnsTheWorkerOff) {
 // The game's VBlank snapshot may come from another thread than the one that
 // draws: 1x draws after the last polygon (a HUD sprite over 3D) must be in it.
 TEST(GpuShadowThread, SnapshotFromAnotherThreadSeesTrailingSprites) {
-  auto frame = [](bool worker) {
+  auto frame = [](int workers) {
     GPU g;
-    g.setShadowThread(worker);
+    g.setShadowThreads(workers);
     g.setInternalRes(3);
     g.writeGP1(0x08000001);
     g.writeGP0(0xE3000000);
@@ -382,5 +388,6 @@ TEST(GpuShadowThread, SnapshotFromAnotherThreadSeesTrailingSprites) {
     t.join();
     return fnv(rgb.data(), rgb.size(), w * 31 + h);
   };
-  EXPECT_EQ(frame(false), frame(true));
+  for (int k : {1, 2, 4})
+    EXPECT_EQ(frame(0), frame(k)) << "K=" << k;
 }

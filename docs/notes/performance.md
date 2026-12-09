@@ -92,3 +92,31 @@ avg ms per VBlank, last 5 s window (`runs/20261209-0246*` worker, `-0247*..-0249
 | Fight | max | worker | 4.02 (x4.1) | 0.50 | 3.56 (worker) | 3.05 | 3.25 | 0 |
 
 Reading it: the game thread's draw cost falls from 8-10 ms to about 1 ms and the freed time is idle (13 ms of 16.7). The throughput ceiling at max speed barely moves (x2.1 to x2.3, x3.8 to x4.1) because the game flips to the buffer it has just drawn, so the VBlank snapshot waits for that picture's shadow work (`swait` 3-6 ms avg, 20-40 ms on a drawing VBlank): one worker is now the bottleneck, and the shadow pass is as long as before. The p95 of the game-thread frame no longer includes the shadow pass, but the snapshot wait on a drawing VBlank does. Next: band-split big triangles over more workers (the queue and the display-rect wait already allow it: only the job split and a per-band join are new).
+
+## Banded shadow workers (increment 3, 2026-12-09)
+
+The shadow pass now runs on K worker threads (`PS1_SHADOW_THREADS=K`; default `min(hardware threads - 2, 4)`, at least 1; `1` = the single worker of increment 2; `0` or `PS1_SHADOW_THREAD=0` = inline). Design (`GPU::ShadowQ` in `gpu.cpp`):
+
+- Every worker sees every job, in submission order, but draws only the 1x pixel rows `y % K == its id` (`RasterEnv::bandK/bandId`; `rasterShadow` skips the other rows at the top of its row loop). A tag, its N x N block of samples and the block's materialising all lie in one 1x row, so the workers write disjoint parts of `hrVram_` and `hrTag_`; per-pixel blend order is unchanged.
+- No worker waits on another: each has its own copy of 1x VRAM (`wvs_[id]`, 1 MB) and replays the whole plot log into it (word writes for all rows, tag writes only for its rows). A texture or CLUT fetch therefore sees VRAM as at submission, as before. The snapshot reads `wvs_[0]` after every worker is past the jobs that can touch the display (`ShadowQ::done` = jobs all workers finished; a job stays queued until the last worker is through it, then the front is popped).
+- Rows interleave (not contiguous bands) because the game draws into a 240-row part of VRAM; `% K` balances any such area.
+- Unchanged: the queue (16 MB cap), joins, the inline fallbacks (replacement packs, probe fill) and everything on the game thread. Cost: the log replay and per-triangle setup are repeated K times (`shadow` in the profile is now **summed over workers**, so it reads 10-25% higher than with one worker for the same work).
+
+Checks: `GpuShadowThread.*` compares inline against K = 1, 2 and 4 (VRAM, live picture and snapshot, every frame; plus the trailing-sprite snapshot from another thread). `tools/gpu_replay --shadow-thread K --hires-hash --snapshot-hash` (now K workers, 0 inline) on the Wine Cellar (21911 VBlanks) and first-fight (31122) recordings: the hash files (every `hires`, `snap` and the final VRAM hash) are byte-identical for K = 0, 1, 2, 4 at 4x (both) and 2x (cellar). Full unit-test binary 1798 passed; regress (interp, `-j 4`) 67/67.
+
+### K = 1 vs K = 4 at 4x (this PC, 32 hardware threads, one game copy at a time, CPU load about 10% before the runs, nothing else of ours running)
+
+avg ms per VBlank, last 5 s window (`runs/20261209-0421*`..`0424*`): 
+
+| Scene | Speed | K | wall | gpu (game) | shadow (sum of workers) | swait | snapshot | idle |
+|---|---|---|---|---|---|---|---|---|
+| Wine Cellar | 1 | 1 | 16.64 | 1.35 | 11.05 | 2.10 | 2.33 | 12.58 |
+| Wine Cellar | 1 | 4 | 16.70 | 1.87 | 13.60 | 0.27 | 0.53 | 13.87 |
+| Wine Cellar | max | 1 | 7.55 (x2.2) | 0.81 | 6.92 | 6.27 | 6.51 | 0 |
+| Wine Cellar | max | 4 | 2.39 (x7.0) | 0.90 | 7.39 | 1.06 | 1.28 | 0 |
+| Fight | 1 | 1 | 16.67 | 1.17 | 8.09 | 0.69 | 0.93 | 14.08 |
+| Fight | 1 | 4 | 16.71 | 1.88 | 10.84 | 0.17 | 0.44 | 13.85 |
+| Fight | max | 1 | 4.05 (x4.1) | 0.49 | 3.57 | 3.06 | 3.29 | 0 |
+| Fight | max | 4 | 1.46 (x11.4) | 0.57 | 3.78 | 0.40 | 0.61 | 0 |
+
+Reading it: max-speed throughput at 4x goes from x2.2 to x7.0 (field) and x4.1 to x11.4 (fight), about 3x. At 1x speed the snapshot wait (`swait`) falls from 2.1 to 0.3 ms (field), so the drawing VBlank no longer spikes. The `gpu` column rises 0.5-0.7 ms with K = 4 because more jobs and threads are contended on the queue mutex and condition variable (the game thread's `submit` notifies four workers). Not measured: handheld CPUs (fewer cores: K = hardware threads - 2 gives 2 on a 4-thread machine).

@@ -27,8 +27,8 @@
 //   --snapshot-hash                      per VBlank, also a hash of the
 //                                        VBlank snapshot's N x frame (the
 //                                        presenters' path)
-//   --shadow-thread 0|1                  the shadow worker off (the inline
-//                                        pass) or on (default: on, as the game);
+//   --shadow-thread K                    the shadow pass on K workers (0: the inline
+//                                        pass; default: as the game, see gpu.h);
 //                                        the hashes must not change
 // Shots of one recording with different options show the very same frame.
 // The replay's wall time goes to stderr at the end (a benchmark of the
@@ -105,7 +105,7 @@ int main(int argc, char **argv) {
       continue;
     }
     if (a == "--shadow-thread" && i + 1 < argc) {
-      gpu.setShadowThread(std::atoi(argv[++i]) != 0);
+      gpu.setShadowThreads(std::atoi(argv[++i]));
       continue;
     }
     if (a == "--hires-shot" && i + 2 < argc) {

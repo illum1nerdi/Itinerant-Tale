@@ -75,8 +75,10 @@ Color24 extractColor24(uint32_t word) {
 } // namespace
 
 GPU::GPU() {
-  if (const char *e = std::getenv("PS1_SHADOW_THREAD"); e && *e)
-    shadowThreadWanted_ = std::strcmp(e, "0") != 0;
+  if (const char *e = std::getenv("PS1_SHADOW_THREAD"); e && *e && std::strcmp(e, "0") == 0)
+    shadowThreadsWanted_ = 0;
+  if (const char *e = std::getenv("PS1_SHADOW_THREADS"); e && *e)
+    shadowThreadsWanted_ = std::clamp(std::atoi(e), 0, 8);
   vram_.resize(VRAM_WIDTH * VRAM_HEIGHT);
   displayVram_.resize(VRAM_WIDTH * VRAM_HEIGHT);
   reset();
@@ -209,7 +211,7 @@ void GPU::setInternalRes(int scale) {
     hrVram_.assign(static_cast<size_t>(VRAM_WIDTH) * VRAM_HEIGHT * scale * scale, Color16{0});
     hrTag_.resize(vram_.size());
     resetHiResTags();
-    if (shadowThreadWanted_ && !sq_)
+    if (shadowThreadsWanted_ > 0 && !sq_)
       shadowStart();
     if (!oldPix.empty()) {
       const size_t n = scale, o = old, hwN = VRAM_WIDTH * n, hwO = VRAM_WIDTH * o;
@@ -710,10 +712,23 @@ void GPU::hiResTriangle(const HiResTri &tri) {
 }
 
 
-// ---- The shadow worker --------------------------------------------------
+// ---- The shadow workers -------------------------------------------------
+// K threads, each with its own copy of 1x VRAM (it replays every plot record)
+// and each drawing only the rows of 1x pixels y % K == its id: a block's
+// samples, its tag and its materialising all lie in one row, so the threads
+// write disjoint parts of hrVram_ and hrTag_ and never wait on each other.
+// Every thread sees every job in submission order, so a pixel's blending order
+// and a texture fetch's VRAM are what the single worker (and the inline pass)
+// had.
+int GPU::defaultShadowThreads() {
+  const int hw = static_cast<int>(std::thread::hardware_concurrency());
+  return std::clamp(hw - 2, 1, 4);
+}
+
 struct GPU::ShadowQ {
   struct Job {
     uint64_t seq = 0;
+    int remaining = 0; // workers that have not finished it
     bool tri = false;
     HiResTri t;
     RasterEnv env;
@@ -722,14 +737,15 @@ struct GPU::ShadowQ {
     std::vector<PlotRec> plots;
     size_t bytes = 0;
   };
-  std::mutex mu;     // the queue and the counters
-  std::mutex workMu; // held while a job runs (the worker is then not idle)
+  std::mutex mu; // the queue and the counters
   std::condition_variable cvWork, cvDone, cvSpace;
-  std::deque<Job> q; // oldest first; the job being run stays at the front
-  uint64_t submitted = 0, done = 0;
+  std::deque<Job> q; // oldest first; a job stays until every worker has finished it
+  uint64_t submitted = 0;
+  uint64_t done = 0;            // jobs every worker has finished
+  std::vector<uint64_t> doneBy; // per worker
   size_t bytes = 0;
   bool stop = false;
-  std::thread th;
+  std::vector<std::thread> th;
   static constexpr size_t kMaxBytes = 16u << 20;
   void submit(Job &&j) {
     std::unique_lock<std::mutex> l(mu);
@@ -738,37 +754,47 @@ struct GPU::ShadowQ {
       cvSpace.wait(l, [&] { return bytes < kMaxBytes; });
     }
     j.seq = ++submitted;
+    j.remaining = static_cast<int>(th.size());
     bytes += j.bytes;
     q.push_back(std::move(j));
     l.unlock();
-    cvWork.notify_one();
+    cvWork.notify_all();
   }
 };
 
 void GPU::shadowStart() {
   if (sq_)
     return;
+  const int k = std::max(1, shadowThreadsWanted_);
   sq_ = std::make_unique<ShadowQ>();
+  shadowThreadsRunning_ = k;
   plotLog_.clear();
+  wvs_.assign(static_cast<size_t>(k), {});
   shadowResync();
   ShadowQ *q = sq_.get();
-  q->th = std::thread([this, q] {
-    for (;;) {
-      ShadowQ::Job *j;
-      {
-        std::unique_lock<std::mutex> l(q->mu);
-        q->cvWork.wait(l, [&] { return q->stop || !q->q.empty(); });
-        if (q->q.empty())
-          return; // stopping, and nothing left
-        j = &q->q.front();
-      }
-      {
-        std::lock_guard<std::mutex> w(q->workMu);
+  q->doneBy.assign(static_cast<size_t>(k), 0);
+  for (int id = 0; id < k; ++id)
+    q->th.emplace_back([this, q, id, k] {
+      std::vector<Color16> &wv = wvs_[static_cast<size_t>(id)];
+      for (;;) {
+        ShadowQ::Job *j;
+        {
+          std::unique_lock<std::mutex> l(q->mu);
+          const uint64_t mine = q->doneBy[static_cast<size_t>(id)];
+          q->cvWork.wait(l, [&] { return q->stop || q->submitted > mine; });
+          if (q->submitted <= mine)
+            return; // stopping, and nothing left
+          // (A job stays queued until every worker is through it, so the one
+          // after my last is at this offset; a deque keeps references.)
+          j = &q->q[static_cast<size_t>(mine + 1 - q->q.front().seq)];
+        }
         if (j->tri) {
           RasterEnv env = j->env;
-          env.vram = wv_.data();
+          env.vram = wv.data();
           env.tags = hrTag_.data();
           env.hrBase = hrVram_.data();
+          env.bandK = k;
+          env.bandId = id;
           const size_t n = static_cast<size_t>(env.n);
           rasterShadow(j->t,
                        {hrVram_.data(), static_cast<size_t>(VRAM_WIDTH) * n,
@@ -776,27 +802,32 @@ void GPU::shadowStart() {
                         j->clipY1, true, 0, 0},
                        env);
         } else {
-          Color16 *wv = wv_.data();
+          Color16 *w = wv.data();
           uint16_t *tag = hrTag_.data();
           for (const PlotRec &r : j->plots) {
             const uint32_t idx = r.idxMode & 0x3FFFFFFFu;
-            wv[idx].raw = r.newv;
+            w[idx].raw = r.newv;
+            if ((idx / VRAM_WIDTH) % static_cast<uint32_t>(k) != static_cast<uint32_t>(id))
+              continue; // another band's tag
             const bool retag = r.idxMode >> 31, check = (r.idxMode >> 30) & 1;
             tag[idx] = retag && (!check || tag[idx] == r.oldv) ? r.newv
                                                                : static_cast<uint16_t>(~r.newv);
           }
         }
+        {
+          std::lock_guard<std::mutex> l(q->mu);
+          ++q->doneBy[static_cast<size_t>(id)];
+          if (--j->remaining == 0)
+            while (!q->q.empty() && q->q.front().remaining == 0) {
+              q->bytes -= q->q.front().bytes;
+              q->q.pop_front();
+              ++q->done;
+            }
+        }
+        q->cvDone.notify_all();
+        q->cvSpace.notify_all();
       }
-      {
-        std::lock_guard<std::mutex> l(q->mu);
-        q->bytes -= j->bytes;
-        q->q.pop_front();
-        ++q->done;
-      }
-      q->cvDone.notify_all();
-      q->cvSpace.notify_all();
-    }
-  });
+    });
 }
 
 void GPU::shadowStop() {
@@ -808,14 +839,19 @@ void GPU::shadowStop() {
     sq_->stop = true;
   }
   sq_->cvWork.notify_all();
-  sq_->th.join();
+  for (std::thread &t : sq_->th)
+    t.join();
   sq_.reset();
-  wv_.clear();
-  wv_.shrink_to_fit();
+  shadowThreadsRunning_ = 0;
+  wvs_.clear();
+  wvs_.shrink_to_fit();
   plotLog_.clear();
 }
 
-void GPU::shadowResync() { wv_.assign(vram_.begin(), vram_.end()); }
+void GPU::shadowResync() {
+  for (std::vector<Color16> &w : wvs_)
+    w.assign(vram_.begin(), vram_.end());
+}
 
 void GPU::shadowFlush() {
   if (!sq_ || plotLog_.empty())
@@ -2269,6 +2305,11 @@ void GPU::rasterShadow(const HiResTri &in, const RasterTarget &t, const RasterEn
     }
     for (int sy = minY; sy <= maxY;
          ++sy, e[0].row -= e[0].ex, e[1].row -= e[1].ex, e[2].row -= e[2].ex) {
+      // A shadow worker's band: only the 1x rows y % K == its id (the row's
+      // edge functions still step in the loop's increment).
+      if (env.bandK > 1 &&
+          static_cast<int>(static_cast<uint32_t>(sy / n) % VRAM_HEIGHT) % env.bandK != env.bandId)
+        continue;
       // The row's span: each edge bounds it on one side (or not at all).
       int64_t lo = minX, hi = maxX;
       for (const Edge &E : e) {
@@ -2509,7 +2550,7 @@ void GPU::buildHiResFrame(const DisplayState &ds, HiResFrame &f) const {
   // which agrees with the tags. (Game thread: the snapshot and the tests.)
   if (sq_)
     const_cast<GPU *>(this)->shadowWaitDisplay(ds);
-  const Color16 *vramWords = sq_ ? wv_.data() : vram_.data();
+  const Color16 *vramWords = sq_ ? wvs_[0].data() : vram_.data();
   const uint32_t n = static_cast<uint32_t>(hrScale_);
   f.n = n;
   f.w = dw;
