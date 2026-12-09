@@ -80,6 +80,7 @@
 #include <runtime/ui/debug_menu.h>
 #include <runtime/ui/controls_menu.h>
 #include <runtime/ui/settings_menu.h>
+#include <runtime/ui/filter_preview.h>
 #include <runtime/gpu/screen_filter.h>
 #include <runtime/gpu/widescreen.h>
 #include <runtime/mdec/mdec.h>
@@ -1644,6 +1645,11 @@ struct HostMenu {
   std::function<ps1::ui::View(const ps1::ui::FirstBootIcons &, const ps1::ui::IconAtlas &,
                               const std::string &family)>
       view;
+  /// Draws the whole picture itself, in place of drawView(view()) (the
+  /// in-game live preview paints a panel over the paused game).
+  std::function<void(ps1::ui::Canvas &, const ps1::ui::FirstBootIcons &,
+                     const ps1::ui::IconAtlas &, const std::string &family)>
+      draw;
   /// The script itself, in place of `scriptEnv` (the debug menu's Nth
   /// opening takes the Nth part of its variable).
   std::optional<std::string> script;
@@ -2104,7 +2110,10 @@ static bool runHostMenu(ps1::gpu::Presenter &renderer,
     if (!pacedNow)
       ++hostV;
     g_menuClock = hostV;
-    ps1::ui::drawView(canvas, menu.view(icons, atlas, family), atlas, family);
+    if (menu.draw)
+      menu.draw(canvas, icons, atlas, family);
+    else
+      ps1::ui::drawView(canvas, menu.view(icons, atlas, family), atlas, family);
     ps1::gpu::hostScreen().show(canvas.rgb, static_cast<uint32_t>(canvas.w),
                                 static_cast<uint32_t>(canvas.h));
     renderer.renderFrame();
@@ -3274,6 +3283,101 @@ static bool runControlsMenu(ps1::gpu::Presenter &renderer,
   return done;
 }
 
+// The paused game's last picture on the menus' 320x240 canvas: the display
+// area as the window showed it (1x), at its own pixel size when it fits and
+// shrunk by one uniform factor when it does not (never stretched), centred on
+// black. Game thread paused. False (black) when there is nothing to show.
+static bool gameFrameCanvas(ps1::ui::Canvas &c) {
+  c.clear({0, 0, 0});
+  if (!g_gpu)
+    return false;
+  std::vector<ps1::gpu::Color16> vram;
+  ps1::gpu::DisplayState ds;
+  std::vector<uint8_t> rgb;
+  uint32_t w = 0, h = 0;
+  ps1::gpu::composeDisplaySnapshot(*g_gpu, vram, ds, rgb, w, h);
+  if (ds.blanked || w == 0 || h == 0 || rgb.size() < static_cast<size_t>(w) * h * 3)
+    return false;
+  const double s = std::min(1.0, std::min(double(c.w) / w, double(c.h) / h));
+  const int dw = std::max(1, static_cast<int>(w * s)), dh = std::max(1, static_cast<int>(h * s));
+  const int ox = (c.w - dw) / 2, oy = (c.h - dh) / 2;
+  for (int y = 0; y < dh; ++y)
+    for (int x = 0; x < dw; ++x) {
+      const size_t sx = std::min<size_t>(w - 1, static_cast<size_t>(x / s));
+      const size_t sy = std::min<size_t>(h - 1, static_cast<size_t>(y / s));
+      const uint8_t *p = &rgb[(sy * w + sx) * 3];
+      c.put(ox + x, oy + y, {p[0], p[1], p[2]});
+    }
+  return true;
+}
+
+// The in-game live preview (runtime/ui/filter_preview.h), opened by Confirm on
+// Settings > Video > Screen filter / Video signal: the paused game's picture
+// with a small panel at the bottom; every change applies at once through the
+// presenter (so it shows with the filter on), Confirm keeps, Cancel restores.
+// `applied` is what the runtime has now (kept up to date); `result` takes the
+// settings left in force. False when the window was closed.
+// PS1_FILTER_PREVIEW_SCRIPT drives it for captures (runHostMenu's steps; the
+// Nth opening runs the Nth ';'-separated part), shots in
+// PS1_FILTER_PREVIEW_SHOTS.
+static bool runFilterPreview(ps1::gpu::Presenter &renderer,
+                             std::vector<SDL_GameController *> &gamepads,
+                             const ps1::ui::PortSettings &start, ps1::ui::PreviewRequest which,
+                             ps1::ui::PortSettings &applied, ps1::ui::PortSettings &result) {
+  static int opening = 0;
+  ps1::ui::FilterPreview fp(start, which == ps1::ui::PreviewRequest::Signal
+                                       ? ps1::ui::FilterPreview::Field::Signal
+                                       : ps1::ui::FilterPreview::Field::Filter);
+  fmt::print("[filterpreview] opened on {}\n",
+             which == ps1::ui::PreviewRequest::Signal ? "signal" : "filter");
+  ps1::ui::Canvas background;
+  const bool haveFrame = gameFrameCanvas(background);
+  if (!haveFrame)
+    fmt::print("[filterpreview] no game picture to show\n");
+  HostMenu menu;
+  menu.tag = "filterpreview";
+  menu.scriptEnv = "PS1_FILTER_PREVIEW_SCRIPT";
+  if (const char *e = std::getenv("PS1_FILTER_PREVIEW_SCRIPT"); e && std::strchr(e, ';')) {
+    std::string all = e, part;
+    size_t p = 0;
+    for (int n = 0; n <= opening && p <= all.size(); ++n) {
+      const size_t q = std::min(all.find(';', p), all.size());
+      part = n == opening ? all.substr(p, q - p) : std::string();
+      p = q + 1;
+    }
+    menu.script = part.empty() ? std::string("back") : part;
+  }
+  ++opening;
+  menu.shotsEnv = "PS1_FILTER_PREVIEW_SHOTS";
+  menu.shotPrefix = "filterpreview";
+  menu.handle = [&](ps1::ui::Action a) { fp.handle(a); };
+  menu.finished = [&] { return fp.finished(); };
+  menu.confirmModern = [&] { return start.confirmModern; };
+  menu.apply = [&](bool scripted) {
+    if (!(fp.values() == applied)) {
+      applyPortSettings(fp.values(), applied, !scripted);
+      applied = fp.values();
+    }
+  };
+  menu.draw = [&](ps1::ui::Canvas &c, const ps1::ui::FirstBootIcons &icons,
+                  const ps1::ui::IconAtlas &atlas, const std::string &family) {
+    c.rgb = background.rgb;
+    fp.draw(c, icons, atlas, family);
+  };
+  const bool done = runHostMenu(renderer, gamepads, menu) && fp.finished();
+  // The outcome is applied by the loop's last frame; make sure of it.
+  menu.apply(true);
+  result = fp.values();
+  if (done)
+    fmt::print("[filterpreview] {}: filter {} signal {} curvature {}\n",
+               fp.outcome() == ps1::ui::FilterPreview::Outcome::Kept ? "kept" : "cancelled, restored",
+               ps1::gpu::screenFilterName(result.filter), ps1::gpu::videoSignalName(result.signal),
+               fmt::format("{:.1f}", result.crtCurvature));
+  else
+    fmt::print("[filterpreview] closed (window closed)\n");
+  return done;
+}
+
 // The Settings menu, with the game paused on the title screen. False when
 // the window was closed. PS1_SETTINGS_SCRIPT drives it for captures, shots in
 // PS1_SETTINGS_SHOTS (runHostMenu); "Run First Boot again" there runs the
@@ -3331,6 +3435,15 @@ static bool runSettingsMenu(ps1::gpu::Presenter &renderer,
         sm.reset(v);
       }
       applied = sm.values();
+    }
+    if (const auto req = sm.takePreviewRequest(); req != ps1::ui::PreviewRequest::None) {
+      ps1::ui::PortSettings result;
+      if (!runFilterPreview(renderer, gamepads, sm.values(), req, applied, result)) {
+        closed = true; // the window was closed
+        return;
+      }
+      sm.reset(result);
+      applied = result;
     }
     if (sm.takeControlsRequest()) {
       if (!runControlsMenu(renderer, gamepads)) {

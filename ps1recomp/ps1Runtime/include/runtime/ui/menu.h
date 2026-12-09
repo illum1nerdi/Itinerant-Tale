@@ -209,6 +209,13 @@ struct View {
 /// footnote and prompt bar.
 void drawView(Canvas &c, const View &v, const IconAtlas &icons, const std::string &family);
 
+/// A small window of rows over a picture already on `c` (the in-game live
+/// previews, ROADMAP "In-game live preview"): sits at the bottom, just above
+/// the prompt bar, `rows` drawn as in drawView (Picker rows with their
+/// arrows), the highlight and cursor on `cursor`. Drawn with the same window
+/// frame and font as every other port menu.
+void drawRowsPanel(Canvas &c, const std::vector<Row> &rows, int cursor);
+
 /// What drawView would draw outside its panels for `v`: a header that runs
 /// into the page number, a label that runs into its value, rows or wrapped
 /// paragraphs that spill past the body window or onto the footnote, a prompt

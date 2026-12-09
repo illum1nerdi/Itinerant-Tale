@@ -152,6 +152,7 @@ add_library(ps1Runtime_lib STATIC
     src/ui/first_boot_stills.cpp
     src/ui/game_files_page.cpp
     src/ui/settings_menu.cpp
+    src/ui/filter_preview.cpp
     src/ui/controls_menu.cpp
     src/ui/debug_menu.cpp
     src/settings.cpp

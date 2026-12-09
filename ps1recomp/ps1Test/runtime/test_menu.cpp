@@ -9,6 +9,7 @@
 #include <runtime/ui/first_boot_stills.h>
 #include <runtime/ui/menu.h>
 #include <runtime/ui/debug_menu.h>
+#include <runtime/ui/filter_preview.h>
 #include <runtime/ui/settings_menu.h>
 #include <runtime/ui/strings.h>
 
@@ -1157,4 +1158,178 @@ TEST(SettingsMenu, MotionPagePreview) {
   // Drawn by the toolkit without overlapping the rows.
   Canvas c;
   drawView(c, v, IconAtlas{}, "keyboard");
+}
+
+// --- In-game live preview (Filter / Signal) ---------------------------------
+
+using ps1::gpu::VideoSignal;
+using FP = FilterPreview;
+
+TEST(FilterPreview, ConfirmOnFilterOrSignalRowAsksForThePreview) {
+  SettingsMenu m(PortSettings{}, SettingsContext{});
+  ASSERT_EQ(m.category(), Cat::Video);
+  const auto its = m.items();
+  const int filterRow = static_cast<int>(std::find(its.begin(), its.end(), Item::Filter) - its.begin());
+  const int signalRow = static_cast<int>(std::find(its.begin(), its.end(), Item::Signal) - its.begin());
+  while (m.cursor() != filterRow)
+    m.handle(Action::Down);
+  EXPECT_EQ(m.takePreviewRequest(), PreviewRequest::None);
+  m.handle(Action::Confirm);
+  EXPECT_EQ(m.takePreviewRequest(), PreviewRequest::Filter);
+  EXPECT_EQ(m.takePreviewRequest(), PreviewRequest::None); // once
+  EXPECT_FALSE(m.finished());
+  while (m.cursor() != signalRow)
+    m.handle(Action::Down);
+  m.handle(Action::Confirm);
+  EXPECT_EQ(m.takePreviewRequest(), PreviewRequest::Signal);
+  // Other rows ask for nothing.
+  m.handle(Action::Down); // past the disabled Curvature and Glow rows: Brightness
+  m.handle(Action::Confirm);
+  EXPECT_EQ(m.takePreviewRequest(), PreviewRequest::None);
+}
+
+TEST(FilterPreview, SettingsShowsAPreviewPromptOnlyOnThoseRows) {
+  SettingsMenu m(PortSettings{}, SettingsContext{});
+  auto hasPreview = [&] {
+    for (const auto &p : m.view({}).prompts)
+      if (p.label == "Preview")
+        return true;
+    return false;
+  };
+  const auto its = m.items();
+  const int filterRow = static_cast<int>(std::find(its.begin(), its.end(), Item::Filter) - its.begin());
+  while (m.cursor() != filterRow)
+    m.handle(Action::Down);
+  EXPECT_TRUE(hasPreview());
+  m.handle(Action::Up); // Scaling
+  EXPECT_FALSE(hasPreview());
+}
+
+TEST(FilterPreview, RowsAndLiveChanges) {
+  PortSettings s;
+  FP p(s);
+  ASSERT_EQ(p.fields(), (std::vector<FP::Field>{FP::Field::Filter, FP::Field::Signal}));
+  EXPECT_EQ(p.cursorField(), FP::Field::Filter);
+  EXPECT_EQ(p.rows().size(), 2u);
+  EXPECT_EQ(p.rows()[0].label, "Filter");
+  EXPECT_EQ(p.rows()[1].label, "Signal");
+  p.handle(Action::Right); // Sharp pixels -> Smooth
+  EXPECT_EQ(p.values().filter, ScreenFilter::Bilinear);
+  p.handle(Action::Down);
+  EXPECT_EQ(p.cursorField(), FP::Field::Signal);
+  p.handle(Action::Right);
+  EXPECT_EQ(p.values().signal, VideoSignal::Component);
+  p.handle(Action::Left);
+  p.handle(Action::Left); // clamps at the first option
+  EXPECT_EQ(p.values().signal, VideoSignal::Rgb);
+  p.handle(Action::Down); // wraps to the top
+  EXPECT_EQ(p.cursorField(), FP::Field::Filter);
+  EXPECT_FALSE(p.finished());
+}
+
+TEST(FilterPreview, CurvatureRowAppearsAboveWhileFilterIsCrt) {
+  PortSettings s;
+  s.crtCurvature = 0.3f;
+  FP p(s);
+  p.handle(Action::Right);
+  p.handle(Action::Right);
+  p.handle(Action::Right); // Smooth, Scanlines, CRT
+  ASSERT_EQ(p.values().filter, ScreenFilter::Crt);
+  ASSERT_EQ(p.fields().size(), 3u);
+  EXPECT_EQ(p.fields()[0], FP::Field::Curvature); // above the other two
+  EXPECT_EQ(p.cursorField(), FP::Field::Filter);   // the cursor stays on Filter
+  EXPECT_EQ(p.cursorIndex(), 1);
+  EXPECT_EQ(p.rows()[0].label, "Curvature");
+  EXPECT_EQ(p.rows()[0].value, "0.3");
+  p.handle(Action::Up);
+  EXPECT_EQ(p.cursorField(), FP::Field::Curvature);
+  p.handle(Action::Right);
+  EXPECT_FLOAT_EQ(p.values().crtCurvature, 0.4f);
+  EXPECT_EQ(p.rows()[0].value, "0.4");
+  p.handle(Action::Down);
+  p.handle(Action::Left); // CRT -> Scanlines: the row goes away
+  EXPECT_EQ(p.fields().size(), 2u);
+  EXPECT_EQ(p.cursorField(), FP::Field::Filter);
+  EXPECT_EQ(p.rows().size(), 2u);
+}
+
+TEST(FilterPreview, ConfirmKeepsTheChoices) {
+  PortSettings s;
+  FP p(s, FP::Field::Signal); // opened from the Signal row
+  EXPECT_EQ(p.cursorField(), FP::Field::Signal);
+  p.handle(Action::Right);
+  p.handle(Action::Right);
+  p.handle(Action::Right); // Composite
+  p.handle(Action::Up);
+  p.handle(Action::Right); // Smooth
+  p.handle(Action::Confirm);
+  EXPECT_TRUE(p.finished());
+  EXPECT_EQ(p.outcome(), FP::Outcome::Kept);
+  EXPECT_EQ(p.values().signal, VideoSignal::Composite);
+  EXPECT_EQ(p.values().filter, ScreenFilter::Bilinear);
+  // Finished: further presses do nothing.
+  p.handle(Action::Right);
+  EXPECT_EQ(p.values().filter, ScreenFilter::Bilinear);
+}
+
+TEST(FilterPreview, CancelRestoresTheOldValues) {
+  PortSettings s;
+  s.filter = ScreenFilter::Crt;
+  s.signal = VideoSignal::Composite;
+  s.crtCurvature = 0.5f;
+  s.brightness = 0.2f;
+  FP p(s);
+  ASSERT_EQ(p.fields().size(), 3u);
+  p.handle(Action::Right); // LCD
+  p.handle(Action::Down);
+  p.handle(Action::Left);
+  p.handle(Action::Left);
+  p.handle(Action::Back);
+  EXPECT_TRUE(p.finished());
+  EXPECT_EQ(p.outcome(), FP::Outcome::Cancelled);
+  EXPECT_TRUE(p.values() == s);
+  EXPECT_EQ(p.values().filter, ScreenFilter::Crt);
+  EXPECT_EQ(p.values().signal, VideoSignal::Composite);
+  EXPECT_FLOAT_EQ(p.values().crtCurvature, 0.5f);
+}
+
+TEST(FilterPreview, TouchesOnlyFilterSignalAndCurvature) {
+  PortSettings s;
+  s.brightness = 0.4f;
+  s.volumePercent = 70;
+  FP p(s);
+  p.handle(Action::Right);
+  p.handle(Action::Down);
+  p.handle(Action::Right);
+  p.handle(Action::Confirm);
+  PortSettings expect = s;
+  expect.filter = ScreenFilter::Bilinear;
+  expect.signal = VideoSignal::Component;
+  EXPECT_TRUE(p.values() == expect);
+}
+
+TEST(FilterPreview, DrawsAPanelOverThePictureAtTheBottom) {
+  PortSettings s;
+  s.filter = ScreenFilter::Crt;
+  FP p(s);
+  Canvas c;
+  c.fill(0, 0, c.w, c.h, {200, 40, 40}); // the "game"
+  FirstBootIcons icons;
+  p.draw(c, icons, IconAtlas{}, "keyboard");
+  // The top is the game's picture untouched; the bottom has the panel.
+  EXPECT_EQ(c.at(100, 10).r, 200);
+  EXPECT_EQ(c.at(100, 10).g, 40);
+  EXPECT_NE(c.at(100, 170).r, 200); // inside the three-row panel
+  // Two rows draw a shorter panel than three.
+  PortSettings flat;
+  FP q(flat);
+  Canvas d;
+  d.fill(0, 0, d.w, d.h, {200, 40, 40});
+  q.draw(d, icons, IconAtlas{}, "keyboard");
+  EXPECT_EQ(d.at(100, 170).r, 200); // above the shorter panel
+  // Prompts: change / keep / cancel.
+  const auto pr = p.prompts(icons);
+  ASSERT_EQ(pr.size(), 3u);
+  EXPECT_EQ(pr[1].label, "Keep");
+  EXPECT_EQ(pr[2].label, "Cancel");
 }

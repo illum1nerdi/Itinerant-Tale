@@ -167,6 +167,12 @@ bool SettingsMenu::takeControlsRequest() {
   return r;
 }
 
+PreviewRequest SettingsMenu::takePreviewRequest() {
+  const PreviewRequest r = preview_;
+  preview_ = PreviewRequest::None;
+  return r;
+}
+
 bool SettingsMenu::takeToneRequest() {
   const bool t = tone_;
   tone_ = false;
@@ -525,6 +531,10 @@ void SettingsMenu::handle(Action a) {
       controls_ = true;
     else if (its[cursor_] == Item::BackToTitle)
       finished_ = true;
+    else if (its[cursor_] == Item::Filter)
+      preview_ = PreviewRequest::Filter;
+    else if (its[cursor_] == Item::Signal)
+      preview_ = PreviewRequest::Signal;
     return;
   case Action::Back: finished_ = true; return;
   default: return;
@@ -641,6 +651,9 @@ View SettingsMenu::view(const FirstBootIcons &icons) const {
   v.prompts.push_back({{icons.pageL, icons.pageR}, tr("prompt.category")});
   if (picker)
     v.prompts.push_back({{icons.left, icons.right}, tr("prompt.change")});
+  if (cursor_ >= 0 && cursor_ < static_cast<int>(its.size()) &&
+      (its[cursor_] == Item::Filter || its[cursor_] == Item::Signal))
+    v.prompts.push_back({{icons.confirm}, tr("prompt.preview")});
   else
     v.prompts.push_back({{icons.confirm}, tr("prompt.select")});
   v.prompts.push_back({{icons.back}, tr("prompt.back")});
