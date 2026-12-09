@@ -231,6 +231,13 @@ int applyDisplayToml(std::string_view text, FilterSettings &s, std::vector<std::
       }
       haveStyle = true;
       style = st;
+    } else if (name == "texture_filtering") {
+      const std::string g = v.is_string() ? v.as_string() : std::string();
+      if (g != "off" && g != "bilinear") {
+        errors.push_back(fmt::format("{}: expected \"off\" or \"bilinear\"", where));
+        continue;
+      }
+      s.textureFilter.store(g == "bilinear", std::memory_order_relaxed);
     } else if (name == "geometry") {
       const std::string g = v.is_string() ? v.as_string() : std::string();
       if (g != "clean" && g != "original") {

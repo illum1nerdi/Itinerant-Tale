@@ -2700,6 +2700,7 @@ static ps1::ui::PortSettings currentPortSettings() {
   s.gamma = fs.gamma.load(std::memory_order_relaxed);
   s.dithering = fs.currentDitherStyle();
   s.geometryClean = fs.preciseGeometry.load(std::memory_order_relaxed);
+  s.textureFilter = fs.textureFilter.load(std::memory_order_relaxed);
   s.internalRes = fs.internalRes.load(std::memory_order_relaxed);
   s.aspectRatio = fs.aspectRatio.load(std::memory_order_relaxed);
   s.texturePack = ps1::gpu::texrep::controller().pack();
@@ -2834,6 +2835,12 @@ static void applyPortSettings(const ps1::ui::PortSettings &s, const ps1::ui::Por
       g_gpu->setHiResDither(fs.hiResDither.load(std::memory_order_relaxed));
     }
     put("display", "dithering", std::string(ps1::gpu::ditherStyleName(s.dithering)));
+  }
+  if (s.textureFilter != was.textureFilter) {
+    fs.textureFilter.store(s.textureFilter, std::memory_order_relaxed);
+    if (g_gpu)
+      g_gpu->setTextureFilter(s.textureFilter);
+    put("display", "texture_filtering", std::string(s.textureFilter ? "bilinear" : "off"));
   }
   if (s.geometryClean != was.geometryClean) {
     fs.preciseGeometry.store(s.geometryClean, std::memory_order_relaxed);
@@ -3716,6 +3723,10 @@ int main(int argc, char *argv[]) {
   gpu.setDither(ps1::gpu::filterSettings().currentDither());
   gpu.setTrueColor(ps1::gpu::filterSettings().trueColor.load(std::memory_order_relaxed));
   gpu.setHiResDither(ps1::gpu::filterSettings().hiResDither.load(std::memory_order_relaxed));
+  if (const char *e = std::getenv("PS1_TEXTURE_FILTER"); e && *e) // off|bilinear (tests, captures)
+    ps1::gpu::filterSettings().textureFilter.store(std::string_view(e) == "bilinear",
+                                                   std::memory_order_relaxed);
+  gpu.setTextureFilter(ps1::gpu::filterSettings().textureFilter.load(std::memory_order_relaxed));
   // Internal resolution (settings.toml [display] internal_resolution, or
   // PS1_INTERNAL_RES=1..4): polygons are also drawn at that scale into a
   // shadow buffer, which the presenters show (docs/notes/hardware-renderer.md,

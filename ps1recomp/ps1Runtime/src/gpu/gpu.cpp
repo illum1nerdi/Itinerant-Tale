@@ -1888,7 +1888,8 @@ void GPU::rasterShadow(const HiResTri &in, const RasterTarget &t) {
   };
 
   // The span loop, specialised on texturing and shading.
-  auto raster = [&](auto texturedTag, auto gouraudTag, auto perspTag, auto repTag) {
+  auto raster = [&](auto texturedTag, auto gouraudTag, auto perspTag, auto repTag,
+                    auto filtTag) {
     constexpr bool kTex = decltype(texturedTag)::value;
     constexpr bool kGou = decltype(gouraudTag)::value;
     // Clean geometry: UV interpolated perspective-correct, as u/z and 1/z
@@ -1897,7 +1898,65 @@ void GPU::rasterShadow(const HiResTri &in, const RasterTarget &t) {
     // Texture replacement: sampled at sub-texel positions (affine UV in
     // 8.8), from the replacement instead of VRAM.
     constexpr bool kRep = kTex && decltype(repTag)::value;
-    constexpr int kUs = kRep ? 256 : 1;
+    // Texture filtering (bilinear on 3D, from VRAM): UV at sub-texel
+    // precision like the replacement path, four taps through the CLUT.
+    constexpr bool kFilt = kTex && !kRep && decltype(filtTag)::value;
+    constexpr bool kSub = kRep || kFilt;
+    constexpr int kUs = kSub ? 256 : 1;
+    // Taps are clamped to the polygon's own texel box (one texel in from the
+    // far UV, which a quad maps one past its last texel) so neighbouring
+    // textures in the page never bleed in; an axis with a texture window
+    // wraps through the window instead (seamless tiling).
+    int fuLo = 0, fuHi = 0, fvLo = 0, fvHi = 0;
+    if constexpr (kFilt) {
+      fuLo = std::min({tri.t[0].u, tri.t[1].u, tri.t[2].u});
+      fuHi = std::max(fuLo, std::max({tri.t[0].u, tri.t[1].u, tri.t[2].u}) - 1);
+      fvLo = std::min({tri.t[0].v, tri.t[1].v, tri.t[2].v});
+      fvHi = std::max(fvLo, std::max({tri.t[0].v, tri.t[1].v, tri.t[2].v}) - 1);
+    }
+    // Colour: the four taps averaged over the OPAQUE ones only (weights
+    // renormalised: premultiplied by coverage), so a transparent texel
+    // (colour 0, whose "black" is not a colour) never darkens an edge.
+    // Coverage: the nearest texel decides, so the cut-out silhouette is the
+    // original's, hard-edged. The STP bit is the nearest texel's. False:
+    // a hole.
+    auto filtSample = [&](int ui, int fu, int vi, int fv, int &r, int &g, int &b,
+                          uint16_t &stp) -> bool {
+      if constexpr (kFilt) {
+        const int64_t X = static_cast<int64_t>(ui) * 65536 + fu - 32768; // texel centres
+        const int64_t Y = static_cast<int64_t>(vi) * 65536 + fv - 32768;
+        const int ix = static_cast<int>(X >> 16), iy = static_cast<int>(Y >> 16);
+        const int tx = static_cast<int>(X & 0xFFFF), ty = static_cast<int>(Y & 0xFFFF);
+        auto tap = [&](int x, int y) -> uint16_t {
+          x = wmx ? (x & 0xFF) : std::clamp(x, fuLo, fuHi);
+          y = wmy ? (y & 0xFF) : std::clamp(y, fvLo, fvHi);
+          return fetch(x, y);
+        };
+        const uint16_t t[4] = {tap(ix, iy), tap(ix + 1, iy), tap(ix, iy + 1), tap(ix + 1, iy + 1)};
+        const uint16_t nearest = t[(tx >= 32768 ? 1 : 0) + (ty >= 32768 ? 2 : 0)];
+        if (nearest == 0)
+          return false;
+        const int64_t wt[4] = {int64_t(65536 - tx) * (65536 - ty), int64_t(tx) * (65536 - ty),
+                               int64_t(65536 - tx) * ty, int64_t(tx) * ty};
+        int64_t sr = 0, sg = 0, sb = 0, sw = 0;
+        for (int i = 0; i < 4; ++i) {
+          if (t[i] == 0)
+            continue;
+          sr += wt[i] * ((t[i] & 0x1F) << 3);
+          sg += wt[i] * (((t[i] >> 5) & 0x1F) << 3);
+          sb += wt[i] * (((t[i] >> 10) & 0x1F) << 3);
+          sw += wt[i];
+        }
+        r = static_cast<int>(sr / sw);
+        g = static_cast<int>(sg / sw);
+        b = static_cast<int>(sb / sw);
+        stp = nearest & 0x8000;
+        return true;
+      } else {
+        (void)ui; (void)fu; (void)vi; (void)fv; (void)r; (void)g; (void)b; (void)stp;
+        return false;
+      }
+    };
     RepSampler rs;
     if constexpr (kRep)
       rs.init(*tri.rep, tri.repU0, tri.repV0, std::min({tri.t[0].u, tri.t[1].u, tri.t[2].u}),
@@ -2040,7 +2099,7 @@ void GPU::rasterShadow(const HiResTri &in, const RasterTarget &t) {
             u = static_cast<int>(lu.q);
             v = static_cast<int>(lv.q);
           }
-          if constexpr (kRep) {
+          if constexpr (kSub) {
             int ui, fu, vi, fv;
             if constexpr (kPersp) {
               ui = uf >> 16;
@@ -2055,7 +2114,12 @@ void GPU::rasterShadow(const HiResTri &in, const RasterTarget &t) {
             }
             int tr, tg, tb;
             uint16_t stp;
-            if (!rs.sample(ui, fu, vi, fv, tr, tg, tb, stp))
+            bool opaque;
+            if constexpr (kRep)
+              opaque = rs.sample(ui, fu, vi, fv, tr, tg, tb, stp);
+            else
+              opaque = filtSample(ui, fu, vi, fv, tr, tg, tb, stp);
+            if (!opaque)
               continue; // transparent
             if (raw) {
               out = static_cast<uint16_t>((tr >> 3) | ((tg >> 3) << 5) | ((tb >> 3) << 10) | stp);
@@ -2096,7 +2160,7 @@ void GPU::rasterShadow(const HiResTri &in, const RasterTarget &t) {
             out = pack((((tex & 0x1F) << 3) * r) / 128, ((((tex >> 5) & 0x1F) << 3) * g) / 128,
                        ((((tex >> 10) & 0x1F) << 3) * bl) / 128, dx, dy, tex & 0x8000);
           }
-          } // !kRep
+          } // !kSub
         } else if constexpr (kGou) {
           out = pack(std::clamp(static_cast<int>(lr.q), 0, 255),
                      std::clamp(static_cast<int>(lg.q), 0, 255),
@@ -2129,17 +2193,26 @@ void GPU::rasterShadow(const HiResTri &in, const RasterTarget &t) {
   };
   using T = std::true_type;
   using F = std::false_type;
+  // Texture filtering: textured 3D polygons (Clean geometry's tagged ones),
+  // not sprites or 2D quads, and not a replacement texture.
+  const bool filt = tri.textured && !tri.rep && tri.precise && hrScale_ > 1 &&
+                    texFilter_.load(std::memory_order_relaxed);
   if (tri.textured && tri.rep) {
     if (tri.precise && tri.persp)
-      tri.gouraud ? raster(T{}, T{}, T{}, T{}) : raster(T{}, F{}, T{}, T{});
+      tri.gouraud ? raster(T{}, T{}, T{}, T{}, F{}) : raster(T{}, F{}, T{}, T{}, F{});
     else
-      tri.gouraud ? raster(T{}, T{}, F{}, T{}) : raster(T{}, F{}, F{}, T{});
+      tri.gouraud ? raster(T{}, T{}, F{}, T{}, F{}) : raster(T{}, F{}, F{}, T{}, F{});
+  } else if (filt) {
+    if (tri.persp)
+      tri.gouraud ? raster(T{}, T{}, T{}, F{}, T{}) : raster(T{}, F{}, T{}, F{}, T{});
+    else
+      tri.gouraud ? raster(T{}, T{}, F{}, F{}, T{}) : raster(T{}, F{}, F{}, F{}, T{});
   } else if (tri.textured && tri.precise && tri.persp)
-    tri.gouraud ? raster(T{}, T{}, T{}, F{}) : raster(T{}, F{}, T{}, F{});
+    tri.gouraud ? raster(T{}, T{}, T{}, F{}, F{}) : raster(T{}, F{}, T{}, F{}, F{});
   else if (tri.textured)
-    tri.gouraud ? raster(T{}, T{}, F{}, F{}) : raster(T{}, F{}, F{}, F{});
+    tri.gouraud ? raster(T{}, T{}, F{}, F{}, F{}) : raster(T{}, F{}, F{}, F{}, F{});
   else
-    tri.gouraud ? raster(F{}, T{}, F{}, F{}) : raster(F{}, F{}, F{}, F{});
+    tri.gouraud ? raster(F{}, T{}, F{}, F{}, F{}) : raster(F{}, F{}, F{}, F{}, F{});
 }
 
 bool GPU::hiResDisplayable(const DisplayState &ds) const {

@@ -723,6 +723,25 @@ TEST(SettingsMenu, Geometry) {
   EXPECT_TRUE(m.values().geometryClean);
 }
 
+// Texture filtering: Off (the default) or Bilinear, right after Geometry.
+TEST(SettingsMenu, TextureFiltering) {
+  SettingsMenu m(PortSettings{}, SettingsContext{});
+  const auto its = m.items();
+  const int geo = static_cast<int>(std::find(its.begin(), its.end(), Item::Geometry) - its.begin());
+  const int tf =
+      static_cast<int>(std::find(its.begin(), its.end(), Item::TextureFilter) - its.begin());
+  ASSERT_EQ(tf, geo + 1);
+  EXPECT_FALSE(m.values().textureFilter);
+  EXPECT_EQ(m.view({}).rows[tf].value, "Off");
+  while (m.cursor() < tf)
+    m.handle(Action::Down);
+  m.handle(Action::Right);
+  EXPECT_TRUE(m.values().textureFilter);
+  EXPECT_EQ(m.view({}).rows[tf].value, "Bilinear");
+  m.handle(Action::Left);
+  EXPECT_FALSE(m.values().textureFilter);
+}
+
 // Classic Framerate and black frame insertion (frame_pacing.h): BFI greys
 // out with a hint when the display can't run it, steps over modes it can't,
 // shows the 240 Hz ratio only where it applies, and adds the photosensitivity

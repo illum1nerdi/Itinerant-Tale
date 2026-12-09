@@ -32,6 +32,7 @@ constexpr const char *kSignalIds[] = {"video.signal.rgb", "video.signal.componen
                                       "video.signal.rf"};
 constexpr gpu::DitherStyle kDithers[] = {gpu::DitherStyle::Original, gpu::DitherStyle::HighRes};
 constexpr const char *kDitherIds[] = {"video.dither.original", "video.dither.highres"};
+constexpr const char *kTexFilterIds[] = {"video.texfilter.off", "video.texfilter.bilinear"};
 constexpr const char *kGeometryIds[] = {"video.geometry.clean", "video.geometry.original"};
 constexpr int kInternalRes[] = {1, 2, 3, 4};
 constexpr int kAspects[] = {0, 1, 2, 3}; // gpu::AspectRatio
@@ -122,7 +123,7 @@ std::vector<Item> SettingsMenu::items() const {
 #endif
         Item::Scaling,    Item::Filter, Item::Scanlines,  Item::Signal,
         Item::Curvature,  Item::Glow, Item::Brightness, Item::Gamma, Item::Dither,
-        Item::InternalRes, Item::Geometry, Item::Aspect, Item::Overscan, Item::TexturePack};
+        Item::InternalRes, Item::Geometry, Item::TextureFilter, Item::Aspect, Item::Overscan, Item::TexturePack};
     return v;
   }
   case Category::Motion: {
@@ -238,6 +239,10 @@ Row SettingsMenu::row(Item it) const {
     list("settings.label.dither", i, 2, tr(kDitherIds[i]));
     break;
   }
+  case Item::TextureFilter:
+    list("settings.label.texture_filter", v.textureFilter ? 1 : 0, 2,
+         tr(kTexFilterIds[v.textureFilter ? 1 : 0]));
+    break;
   case Item::Geometry:
     list("settings.label.geometry", v.geometryClean ? 0 : 1, 2,
          tr(kGeometryIds[v.geometryClean ? 0 : 1]));
@@ -414,6 +419,7 @@ void SettingsMenu::change(Item it, int d) {
     break;
   case Item::Gamma: v.gamma = gpu::stepTenthsIn(v.gamma, d, gpu::kGammaMin, gpu::kGammaMax); break;
   case Item::Dither: v.dithering = step(kDithers, v.dithering, d); break;
+  case Item::TextureFilter: v.textureFilter = right; break;
   case Item::Geometry: v.geometryClean = !right; break;
   case Item::InternalRes: v.internalRes = step(kInternalRes, v.internalRes, d); break;
   case Item::Aspect: v.aspectRatio = step(kAspects, v.aspectRatio, d); break;
@@ -524,6 +530,7 @@ std::string SettingsMenu::help(Item it) const {
   case Item::Brightness: return tr("settings.help.brightness");
   case Item::Gamma: return tr("settings.help.gamma");
   case Item::Dither: return tr("settings.help.dither");
+  case Item::TextureFilter: return tr("settings.help.texture_filter");
   case Item::Geometry: return tr("settings.help.geometry");
   case Item::InternalRes: return tr("settings.help.internal_res");
   case Item::Aspect: return tr("settings.help.aspect");
