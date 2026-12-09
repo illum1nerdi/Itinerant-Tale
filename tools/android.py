@@ -10,8 +10,7 @@
 
 Flavours: `interp` (default) is the shippable APK, the runtime without the
 recompiled code (the cached interpreter runs the game from the player's
-disc). `recomp` compiles generated/recompiled_out.cpp from this machine (run
-tools/regen.py first): game-derived, never share that APK. Nothing either
+disc). `recomp` is archived (the recompiler was removed; ROADMAP step 5). Nothing either
 produces is committed: android/build/, android/app/build/, android/.gradle/
 and android/third_party/ are ignored.
 """
@@ -82,8 +81,8 @@ def fetch(_args) -> None:
 
 def build(args) -> None:
     fetch(args)
-    if args.flavor == "recomp" and not (REPO / "generated" / "recompiled_out.cpp").exists():
-        sys.exit("generated/recompiled_out.cpp not found: run `python -I tools/regen.py` first")
+    if args.flavor == "recomp":
+        sys.exit("the recomp flavour is archived: the recompiler was removed (archive/recompiler-2026-12-08); use interp")
     env = dict(os.environ, ANDROID_HOME=str(sdk_root()))
     task = f"assemble{args.flavor.capitalize()}{'Release' if args.release else 'Debug'}"
     cmd = [gradle(), "-p", str(ANDROID), task, "--console=plain"]

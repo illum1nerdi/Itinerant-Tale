@@ -16,7 +16,6 @@ You implement one increment of the Itinerant-Tale project (a PS1 Vagrant Story s
 - Set up the worktree:
   - `git submodule update --init --recursive`.
   - Create PowerShell junctions for `ISO`, `extracted`, `external` and `game_assets` to the main tree `C:\GitHub_Repos\Itinerant-Tale`. Never delete through a junction.
-  - Copy `generated\recompiled_out.cpp` from the main tree. It stays ignored.
   - Configure with `cmake -S . -B build/game -G Ninja -DCMAKE_BUILD_TYPE=Release`.
 
 ## Working

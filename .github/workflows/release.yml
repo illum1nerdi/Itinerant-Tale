@@ -5,7 +5,7 @@ name: release
 # Never runs on push. Trigger: a manually started run, or pushing a v* tag.
 #
 # There is no disc and no generated/recompiled_out.cpp in CI. The packages are
-# the interpreter-only builds (-DITINERANT_GAME_CODE=OFF, Android `interp`
+# the interpreter-only builds (stub-only desktop build, Android `interp`
 # flavour); the symbol half of tools/check_no_game_code.py runs on them (the
 # byte-pattern half needs the local disc and is skipped: extracted/ is absent).
 

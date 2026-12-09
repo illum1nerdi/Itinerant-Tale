@@ -7,7 +7,6 @@ Write findings in our own words. Never paste disassembly spans, game code or gam
 - [irq.md](irq.md): interrupt dispatch (libetc) and native delivery.
 - [cd-libds.md](cd-libds.md): CD reads through libds's ready system, and what the CD controller must do.
 - [overlays.md](overlays.md): overlay slots, recompilation and content-verified dispatch.
-- [dispatch-targets.md](dispatch-targets.md): static sweep for code reached through dispatch that is no entry (hand-made `$ra`, pointers, cross-function branches), `tools/dispatch_targets.py`.
 - [title-movie.md](title-movie.md): TITLE's STR movie player, StCdInterrupt reason codes, stream variables.
 - [input.md](input.md): how the game reads the pad (buffers, decoder, pressed/repeat words), and the VSync(1)/timer 1 wait.
 - [battle-frame.md](battle-frame.md): the BATTLE frame flip, scene gates (render enable, play mode, screen transition), events and sound-load flags.
