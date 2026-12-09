@@ -21,8 +21,9 @@
 // SETTINGS, and the game's two flags (vs_main_settings.monoSound and
 // .vibrationOn, 0x8006002A / 0x8006002B) are set from the port Settings
 // menu's Audio and Controller pages (vs_title_game_flags below). The three
-// entries are laid on a ring of six slots (0, 1, 8, 2, 3, 9: the entries
-// twice, the second set sharing the first's pictures) so five slots are
+// entries are laid on a ring of six slots (0, 1, 2, 9, 8, 3: NEW GAME,
+// CONTINUE, SETTINGS, then the three again; slots 9 and 8 share the pictures
+// of 0 and 1, slots 2 and 3 are SETTINGS) so five slots are
 // always up and the wheel animates exactly like the game's own.
 //
 // The third wheel entry, SETTINGS
@@ -30,7 +31,8 @@
 // The game's title has ten text "slots" (menuItemStates, 0x800EFDF8, 8 bytes
 // each); the wheel uses 0-3, the Vibration/Sound submenus 4-7, and slots 8 and
 // 9 are art-only leftovers ("Easy" and "Normal"). Slot 8 becomes SETTINGS
-// (slot 9 its twin; slots 2 and 3 become twins of NEW GAME and CONTINUE):
+// (slots 2 and 3, the old VIBRATION and SOUND, carry it too; slot 8 becomes a
+// CONTINUE twin and slot 9 a NEW GAME twin):
 //   - its label (a 128x32 4-bit picture at VRAM (800,480)) is composed in RAM,
 //     at the first wheel frame of each title visit, from letters of the
 //     game's own NEW GAME / CONTINUE / SOUND pictures (all the letters but
@@ -91,9 +93,14 @@ uint8_t *g_ram = nullptr; // guest RAM, seen at the wheel's hooks
 // speaker mode lives in the SPU's setup: the game's own setMonoSound).
 void runSettings(recomp_context *ctx) {
   using namespace ps1::psyq::guest;
-  const uint8_t vib = rd8(ctx, kVibrationOn);
+  // The flags and the guest calls are the USA build's addresses; elsewhere
+  // (this hook is portable) only the pause handler runs.
+  const bool base = ps1::release::isBase();
+  const uint8_t vib = base ? rd8(ctx, kVibrationOn) : 0;
   if (g_pauseHandler)
     g_pauseHandler();
+  if (!base)
+    return;
   const uint8_t mono = rd8(ctx, kMonoSound), vib2 = rd8(ctx, kVibrationOn);
   callGuest(ctx, kFnSetMono, mono);
   callGuest(ctx, kFnSetCdMixVolume, 0x7F);
@@ -141,10 +148,11 @@ enum { kStatic = 0, kUpper = 1, kLower = 2 };
 
 // The ring: three entries (NEW GAME, CONTINUE, SETTINGS) twice over on six
 // slots, in order; the slot each position is. Position p is entry p % 3.
-// Slot 3, which sat above NEW GAME in the game's own four-slot fade-in, is a
-// SETTINGS twin, so the wheel looks right from its first frame.
+// The game's fade-in (func_8006FEC4(s2)) shows slot s2 at 64, (s2+1)&3 at 96
+// and (s2+3)&3 at 32: with slots 2 and 3 SETTINGS that is exactly this ring's
+// neighbourhood for s2 = 0 and 1, so the wheel looks right from its first frame.
 constexpr int kRingN = 6;
-constexpr int kRing[kRingN] = {0, 1, 3, 2, 9, 8};
+constexpr int kRing[kRingN] = {0, 1, 2, 9, 8, 3};
 constexpr int kSettingsEntry = 2;
 
 const uint16_t *(*g_vramRead)() = nullptr;
@@ -157,7 +165,6 @@ struct Entry {
   bool resync = false;  // a submenu was entered: put the ring back on return
   uint32_t quietUntil = 0; // ignore Cross/Start until this VBlank (after Settings)
   bool tried = false;   // built (or refused) for this visit to the title
-  uint32_t builtAt = 0; // the VBlank of the build done during the fade-in (0: none)
   int earlyTries = 0;   // fade-in attempts, while the pictures may not be loaded yet
 };
 Entry g_e;
@@ -227,13 +234,44 @@ void readLabel(const uint16_t *vram, int hx, uint8_t *out) {
     }
 }
 
-// Builds the label and points slot 8's tables at it. False: leave the hint.
+// A slot's text palette: the game keeps one row per slot (clut y = 384 + slot,
+// x = 480) and writes it each frame for the slots that are enabled; a copied
+// text UV word therefore takes its own slot's row.
+constexpr uint32_t withClut(uint32_t uv, int slot) {
+  return (uv & 0xFFFF) | (((static_cast<uint32_t>(384 + slot) << 6) | 30u) << 16);
+}
+
+// The tables are ours: slots 2 and 3 carry the SETTINGS label (once per load
+// of TITLE, whose data the game restores).
+bool tablesDone(recomp_context *ctx) {
+  using namespace ps1::psyq::guest;
+  return rd32(ctx, kTables[kTextUvs] + 2 * 4) == withClut(kTextUvs8, 2) &&
+         rd32(ctx, kTables[kTextUvs] + 3 * 4) == withClut(kTextUvs8, 3);
+}
+
+uint16_t g_words[32 * 32]; // the composed label, as written to VRAM (800,480)
+bool g_wordsValid = false;
+
+// The label is in VRAM as composed and the tables are ours. After CONTINUE and
+// cancel the game repaints (800,480) without reloading TITLE.
+bool entryBuilt(recomp_context *ctx) {
+  if (!g_wordsValid || !g_vramRead || !tablesDone(ctx))
+    return false;
+  const uint16_t *vram = g_vramRead();
+  for (int y = 0; y < 32; ++y)
+    if (std::memcmp(vram + (480 + y) * 1024 + 800, g_words + y * 32, 64) != 0)
+      return false;
+  return true;
+}
+
+// Builds the label and points the SETTINGS slots' tables at it (idempotent).
+// False: leave the hint.
 bool buildEntry(recomp_context *ctx) {
   using namespace ps1::psyq::guest;
   if (!g_vramRead || !g_vramWrite)
     return false;
   if (rd32(ctx, kTables[kTextUvs]) != kTextUvs0 ||
-      rd32(ctx, kTables[kTextUvs] + 8 * 4) != kTextUvs8)
+      (rd32(ctx, kTables[kTextUvs] + 8 * 4) != kTextUvs8 && !tablesDone(ctx)))
     return false; // not the table we know
   static uint8_t nw[128 * 32], co[128 * 32], so[128 * 32], out[128 * 32];
   const uint16_t *vram = g_vramRead();
@@ -242,7 +280,7 @@ bool buildEntry(recomp_context *ctx) {
   readLabel(vram, 640, so); // Sound: tpage 640
   if (!vs_title_compose_settings(nw, co, so, out))
     return false;
-  static uint16_t words[32 * 32];
+  uint16_t *words = g_words;
   for (int y = 0; y < 32; ++y)
     for (int k = 0; k < 32; ++k) {
       uint16_t w = 0;
@@ -251,16 +289,25 @@ bool buildEntry(recomp_context *ctx) {
       words[y * 32 + k] = w;
     }
   g_vramWrite(800, 480, 32, 32, words);
-  // The tables, once per load of TITLE: slot 8's glow is the VIBRATION glow
-  // (slot 2's); then the twins (3-entry ring on six slots) copy their
-  // originals: slot 2 <- 0, slot 9 <- 1, slot 3 <- 8.
-  if (rd32(ctx, kTables[kTextUvs] + 3 * 4) != kTextUvs8) {
+  g_wordsValid = true;
+  // The tables, once per load of TITLE: slots 2 and 3 are SETTINGS (the label
+  // slot 8 pointed at; the glow is the game's VIBRATION glow, slot 2's own);
+  // then slot 8 copies CONTINUE (1) and slot 9 NEW GAME (0).
+  if (!tablesDone(ctx)) {
+    for (int slot : {2, 3}) {
+      wr32(ctx, kTables[kTextUvs] + slot * 4, withClut(kTextUvs8, slot));
+      wr32(ctx, kTables[kTextTpages] + slot * 4, rd32(ctx, kTables[kTextTpages] + 8 * 4));
+    }
     for (Table t : {kOutUvs, kOutTpages, kOutWhs, kOutXys})
-      wr32(ctx, kTables[t] + 8 * 4, rd32(ctx, kTables[t] + 2 * 4));
-    const int twin[3][2] = {{2, 0}, {9, 1}, {3, 8}};
+      wr32(ctx, kTables[t] + 3 * 4, rd32(ctx, kTables[t] + 2 * 4));
+    const int twin[2][2] = {{8, 1}, {9, 0}};
     for (const auto &tw : twin)
       for (uint32_t t : kTables)
         wr32(ctx, t + tw[0] * 4, rd32(ctx, t + tw[1] * 4));
+    for (int slot : {8, 9}) { // their own palette rows
+      const uint32_t a = kTables[kTextUvs] + slot * 4;
+      wr32(ctx, a, withClut(rd32(ctx, a), slot));
+    }
   }
   return true;
 }
@@ -315,17 +362,17 @@ void earlyBuild(recomp_context *ctx) {
     return;
   if (g_e.tried && !g_e.built)
     return; // refused: the wheel hook's gap rule lets it retry
-  if (g_e.builtAt != 0 && vsyncNow() - g_e.builtAt < 1200)
-    return; // already made for this visit
+  if (g_e.built && entryBuilt(ctx))
+    return; // already made, and still in VRAM
   if (rd32(ctx, kSigAddrA) != kSigWordA || rd32(ctx, kSigAddrB) != kSigWordB)
     return; // TITLE isn't resident
-  if (rd8(ctx, stateAddr(0, kEnabled)) == 0 || rd8(ctx, stateAddr(8, kEnabled)) != 0)
+  if (rd8(ctx, stateAddr(0, kEnabled)) == 0 || rd8(ctx, stateAddr(8, kEnabled)) != 0 ||
+      rd8(ctx, stateAddr(9, kEnabled)) != 0)
     return;
   ++g_e.earlyTries;
   if (buildEntry(ctx)) {
     g_e.tried = true;
     g_e.built = true;
-    g_e.builtAt = vsyncNow();
     g_e.earlyTries = 0;
   }
 }
@@ -350,28 +397,29 @@ static void vs_title_wheel_vsync(recomp_context *ctx) {
   g_wheelSeen.store(true, std::memory_order_relaxed);
   if (now - last > 600) // the wheel was gone for long: a refused entry may retry
     g_e.tried = false;
-  // A fresh start of the wheel (the game cleared every slot): build the entry.
-  if (rd8(ctx, stateAddr(8, kEnabled)) == 0 && !(g_e.tried && !g_e.built)) {
-    const bool early = g_e.built && g_e.builtAt != 0 && now - g_e.builtAt < 1200;
+  // A fresh start of the wheel (the game cleared every slot; it never enables
+  // slots 8 and 9, and the ring always enables one of them): build the entry.
+  // buildEntry is idempotent, so a label the game repainted (CONTINUE, then
+  // cancel, without reloading TITLE) is composed again.
+  if (rd8(ctx, stateAddr(8, kEnabled)) == 0 && rd8(ctx, stateAddr(9, kEnabled)) == 0 &&
+      !(g_e.tried && !g_e.built)) {
     g_e.tried = true;
-    if (!early) {
-      g_e.built = false;
-      g_entryActive.store(false, std::memory_order_relaxed);
-    }
-    if (early || buildEntry(ctx)) {
+    g_e.built = false;
+    g_entryActive.store(false, std::memory_order_relaxed);
+    if (buildEntry(ctx)) {
       g_e.built = true;
       g_e.v = ctx->r[18] == 1 ? 1 : 0; // NEW GAME, or CONTINUE when a save exists
       normalize(ctx, g_e.v);
       g_entryActive.store(true, std::memory_order_relaxed);
-      fmt::print("[title] SETTINGS entry built (slot 8), wheel of three\n");
+      fmt::print("[title] SETTINGS entry built (slots 2/3), wheel of three\n");
     } else {
       fmt::print("[title] SETTINGS entry off: the title art isn't the known one\n");
     }
   }
-  // A state loaded with the three-entry wheel up: slots 3 and 8 are ours.
-  if (!g_e.built && rd8(ctx, stateAddr(8, kEnabled)) != 0 &&
-      rd32(ctx, kTables[kTextUvs] + 3 * 4) == kTextUvs8 &&
-      rd32(ctx, kTables[kTextUvs] + 8 * 4) == kTextUvs8) {
+  // A state loaded with the three-entry wheel up: slots 2 and 3 are SETTINGS.
+  if (!g_e.built &&
+      (rd8(ctx, stateAddr(8, kEnabled)) != 0 || rd8(ctx, stateAddr(9, kEnabled)) != 0) &&
+      tablesDone(ctx)) {
     g_e.built = true;
     g_entryActive.store(true, std::memory_order_relaxed);
   }

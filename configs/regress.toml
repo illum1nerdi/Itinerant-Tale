@@ -850,6 +850,24 @@ expect = ['\[title\] SETTINGS entry built .*wheel of three', '\[title\] SETTINGS
           '\[settings\] Settings menu closed(?! \()', 'wait:0x800F51C0=0x3F/3000 met']
 forbid = ['\[settings\] Settings menu closed \(window closed\)', 'SETTINGS entry off']
 
+# CONTINUE, then cancel back to the title wheel (the game repaints the label's
+# VRAM and clears the slots without reloading TITLE): the SETTINGS entry is
+# composed again. With a save on the card the cursor starts on CONTINUE; Start
+# opens LOAD, Cross cancels; Down reaches SETTINGS and Start opens the menu.
+# The shot (the wheel after the cancel) is looked at by eye.
+[[checkpoint]]
+name = "title-continue-cancel"
+seconds = 40
+shots = 1
+from_save = "opening"
+no_state = true
+load = "wait:0x800EFDF8=1/3000,+120:start,+200:start,+300:cross"
+input = "+500:down,+200:start"
+env = ["PS1_SETTINGS_SCRIPT=back"]
+expect = ['\[title\] SETTINGS entry selected', '\[settings\] Settings menu opened',
+          '\[settings\] Settings menu closed(?! \()']
+forbid = ['\[settings\] Settings menu closed \(window closed\)', 'SETTINGS entry off']
+
 # A fresh run with the settings.toml that one saved: list paging stays off.
 [[checkpoint]]
 name = "settings-title-reload"
