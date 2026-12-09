@@ -1734,9 +1734,14 @@ static bool runHostMenu(ps1::gpu::Presenter &renderer,
       const bool wasOn = fastForwardActive();
       if (g_ffGate.menuOpened() && wasOn)
         fmt::print(stderr, "[{}] fast forward off while the menu is open\n", tag);
+      // The ">>" glyph is set by the main loop, which a menu holds up: clear it
+      // here or the menu would draw the last picture's.
+      if (ps1::gpu::osd().fastForward.exchange(false, std::memory_order_relaxed))
+        fmt::print(stderr, "[{}] fast forward glyph hidden\n", tag);
     }
     ~MenuOpen() {
       g_ffGate.menuClosed();
+      ps1::gpu::osd().fastForward.store(fastForwardActive(), std::memory_order_relaxed);
       if (!g_ffGate.menuOpen() && g_fastForwardScript.load(std::memory_order_relaxed))
         fmt::print(stderr, "[{}] menu closed: a scripted fast forward is held again\n", tag);
     }

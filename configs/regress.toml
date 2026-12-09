@@ -930,6 +930,7 @@ input = "900:ff/6000,+5:settings,wait:0x800EFDF8=1/3000,+300:pad=rightstick/8,+3
 env = ["PS1_SETTINGS_SCRIPT=r1,r1,r1,r1,down,down,down,down,confirm,key:g,pad:leftstick,back",
        "PS1_CONTROLS_SCRIPT=down,down,down,down,down,down,down,down,down,down,down,down,down,left,confirm,pad:rightstick,down,down,down,right,confirm,key:g,back"]
 expect = ['\[settings\] fast forward off while the menu is open',
+          '\[settings\] fast forward glyph hidden',
           '\[controls\] Controls screen opened',
           '\[controls\] r3: pad rightstick, key V',
           '\[controls\] fast forward: pad leftstick, key Tab',
