@@ -5788,6 +5788,30 @@ void GPU::wideRect(const Vertex &v, int w, int h, bool textured, bool blend, boo
       markCleared(s);
     return;
   }
+  // Falling snow (Snowfly Forest): 1x1 / 2x2 translucent flat rectangles the
+  // game spawns across the 4:3 picture's 320 columns only, so the wide margins
+  // stayed empty (and the HUD-corner shift pushed the top rows' flakes apart).
+  // Flakes keep their 4:3 place; one in the outer wsM_ columns of an edge is
+  // repeated one picture width over, in the opposite margin: the pattern wraps
+  // at the same density and size (nothing is stretched).
+  if (!textured && blend && w <= 2 && h <= 2 && wsM_ > 0 && !pillarbox_ && !partialArea(s)) {
+    const int rel = v.x - ax, SX = rel + wsM_, SY = v.y - t.dOffY;
+    for (int dy = 0; dy < h; ++dy)
+      for (int dx = 0; dx < w; ++dx)
+        wideBlock(t, SX + dx, SY + dy, flat, blend);
+    int dX = 0;
+    if (rel >= 0 && rel < 320) {
+      if (rel + w > 320 - wsM_)
+        dX = -320; // a flake at the right edge: also in the left margin
+      else if (rel < wsM_)
+        dX = 320; // at the left edge: also in the right margin
+    }
+    if (dX)
+      for (int dy = 0; dy < h; ++dy)
+        for (int dx = 0; dx < w; ++dx)
+          wideBlock(t, SX + dx + dX, SY + dy, flat, blend);
+    return;
+  }
   const int X0 = wideX(s, v.x, v.y), Y0 = v.y - t.dOffY;
   if (textured && texUse_.rep) {
     wideRectRep(t, X0, Y0, w, h, uBase, vBase, blend, raw, cR, cG, cB);

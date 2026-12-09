@@ -1569,3 +1569,30 @@ env = ["PS1_FIRST_BOOT=1", "PS1_SHOT_WINDOW=1",
        "PS1_FIRST_BOOT_SCRIPT=down,down,confirm,down,down,confirm,confirm,down,down,confirm"]
 expect = ['\[firstboot\] done', 'vsync=\d+ down l3']
 forbid = ['aspect ratio .* from First Boot', 'lines vblank']
+
+# Snowfly Forest at 16:9 (docs/notes/hardware-renderer.md, widescreen snow):
+# the falling snow must cover the widened side margins too, not just the
+# centre 4:3. The fixture loads straight into the forest (zone 40).
+[[checkpoint]]
+name = "snowfly-snow-16x9"
+seconds = 30
+shots = 12
+from_save = "snowfly-forest"
+input = "wait:0x800F1880=40/600,+200:r1/5,+60:r1/5,+60:r1/5,+500:l3/1"
+env = ["PS1_ASPECT=16:9"]
+expect = ['\[display\] widescreen 16:9 \(428 wide\)', 'wait:0x800F1880=40/600 met',
+          'vsync=\d+ down l3']
+# The flakes (1x1 / 2x2 translucent GP0 62 rectangles, spawned in the 4:3
+# picture's 320 columns) must show in both margins: see check_snow.
+[[checkpoint.snow]]
+name = "snow in both margins"
+
+# The same at 4:3: unchanged, the wide pass is off.
+[[checkpoint]]
+name = "snowfly-snow-4x3"
+seconds = 30
+shots = 12
+from_save = "snowfly-forest"
+input = "wait:0x800F1880=40/600,+200:r1/5,+60:r1/5,+60:r1/5,+500:l3/1"
+env = ["PS1_ASPECT=4:3"]
+expect = ['wait:0x800F1880=40/600 met', 'vsync=\d+ down l3']

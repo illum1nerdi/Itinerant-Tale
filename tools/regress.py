@@ -500,6 +500,8 @@ def run(cp, build, fixtures, make=False):
         problems += check_pages(run_dir, chk)
     for chk in cp.get("holes", []):
         problems += check_holes(run_dir, chk)
+    for chk in cp.get("snow", []):
+        problems += check_snow(run_dir, chk)
     if cp.get("latency"):
         problems += check_latency(log, cp["latency"])
     if cp.get("framecap"):
@@ -671,6 +673,55 @@ def check_pages(run_dir, chk):
             problems.append(f"{name}: {lit_n} lit pixels in the margins of {os.path.basename(path)}")
     if pages < chk.get("min_pages", 1):
         problems.append(f"{name}: {pages} black pages found (want {chk.get('min_pages', 1)})")
+    return problems
+
+
+def check_snow(run_dir, chk):
+    """A `snow` check (Snowfly Forest's falling snow at 16:9, ROADMAP
+    widescreen): the game spawns its flakes in the 320 columns of the 4:3
+    picture, and the wide pass repeats the ones at an edge in the opposite
+    margin. Flakes move, the margins' other pixels (fog, HUD) hold still, so
+    between consecutive widened shots (hires_N.png, from VBlank `from`, default
+    800) the margin pixels that changed by at least `delta` (default 25) in
+    luma, below the HUD's top rows (y >= `top`, default 36), measure the snow:
+    on average per pair at least `min_left` / `min_right` (default 12 / 20; the
+    right margin also holds the minimap's few animated pixels, ~8 a pair)."""
+    name = chk.get("name", "snow")
+    try:
+        from PIL import Image, ImageChops
+    except ImportError:
+        return [f"{name}: Pillow is not installed (pip install pillow)"]
+    shots = []
+    for path in sorted(glob.glob(os.path.join(run_dir, "shots", "hires_*.png"))):
+        m = re.match(r"hires_(\d+)\.png$", os.path.basename(path))
+        if m and int(m.group(1)) >= chk.get("from", 800):
+            shots.append(path)
+    delta, top = chk.get("delta", 25), chk.get("top", 36)
+    tot, pairs, prev = [0, 0], 0, None
+    for path in shots:
+        img = Image.open(path).convert("L")
+        if img.width <= 320:
+            return [f"{name}: {os.path.basename(path)} is not widened"]
+        if prev is not None and prev.size == img.size:
+            diff = ImageChops.difference(img, prev).point(lambda v: 255 if v >= delta else 0)
+            m0 = (img.width - 320) // 2
+            for i, box in enumerate(((0, top, m0, img.height),
+                                     (img.width - m0, top, img.width, img.height))):
+                px = diff.crop(box)
+                px = px.get_flattened_data() if hasattr(px, "get_flattened_data") else px.getdata()
+                tot[i] += sum(1 for v in px if v)
+            pairs += 1
+        prev = img
+    if pairs < chk.get("min_pairs", 20):
+        return [f"{name}: only {pairs} shot pairs examined (want {chk.get('min_pairs', 20)})"]
+    left, right = tot[0] / pairs, tot[1] / pairs
+    problems = []
+    if left < chk.get("min_left", 12):
+        problems.append(f"{name}: left margin changes {left:.1f} px a pair (snow wants "
+                        f"{chk.get('min_left', 12)})")
+    if right < chk.get("min_right", 20):
+        problems.append(f"{name}: right margin changes {right:.1f} px a pair (snow wants "
+                        f"{chk.get('min_right', 20)})")
     return problems
 
 

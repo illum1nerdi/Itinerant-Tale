@@ -143,7 +143,8 @@ The design held, with one change: the wide picture can't live in the VRAM-shaped
 - Lines and polygons whose vertices the game offsets from GTE output stay 2D.
 
 **Known limits (to fix with later increments):**
-- ~~Popping at the wide edges~~: increment 8 found no 4:3 culling under the squeeze (see Culling); the empty Wine Cellar margins are the void beyond the loaded room (yaw-based hiding still to check). The Snowfly Forest margin seam is fixed (increment 9, full-width layers).
+- ~~Popping at the wide edges~~: increment 8 found no 4:3 culling under the squeeze (see Culling); the empty Wine Cellar margins are the void beyond the loaded room (yaw-based hiding still to check). The Snowfly Forest margin seam is fixed (increment 9, full-width layers).
+- **Snowfly snow in the margins (2026-12-09):** the falling snow is GP0 `62` translucent flat rectangles (1x1 and 2x2, three per flake as a trail) placed by the game in x 0..319, so at 16:9 the margins had none (and flakes in the HUD-corner zones, rows < 34 / < 20, took `hudShift` and left a gap). `GPU::wideRect` now draws such a rectangle (flat, translucent, <= 2x2, 2D, full-screen draw area, not pillarboxed) at its 4:3 place with no shift, and repeats one in the outer margin-width columns of an edge in the opposite margin (the pattern wraps: same density and size, no stretch). Checked by regress `snowfly-snow-16x9` (`tools/regress.py check_snow`: changed margin pixels between consecutive shots, before 0 / 8 a pair left / right, after ~23 / ~29) and unit test `SnowFlakesAtTheEdgesWrapIntoTheMargins`.
 - Framebuffer-textured polygons and VRAM-to-VRAM copies between display buffers still copy 1x VRAM (only sprites copy wide-to-wide); none seen on screen yet.
 - A game that nudges GP1 05 for screen shake would get new slots each time.
 - The margins are cleared only by a fill across the whole buffer; a frame drawn without one keeps older margins.
