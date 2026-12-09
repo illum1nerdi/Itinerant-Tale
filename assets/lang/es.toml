@@ -74,12 +74,8 @@ ratio_2_2 = "2 encendidos + 2 negros"
 [first_boot]
 title = "PRIMER INICIO"
 
-[first_boot.display]
-heading = "Pantalla"
-body1 = "Bienvenido. Unas elecciones antes de empezar; cada una se aplica al instante y todas se pueden cambiar luego en Ajustes."
-body2 = "¿Jugar a pantalla completa o en una ventana? (En el juego, F11 o Alt+Intro lo alterna.)"
-heading_fixed = "Bienvenido"
-body2_fixed = "En este dispositivo el juego siempre ocupa toda la pantalla."
+[first_boot.welcome]
+text = "Bienvenido. Unas elecciones antes de empezar; cada una se aplica al instante y todas se pueden cambiar luego en Ajustes."
 
 [first_boot.scaling]
 heading = "Escala"
@@ -90,20 +86,8 @@ body2 = "Llenar pantalla: la imagen 4:3 tan grande como permita la pantalla. Nin
 heading = "Filtro de pantalla"
 body = "¿Cómo debe verse la imagen? Pasa por cada filtro para verlo en esta pantalla y elige uno."
 
-[first_boot.signal]
-heading = "Señal de vídeo"
-body = "El cable entre la consola y el televisor. RGB es el más limpio; Compuesto y RF añaden el sangrado de color de una tele antigua."
-
 [first_boot.curvature]
-heading = "Filtro de pantalla: curvatura CRT"
-body = "Cuánto se curva el cristal del televisor, de plano (0,0) a muy abombado (1,0)."
 label = "Curvatura"
-
-[first_boot.buttons]
-heading = "Confirmar y cancelar"
-body = "¿Qué botón confirma en los menús? Moderno: el botón de abajo. Original: el botón de la derecha, como en la PS1. Solo cambian los menús; los controles en el juego siguen igual."
-ok = "OK"
-back = "Atrás"
 
 [first_boot.chest]
 heading = "Baúl de almacenaje"
@@ -116,13 +100,7 @@ modern = "Moderno *"
 heading = "Brillo"
 body = "Ajusta hasta que cada símbolo apenas se vea: el oscuro sobre negro, el claro sobre blanco."
 
-[first_boot.volume]
-heading = "Volumen"
-body = "Cuánto suena el juego. Se oye un tono al cambiar el nivel."
-
 [first_boot.done]
-heading = "Listo"
-body = "Todo preparado. Lo elegido aquí queda guardado y se puede cambiar luego en Ajustes, en la pantalla de título."
 start_game = "Empezar el juego"
 
 [game_files]

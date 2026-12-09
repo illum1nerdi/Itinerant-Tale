@@ -74,12 +74,8 @@ ratio_2_2 = "2 hell + 2 dunkel"
 [first_boot]
 title = "ERSTER START"
 
-[first_boot.display]
-heading = "Anzeige"
-body1 = "Willkommen. Ein paar Einstellungen vor dem Spielstart; jede gilt sofort und alle lassen sich später in den Einstellungen ändern."
-body2 = "Im Vollbild oder im Fenster spielen? (Im Spiel wechselt F11 oder Alt+Enter.)"
-heading_fixed = "Willkommen"
-body2_fixed = "Auf diesem Gerät füllt das Spiel immer den Bildschirm."
+[first_boot.welcome]
+text = "Willkommen. Ein paar Einstellungen vor dem Spielstart; jede gilt sofort und alle lassen sich später in den Einstellungen ändern."
 
 [first_boot.scaling]
 heading = "Skalierung"
@@ -90,20 +86,8 @@ body2 = "Bild füllen: das 4:3-Bild so groß, wie der Bildschirm es zulässt. Ke
 heading = "Bildschirmfilter"
 body = "Wie soll das Bild aussehen? Gehe auf einen Filter, um ihn auf diesem Bildschirm zu sehen, und wähle dann einen."
 
-[first_boot.signal]
-heading = "Videosignal"
-body = "Das Kabel zwischen Konsole und Fernseher. RGB ist am saubersten; Composite und HF fügen das Farbverlaufen eines alten Fernsehers hinzu."
-
 [first_boot.curvature]
-heading = "Bildschirmfilter: Röhrenwölbung"
-body = "Wie stark das Glas des Fernsehers gewölbt ist, von flach (0,0) bis stark gerundet (1,0)."
 label = "Wölbung"
-
-[first_boot.buttons]
-heading = "Bestätigen und abbrechen"
-body = "Welche Taste bestätigt in Menüs? Modern: die untere Taste. Original: die rechte Taste, wie bei der PS1. Nur Menüs ändern sich; die Steuerung im Spiel bleibt."
-ok = "OK"
-back = "Zurück"
 
 [first_boot.chest]
 heading = "Lagertruhe"
@@ -116,13 +100,7 @@ modern = "Modern *"
 heading = "Helligkeit"
 body = "Stelle ein, bis jedes Symbol kaum noch sichtbar ist: das dunkle auf Schwarz, das helle auf Weiß."
 
-[first_boot.volume]
-heading = "Lautstärke"
-body = "Wie laut das Spiel läuft. Beim Ändern ertönt ein Ton."
-
 [first_boot.done]
-heading = "Fertig"
-body = "Alles bereit. Alles hier Gewählte ist gespeichert und lässt sich später in den Einstellungen auf dem Titelbildschirm ändern."
 start_game = "Spiel starten"
 
 [game_files]

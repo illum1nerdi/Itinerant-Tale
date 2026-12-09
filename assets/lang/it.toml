@@ -74,12 +74,8 @@ ratio_2_2 = "2 accesi + 2 neri"
 [first_boot]
 title = "PRIMO AVVIO"
 
-[first_boot.display]
-heading = "Schermo"
-body1 = "Benvenuto. Qualche scelta prima di iniziare; ognuna si applica subito e tutte si possono cambiare più tardi nelle Impostazioni."
-body2 = "Giocare a schermo intero o in una finestra? (Nel gioco, F11 o Alt+Invio cambia.)"
-heading_fixed = "Benvenuto"
-body2_fixed = "Su questo dispositivo il gioco riempie sempre lo schermo."
+[first_boot.welcome]
+text = "Benvenuto. Qualche scelta prima di iniziare; ognuna si applica subito e tutte si possono cambiare più tardi nelle Impostazioni."
 
 [first_boot.scaling]
 heading = "Scala"
@@ -90,20 +86,8 @@ body2 = "Riempi schermo: l'immagine 4:3 grande quanto lo schermo consente. Nessu
 heading = "Filtro schermo"
 body = "Come deve apparire l'immagine? Passa su ciascun filtro per vederlo su questo schermo, poi scegline uno."
 
-[first_boot.signal]
-heading = "Segnale video"
-body = "Il cavo tra console e TV. RGB è il più pulito; Composito e RF aggiungono le sbavature di colore di una vecchia TV."
-
 [first_boot.curvature]
-heading = "Filtro schermo: curvatura CRT"
-body = "Quanto è curvo il vetro della TV, da piatto (0,0) a molto bombato (1,0)."
 label = "Curvatura"
-
-[first_boot.buttons]
-heading = "Conferma e annulla"
-body = "Quale tasto conferma nei menu? Moderno: il tasto in basso. Originale: il tasto a destra, come sulla PS1. Cambiano solo i menu; i comandi di gioco restano uguali."
-ok = "OK"
-back = "Indietro"
 
 [first_boot.chest]
 heading = "Baule"
@@ -116,13 +100,7 @@ modern = "Moderno *"
 heading = "Luminosità"
 body = "Regola finché ogni simbolo è appena visibile: quello scuro sul nero, quello chiaro sul bianco."
 
-[first_boot.volume]
-heading = "Volume"
-body = "Quanto forte suona il gioco. Un tono suona quando cambia il livello."
-
 [first_boot.done]
-heading = "Pronto"
-body = "Tutto fatto. Quanto scelto qui è salvato e si può cambiare più tardi dalle Impostazioni nella schermata del titolo."
 start_game = "Avvia il gioco"
 
 [game_files]

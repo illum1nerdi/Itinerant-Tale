@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <gtest/gtest.h>
 #include <runtime/gpu/screen_filter.h>
+#include <runtime/gpu/widescreen.h>
 #include <runtime/input/input.h>
 #include <runtime/ui/first_boot.h>
 #include <runtime/ui/first_boot_stills.h>
@@ -108,16 +109,37 @@ TEST(MenuText, EveryScreenFitsInEveryLanguage) {
         ADD_FAILURE() << code << " " << what << ": " << p;
       }
     };
-    // First Boot: through every page (the CRT filter picked, so Curvature shows).
-    FirstBootMenu fb(FirstBootChoices{});
-    for (int step = 0; step < 14 && !fb.finished(); ++step) {
-      check(fb.view(icons, nullptr, ""), "first boot " + std::to_string(step));
-      if (step == 2)
-        for (int i = 0; i < 4; ++i)
-          fb.handle(Action::Down); // CRT TV
-      else
-        fb.handle(Action::Down);
-      fb.handle(Action::Confirm);
+    // First Boot: every page, with the CRT filter picked (so the curvature row
+    // shows), each widest aspect, and every row under the cursor.
+    for (int aspect : {0, 3}) {
+      FirstBootChoices init;
+      init.aspect = aspect;
+      FirstBootMenu fb(init);
+      for (int step = 0; step < 14 && !fb.finished(); ++step) {
+        const int rows = static_cast<int>(fb.view(icons, nullptr, "").rows.size());
+        for (int r = 0; r < rows; ++r) {
+          check(fb.view(icons, nullptr, ""), "first boot " + std::to_string(step));
+          fb.handle(Action::Down);
+        }
+        if (fb.page() == Page::Filter && !fb.chosen().filter) {
+          fb.handle(Action::Down);
+          for (int i = 0; i < 3; ++i)
+            fb.handle(Action::Down);
+          fb.handle(Action::Confirm); // CRT TV
+          const int n = static_cast<int>(fb.view(icons, nullptr, "").rows.size());
+          for (int r = 0; r < n; ++r) {
+            check(fb.view(icons, nullptr, ""), "first boot crt");
+            fb.handle(Action::Down);
+          }
+        }
+        // Down to the last row (Continue / Start), then Confirm.
+        for (int i = 0; i < 12 && fb.view(icons, nullptr, "").rows[fb.cursor() < 0 ? 0 : fb.cursor()].kind !=
+                                      Row::Kind::Action &&
+                          fb.page() != Page::Chest;
+             ++i)
+          fb.handle(Action::Down);
+        fb.handle(Action::Confirm);
+      }
     }
     // Settings: every row of every category, with the long values showing.
     for (int variant = 0; variant < 3; ++variant) {
@@ -210,102 +232,209 @@ namespace {
 FirstBootMenu fresh() { return FirstBootMenu(FirstBootChoices{}); }
 } // namespace
 
+namespace {
+// Moves the cursor onto row `row` of the current page.
+void goTo(FirstBootMenu &m, int row) {
+  for (int i = 0; i < 20 && m.cursor() != row; ++i)
+    m.handle(Action::Down);
+  ASSERT_EQ(m.cursor(), row);
+}
+// Scaling -> Filter (cursor on Continue, Confirm).
+void toFilter(FirstBootMenu &m) {
+  goTo(m, 3); // Continue
+  m.handle(Action::Confirm);
+  ASSERT_EQ(m.page(), Page::Filter);
+}
+} // namespace
+
+TEST(FirstBoot, TheFlowIsFourPagesInOrder) {
+  auto m = fresh();
+  EXPECT_EQ(m.pageCount(), 4);
+  EXPECT_EQ(m.page(), Page::Scaling);
+  EXPECT_EQ(m.pageNumber(), 1);
+  toFilter(m);
+  EXPECT_EQ(m.pageNumber(), 2);
+  m.handle(Action::Down); // Sharp pixels
+  m.handle(Action::Confirm);
+  goTo(m, 6); // Continue (no curvature row without CRT)
+  m.handle(Action::Confirm);
+  EXPECT_EQ(m.page(), Page::Chest);
+  EXPECT_EQ(m.pageNumber(), 3);
+  m.handle(Action::Confirm); // Classic
+  EXPECT_EQ(m.page(), Page::Calibration);
+  EXPECT_EQ(m.pageNumber(), 4);
+  EXPECT_EQ(m.pageNumber(), m.pageCount());
+  m.handle(Action::Back);
+  EXPECT_EQ(m.page(), Page::Chest);
+}
+
+TEST(FirstBoot, ScalingPageCarriesTheWelcomeLine) {
+  auto m = fresh();
+  const View v = m.view({}, nullptr, "");
+  ASSERT_FALSE(v.body.empty());
+  EXPECT_EQ(v.body[0], tr("first_boot.welcome.text"));
+  EXPECT_EQ(v.heading, tr("first_boot.scaling.heading"));
+  EXPECT_EQ(v.rows[0].label, tr("video.scaling.integer"));
+  EXPECT_EQ(v.rows[1].label, tr("video.scaling.fill"));
+}
+
 TEST(FirstBoot, FilterPageHasNothingPreselected) {
   auto m = fresh();
-  m.handle(Action::Confirm); // display: full screen
-  m.handle(Action::Confirm); // scaling: integer
-  ASSERT_EQ(m.page(), Page::Filter);
+  toFilter(m);
   EXPECT_EQ(m.cursor(), -1);
   EXPECT_FALSE(m.live().filter.has_value());
   m.handle(Action::Confirm); // nothing under the cursor: stays
   EXPECT_EQ(m.page(), Page::Filter);
   for (const auto &r : m.view({}, nullptr, "").rows)
     EXPECT_FALSE(r.marked) << r.label;
+  // Continue is not offered until a filter is picked.
+  const auto rows = m.view({}, nullptr, "").rows;
+  EXPECT_FALSE(rows.back().enabled);
+  EXPECT_EQ(rows.back().kind, Row::Kind::Action);
 }
 
 TEST(FirstBoot, CursorPreviewsLiveAndBackRestores) {
   auto m = fresh();
-  m.handle(Action::Down); // scaling? no: display page, onto Window
-  EXPECT_EQ(m.live().windowMode, ps1::gpu::WindowMode::Fullscreen); // not previewed
-  m.handle(Action::Up);
-  m.handle(Action::Confirm);
-  ASSERT_EQ(m.page(), Page::Scaling);
   m.handle(Action::Down);
   EXPECT_EQ(m.live().scaling, ps1::gpu::Scaling::Fit);       // previewed
   EXPECT_EQ(m.chosen().scaling, ps1::gpu::Scaling::Integer); // not chosen
-  m.handle(Action::Back);
-  EXPECT_EQ(m.page(), Page::Display);
+  m.handle(Action::Up);
   EXPECT_EQ(m.live().scaling, ps1::gpu::Scaling::Integer);
-}
-
-// Android: the first page only welcomes (no window choice, no F11 wording)
-// and leaves the window mode alone.
-TEST(FirstBoot, FixedScreenDisplayPageHasNoChoice) {
-  FirstBootChoices init;
-  init.windowMode = ps1::gpu::WindowMode::Windowed;
-  FirstBootMenu m(init, /*fixedScreen=*/true);
-  ASSERT_EQ(m.page(), Page::Display);
-  const View v = m.view({}, nullptr, "");
-  ASSERT_EQ(v.rows.size(), 1u);
-  EXPECT_EQ(v.rows[0].kind, Row::Kind::Action);
-  for (const std::string &b : v.body)
-    EXPECT_EQ(b.find("F11"), std::string::npos) << b;
-  EXPECT_EQ(m.cursor(), 0);
-  m.handle(Action::Confirm);
+  toFilter(m);
+  m.handle(Action::Down);
+  EXPECT_EQ(m.live().filter, ScreenFilter::None);
+  m.handle(Action::Back);
   EXPECT_EQ(m.page(), Page::Scaling);
-  EXPECT_EQ(m.chosen().windowMode, ps1::gpu::WindowMode::Windowed);
+  EXPECT_FALSE(m.live().filter.has_value());
 }
 
-TEST(FirstBoot, CurvatureOnlyWithCrt) {
+// Aspect ratio: a picker under the Scaling choices, the same values and words
+// as Settings > Video's Aspect row (4:3 / 16:9 / 16:10 / 21:9).
+TEST(FirstBoot, AspectPickerUsesTheSettingsValues) {
   auto m = fresh();
-  m.handle(Action::Confirm);
-  m.handle(Action::Confirm);
-  const int count = m.pageCount();
-  EXPECT_EQ(count, 10);
-  EXPECT_EQ(m.pageNumber(), 3);
-  for (int i = 0; i < 4; ++i) // onto "CRT TV" (index 3)
-    m.handle(Action::Down);
+  const char *want[] = {"4:3", "16:9", "16:10", "21:9"};
+  View v = m.view({}, nullptr, "");
+  ASSERT_EQ(v.rows.size(), 4u);
+  EXPECT_EQ(v.rows[2].kind, Row::Kind::Picker);
+  EXPECT_EQ(v.rows[2].label, tr("settings.label.aspect"));
+  EXPECT_FALSE(v.rows[2].canLeft);
+  goTo(m, 2);
+  for (int i = 0; i < 4; ++i) {
+    v = m.view({}, nullptr, "");
+    EXPECT_EQ(v.rows[2].value, tr("settings.value.aspect", {{"value", std::string(want[i])},
+                                                              {"note", std::string()}}))
+        << i;
+    EXPECT_EQ(m.chosen().aspect, i);
+    EXPECT_EQ(ps1::gpu::aspectName(static_cast<ps1::gpu::AspectRatio>(i)), std::string(want[i]));
+    m.handle(Action::Right);
+    EXPECT_TRUE(m.takeSaveRequest());
+  }
+  EXPECT_EQ(m.chosen().aspect, 3); // clamped, never beyond 21:9
+  EXPECT_FALSE(m.view({}, nullptr, "").rows[2].canRight);
+  m.handle(Action::Left);
+  EXPECT_EQ(m.chosen().aspect, 2);
+  EXPECT_EQ(m.page(), Page::Scaling); // the picker never advances the page
+}
+
+TEST(FirstBoot, AspectPreviewShowsTheChosenShape) {
+  auto m = fresh();
+  auto lit = [](const Canvas &c) { // the frame's extent: non-background columns
+    int lo = c.w, hi = -1;
+    for (int y = 100; y < 110; ++y)
+      for (int x = 0; x < c.w; ++x) {
+        const Rgb p = c.at(x, y);
+        if (p.r || p.g || p.b) {
+          lo = std::min(lo, x);
+          hi = std::max(hi, x);
+        }
+      }
+    return hi - lo;
+  };
+  Canvas a, b;
+  a.clear({0, 0, 0});
+  b.clear({0, 0, 0});
+  m.view({}, nullptr, "").preview(a, 20, 90, 132, 84);
+  goTo(m, 2);
+  for (int i = 0; i < 3; ++i)
+    m.handle(Action::Right); // 21:9
+  m.view({}, nullptr, "").preview(b, 20, 90, 132, 84);
+  EXPECT_GT(lit(b), lit(a));            // the wide frame is wider...
+  EXPECT_NE(a.rgb, b.rgb);
+  Canvas wide;
+  wide.clear({0, 0, 0});
+  ps1::ui::drawAspectPreview(wide, 0, 0, 132, 84, 560);
+  bool gold = false; // ...with the 4:3 middle marked in gold
+  for (int y = 0; y < 84; ++y)
+    for (int x = 0; x < 132; ++x)
+      gold = gold || (wide.at(x, y).r == 236 && wide.at(x, y).g == 206 && wide.at(x, y).b == 128);
+  EXPECT_TRUE(gold);
+  // 4:3 draws no gold lines (nothing extra to mark).
+  Canvas flat;
+  flat.clear({0, 0, 0});
+  ps1::ui::drawAspectPreview(flat, 0, 0, 132, 84, 320);
+  for (int y = 0; y < 84; ++y)
+    for (int x = 0; x < 132; ++x)
+      EXPECT_FALSE(flat.at(x, y).r == 236 && flat.at(x, y).g == 206 && flat.at(x, y).b == 128);
+}
+
+// The filter page also carries the signal picker (left/right through the 5
+// signals) and, with CRT chosen, the curvature picker.
+TEST(FirstBoot, FilterPageHoldsSignalAndCurvature) {
+  auto m = fresh();
+  toFilter(m);
+  View v = m.view({}, nullptr, "");
+  ASSERT_EQ(v.rows.size(), 7u); // 5 filters, signal, Continue
+  EXPECT_EQ(v.rows[5].kind, Row::Kind::Picker);
+  EXPECT_EQ(v.rows[5].label, tr("preview.signal"));
+  EXPECT_EQ(v.rows[5].value, tr("video.signal.rgb"));
+  for (int i = 0; i < 4; ++i)
+    m.handle(Action::Down); // onto "CRT TV" (index 3)
   EXPECT_EQ(m.live().filter, ScreenFilter::Crt);
   m.handle(Action::Confirm);
   EXPECT_TRUE(m.takeSaveRequest());
   EXPECT_EQ(m.chosen().filter, ScreenFilter::Crt);
-  // Curvature follows the filter page as its second step: same number, and
-  // the count doesn't move.
-  ASSERT_EQ(m.page(), Page::Curvature);
-  EXPECT_EQ(m.pageCount(), count);
-  EXPECT_EQ(m.pageNumber(), 3);
+  EXPECT_EQ(m.page(), Page::Filter); // a pick stays on the page
+  v = m.view({}, nullptr, "");
+  ASSERT_EQ(v.rows.size(), 8u); // + the curvature row
+  EXPECT_EQ(v.rows[6].label, tr("first_boot.curvature.label"));
+  EXPECT_EQ(v.rows[7].kind, Row::Kind::Action);
+  // Signal: all five, left and right, clamped at the ends.
+  const char *ids[] = {"video.signal.rgb", "video.signal.component", "video.signal.svideo",
+                       "video.signal.composite", "video.signal.rf"};
+  goTo(m, 5);
+  for (int i = 0; i < 5; ++i) {
+    EXPECT_EQ(m.view({}, nullptr, "").rows[5].value, tr(ids[i])) << i;
+    EXPECT_EQ(m.live().signal, m.chosen().signal);
+    m.handle(Action::Right);
+  }
+  EXPECT_EQ(m.chosen().signal, ps1::gpu::VideoSignal::Rf);
+  EXPECT_FALSE(m.view({}, nullptr, "").rows[5].canRight);
+  m.handle(Action::Left);
+  EXPECT_EQ(m.live().signal, ps1::gpu::VideoSignal::Composite); // live preview
+  // Curvature.
+  goTo(m, 6);
   m.handle(Action::Right);
   EXPECT_FLOAT_EQ(m.chosen().crtCurvature, 0.1f);
-  m.handle(Action::Down);
-  m.handle(Action::Confirm); // Continue
-  EXPECT_EQ(m.page(), Page::Signal);
-  EXPECT_EQ(m.pageNumber(), 4);
-  m.handle(Action::Back);
-  EXPECT_EQ(m.page(), Page::Curvature);
-  m.handle(Action::Back);
-  EXPECT_EQ(m.page(), Page::Filter);
-  m.handle(Action::Down); // Handheld LCD: no curvature step
+  EXPECT_FLOAT_EQ(m.live().crtCurvature, 0.1f);
+  // Another filter: the curvature row goes away.
+  goTo(m, 4);
   m.handle(Action::Confirm);
-  EXPECT_EQ(m.page(), Page::Signal);
-  EXPECT_EQ(m.pageNumber(), 4);
-  EXPECT_EQ(m.pageCount(), count);
+  EXPECT_EQ(m.chosen().filter, ScreenFilter::Lcd);
+  EXPECT_EQ(m.view({}, nullptr, "").rows.size(), 7u);
+  // Continue now works.
+  goTo(m, 6);
   m.handle(Action::Confirm);
-  EXPECT_EQ(m.page(), Page::Buttons);
+  EXPECT_EQ(m.page(), Page::Chest);
 }
 
-TEST(FirstBoot, WalksToTheEndAndFinishes) {
+TEST(FirstBoot, StartTheGameFinishes) {
   auto m = fresh();
-  m.handle(Action::Confirm); // display
-  m.handle(Action::Confirm); // scaling
-  m.handle(Action::Down);    // filter: Sharp pixels
+  toFilter(m);
+  m.handle(Action::Down); // Sharp pixels
   m.handle(Action::Confirm);
   EXPECT_EQ(m.chosen().filter, ScreenFilter::None);
-  m.handle(Action::Confirm); // signal: RGB (no curvature page)
-  ASSERT_EQ(m.page(), Page::Buttons);
-  EXPECT_EQ(m.cursor(), 0); // Modern preselected
-  m.handle(Action::Down);
+  goTo(m, 6);
   m.handle(Action::Confirm);
-  EXPECT_FALSE(m.chosen().confirmModern);
   ASSERT_EQ(m.page(), Page::Chest);
   EXPECT_EQ(m.view({}, nullptr, "").footnote,
             "* A savegame using a Modern chest can't be exported to other versions of the game.");
@@ -318,119 +447,43 @@ TEST(FirstBoot, WalksToTheEndAndFinishes) {
   m.handle(Action::Down);
   m.handle(Action::Left);
   EXPECT_FLOAT_EQ(m.chosen().gamma, 0.9f);
-  m.handle(Action::Confirm);
-  ASSERT_EQ(m.page(), Page::Volume);
-  m.handle(Action::Right);
-  EXPECT_EQ(m.chosen().volumePercent, 60);
-  EXPECT_TRUE(m.takeToneRequest());
-  EXPECT_FALSE(m.takeToneRequest());
-  m.handle(Action::Confirm);
-  ASSERT_EQ(m.page(), Page::Controller);
-  m.handle(Action::Confirm);
-  ASSERT_EQ(m.page(), Page::Done);
-  EXPECT_EQ(m.pageNumber(), m.pageCount());
+  const View v = m.view({}, nullptr, "");
+  ASSERT_EQ(v.rows.size(), 3u);
+  EXPECT_EQ(v.rows[2].kind, Row::Kind::Action);
+  EXPECT_EQ(v.rows[2].label, tr("first_boot.done.start_game"));
+  m.handle(Action::Confirm); // on gamma: a value, no advance
   EXPECT_FALSE(m.finished());
-  m.handle(Action::Confirm);
+  m.handle(Action::Down);
+  EXPECT_EQ(m.view({}, nullptr, "").prompts.back().label == tr("prompt.back"), true);
+  m.handle(Action::Confirm); // Start the game
   EXPECT_TRUE(m.finished());
+  EXPECT_EQ(m.chosen().aspect, 0);
 }
 
-namespace {
-// The pad icons the host hands over: every button, named by its role.
-FirstBootIcons padIcons() {
-  namespace in = ps1::input;
-  FirstBootIcons i;
-  i.pad = {{in::BTN_CROSS, "face_bottom"}, {in::BTN_CIRCLE, "face_right"},
-           {in::BTN_SQUARE, "face_left"},  {in::BTN_TRIANGLE, "face_top"},
-           {in::BTN_L1, "l1"},             {in::BTN_R1, "r1"},
-           {in::BTN_L2, "l2"},             {in::BTN_R2, "r2"},
-           {in::BTN_START, "start"},       {in::BTN_SELECT, "select"}};
-  return i;
-}
-FirstBootMenu atController() {
-  auto m = fresh();
-  for (int i = 0; i < 20 && m.page() != Page::Controller; ++i) {
-    if (m.page() == Page::Filter)
-      m.handle(Action::Down); // nothing is preselected there
-    m.handle(Action::Confirm);
-  }
-  return m;
-}
-} // namespace
-
-// The Display and Scaling pages offer the same options, in the same words,
-// as Settings > Video (shared string ids), and Scaling's Fill is Fit.
-TEST(FirstBoot, DisplayAndScalingRowsUseTheSettingsWords) {
-  auto m = fresh();
-  View v = m.view({}, nullptr, "");
-  ASSERT_EQ(v.rows.size(), 2u);
-  EXPECT_EQ(v.rows[0].label, tr("video.display.fullscreen"));
-  EXPECT_EQ(v.rows[1].label, tr("video.display.window"));
+TEST(FirstBoot, DroppedPagesKeepTheirChoices) {
+  FirstBootChoices init;
+  init.windowMode = ps1::gpu::WindowMode::Windowed;
+  init.confirmModern = false;
+  init.volumePercent = 70;
+  FirstBootMenu m(init);
+  toFilter(m);
+  m.handle(Action::Down);
   m.handle(Action::Confirm);
-  v = m.view({}, nullptr, "");
-  ASSERT_EQ(v.rows.size(), 2u);
-  EXPECT_EQ(v.rows[0].label, tr("video.scaling.integer"));
-  EXPECT_EQ(v.rows[1].label, tr("video.scaling.fill"));
-}
-
-TEST(FirstBoot, ControllerPageReportsThePadAndItsFamily) {
-  auto m = atController();
-  EXPECT_TRUE(m.capturesButtons());
-  EXPECT_EQ(m.pageNumber(), m.pageCount() - 1);
-  View v = m.view(padIcons(), nullptr, "xbox");
-  ASSERT_GE(v.body.size(), 2u);
-  EXPECT_NE(v.body[0].find("No controller"), std::string::npos) << v.body[0];
-  ControllerInfo info;
-  info.present = true;
-  info.name = "8BitDo Pro 2";
-  info.family = "xbox";
-  m.setController(info);
-  v = m.view(padIcons(), nullptr, "xbox");
-  EXPECT_NE(v.body[0].find("8BitDo Pro 2"), std::string::npos) << v.body[0];
-  EXPECT_NE(v.body[0].find("Xbox"), std::string::npos) << v.body[0];
-  info.family = "playstation";
-  m.setController(info);
-  EXPECT_NE(m.view(padIcons(), nullptr, "playstation").body[0].find("PlayStation"),
-            std::string::npos);
-  // Nothing on the page needs a pad: the keyboard's Enter (Confirm) and Esc
-  // (Back) work, and the layout fits.
-  EXPECT_TRUE(layoutProblems(v).empty());
-  m.handle(Action::Back);
-  EXPECT_EQ(m.page(), Page::Volume);
-}
-
-TEST(FirstBoot, ControllerPageLightsHeldButtons) {
-  namespace in = ps1::input;
-  auto m = atController();
-  Canvas idle, held;
-  idle.clear({0, 0, 0});
-  held.clear({0, 0, 0});
-  const View v = m.view(padIcons(), nullptr, "xbox");
-  ASSERT_TRUE(v.preview);
-  v.preview(idle, 20, 100, 280, 70);
-  m.setHeld(in::BTN_CROSS | in::BTN_L1);
-  EXPECT_EQ(m.held(), in::BTN_CROSS | in::BTN_L1);
-  m.view(padIcons(), nullptr, "xbox").preview(held, 20, 100, 280, 70);
-  EXPECT_NE(idle.rgb, held.rgb); // the pressed buttons light up
-  m.setHeld(0);
-  Canvas again;
-  again.clear({0, 0, 0});
-  m.view(padIcons(), nullptr, "xbox").preview(again, 20, 100, 280, 70);
-  EXPECT_EQ(idle.rgb, again.rgb);
-}
-
-TEST(FirstBoot, ControllerPageFallsBackToTextWithoutIcons) {
-  auto m = atController();
-  m.setHeld(ps1::input::BTN_START);
-  Canvas c;
-  c.clear({0, 0, 0});
-  m.view(padIcons(), nullptr, "xbox").preview(c, 20, 100, 280, 70); // no atlas: no crash
-  EXPECT_EQ(m.view(padIcons(), nullptr, "xbox").prompts.size(), 1u);
+  goTo(m, 6);
+  m.handle(Action::Confirm);
+  m.handle(Action::Confirm);
+  goTo(m, 2);
+  m.handle(Action::Confirm);
+  ASSERT_TRUE(m.finished());
+  EXPECT_EQ(m.chosen().windowMode, ps1::gpu::WindowMode::Windowed);
+  EXPECT_FALSE(m.chosen().confirmModern);
+  EXPECT_EQ(m.chosen().volumePercent, 70);
 }
 
 TEST(FirstBoot, BackOnTheFirstPageStays) {
   auto m = fresh();
   m.handle(Action::Back);
-  EXPECT_EQ(m.page(), Page::Display);
+  EXPECT_EQ(m.page(), Page::Scaling);
   EXPECT_FALSE(m.finished());
 }
 
@@ -444,6 +497,7 @@ TEST(FirstBoot, PromptsUseTheGivenIcons) {
   const View first = m.view(icons, nullptr, "playstation");
   ASSERT_EQ(first.prompts.size(), 1u); // no Back on the first page
   EXPECT_EQ(first.prompts[0].icons[0], "face_bottom");
+  goTo(m, 3);
   m.handle(Action::Confirm);
   const View second = m.view(icons, nullptr, "playstation");
   ASSERT_EQ(second.prompts.size(), 2u);
@@ -471,9 +525,9 @@ TEST(FirstBoot, L2R2FlipStillsAndTheChoiceStaysAcrossPages) {
   const auto stills = flatStills();
   auto m = fresh();
   m.setStills(&stills);
-  m.handle(Action::NextStill); // the Display page has no preview: no change
+  m.handle(Action::NextStill); // the Scaling page shows the aspect shape: no change
   EXPECT_EQ(m.still(), 0);
-  m.handle(Action::Confirm); // to Scaling
+  toFilter(m);
   EXPECT_TRUE(m.showsStill());
   m.handle(Action::NextStill);
   EXPECT_EQ(m.still(), 1);
@@ -489,15 +543,19 @@ TEST(FirstBoot, L2R2FlipStillsAndTheChoiceStaysAcrossPages) {
   ASSERT_NE(it, v.prompts.end());
   EXPECT_EQ(it->icons[0], "l2");
   EXPECT_EQ(it->icons[1], "r2");
-  m.handle(Action::Confirm); // to Filter: the same still
-  ASSERT_EQ(m.page(), Page::Filter);
+  m.handle(Action::Down);    // Sharp pixels
+  m.handle(Action::Confirm);
+  goTo(m, 6);
+  m.handle(Action::Confirm); // to the chest page, then Brightness: the same still
+  m.handle(Action::Confirm);
+  ASSERT_EQ(m.page(), Page::Calibration);
   EXPECT_EQ(m.still(), 2);
   // The preview draws the still itself.
   Canvas c;
   c.clear({0, 0, 0});
   const View fv = m.view(icons, nullptr, "playstation");
   ASSERT_TRUE(fv.preview);
-  EXPECT_EQ(fv.previewW, kStillW + 4);
+  EXPECT_EQ(fv.previewW, 124); // the brightness page keeps room for its value rows
   drawView(c, fv, IconAtlas{}, "playstation");
   bool found = false;
   for (size_t i = 0; i + 2 < c.rgb.size(); i += 3)
@@ -507,7 +565,7 @@ TEST(FirstBoot, L2R2FlipStillsAndTheChoiceStaysAcrossPages) {
 
 TEST(FirstBoot, WithoutStillsTheProceduralSceneStays) {
   auto m = fresh();
-  m.handle(Action::Confirm);
+  toFilter(m);
   EXPECT_FALSE(m.showsStill());
   m.handle(Action::NextStill);
   EXPECT_EQ(m.still(), 0);

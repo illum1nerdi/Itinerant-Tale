@@ -1603,6 +1603,7 @@ static ps1::ui::FirstBootChoices currentChoices() {
     c.filter = fs.current();
   c.signal = fs.currentSignal();
   c.crtCurvature = fs.crtCurvature.load(std::memory_order_relaxed);
+  c.aspect = fs.aspectRatio.load(std::memory_order_relaxed);
   c.confirmModern = g_bindings.confirmSwap;
   c.chestModern = g_chestLimits == "modern";
   c.brightness = fs.brightness.load(std::memory_order_relaxed);
@@ -1635,6 +1636,7 @@ static void applyChoices(const ps1::ui::FirstBootChoices &c, const ChoicesOrigin
       fmt::print("[display] {}\n", ps1::gpu::windowModeName(c.windowMode));
   }
   fs.setScaling(c.scaling);
+  fs.aspectRatio.store(c.aspect, std::memory_order_relaxed); // applied when First Boot ends
   fs.set(c.filter.value_or(origin.filter));
   fs.setSignal(c.signal);
   fs.crtCurvature.store(c.crtCurvature, std::memory_order_relaxed);
@@ -1660,6 +1662,9 @@ static void storeChoices(const ps1::ui::FirstBootChoices &c,
     g_settings.set("display", "scaling", std::string(ps1::gpu::scalingName(c.scaling)));
   if (c.filter && (c.filter != before.filter))
     g_settings.set("display", "filter", std::string(ps1::gpu::screenFilterName(*c.filter)));
+  if (c.aspect != before.aspect)
+    g_settings.set("display", "aspect_ratio",
+                   std::string(ps1::gpu::aspectName(static_cast<ps1::gpu::AspectRatio>(c.aspect))));
   if (c.signal != before.signal)
     g_settings.set("display", "signal", std::string(ps1::gpu::videoSignalName(c.signal)));
   if (c.crtCurvature != before.crtCurvature)
@@ -2453,8 +2458,6 @@ static bool runFirstBoot(ps1::gpu::Presenter &renderer,
       saved = fb.chosen();
       saveSettingsFile();
     }
-    if (fb.takeToneRequest())
-      startPreviewTone();
   };
   menu.finished = [&] {
     if (page && page->quit())
@@ -2464,11 +2467,6 @@ static bool runFirstBoot(ps1::gpu::Presenter &renderer,
     return !firstBoot || fb.finished();
   };
   menu.confirmModern = [&] { return fb.chosen().confirmModern; };
-  menu.capturesButtons = [&] { return !onFilesPage() && fb.capturesButtons(); };
-  menu.pad = [&](const ps1::ui::ControllerInfo &info, uint16_t held) {
-    fb.setController(info);
-    fb.setHeld(held);
-  };
   menu.apply = [&](bool scripted) {
     scriptedMenu = scripted;
     applyChoices(fb.live(), origin, !scripted);
@@ -5110,6 +5108,18 @@ int main(int argc, char *argv[]) {
         renderer.destroy();
         SDL_Quit();
         return 0;
+      }
+    }
+    if (showFirstBoot && !std::getenv("PS1_ASPECT")) {
+      // The aspect chosen on First Boot starts with the game: the guest has
+      // not run yet, so the wide buffers and the GTE squeeze can still be set.
+      const auto a = static_cast<ps1::gpu::AspectRatio>(
+          ps1::gpu::filterSettings().aspectRatio.load(std::memory_order_relaxed));
+      if (a != ps1::gpu::widescreen()) {
+        ps1::gpu::setWidescreen(a);
+        gpu.setWidescreen(ps1::gpu::wideWidth());
+        fmt::print("[display] aspect ratio {} ({} wide) from First Boot\n", ps1::gpu::aspectName(a),
+                   ps1::gpu::wideWidth());
       }
     }
     if (!showFirstBoot && !gate.done) {
