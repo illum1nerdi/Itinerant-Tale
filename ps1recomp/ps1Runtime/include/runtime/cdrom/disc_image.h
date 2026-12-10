@@ -107,6 +107,14 @@ public:
   // (XA audio / STR) sectors are missing or wrong.
   bool cooked() const { return cooked_; }
 
+  // Read-ahead counters (CHD with its worker thread; zeros elsewhere).
+  struct ReadAheadStats {
+    uint64_t hits = 0;       // hunks taken from the prefetch
+    uint64_t misses = 0;     // hunks decoded synchronously
+    uint64_t prefetched = 0; // prefetches requested
+  };
+  virtual ReadAheadStats readAheadStats() const { return {}; }
+
   virtual bool hasSubchannel() const { return false; }
   // 96 bytes, CloneCD order (P, Q, R..W, 12 bytes each, deinterleaved).
   virtual bool readSubchannel(uint32_t /*lba*/, uint8_t * /*out96*/) {

@@ -12,9 +12,14 @@
 #include "runtime/cdrom/image_stream.h"
 #include "runtime/cdrom/disc_image.h"
 
+#include <algorithm>
+#include <condition_variable>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <fmt/format.h>
+#include <mutex>
+#include <thread>
 #include <vector>
 
 extern "C" {
@@ -59,6 +64,7 @@ bool parseType(const char *s, ChdType &t) {
 class ChdImage : public DiscImage {
 public:
   ~ChdImage() override {
+    stopWorker();
     if (chd_)
       chd_close(chd_);
     if (fp_)
@@ -94,7 +100,19 @@ public:
     }
     framesPerHunk_ = hunkBytes_ / CD_FRAME_SIZE;
     totalHunks_ = h->totalhunks;
-    hunk_.resize(hunkBytes_);
+    {
+      // PS1_CD_THREAD=0 keeps every chd_read inline on the calling thread
+      // and, with PS1_CD_SLOTS=1, the one-hunk cache this reader used to have
+      // (both for A/B runs).
+      const char *e = std::getenv("PS1_CD_THREAD");
+      threaded_ = !(e && e[0] == '0');
+      uint32_t n = kSlots;
+      if (const char *sl = std::getenv("PS1_CD_SLOTS"))
+        n = std::clamp<uint32_t>(uint32_t(std::atoi(sl)), 1, 16);
+      slots_.resize(n);
+      for (auto &s : slots_)
+        s.data.resize(hunkBytes_);
+    }
 
     uint32_t lba = 0, chdFrame = 0;
     for (uint32_t i = 0; i < 99; ++i) {
@@ -179,6 +197,8 @@ public:
     }
     totalSectors_ = lba;
     format_ = "CHD";
+    if (threaded_)
+      startWorker();
     files_.push_back(name);
     for (const auto &t : chdTracks_)
       if (t.type == ChdType::Mode1 || t.type == ChdType::Mode2Form1) {
@@ -240,6 +260,11 @@ public:
 
   bool hasSubchannel() const override { return hasSub_; }
 
+  ReadAheadStats readAheadStats() const override {
+    std::lock_guard<std::mutex> lk(mu_);
+    return stats_;
+  }
+
   bool readSubchannel(uint32_t lba, uint8_t *out) override {
     const uint8_t *frame;
     const ChdTrack *t = locate(lba, frame);
@@ -278,26 +303,166 @@ private:
         readFailed_ = true;
         return nullptr;
       }
-      if (hunk != cachedHunk_) {
-        if (chd_read(chd_, hunk, hunk_.data()) != CHDERR_NONE) {
-          cachedHunk_ = ~0u;
-          readFailed_ = true;
-          return nullptr;
-        }
-        cachedHunk_ = hunk;
+      const uint8_t *data = loadHunk(hunk);
+      if (!data) {
+        readFailed_ = true;
+        return nullptr;
       }
-      frame = hunk_.data() + size_t(f % framesPerHunk_) * CD_FRAME_SIZE;
+      frame = data + size_t(f % framesPerHunk_) * CD_FRAME_SIZE;
       return &t;
     }
     return nullptr;
   }
 
+  // The decoded bytes of `hunk`, or nullptr if it can't be read.  Game
+  // thread only (slots_, tick_ and the slot bookkeeping belong to it).
+  //
+  // A small LRU of decoded hunks (kSlots; one in the legacy inline mode):
+  // the guest alternates between two streams a couple of hunks apart (the
+  // data read and a second stream), which thrashes a one-hunk cache.
+  //
+  // Threaded mode: a worker decodes the hunk after each newly loaded one
+  // into pre_ while the game consumes the current ones.  chd_read (libchdr is
+  // not thread-safe) is only ever called holding chdMu_, by the worker or,
+  // on a miss, by the game thread itself once the worker's in-flight decode
+  // (if any) has finished.  The bytes are the same whichever thread decoded
+  // them, and nothing about guest timing depends on when the decode ran.
+  const uint8_t *loadHunk(uint32_t hunk) {
+    ++tick_;
+    for (auto &sl : slots_)
+      if (sl.id == hunk) {
+        sl.used = tick_;
+        return sl.data.data();
+      }
+    // A hunk just after one we hold is a stream continuing; a seek is not.
+    bool stream = true;
+    if (threaded_) {
+      stream = false;
+      bool any = false;
+      for (const auto &sl : slots_) {
+        any = any || sl.id != ~0u;
+        stream = stream || (sl.id != ~0u && sl.id + 1 == hunk);
+      }
+      stream = stream || !any;
+    }
+    Slot *victim = &slots_[0];
+    for (auto &sl : slots_)
+      if (sl.used < victim->used)
+        victim = &sl;
+    victim->id = ~0u; // invalid until it is decoded
+    if (!threaded_) {
+      if (chd_read(chd_, hunk, victim->data.data()) != CHDERR_NONE)
+        return nullptr;
+    } else {
+      bool have = false, ok = true;
+      {
+        std::unique_lock<std::mutex> lk(mu_);
+        if (preHunk_ == hunk && preState_ != PreState::None) {
+          cv_.wait(lk, [&] { return preState_ != PreState::Pending; });
+          if (preState_ == PreState::Ready) {
+            victim->data.swap(pre_);
+            have = true;
+            ++stats_.hits;
+          } else {
+            ok = false; // the decode failed; it would fail again
+          }
+          preState_ = PreState::None;
+          preHunk_ = ~0u;
+        } else {
+          ++stats_.misses;
+        }
+      }
+      if (!ok)
+        return nullptr;
+      if (!have) {
+        std::lock_guard<std::mutex> io(chdMu_);
+        if (chd_read(chd_, hunk, victim->data.data()) != CHDERR_NONE)
+          return nullptr;
+      }
+    }
+    victim->id = hunk;
+    victim->used = tick_;
+    if (stream && threaded_ && hunk + 1 < totalHunks_) {
+      bool held = false;
+      for (const auto &sl : slots_)
+        held = held || sl.id == hunk + 1;
+      std::lock_guard<std::mutex> lk(mu_);
+      // A stale Ready result is overwritten; a Pending one (the worker is
+      // still writing pre_) is left alone and this hunk is not prefetched.
+      if (!held && preState_ != PreState::Pending) {
+        preState_ = PreState::Pending;
+        preHunk_ = hunk + 1;
+        ++stats_.prefetched;
+        cv_.notify_all();
+      }
+    }
+    return victim->data.data();
+  }
+
+  void startWorker() {
+    pre_.resize(hunkBytes_);
+    worker_ = std::thread([this] { workerMain(); });
+  }
+
+  void stopWorker() {
+    if (!worker_.joinable())
+      return;
+    {
+      std::lock_guard<std::mutex> lk(mu_);
+      quit_ = true;
+    }
+    cv_.notify_all();
+    worker_.join();
+  }
+
+  void workerMain() {
+    std::unique_lock<std::mutex> lk(mu_);
+    for (;;) {
+      cv_.wait(lk, [&] { return quit_ || (preState_ == PreState::Pending && !decoding_); });
+      if (quit_)
+        return;
+      const uint32_t hunk = preHunk_;
+      uint8_t *dst = pre_.data();
+      decoding_ = true;
+      lk.unlock();
+      chd_error err;
+      {
+        std::lock_guard<std::mutex> io(chdMu_);
+        err = chd_read(chd_, hunk, dst);
+      }
+      lk.lock();
+      decoding_ = false;
+      preState_ = err == CHDERR_NONE ? PreState::Ready : PreState::Failed;
+      cv_.notify_all();
+    }
+  }
+
+  enum class PreState { None, Pending, Ready, Failed };
+
   std::FILE *fp_ = nullptr;
   chd_file *chd_ = nullptr;
   uint32_t hunkBytes_ = 0, framesPerHunk_ = 0, totalHunks_ = 0;
-  uint32_t cachedHunk_ = ~0u;
   bool readFailed_ = false;
-  std::vector<uint8_t> hunk_;
+  struct Slot {
+    uint32_t id = ~0u;
+    uint64_t used = 0;
+    std::vector<uint8_t> data;
+  };
+  static constexpr uint32_t kSlots = 4;
+  std::vector<Slot> slots_;
+  uint64_t tick_ = 0;
+  // Read-ahead (threaded_ only).  mu_ guards preState_, preHunk_, decoding_,
+  // quit_, stats_ and the swap of pre_; chdMu_ serialises chd_read.
+  bool threaded_ = false;
+  mutable std::mutex mu_;
+  std::mutex chdMu_;
+  std::condition_variable cv_;
+  std::thread worker_;
+  std::vector<uint8_t> pre_;
+  PreState preState_ = PreState::None;
+  uint32_t preHunk_ = ~0u;
+  bool decoding_ = false, quit_ = false;
+  ReadAheadStats stats_;
   std::vector<ChdTrack> chdTracks_;
   bool hasSub_ = false;
 };

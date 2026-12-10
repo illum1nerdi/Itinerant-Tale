@@ -244,3 +244,20 @@ Sequential read-ahead inside the image class, below `VirtualFs::readSector`; not
 5. ECM would reuse the same read-ahead (one thread, next chunk) once measured.
 
 Decision: step 4 is **measured: BIN not needed; CHD needs the read-ahead above (not built; a separate ROADMAP item)**. Runs: `runs/20261209-20*-regress-cd-*`, `runs/*-cd-movie-*`.
+
+### CHD read-ahead built (2026-12-09)
+
+`disc_image_chd.cpp`: a 4-slot LRU of decoded hunks plus one worker thread that decodes the hunk after each newly loaded one (only when the new hunk follows one already held, or the cache is empty; a seek prefetches nothing). `chd_read` is called only under `chdMu_` (worker, or the game thread on a miss, which then waits out any in-flight decode); bytes are identical whichever thread decoded them and guest timing is untouched. `PS1_CD_THREAD=0` = no thread; `PS1_CD_SLOTS=1` = the old one-hunk cache (A/B). Joined in the destructor before `chd_close`; a disc swap is a new object. BIN/CUE and ECM untouched.
+
+**A finding the design missed:** the guest reads two streams about 2 hunks apart and alternates between them (hunk sequence 32220 32221 32222 32220 32222 32220 32222 ...), so the old one-hunk cache re-decoded on almost every read (a New Game window: 1315 decodes vs 300 prefetch hits before the cache was added). The slot cache alone removes most of the cost; the thread removes the rest.
+
+Europe CHD, Release, 1x internal res, one game copy, `PS1_PROFILE=1 PS1_PROFILE_SECS=1`; `cd` ms per VBlank, busiest 1 s window avg / p95 / max, then run avg and worst single VBlank. (A model-replacement worker's game copies were running on the machine; legacy rows are lower than merge 115's, so treat as +-30%.)
+
+| Scene | Speed | Legacy (THREAD=0 SLOTS=1) | 4 slots, no thread | 4 slots + worker (default) |
+|---|---|---|---|---|
+| New Game | 1x | 1.95 / 3.20 / 4.18; run 0.49; worst 4.9 | 0.21 / 0.62 / 1.67; run 0.060; worst 2.2 | 0.07 / 0.55 / 1.10; run 0.005; worst 1.1 |
+| New Game | max | 0.61 / 2.35 / 3.75; run 0.016; worst 3.8 | 0.04 / 0.45 / 0.92; worst 0.9 | 0.01 / 0.00 / 1.07; worst 1.1 |
+| Title movie | 1x | 2.01 / 3.39 / 3.70; run 0.43; worst 5.8 | 0.19 / 0.66 / 0.80; run 0.108; worst 1.7 | 0.08 / 0.78 / 1.38; run 0.009; worst 1.4 |
+| Title movie | max | 0.77 / 2.41 / 3.76; run 0.078; worst 3.8 | 0.12 / 0.56 / 1.46; worst 1.5 | 0.02 / 0.20 / 1.12; worst 1.3 |
+
+Busiest-window average: 12% of the frame -> 0.4-0.5% at 1x; the worst VBlank (4.9-5.8 ms legacy here; 9.5-18.9 ms in merge 115) is now about 1.1-1.4 ms. The remaining max is the first hunk after a seek (synchronous). Tests: prefetch hit, seek fallback, interleaved streams, shutdown with work in flight, threaded vs inline identical over a whole image in sequential and random order (`DiscImageTest.Chd*`).
