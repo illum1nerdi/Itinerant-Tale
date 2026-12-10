@@ -228,10 +228,15 @@ struct Hit {
   Snap snap;
   int16_t v[3] = {};
 };
-/// A recent projection (the last few VBlanks) that produced `word`.
-bool lookup(uint32_t word, Hit &out);
+/// How old (VBlanks) a projection may be for a room polygon: the game builds
+/// a picture's lists first and draws them 2 to 5 VBlanks later (its rate is
+/// 12 to 20 pictures a second), so a polygon drawn at the end of a slow
+/// picture has corners projected 5 VBlanks before.
+constexpr uint32_t kRoomAge = 6;
+/// A recent projection (the last few VBlanks, `maxAge`) that produced `word`.
+bool lookup(uint32_t word, Hit &out, uint32_t maxAge = 3);
 /// The latest recent projection of the input vector `v`.
-bool lookupVector(const int16_t v[3], Hit &out);
+bool lookupVector(const int16_t v[3], Hit &out, uint32_t maxAge = 3);
 /// The state with this id, if it is still in the ring and recent.
 bool snapById(uint64_t id, Snap &out);
 void tick();

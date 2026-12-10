@@ -755,8 +755,8 @@ size_t slotOfV(const int16_t *v) {
                      static_cast<uint16_t>(v[2]) * 83492791u;
   return mix32(h);
 }
-bool fresh(const Entry &e) {
-  return e.vblank != 0 && g_vblank - e.vblank <= 3 && g_snaps[e.snap].id == e.id;
+bool fresh(const Entry &e, uint32_t maxAge) {
+  return e.vblank != 0 && g_vblank - e.vblank <= maxAge && g_snaps[e.snap].id == e.id;
 }
 } // namespace
 
@@ -807,18 +807,18 @@ void record(uint32_t sxyWord, const uint32_t *c, int16_t vx, int16_t vy, int16_t
   g_vtab[slotOfV(e.v)] = e;
 }
 
-bool lookup(uint32_t word, Hit &out) {
+bool lookup(uint32_t word, Hit &out, uint32_t maxAge) {
   const Entry &e = g_tab[slotOf(word)];
-  if (e.word != word || !fresh(e))
+  if (e.word != word || !fresh(e, maxAge))
     return false;
   out.snap = g_snaps[e.snap];
   std::copy_n(e.v, 3, out.v);
   return true;
 }
 
-bool lookupVector(const int16_t v[3], Hit &out) {
+bool lookupVector(const int16_t v[3], Hit &out, uint32_t maxAge) {
   const Entry &e = g_vtab[slotOfV(v)];
-  if (e.v[0] != v[0] || e.v[1] != v[1] || e.v[2] != v[2] || !fresh(e))
+  if (e.v[0] != v[0] || e.v[1] != v[1] || e.v[2] != v[2] || !fresh(e, maxAge))
     return false;
   out.snap = g_snaps[e.snap];
   std::copy_n(e.v, 3, out.v);
