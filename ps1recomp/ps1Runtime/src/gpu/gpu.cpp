@@ -1486,9 +1486,11 @@ bool GPU::roomPoly(const HiResTri &in) {
     mb.snap = st.id;
     return inst;
   };
-  auto drawGroup = [&](int g, const modelrep::gtecap::Snap *st = nullptr) { // -1: the meshes that have no group
+  // phase: 0 all the group's meshes (opaque first), 1 its opaque ones, 2 its blended ones.
+  auto drawGroup = [&](int g, const modelrep::gtecap::Snap *st = nullptr, int phase = 0) { // -1: the meshes that have no group
     ModelInst inst = makeInst(st ? *st : rb.cam);
     inst.group = g;
+    inst.phase = phase;
     drawModel(*model, inst, rb.cam, {128, 128, 128}, -1);
     ++modelInst_;
     if (log && modelInst_ <= 40)
@@ -1517,18 +1519,19 @@ bool GPU::roomPoly(const HiResTri &in) {
                    pictureSeq_, std::count(prev.begin(), prev.end(), uint8_t{1}));
     }
     if (model->hasGroups) {
-      // Semi-transparent-only groups (glows) last: they blend over the rest.
+      // Two passes over the carried groups' meshes: every opaque mesh first, then
+      // every blended one (glows, light shafts), which blend over the rest.
       const size_t ncarry = std::min(prev.size(), rb.groupDrawn.size());
-      for (size_t g2 = 0; g2 < 2 * ncarry; ++g2) {
-        const size_t g = g2 % ncarry;
-        const bool glowPass = g2 >= ncarry;
-        if (glowPass != (g < rb.room->glow.size() && rb.room->glow[g]))
-          continue;
-        if (prev[g]) {
-          if (!rb.ungroupedDrawn) {
-            rb.ungroupedDrawn = true;
-            drawGroup(-1);
-          }
+      bool anyCarried = false;
+      for (size_t g = 0; g < ncarry; ++g)
+        anyCarried = anyCarried || prev[g];
+      for (int phase = 1; phase <= 2 && anyCarried; ++phase) {
+        if (!rb.ungroupedDrawn || phase == 2)
+          drawGroup(-1, nullptr, phase);
+        rb.ungroupedDrawn = true;
+        for (size_t g = 0; g < ncarry; ++g) {
+          if (!prev[g])
+            continue;
           rb.groupDrawn[g] = 1;
           // A carried group moves with its header (the game has written this
           // picture's, as it has for the first polygon): its own transform if
@@ -1545,7 +1548,7 @@ bool GPU::roomPoly(const HiResTri &in) {
             std::copy(hr, hr + 9, own.r);
             std::copy(ht, ht + 3, own.tr);
           }
-          drawGroup(static_cast<int>(g), moved ? &own : nullptr);
+          drawGroup(static_cast<int>(g), moved ? &own : nullptr, phase);
         }
       }
     }
@@ -2219,12 +2222,18 @@ void GPU::rasterModel(const modelrep::Model &m, const ModelInst &inst,
   std::vector<size_t> meshOrder(m.meshes.size());
   for (size_t i = 0; i < meshOrder.size(); ++i)
     meshOrder[i] = i;
+  // (Only a room's meshes: a character's or weapon's glTF blend is not used, its
+  // fade is the game's.)
+  auto meshBlend = [&](const modelrep::Mesh &me) { return inst.vcol ? me.blend : -1; };
   std::stable_sort(meshOrder.begin(), meshOrder.end(), [&](size_t a, size_t b) {
-    return (m.meshes[a].blend >= 0) < (m.meshes[b].blend >= 0);
+    return (meshBlend(m.meshes[a]) >= 0) < (meshBlend(m.meshes[b]) >= 0);
   });
   for (const size_t mi : meshOrder) {
     const modelrep::Mesh &me = m.meshes[mi];
     if (inst.group != -2 && me.group != inst.group)
+      continue;
+    const int mb = meshBlend(me);
+    if ((inst.phase == 1 && mb >= 0) || (inst.phase == 2 && mb < 0))
       continue;
     const std::vector<PV> &pv = pvs[mi];
     const texrep::RgbaImage *img =
@@ -2267,7 +2276,7 @@ void GPU::rasterModel(const modelrep::Model &m, const ModelInst &inst,
     // test (MAC0 = this area, for the polygon's corners in its order) culls a
     // polygon whose MAC0 is negative unless its double-sided bit is set; the
     // dumper's triangles are the game's reversed, so the same sign applies.
-    const bool ownBlend = me.blend >= 0;
+    const bool ownBlend = mb >= 0;
     const bool cullBack = inst.vcol && !me.doubleSided && !cullOff;
     auto emit = [&](const RV &a, const RV &b, const RV &c) {
       const double area = (c.x - a.x) * (b.y - a.y) - (c.y - a.y) * (b.x - a.x);
@@ -2289,12 +2298,14 @@ void GPU::rasterModel(const modelrep::Model &m, const ModelInst &inst,
           const double l0 = ((sx - b.x) * (c.y - b.y) - (sy - b.y) * (c.x - b.x)) * inv;
           const double l1 = ((sx - c.x) * (a.y - c.y) - (sy - c.y) * (a.x - c.x)) * inv;
           const double l2 = 1.0 - l0 - l1;
-          if (l0 < 0 || l1 < 0 || l2 < 0)
+          if (ownBlend ? (l0 < -1e-12 || l1 < -1e-12 || l2 < -1e-12) : (l0 < 0 || l1 < 0 || l2 < 0))
             continue;
           if (ownBlend && (l0 < 1e-12 || l1 < 1e-12 || l2 < 1e-12)) {
             // A pixel on an edge belongs to one of the two triangles that share it
             // (so a blend is not applied twice): the one whose inward normal for the
-            // edge points right (or, if vertical, down).
+            // edge points right (or, if it points straight along y, i.e. the edge is
+            // horizontal, down). Near-zero values (|l| <= 1e-12) are decided here on
+            // both triangles, so float noise cannot leave a crack.
             auto owns = [&](double l, double nx, double ny) {
               return l >= 1e-12 || nx * inv > 0 || (nx == 0 && ny * inv > 0);
             };
@@ -2310,7 +2321,7 @@ void GPU::rasterModel(const modelrep::Model &m, const ModelInst &inst,
             continue;
           float tx[4];
           texel((l0 * u0 + l1 * u1 + l2 * u2) / iz, (l0 * v0 + l1 * v1 + l2 * v2) / iz, tx);
-          if (me.blend != 4 && tx[3] < 128.0f)
+          if (mb != 4 && tx[3] < 128.0f)
             continue; // a hole
           // A mesh with its own semi-transparency: modes 0..3 blend the texels
           // that have the STP bit (the dump's alpha 128..254), as the GPU does;
@@ -2318,18 +2329,21 @@ void GPU::rasterModel(const modelrep::Model &m, const ModelInst &inst,
           // write it.
           int bmode = blend;
           float alpha = 1.0f;
-          bool blended = blend >= 0;
-          if (me.blend == 4) {
+          bool blended = blend >= 0; // (the game's fade wins where the mesh leaves a texel opaque)
+          bool meshBlended = false;
+          if (mb == 4) {
             alpha = tx[3] * (1.0f / 255.0f) * me.color[3];
             if (alpha < 1.0f / 512.0f)
               continue;
-            bmode = 4;
-            blended = alpha < 0.998f;
-          } else if (me.blend >= 0) {
-            blended = tx[3] < 254.5f;
-            bmode = me.blend;
+            if (alpha < 0.998f) {
+              meshBlended = blended = true;
+              bmode = 4;
+            }
+          } else if (mb >= 0 && tx[3] < 192.0f) { // (STP texels; 192 as native texture replacement)
+            meshBlended = blended = true;
+            bmode = mb;
           }
-          if (!(blended && me.blend >= 0))
+          if (!meshBlended)
             z = static_cast<float>(iz);
           const float sh = static_cast<float>(l0 * a.shade + l1 * b.shade + l2 * c.shade);
           float vc[3] = {1, 1, 1};

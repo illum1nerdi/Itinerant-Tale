@@ -246,15 +246,21 @@ bool loadModel(const std::string &path, Model &out, std::string &err) {
         // extras {"ps1_blend": 0..3}: a semi-transparent polygon's GPU mode;
         // else glTF BLEND is an alpha blend; anything else is opaque.
         const cgltf_extras &ex = prim.material->extras;
-        if (ex.end_offset > ex.start_offset && data->json) {
-          const std::string js(data->json + ex.start_offset, ex.end_offset - ex.start_offset);
+        const bool haveData = ex.data != nullptr;
+        if (haveData || (ex.end_offset > ex.start_offset && data->json)) {
+          const std::string js = haveData ? std::string(ex.data)
+                                          : std::string(data->json + ex.start_offset,
+                                                        ex.end_offset - ex.start_offset);
           const size_t k = js.find("\"ps1_blend\"");
           size_t q = k == std::string::npos ? k : js.find(':', k);
           if (q != std::string::npos) {
             ++q;
             while (q < js.size() && (js[q] == ' ' || js[q] == '\t' || js[q] == '\n' || js[q] == '\r'))
               ++q;
-            if (q < js.size() && js[q] >= '0' && js[q] <= '3')
+            // one digit 0..3, then a delimiter (not 12, 3.5 ...)
+            if (q + 1 < js.size() && js[q] >= '0' && js[q] <= '3' &&
+                (js[q + 1] == ',' || js[q + 1] == '}' || js[q + 1] == ' ' || js[q + 1] == '\t' ||
+                 js[q + 1] == '\n' || js[q + 1] == '\r'))
               mesh.blend = js[q] - '0';
           }
         }

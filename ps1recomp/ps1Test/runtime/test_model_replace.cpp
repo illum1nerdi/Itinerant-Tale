@@ -222,7 +222,8 @@ std::vector<uint16_t> weaponTexture() { return std::vector<uint16_t>(16 * 16, 0x
 // A replacement: a square -20..20 (game units) at z 0, two triangles, a red
 // 4x4 texture, in a .gltf with its .bin beside it.
 void writeModel(const fs::path &models, const std::string &key,
-                std::array<uint8_t, 3> col = {255, 0, 0}) {
+                std::array<uint8_t, 3> col = {255, 0, 0}, const char *materialExtra = "",
+                uint8_t texAlpha = 255) {
   const float s = 0.20f; // glTF metres; game = 100 * (x, -y, -z)
   const float pos[6][3] = {{-s, -s, 0}, {s, -s, 0}, {-s, s, 0}, {s, -s, 0}, {s, s, 0}, {-s, s, 0}};
   const float uv[6][2] = {{0, 1}, {1, 1}, {0, 0}, {1, 1}, {1, 0}, {0, 0}};
@@ -234,7 +235,7 @@ void writeModel(const fs::path &models, const std::string &key,
   texrep::RgbaImage img;
   img.w = img.h = 4;
   for (int i = 0; i < 16; ++i)
-    img.rgba.insert(img.rgba.end(), {col[0], col[1], col[2], 255});
+    img.rgba.insert(img.rgba.end(), {col[0], col[1], col[2], texAlpha});
   const std::vector<uint8_t> png = texrep::encodePng(img);
   std::ofstream(models / ("img_" + key + ".png"), std::ios::binary)
       .write(reinterpret_cast<const char *>(png.data()), static_cast<std::streamsize>(png.size()));
@@ -252,6 +253,7 @@ void writeModel(const fs::path &models, const std::string &key,
                {"bufferView": 1, "componentType": 5126, "count": 6, "type": "VEC2"}]
 })";
   gltf.replace(gltf.find("IMG"), 3, "img_" + key + ".png");
+  gltf.replace(gltf.find("\"materials\": [{") + 15, 0, materialExtra);
   std::ofstream(models / (key + ".gltf")) << gltf;
 }
 
@@ -351,6 +353,68 @@ TEST_F(ModelReplaceTest, DrawsTheReplacementInsteadOfTheWeapon) {
   EXPECT_EQ(none, base);
 }
 
+
+// A glTF material's alphaMode BLEND (and "ps1_blend") applies to a room's meshes
+// only. A weapon's mesh keeps the old rule: a texel with alpha below 128 is a
+// hole, whatever the material says (a BLEND weapon or character does not turn
+// into a translucent one, and a character's fade stays the game's: the mesh
+// rule is off for everything but rooms, `meshBlend` in rasterModel).
+TEST_F(ModelReplaceTest, GltfBlendOnAWeaponMeshIsNotApplied) {
+  std::vector<uint8_t> blk = wepBlock(0x1000);
+  const int16_t corners[4][3] = {{-10, -10, 0}, {10, -10, 0}, {-10, 10, 0}, {10, 10, 0}};
+  const uint32_t vo = 0x40 + 3 * 16 + 2 * 4;
+  for (int i = 0; i < 4; ++i)
+    for (int k = 0; k < 3; ++k)
+      put16(blk, vo + 8 * i + 2 * k, corners[i][k]);
+  put16(blk, 0x40 + 3 * 16 + 2, 4);
+  put16(blk, 0x40 + 3 * 16 + 4, 1);
+  put16(blk, 0x40 + 3 * 16 + 6, 4);
+  std::copy(blk.begin(), blk.end(), ram.begin() + 0x1000);
+  const uint64_t key = texrep::texKey(
+      texrep::Tracker::hashRect(weaponTexture().data(), 16, 16, 16), 2);
+  char name[17];
+  std::snprintf(name, sizeof name, "%016llx", static_cast<unsigned long long>(key));
+  auto centre = [&](const char *mat, uint8_t alpha) {
+    fs::remove_all(dir / "pack" / "models");
+    fs::create_directories(dir / "pack" / "models");
+    writeModel(dir / "pack" / "models", name, {255, 0, 0}, mat, alpha);
+    texrep::controller().setPack("");
+    texrep::controller().setPack((dir / "pack").string());
+    GPU g;
+    drawArea(g, 0, 0, 320, 240);
+    g.setInternalRes(2);
+    upload(g, 640, 0, 16, 16, weaponTexture());
+    modelrep::gtecap::clear();
+    gteState(1000);
+    g.writeGP0(0x60808080); // grey behind
+    g.writeGP0(xy(100, 70));
+    g.writeGP0(120u | 100u << 16);
+    for (const auto &c : corners)
+      modelrep::gtecap::record(xy(160 + c[0], 120 + c[1]), cop2c, c[0], c[1], c[2], 1, 1);
+    g.writeGP0(0x2D808080);
+    g.writeGP0(xy(150, 110));
+    g.writeGP0(0u << 16 | 0);
+    g.writeGP0(xy(170, 110));
+    g.writeGP0(static_cast<uint32_t>((2u << 7) | (640 / 64)) << 16 | 15);
+    g.writeGP0(xy(150, 130));
+    g.writeGP0(15u << 8 | 0);
+    g.writeGP0(xy(170, 130));
+    g.writeGP0(15u << 8 | 15);
+    std::vector<uint8_t> rgb;
+    uint32_t w = 0, h = 0;
+    EXPECT_TRUE(g.composeHiResDisplay(rgb, w, h));
+    return at(rgb, w, 320, 240);
+  };
+  const auto opaque = centre("", 255);
+  EXPECT_GE(opaque[0], 240);
+  EXPECT_EQ(opaque[1], 0);
+  const std::string blendMat = "\"alphaMode\": \"BLEND\", \"extras\": {\"ps1_blend\": 1}, ";
+  EXPECT_EQ(centre(blendMat.c_str(), 255), opaque);
+  // alpha 100: a hole (the grey behind shows), BLEND or not, not a 40% red.
+  const auto hole = centre("", 100);
+  EXPECT_EQ(centre(blendMat.c_str(), 100), hole);
+  EXPECT_LT(hole[0], 200);
+}
 
 // Clipping a triangle to the near plane keeps the winding, cuts at the plane
 // and interpolates the attributes in camera space.
