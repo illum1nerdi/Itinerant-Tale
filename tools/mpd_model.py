@@ -14,6 +14,8 @@ per group `triangles u32, quads u32` and its polygons (32 bytes, quads 40):
   +16  colour 1 (rgb) +19 U0   +20 colour 2 (rgb) +23 V0
   +24  U1 V1, +26 CLUT word, +28 U2 V2, +30 texture page word
         (UV pairs by vertex: vertex 0 = +24, vertex 1 = +28, vertex 2 = +19/+23)
+  the GP0 command's bit 0 (+15) is the double-sided flag: the game's room emitter
+  culls back faces (NCLIP < 0) of the others (docs/notes/model-replacement.md)
   quads: +32 vertex 4 - vertex 1 (3 x s8, units of 8), +35 U3, +36 colour 3 (rgb), +39 V3 (vertex 3's UV)
 
 The offsets' unit of 8 was measured: it makes neighbouring polygons share
@@ -175,6 +177,14 @@ def page_pictures(vram, pages):
     return out
 
 
+def double_sided(q) -> bool:
+    """The game draws a polygon back face too when bit 0 of its command byte
+    (bit 24 of the word at +12) is set: its room emitter (BATTLE 0x80097388)
+    culls a triangle whose NCLIP result is negative unless that bit is set,
+    and a quad only if both halves are negative."""
+    return bool(q.cmd & 1)
+
+
 def _tris(q):
     return [(0, 2, 1)] if not q.quad else [(0, 2, 1), (1, 2, 3)]
 
@@ -205,9 +215,9 @@ def gltf_of(m: Mpd, key: str, pics: dict):
     for gi, (_, gpolys) in enumerate(m.groups):
         prims_of = {}
         for q in gpolys:
-            prims_of.setdefault((q.tpage, q.clut), []).extend((q, t) for t in _tris(q))
+            prims_of.setdefault((q.tpage, q.clut, double_sided(q)), []).extend((q, t) for t in _tris(q))
         prims = []
-        for (tpage, clut), items in sorted(prims_of.items()):
+        for (tpage, clut, ds), items in sorted(prims_of.items()):
             pic = pics.get((tpage, clut))
             if pic:
                 name, px, py, pw, ph, depth, rgba = pic
@@ -240,16 +250,16 @@ def gltf_of(m: Mpd, key: str, pics: dict):
                 "TEXCOORD_0": add(struct.pack(f"<{2 * cnt}f", *[c for p in uvs for c in p]), 5126, cnt, "VEC2"),
                 "COLOR_0": add(struct.pack(f"<{4 * cnt}f", *[c for p in col for c in p]), 5126, cnt, "VEC4"),
             }
-            if (tpage, clut) not in mat_of:
-                mat = {"name": f"page{tpage:04x}_clut{clut:04x}", "doubleSided": True,
+            if (tpage, clut, ds) not in mat_of:
+                mat = {"name": f"page{tpage:04x}_clut{clut:04x}" + ("_ds" if ds else ""), "doubleSided": ds,
                        "pbrMetallicRoughness": {"metallicFactor": 0.0, "roughnessFactor": 1.0},
                        "alphaMode": "MASK", "alphaCutoff": 0.5,
                        "extras": {"tpage": tpage, "clut": clut, "texture": pic[0] if pic else None}}
                 if pic:
                     mat["pbrMetallicRoughness"]["baseColorTexture"] = {"index": list(images).index(pic[0])}
                 mats.append(mat)
-                mat_of[(tpage, clut)] = len(mats) - 1
-            prims.append({"attributes": attrs, "material": mat_of[(tpage, clut)], "mode": 4})
+                mat_of[(tpage, clut, ds)] = len(mats) - 1
+            prims.append({"attributes": attrs, "material": mat_of[(tpage, clut, ds)], "mode": 4})
         if not prims:
             continue
         meshes.append({"name": f"{key}_group{gi}", "primitives": prims})
@@ -290,7 +300,7 @@ def reload_check(g: dict, blob: bytes, m: Mpd, pics: dict) -> str:
         seen.add(gi)
         src = {}
         for q in m.groups[gi][1]:
-            src.setdefault((q.tpage, q.clut), []).extend(
+            src.setdefault((q.tpage, q.clut, double_sided(q)), []).extend(
                 [(q.v[k], q.col[k], q.uv[k]) for k in t] for t in _tris(q))
         want_n += sum(len(v) for v in src.values())
         prims = g["meshes"][node["mesh"]]["primitives"]
@@ -298,7 +308,7 @@ def reload_check(g: dict, blob: bytes, m: Mpd, pics: dict) -> str:
             return f"group {gi}: primitive count"
         for prim in prims:
             ex = mats[prim["material"]]["extras"]
-            key = (ex["tpage"], ex["clut"])
+            key = (ex["tpage"], ex["clut"], mats[prim["material"]]["doubleSided"])
 
             def read(attr, n):
                 a = g["accessors"][prim["attributes"][attr]]
@@ -309,7 +319,7 @@ def reload_check(g: dict, blob: bytes, m: Mpd, pics: dict) -> str:
             tris = src[key]
             if len(pos) != 3 * len(tris):
                 return f"group {gi} page {key}: {len(pos) // 3} triangles != {len(tris)}"
-            pic = pics.get(key)
+            pic = pics.get(key[:2])
             for i, tri in enumerate(tris):
                 for j, (v, c, (u, vv)) in enumerate(tri):
                     k = 3 * i + j

@@ -2016,6 +2016,31 @@ void GPU::rasterModel(const modelrep::Model &m, const ModelInst &inst,
     return e && *e && *e != '0';
   }();
   const bool legacyRoom = legacy && inst.vcol;
+  // PS1_ROOM_SKIP_GROUPS=3,14 (diagnostic): the room groups listed are not
+  // drawn (to find which group a stray polygon belongs to).
+  static const uint64_t skipGroups = [] {
+    uint64_t m = 0;
+    if (const char *e = std::getenv("PS1_ROOM_SKIP_GROUPS"))
+      for (const char *q = e; *q;) {
+        char *end = nullptr;
+        const long g = std::strtol(q, &end, 10);
+        if (end == q) {
+          ++q;
+          continue;
+        }
+        if (g >= 0 && g < 64)
+          m |= uint64_t{1} << g;
+        q = end;
+      }
+    return m;
+  }();
+  if (inst.vcol && inst.group >= 0 && inst.group < 64 && ((skipGroups >> inst.group) & 1))
+    return;
+  // PS1_ROOM_NOCULL=1 (diagnostic, for A/B pictures): no back-face culling.
+  static const bool cullOff = [] {
+    const char *e = std::getenv("PS1_ROOM_NOCULL");
+    return e && *e && *e != '0';
+  }();
   if (legacyRoom)
     shared = nullptr;
   // The target region the model covers: its own z-buffer (nearer wins).
@@ -2199,9 +2224,14 @@ void GPU::rasterModel(const modelrep::Model &m, const ModelInst &inst,
       float shade;
       float col[3];
     };
+    // A room's single-sided mesh draws front faces only: the game's NCLIP
+    // test (MAC0 = this area, for the polygon's corners in its order) culls a
+    // polygon whose MAC0 is negative unless its double-sided bit is set; the
+    // dumper's triangles are the game's reversed, so the same sign applies.
+    const bool cullBack = inst.vcol && !me.doubleSided && !cullOff;
     auto emit = [&](const RV &a, const RV &b, const RV &c) {
       const double area = (c.x - a.x) * (b.y - a.y) - (c.y - a.y) * (b.x - a.x);
-      if (std::abs(area) < 1e-9)
+      if (std::abs(area) < 1e-9 || (cullBack && area < 0))
         return;
       const double inv = 1.0 / area;
       const int x0 = std::max(zx0, static_cast<int>(std::ceil(std::min({a.x, b.x, c.x})))),

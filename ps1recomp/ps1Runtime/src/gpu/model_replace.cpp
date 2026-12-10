@@ -241,6 +241,14 @@ bool loadModel(const std::string &path, Model &out, std::string &err) {
         err = "an index is out of range";
         return false;
       }
+      mesh.doubleSided = prim.material && prim.material->double_sided;
+      // A node transform that mirrors turns the winding over (glTF 2.0): keep
+      // the faces' front the one the file means.
+      const float det = m[0] * (m[5] * m[10] - m[9] * m[6]) - m[4] * (m[1] * m[10] - m[9] * m[2]) +
+                        m[8] * (m[1] * m[6] - m[5] * m[2]);
+      if (det < 0)
+        for (size_t i = 0; i + 2 < mesh.idx.size(); i += 3)
+          std::swap(mesh.idx[i + 1], mesh.idx[i + 2]);
       if (prim.material && prim.material->has_pbr_metallic_roughness)
         std::copy_n(prim.material->pbr_metallic_roughness.base_color_factor, 4, mesh.color);
       mesh.image = imageOf(data, prim.material, dir, images, out, warn);

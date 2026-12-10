@@ -38,6 +38,29 @@ def mpd(polys, ntri, nquad):
     return struct.pack("<2I", 8, len(sec) + len(geo)) + sec + geo
 
 
+class DoubleSided(unittest.TestCase):
+    """The command byte's bit 0 is the game's double-sided flag (its room
+    emitter culls NCLIP < 0 faces unless it is set): single-sided polygons get
+    a single-sided material, the others a double-sided one."""
+
+    def test_material_doubleSided_follows_command_bit_0(self):
+        one, two = poly(False, [(1, 2)] * 3), bytearray(poly(False, [(1, 2)] * 3))
+        two[15] = 0x35
+        m = mpd_model.Mpd(mpd([one, bytes(two)], 2, 0))
+        g, blob, _ = mpd_model.gltf_of(m, "k", {})
+        self.assertEqual(mpd_model.reload_check(g, blob, m, {}), "")
+        prims = g["meshes"][0]["primitives"]
+        self.assertEqual(sorted(g["materials"][p["material"]]["doubleSided"] for p in prims), [False, True])
+        self.assertEqual(len(prims), 2)
+
+    def test_quad_halves_share_the_flag(self):
+        q = bytearray(poly(True, [(1, 2)] * 4))
+        q[15] = 0x3D
+        m = mpd_model.Mpd(mpd([bytes(q)], 0, 1))
+        g, _, _ = mpd_model.gltf_of(m, "k", {})
+        self.assertTrue(all(mt["doubleSided"] for mt in g["materials"]))
+
+
 class UvPairing(unittest.TestCase):
     def test_triangle_vertex_k_takes_pair_k_plus_1(self):
         pairs = [(10, 11), (20, 21), (30, 31)]
