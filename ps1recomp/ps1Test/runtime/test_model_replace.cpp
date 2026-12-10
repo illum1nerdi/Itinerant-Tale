@@ -745,7 +745,7 @@ std::vector<uint8_t> roomSection2() {
 // `back`: each triangle's winding turned over (clockwise from the front);
 // `doubleSided`: the material's glTF flag (omitted: glTF's default, false).
 void writeGroupedRoom(const fs::path &models, const std::string &name, bool back = false,
-                      const char *doubleSided = "") {
+                      const char *doubleSided = "", uint8_t texAlpha = 255) {
   const float s = 0.20f, ox = 1.0f; // metres
   std::vector<float> pos, uv;
   for (int gi = 0; gi < 2; ++gi) {
@@ -767,7 +767,7 @@ void writeGroupedRoom(const fs::path &models, const std::string &name, bool back
   texrep::RgbaImage img;
   img.w = img.h = 4;
   for (int i = 0; i < 16; ++i)
-    img.rgba.insert(img.rgba.end(), {255, 0, 0, 255});
+    img.rgba.insert(img.rgba.end(), {255, 0, 0, texAlpha});
   const std::vector<uint8_t> png = texrep::encodePng(img);
   std::ofstream(models / "red.png", std::ios::binary)
       .write(reinterpret_cast<const char *>(png.data()), static_cast<std::streamsize>(png.size()));
@@ -949,6 +949,67 @@ TEST_F(ModelReplaceTest, RoomCullsBackFacesUnlessDoubleSided) {
   EXPECT_FALSE(drawn(true, ""));                         // back face, single-sided: culled
   EXPECT_TRUE(drawn(true, "\"doubleSided\": true, "));   // back face, double-sided
   EXPECT_TRUE(drawn(false, "\"doubleSided\": true, "));  // front face, double-sided
+}
+
+// Semi-transparent room meshes: material extras "ps1_blend" 0..3 are the GPU's
+// modes, applied to texels with the STP bit (alpha 128..254 in the dumped
+// pictures) over what is already drawn; alphaMode BLEND without it is an alpha
+// blend; no flag, or an alpha-255 texel, is opaque. The red square (31,0,0 in
+// 5 bits) is drawn over a grey (16,16,16) rectangle.
+TEST_F(ModelReplaceTest, RoomMeshesBlendWithTheGpuModes) {
+  const std::vector<uint8_t> g = roomSection2();
+  std::copy(g.begin(), g.end(), ram.begin() + 0x2000);
+  modelrep::Room r;
+  ASSERT_TRUE(modelrep::parseRoom(g.data(), g.size(), r));
+  char name[32];
+  std::snprintf(name, sizeof name, "room_%016llx", static_cast<unsigned long long>(r.key));
+  const int16_t quad[4][3] = {{-16, -16, 0}, {16, -16, 0}, {-16, 16, 0}, {16, 16, 0}};
+  const uint32_t tp = static_cast<uint32_t>((2u << 7) | (640 / 64)) << 16;
+  auto drawn = [&](const char *mat, uint8_t alpha) {
+    fs::remove_all(dir / "pack" / "models");
+    fs::create_directories(dir / "pack" / "models");
+    writeGroupedRoom(dir / "pack" / "models", name, false, mat, alpha);
+    texrep::controller().setPack("");
+    texrep::controller().setPack((dir / "pack").string());
+    GPU gp;
+    drawArea(gp, 0, 0, 320, 240);
+    gp.setInternalRes(2);
+    upload(gp, 640, 0, 16, 16, weaponTexture());
+    modelrep::gtecap::clear();
+    gteState(1000);
+    gp.writeGP0(0x60808080); // grey rectangle (128 -> 16 in 5 bits) behind the room
+    gp.writeGP0(xy(100, 70));
+    gp.writeGP0(120u | 100u << 16);
+    for (const auto &c : quad)
+      modelrep::gtecap::record(xy(160 + c[0], 120 + c[1]), cop2c, c[0], c[1], c[2], 1, 1);
+    gp.writeGP0(0x2D808080);
+    gp.writeGP0(xy(144, 104));
+    gp.writeGP0(0u << 16 | 0);
+    gp.writeGP0(xy(176, 104));
+    gp.writeGP0(tp | 15);
+    gp.writeGP0(xy(144, 136));
+    gp.writeGP0(15u << 8 | 0);
+    gp.writeGP0(xy(176, 136));
+    gp.writeGP0(15u << 8 | 15);
+    std::vector<uint8_t> rgb;
+    uint32_t w = 0, h = 0;
+    EXPECT_TRUE(gp.composeHiResDisplay(rgb, w, h));
+    return at(rgb, w, 320, 240);
+  };
+  auto x5 = [](int c) { return (c << 3) | (c >> 2); };
+  auto expectRgb = [&](std::array<uint8_t, 3> got, int r5, int g5, int b5, const char *what) {
+    EXPECT_NEAR(got[0], x5(r5), 3) << what;
+    EXPECT_NEAR(got[1], x5(g5), 3) << what;
+    EXPECT_NEAR(got[2], x5(b5), 3) << what;
+  };
+  expectRgb(drawn("", 128), 31, 0, 0, "no flag: opaque even with an STP texel");
+  expectRgb(drawn("\"extras\": {\"ps1_blend\": 0}, ", 255), 31, 0, 0, "flagged, texel without STP: opaque");
+  expectRgb(drawn("\"extras\": {\"ps1_blend\": 0}, ", 128), 23, 8, 8, "B/2+F/2");
+  expectRgb(drawn("\"extras\": {\"ps1_blend\": 1}, ", 128), 31, 16, 16, "B+F");
+  expectRgb(drawn("\"extras\": {\"ps1_blend\": 2}, ", 128), 0, 16, 16, "B-F");
+  expectRgb(drawn("\"extras\": {\"ps1_blend\": 3}, ", 128), 23, 16, 16, "B+F/4");
+  expectRgb(drawn("\"alphaMode\": \"BLEND\", ", 128), 24, 8, 8, "glTF BLEND: alpha 0.5");
+  expectRgb(drawn("\"alphaMode\": \"BLEND\", ", 255), 31, 0, 0, "glTF BLEND, alpha 1");
 }
 
 // A moving group: the game writes the transform it draws a group with (a libgte

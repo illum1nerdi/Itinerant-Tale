@@ -49,6 +49,13 @@ struct Mesh {
   // draw front faces only, as the game's NCLIP test does (the winding is
   // glTF's: counter-clockwise from outside, in the mesh's world space).
   bool doubleSided = false;
+  // Semi-transparency of a room mesh: -1 opaque (and the default: old packs),
+  // 0..3 the GPU's modes (B/2+F/2, B+F, B-F, B+F/4) from the material's extras
+  // "ps1_blend", applied to texels with the STP bit (alpha 128..254 in the
+  // dumped pictures; alpha 255 stays opaque), 4 an ordinary alpha blend
+  // (glTF alphaMode BLEND without "ps1_blend": the texel's alpha times the
+  // base colour's).
+  int blend = -1;
   float color[4] = {1, 1, 1, 1}; // base colour factor
   // Skinned: per vertex up to 4 (game bone, weight); empty: rigid.
   std::vector<std::array<uint8_t, 4>> bones;
@@ -141,7 +148,7 @@ struct Room {
   /// corners). Filled by parseRoom(withGroups).
   std::unordered_map<uint64_t, std::vector<uint16_t>> groupOf;
   /// Per group (parseRoom(withGroups)): every polygon is semi-transparent (GPU
-  /// command bit 1: glows, light shafts), which the replacement does not blend.
+  /// command bit 1: glows, light shafts); the replacement blends them (Mesh::blend).
   std::vector<uint8_t> glow;
   static uint64_t cornerKey(uint64_t a, uint64_t b, uint64_t c);
   static uint64_t edgeKey(uint64_t a, uint64_t b);

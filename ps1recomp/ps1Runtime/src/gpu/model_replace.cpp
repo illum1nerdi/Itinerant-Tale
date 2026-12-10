@@ -242,6 +242,25 @@ bool loadModel(const std::string &path, Model &out, std::string &err) {
         return false;
       }
       mesh.doubleSided = prim.material && prim.material->double_sided;
+      if (prim.material) {
+        // extras {"ps1_blend": 0..3}: a semi-transparent polygon's GPU mode;
+        // else glTF BLEND is an alpha blend; anything else is opaque.
+        const cgltf_extras &ex = prim.material->extras;
+        if (ex.end_offset > ex.start_offset && data->json) {
+          const std::string js(data->json + ex.start_offset, ex.end_offset - ex.start_offset);
+          const size_t k = js.find("\"ps1_blend\"");
+          size_t q = k == std::string::npos ? k : js.find(':', k);
+          if (q != std::string::npos) {
+            ++q;
+            while (q < js.size() && (js[q] == ' ' || js[q] == '\t' || js[q] == '\n' || js[q] == '\r'))
+              ++q;
+            if (q < js.size() && js[q] >= '0' && js[q] <= '3')
+              mesh.blend = js[q] - '0';
+          }
+        }
+        if (mesh.blend < 0 && prim.material->alpha_mode == cgltf_alpha_mode_blend)
+          mesh.blend = 4;
+      }
       // A node transform that mirrors turns the winding over (glTF 2.0): keep
       // the faces' front the one the file means.
       const float det = m[0] * (m[5] * m[10] - m[9] * m[6]) - m[4] * (m[1] * m[10] - m[9] * m[2]) +
