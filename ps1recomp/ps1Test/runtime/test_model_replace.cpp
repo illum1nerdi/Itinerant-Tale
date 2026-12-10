@@ -543,6 +543,191 @@ TEST_F(ModelReplaceTest, DrawsTheReplacementRoomInsteadOfItsPolygons) {
   EXPECT_EQ(noRoom, base);
 }
 
+// Two groups: group 0 the quad at (-16..16, z 0), group 1 the triangle at (100, 0, 0).
+std::vector<uint8_t> roomSection2() {
+  std::vector<uint8_t> g(4 + 64 * 2 + 8 + 40 + 8 + 32, 0);
+  put32(g, 0, 2);
+  size_t p = 4 + 64 * 2;
+  auto poly = [&](size_t at, bool quad, int x, int y, int z) {
+    put16(g, at, x);
+    put16(g, at + 2, y);
+    put16(g, at + 4, z);
+    g[at + 6] = 4;
+    g[at + 10] = 4;
+    g[at + 15] = quad ? 0x3C : 0x34;
+    if (quad) {
+      g[at + 32] = 4;
+      g[at + 33] = 4;
+    }
+  };
+  put32(g, p, 0);
+  put32(g, p + 4, 1);
+  poly(p + 8, true, -16, -16, 0);
+  p += 8 + 40;
+  put32(g, p, 1);
+  put32(g, p + 4, 0);
+  poly(p + 8, false, 100, 0, 0);
+  return g;
+}
+
+// A grouped replacement room: nodes "group0" (a red square at the origin) and
+// "group1" (the same, 100 game units to the right), 20 units of half-size.
+void writeGroupedRoom(const fs::path &models, const std::string &name) {
+  const float s = 0.20f, ox = 1.0f; // metres
+  std::vector<float> pos, uv;
+  for (int gi = 0; gi < 2; ++gi) {
+    const float x0 = gi ? ox : 0.0f;
+    const float sq[6][3] = {{x0 - s, -s, 0}, {x0 + s, -s, 0}, {x0 - s, s, 0},
+                            {x0 + s, -s, 0}, {x0 + s, s, 0},  {x0 - s, s, 0}};
+    const float tc[6][2] = {{0, 1}, {1, 1}, {0, 0}, {1, 1}, {1, 0}, {0, 0}};
+    for (int i = 0; i < 6; ++i) {
+      pos.insert(pos.end(), sq[i], sq[i] + 3);
+      uv.insert(uv.end(), tc[i], tc[i] + 2);
+    }
+  }
+  std::vector<uint8_t> bin(pos.size() * 4 + uv.size() * 4);
+  std::memcpy(bin.data(), pos.data(), pos.size() * 4);
+  std::memcpy(bin.data() + pos.size() * 4, uv.data(), uv.size() * 4);
+  std::ofstream(models / "r.bin", std::ios::binary)
+      .write(reinterpret_cast<const char *>(bin.data()), static_cast<std::streamsize>(bin.size()));
+  texrep::RgbaImage img;
+  img.w = img.h = 4;
+  for (int i = 0; i < 16; ++i)
+    img.rgba.insert(img.rgba.end(), {255, 0, 0, 255});
+  const std::vector<uint8_t> png = texrep::encodePng(img);
+  std::ofstream(models / "red.png", std::ios::binary)
+      .write(reinterpret_cast<const char *>(png.data()), static_cast<std::streamsize>(png.size()));
+  std::ofstream(models / (name + ".gltf")) << R"({
+ "asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0, 1]}],
+ "nodes": [{"name": "group0", "mesh": 0}, {"name": "group1", "mesh": 1}],
+ "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "TEXCOORD_0": 2}, "material": 0}]},
+            {"primitives": [{"attributes": {"POSITION": 1, "TEXCOORD_0": 3}, "material": 0}]}],
+ "materials": [{"pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}}],
+ "textures": [{"source": 0}], "images": [{"uri": "red.png"}],
+ "buffers": [{"uri": "r.bin", "byteLength": 192}],
+ "bufferViews": [{"buffer": 0, "byteOffset": 0, "byteLength": 72},
+                 {"buffer": 0, "byteOffset": 72, "byteLength": 72},
+                 {"buffer": 0, "byteOffset": 144, "byteLength": 48}],
+ "accessors": [{"bufferView": 0, "componentType": 5126, "count": 6, "type": "VEC3",
+                "min": [-0.2, -0.2, 0], "max": [0.2, 0.2, 0]},
+               {"bufferView": 1, "componentType": 5126, "count": 6, "type": "VEC3",
+                "min": [0.8, -0.2, 0], "max": [1.2, 0.2, 0]},
+               {"bufferView": 2, "componentType": 5126, "count": 6, "type": "VEC2"},
+               {"bufferView": 2, "byteOffset": 0, "componentType": 5126, "count": 6, "type": "VEC2"}]
+})";
+}
+
+// Each submitted polygon is mapped to its group by its corners (a triangle
+// of a quad, or an edge, as well as the whole polygon); the pack's groups
+// come from its nodes' names.
+TEST(ModelRepRoom, MapsAPolygonToItsGroup) {
+  const std::vector<uint8_t> g = roomSection2();
+  modelrep::Room r;
+  ASSERT_TRUE(modelrep::parseRoom(g.data(), g.size(), r, true));
+  EXPECT_EQ(r.groups, 2u);
+  auto pk = [](int x, int y, int z) {
+    const int16_t v[3] = {static_cast<int16_t>(x), static_cast<int16_t>(y), static_cast<int16_t>(z)};
+    return modelrep::packVec(v);
+  };
+  std::vector<uint16_t> out;
+  const uint64_t q[3] = {pk(-16, -16, 0), pk(16, -16, 0), pk(16, 16, 0)};
+  r.groupsFor(q, 3, out);
+  EXPECT_EQ(out, (std::vector<uint16_t>{0}));
+  const uint64_t qo[3] = {pk(16, 16, 0), pk(-16, -16, 0), pk(-16, 16, 0)};
+  r.groupsFor(qo, 3, out); // (order does not matter)
+  EXPECT_EQ(out, (std::vector<uint16_t>{0}));
+  const uint64_t e[2] = {pk(-16, -16, 0), pk(-16, 16, 0)};
+  r.groupsFor(e, 2, out);
+  EXPECT_EQ(out, (std::vector<uint16_t>{0}));
+  const uint64_t t[3] = {pk(100, 0, 0), pk(132, 0, 0), pk(100, 32, 0)};
+  r.groupsFor(t, 3, out);
+  EXPECT_EQ(out, (std::vector<uint16_t>{1}));
+  // Corners of two different polygons: no group.
+  const uint64_t x[3] = {pk(-16, -16, 0), pk(132, 0, 0), pk(100, 32, 0)};
+  r.groupsFor(x, 3, out);
+  EXPECT_TRUE(out.empty());
+  // Without the request the map is not built.
+  modelrep::Room plain;
+  ASSERT_TRUE(modelrep::parseRoom(g.data(), g.size(), plain));
+  EXPECT_TRUE(plain.groupOf.empty());
+  EXPECT_EQ(plain.key, r.key);
+}
+
+TEST(ModelRepLoad, ReadsAGroupFromANodeName) {
+  const fs::path d = fs::temp_directory_path() / "ps1_modelrep_groups";
+  fs::create_directories(d);
+  writeGroupedRoom(d, "room_x");
+  modelrep::Model m;
+  std::string err;
+  ASSERT_TRUE(modelrep::loadModel((d / "room_x.gltf").string(), m, err)) << err;
+  EXPECT_TRUE(m.hasGroups);
+  ASSERT_EQ(m.meshes.size(), 2u);
+  EXPECT_EQ(m.meshes[0].group, 0);
+  EXPECT_EQ(m.meshes[1].group, 1);
+  std::error_code ec;
+  fs::remove_all(d, ec);
+}
+
+// A pack room with groups draws a group only when a polygon of it was
+// submitted this frame: the game hides the rest.
+TEST_F(ModelReplaceTest, DrawsOnlyTheRoomGroupsTheGameSubmitted) {
+  const std::vector<uint8_t> g = roomSection2();
+  std::copy(g.begin(), g.end(), ram.begin() + 0x2000);
+  modelrep::Room r;
+  ASSERT_TRUE(modelrep::parseRoom(g.data(), g.size(), r));
+  char name[32];
+  std::snprintf(name, sizeof name, "room_%016llx", static_cast<unsigned long long>(r.key));
+  writeGroupedRoom(dir / "pack" / "models", name);
+  texrep::controller().setPack((dir / "pack").string());
+  const int16_t quad[4][3] = {{-16, -16, 0}, {16, -16, 0}, {-16, 16, 0}, {16, 16, 0}};
+  const int16_t tri[3][3] = {{100, 0, 0}, {132, 0, 0}, {100, 32, 0}};
+  // mode 0: the quad (group 0); 1: the triangle (group 1); 2: both.
+  auto frame = [&](GPU &gp, int mode) {
+    gp.reset();
+    drawArea(gp, 0, 0, 320, 240);
+    gp.setInternalRes(2);
+    upload(gp, 640, 0, 16, 16, weaponTexture());
+    modelrep::gtecap::clear();
+    gteState(1000);
+    const uint32_t tp = static_cast<uint32_t>((2u << 7) | (640 / 64)) << 16;
+    if (mode != 1) {
+      for (const auto &c : quad)
+        modelrep::gtecap::record(xy(160 + c[0], 120 + c[1]), cop2c, c[0], c[1], c[2], 1, 1);
+      gp.writeGP0(0x2D808080);
+      gp.writeGP0(xy(144, 104));
+      gp.writeGP0(0u << 16 | 0);
+      gp.writeGP0(xy(176, 104));
+      gp.writeGP0(tp | 15);
+      gp.writeGP0(xy(144, 136));
+      gp.writeGP0(15u << 8 | 0);
+      gp.writeGP0(xy(176, 136));
+      gp.writeGP0(15u << 8 | 15);
+    }
+    if (mode != 0) {
+      for (const auto &c : tri)
+        modelrep::gtecap::record(xy(160 + c[0], 120 + c[1]), cop2c, c[0], c[1], c[2], 1, 1);
+      gp.writeGP0(0x25808080);
+      gp.writeGP0(xy(260, 120));
+      gp.writeGP0(0u << 16 | 0);
+      gp.writeGP0(xy(292, 120));
+      gp.writeGP0(tp | 15);
+      gp.writeGP0(xy(260, 152));
+      gp.writeGP0(15u << 8 | 0);
+    }
+  };
+  auto isRed = [](std::array<uint8_t, 3> c) { return c[0] >= 240 && c[1] == 0; };
+  for (int mode = 0; mode < 3; ++mode) {
+    GPU gp;
+    frame(gp, mode);
+    std::vector<uint8_t> rgb;
+    uint32_t w = 0, h = 0;
+    ASSERT_TRUE(gp.composeHiResDisplay(rgb, w, h));
+    // group 0's square is at (160, 120), group 1's at (260, 120), 2x.
+    EXPECT_EQ(isRed(at(rgb, w, 320, 240)), mode != 1) << "mode " << mode;
+    EXPECT_EQ(isRed(at(rgb, w, 520, 240)), mode != 0) << "mode " << mode;
+  }
+}
+
 // The primitives the game draws after the replacement room are tested
 // against its depth: a flat triangle farther than the room's quad is hidden
 // there, one nearer shows; 1x VRAM has both either way.

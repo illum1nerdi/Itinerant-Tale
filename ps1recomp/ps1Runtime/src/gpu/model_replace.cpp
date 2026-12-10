@@ -127,6 +127,10 @@ bool loadModel(const std::string &path, Model &out, std::string &err) {
         out.hasIbm[bone] = 1;
       }
     }
+    int nodeGroup = -1; // a room's node "group<N>": the original's group
+    if (node.name && std::strncmp(node.name, "group", 5) == 0 && node.name[5] >= '0' &&
+        node.name[5] <= '9')
+      nodeGroup = std::atoi(node.name + 5);
     for (size_t pi = 0; pi < node.mesh->primitives_count; ++pi) {
       const cgltf_primitive &prim = node.mesh->primitives[pi];
       if (prim.type != cgltf_primitive_type_triangles)
@@ -151,6 +155,9 @@ bool loadModel(const std::string &path, Model &out, std::string &err) {
       if (!apos)
         continue;
       Mesh mesh;
+      mesh.group = nodeGroup;
+      if (nodeGroup >= 0)
+        out.hasGroups = true;
       const size_t n = apos->count;
       mesh.pos.resize(n * 3);
       mesh.nrm.assign(n * 3, 0.0f);
@@ -416,7 +423,38 @@ bool parseShpBlock(const uint8_t *b, size_t len, Shp &out, int64_t ramAddr) {
   return true;
 }
 
-bool parseRoom(const uint8_t *g, size_t len, Room &out) {
+uint64_t Room::cornerKey(uint64_t a, uint64_t b, uint64_t c) {
+  if (a > b)
+    std::swap(a, b);
+  if (b > c)
+    std::swap(b, c);
+  if (a > b)
+    std::swap(a, b);
+  auto mix = [](uint64_t h, uint64_t v) {
+    h ^= v + 0x9E3779B97F4A7C15ull + (h << 6) + (h >> 2);
+    h *= 0xFF51AFD7ED558CCDull;
+    return h ^ (h >> 33);
+  };
+  return mix(mix(mix(3, a), b), c);
+}
+uint64_t Room::edgeKey(uint64_t a, uint64_t b) {
+  if (a > b)
+    std::swap(a, b);
+  auto mix = [](uint64_t h, uint64_t v) {
+    h ^= v + 0x9E3779B97F4A7C15ull + (h << 6) + (h >> 2);
+    h *= 0xFF51AFD7ED558CCDull;
+    return h ^ (h >> 33);
+  };
+  return mix(mix(2, a), b);
+}
+void Room::groupsFor(const uint64_t *c, int n, std::vector<uint16_t> &out) const {
+  out.clear();
+  auto it = groupOf.find(n >= 3 ? cornerKey(c[0], c[1], c[2]) : edgeKey(c[0], c[1]));
+  if (it != groupOf.end())
+    out = it->second;
+}
+
+bool parseRoom(const uint8_t *g, size_t len, Room &out, bool withGroups) {
   out = {};
   if (len < 4 + 64 + 8)
     return false;
@@ -424,6 +462,12 @@ bool parseRoom(const uint8_t *g, size_t len, Room &out) {
   if (ng == 0 || ng > 4096 || 4 + 64 * static_cast<size_t>(ng) + 8 > len)
     return false;
   size_t p = 4 + 64 * static_cast<size_t>(ng);
+  out.groups = ng;
+  auto addGroup = [&](uint64_t key, uint32_t gi) {
+    auto &v = out.groupOf[key];
+    if (v.empty() || v.back() != gi)
+      v.push_back(static_cast<uint16_t>(gi));
+  };
   for (uint32_t gi = 0; gi < ng; ++gi) {
     if (p + 8 > len)
       return false;
@@ -437,15 +481,25 @@ bool parseRoom(const uint8_t *g, size_t len, Room &out) {
       if (p + n > len || (g[p + 15] & 0xF4) != 0x34)
         return false;
       int16_t v1[3] = {rd16s(g + p), rd16s(g + p + 2), rd16s(g + p + 4)};
-      out.verts.insert(packVec(v1));
+      uint64_t cs[4] = {packVec(v1)};
+      int nc = 1;
+      out.verts.insert(cs[0]);
       for (const int o : {6, 9, 32}) {
         if (o == 32 && !quad)
           break;
         int16_t v[3];
         for (int a = 0; a < 3; ++a)
           v[a] = static_cast<int16_t>(v1[a] + 8 * static_cast<int8_t>(g[p + o + a]));
-        out.verts.insert(packVec(v));
+        cs[nc++] = packVec(v);
+        out.verts.insert(cs[nc - 1]);
       }
+      if (withGroups)
+        for (int a = 0; a < nc; ++a)
+          for (int b = a + 1; b < nc; ++b) {
+            addGroup(Room::edgeKey(cs[a], cs[b]), gi);
+            for (int c = b + 1; c < nc; ++c)
+              addGroup(Room::cornerKey(cs[a], cs[b], cs[c]), gi);
+          }
       p += n;
       ++out.polys;
     }
@@ -495,7 +549,7 @@ bool findRoom(const uint8_t *ram, size_t ramSize, const std::unordered_set<uint6
     if (nt + nq == 0 && ng == 1)
       continue; // (zeroed RAM)
     Room r;
-    if (!parseRoom(ram + p, ramSize - p, r) || !wanted.count(r.key))
+    if (!parseRoom(ram + p, ramSize - p, r, true) || !wanted.count(r.key))
       continue;
     r.addr = static_cast<uint32_t>(p);
     out = std::move(r);

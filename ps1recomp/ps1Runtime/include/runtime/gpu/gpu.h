@@ -860,6 +860,8 @@ private:
     uint32_t drawn = ~0u;                 // the VBlank its replacement was drawn
     uint32_t lastHit = 0, bound = 0;      // the last room polygon seen; when it was bound
     modelrep::gtecap::Snap cam;           // the camera state it was drawn with
+    std::vector<uint8_t> groupDrawn;      // per group: drawn this VBlank (hasGroups packs)
+    std::vector<uint16_t> scratch;
   } roomBind_;
   struct ModelInst {
     uint64_t key = 0;
@@ -873,6 +875,7 @@ private:
       bool claimed = false;        // unresolved: snap is its first polygon's
     };
     bool vcol = false;       // a room: the mesh's vertex colours, no view shading
+    int group = -2;          // a room: draw only the meshes of this group (-2: all)
     std::vector<Bone> bones; // per game bone
     int anchor = 0;          // the bone rigid meshes follow
   };

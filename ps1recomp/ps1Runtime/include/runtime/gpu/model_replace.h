@@ -27,6 +27,7 @@
 #include <array>
 #include <cstdint>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -43,6 +44,7 @@ struct Mesh {
   std::vector<uint32_t> idx; // triangles
   std::vector<float> col;    // rgb per vertex (COLOR_0, 1.0 = the texel as it is); empty: none
   int image = -1;            // into Model::images; -1: untextured
+  int group = -1;            // a room: the original's group (node "group<N>"); -1: none
   float color[4] = {1, 1, 1, 1}; // base colour factor
   // Skinned: per vertex up to 4 (game bone, weight); empty: rigid.
   std::vector<std::array<uint8_t, 4>> bones;
@@ -52,6 +54,7 @@ struct Model {
   std::vector<Mesh> meshes;
   std::vector<texrep::RgbaImage> images;
   size_t triangles = 0;
+  bool hasGroups = false; // a room: its meshes carry the original's group ids (Mesh::group)
   float lo[3] = {0, 0, 0}, hi[3] = {0, 0, 0}; // bounds (game space)
   // Per game bone: the skin's inverse bind matrix in game space (model
   // space -> the bone's own space: 3x3 row-major, then the translation),
@@ -128,10 +131,19 @@ struct Room {
   /// units of 8 from it.
   std::unordered_set<uint64_t> verts;
   uint32_t polys = 0;
+  uint32_t groups = 0;
+  /// Which group(s) a polygon is in, by its corners (`packVec`): a triangle
+  /// of three corners (a quad: any three of its four), or an edge (two
+  /// corners). Filled by parseRoom(withGroups).
+  std::unordered_map<uint64_t, std::vector<uint16_t>> groupOf;
+  static uint64_t cornerKey(uint64_t a, uint64_t b, uint64_t c);
+  static uint64_t edgeKey(uint64_t a, uint64_t b);
+  /// The groups with a polygon that has all of `n` (2 or 3) corners.
+  void groupsFor(const uint64_t *corners, int n, std::vector<uint16_t> &out) const;
 };
 /// Parses a geometry section at `g` (at most `len` bytes readable); false if
 /// it is not one (its polygons must parse, each with the GPU command byte at +15).
-bool parseRoom(const uint8_t *g, size_t len, Room &out);
+bool parseRoom(const uint8_t *g, size_t len, Room &out, bool withGroups = false);
 /// Packs an input vector as Room::verts holds it.
 inline uint64_t packVec(const int16_t *v) {
   return static_cast<uint64_t>(static_cast<uint16_t>(v[0])) |
