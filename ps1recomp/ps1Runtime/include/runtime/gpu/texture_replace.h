@@ -78,6 +78,7 @@ public:
     int x, y, w, h; // VRAM words
     uint64_t hash;  // of the words, with the size
   };
+  static_assert(sizeof(Source) == 24, "Source is saved in states as raw bytes");
   void reset();
   /// A new source (an upload or a copy destination) over `vram`.
   /// Sources it covers entirely are dropped; ones it overlaps stay (their

@@ -41,7 +41,9 @@ Test hooks: the input script's `state_save` / `state_load` pseudo-buttons;
 `PS1_STATE_SAVE_AT=<vblank>`, `PS1_STATE_LOAD_AT=<vblank>`;
 `PS1_STATE_LOAD=<file>` loads a file at the first VBlank (a new session);
 `PS1_STATE_VERIFY=1` re-captures the machine right after a load and checks
-the bytes equal the file's.
+the bytes equal the file's. A state from before the GPU section's optional
+texture-source list (a tail of the section) reports a GPU-section mismatch
+when verified: the re-capture adds a 4-byte zero count. It is harmless.
 
 ## Where a state is taken
 

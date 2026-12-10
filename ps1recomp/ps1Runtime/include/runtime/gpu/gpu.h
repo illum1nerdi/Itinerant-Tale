@@ -403,7 +403,8 @@ public:
   static Color16 applyBlendMode(int mode, Color16 fg, Color16 bg);
 
   // Save states (section "GPU "): VRAM, GPUSTAT/GPUREAD, the GP0 queue and
-  // partial command, draw/display environment, VRAM transfer. Game thread, at
+  // partial command, draw/display environment, VRAM transfer, then an optional
+  // tail: the texture-source list (texrep::Tracker). Game thread, at
   // a VBlank boundary. Host settings and the display-only shadow buffers are
   // not saved: loading invalidates them and refreshes the display snapshot.
   void saveState(state::Writer &w) const;

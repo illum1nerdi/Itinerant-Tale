@@ -2792,8 +2792,12 @@ void GPU::loadState(state::Reader &r) {
   // A state from before the tail has no list: textures are then known again
   // as the game uploads them.
   texSrc_.reset();
-  if (hasSources)
+  if (hasSources) {
     texSrc_.restore(std::move(src));
+    if (texrep::controller().active())
+      for (const auto &s : texSrc_.sources())
+        texrep::controller().prefetch(s.hash, s.w, s.h);
+  }
   gp0Addr_ = cmdAddr_ = 0;
   hrRetag_ = false;
   primClass_ = 1;
