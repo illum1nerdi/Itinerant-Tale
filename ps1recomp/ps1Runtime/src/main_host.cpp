@@ -5056,9 +5056,15 @@ int main(int argc, char *argv[]) {
       return false;
     if (!checkImages)
       return true;
-    const auto check = ps1::cdrom::checkGameFiles(p, g_gameFilesDb ? &*g_gameFilesDb : nullptr);
+    // IfSized: an ECM still indexing isn't waited for (its end is checked
+    // by the background verifier instead).
+    const auto check = ps1::cdrom::checkGameFiles(
+        p, g_gameFilesDb ? &*g_gameFilesDb : nullptr, ps1::cdrom::EndCheck::IfSized);
     if (!check.ok)
       fmt::print("[disc] skipped {}: {}\n", p.string(), check.message);
+    else if (check.deferred)
+      fmt::print("[disc] {}: still indexing; end of disc checked in the background\n",
+                 p.filename().string());
     return check.ok;
   };
   const auto lookupStart = std::chrono::steady_clock::now();
@@ -5151,7 +5157,8 @@ int main(int argc, char *argv[]) {
                         {{"path", std::filesystem::path(disc.path).generic_string()}});
       } else if (interactive && explicitDisc) { // 2..5 were checked already
         const auto check = ps1::cdrom::checkGameFiles(
-            disc.path, g_gameFilesDb ? &*g_gameFilesDb : nullptr);
+            disc.path, g_gameFilesDb ? &*g_gameFilesDb : nullptr,
+            ps1::cdrom::EndCheck::IfSized);
         if (!check.ok)
           filesProblem = check.message;
       }

@@ -228,7 +228,8 @@ bool isDiscImageExtension(const std::string &ext) {
   return false;
 }
 
-static GameFilesCheck checkImpl(const std::filesystem::path &image, const DumpDb *db) {
+static GameFilesCheck checkImpl(const std::filesystem::path &image, const DumpDb *db,
+                                EndCheck end) {
   GameFilesCheck r;
   const std::string name = image.filename().string();
   const std::string game = db && !db->game.empty() ? db->game : ui::tr("game_files.the_game");
@@ -264,6 +265,16 @@ static GameFilesCheck checkImpl(const std::filesystem::path &image, const DumpDb
                        {{"name", name}, {"serial", id.serial}, {"game", game}});
     return r;
   }
+  // An image still sizing itself in the background (ECM): its size would
+  // wait for the whole index, so start-up takes it on its identity and
+  // leaves damage to the background verifier (see EndCheck).
+  if (end == EndCheck::IfSized && !disc->resolved()) {
+    r.ok = true;
+    r.deferred = true;
+    if (disc->cooked())
+      r.message = ui::tr("game_files.check.cooked", {{"name", name}});
+    return r;
+  }
   // Readable to the end: the image holds the whole ISO 9660 volume (the
   // primary volume descriptor's size, sector 16 bytes 80..83) and its last
   // sector reads. A truncated dump fails here.
@@ -297,9 +308,10 @@ static GameFilesCheck checkImpl(const std::filesystem::path &image, const DumpDb
   return r;
 }
 
-GameFilesCheck checkGameFiles(const std::filesystem::path &image, const DumpDb *db) {
+GameFilesCheck checkGameFiles(const std::filesystem::path &image, const DumpDb *db,
+                              EndCheck end) {
   try {
-    return checkImpl(image, db);
+    return checkImpl(image, db, end);
   } catch (const std::exception &e) { // a reader giving up on a damaged image
     GameFilesCheck r;
     r.message = ui::tr("game_files.check.cant_read",
