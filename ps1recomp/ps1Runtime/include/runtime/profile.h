@@ -24,6 +24,7 @@ enum Stage : int {
   Spu,      // audio thread (or game thread in lockstep): generateSamples
   Present,  // main thread: renderFrame (compose, upload, draw, swap)
   Cd,       // game thread: disc image sector reads (VirtualFs::readSector: raw/ECM/CHD decode)
+  ModelScan, // game thread: model RAM scans and rechecks (SHP/WEP/MPD key matching; inside Gpu)
   kStageCount
 };
 
