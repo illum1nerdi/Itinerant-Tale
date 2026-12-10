@@ -1,6 +1,6 @@
 # A general PS1 framework from Itinerant-Tale: extraction plan
 
-Status: proposal (2026-12-09). User request: "take everything we did that isn't specific to VS (but still any insights into general PS1 interps) for use in other games."
+Status: proposal (2026-12-09). **Deferred (user): start only after everything else is done.** User request: "take everything we did that isn't specific to VS (but still any insights into general PS1 interps) for use in other games."
 
 ## Where we stand
 
