@@ -61,6 +61,16 @@ class DoubleSided(unittest.TestCase):
         self.assertTrue(all(mt["doubleSided"] for mt in g["materials"]))
 
 
+class DumpName(unittest.TestCase):
+    """The dump's file name is the one the runtime loads (models/room_<key>.gltf)."""
+
+    def test_stem_and_buffer_uri_carry_the_room_prefix(self):
+        m = mpd_model.Mpd(mpd([poly(False, [(1, 2)] * 3)], 1, 0))
+        g, _, _ = mpd_model.gltf_of(m, "abcd", {})
+        self.assertEqual(mpd_model.pack_stem("abcd"), "room_abcd")
+        self.assertEqual(g["buffers"][0]["uri"], "room_abcd.bin")
+
+
 class SemiTransparent(unittest.TestCase):
     """Command bit 1 makes a polygon semi-transparent, with the GPU mode from
     the texture page's ABR bits (5-6): its material carries extras ps1_blend;

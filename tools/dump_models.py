@@ -404,7 +404,7 @@ def models(f, listing, names, kinds):
 
 def rooms(f, listing, names, sample, out, verify):
     """Dump (or, with `verify`, only round-trip) the rooms of every ZND:
-    returns (ok, bad, rows). Each MPD is parsed, written as `rooms/<key>.gltf`
+    returns (ok, bad, rows). Each MPD is parsed, written as `rooms/room_<key>.gltf` (the name a pack needs)
     with its textures (`<tex>_<clut>.png`, shared by name), read back and
     compared polygon by polygon."""
     by_lba = {lba: (p, size) for p, lba, size in listing}
@@ -456,9 +456,9 @@ def rooms(f, listing, names, sample, out, verify):
         if verify or key in seen:
             continue
         seen.add(key)
-        with open(os.path.join(rdir, f"{key}.bin"), "wb") as o:
+        with open(os.path.join(rdir, f"{mpd_model.pack_stem(key)}.bin"), "wb") as o:
             o.write(blob)
-        with open(os.path.join(rdir, f"{key}.gltf"), "w") as o:
+        with open(os.path.join(rdir, f"{mpd_model.pack_stem(key)}.gltf"), "w") as o:
             json.dump(g, o, indent=1)
         for name, (w, h, rgba) in images.items():
             with open(os.path.join(rdir, f"{name}.png"), "wb") as o:

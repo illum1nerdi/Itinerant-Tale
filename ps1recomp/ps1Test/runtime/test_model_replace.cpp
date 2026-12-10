@@ -164,10 +164,19 @@ TEST(ModelRepGtecap, RemembersWordsAndVectorsForAFewVBlanks) {
   ASSERT_TRUE(modelrep::gtecap::lookupVector(v, h));
   EXPECT_EQ(h.snap.h, 1000);
   EXPECT_FALSE(modelrep::gtecap::lookup(xy(1, 1), h));
-  for (int i = 0; i < 4; ++i)
+  // A picture takes up to 5 VBlanks to build and draw (the game's rate is 12 to
+  // 20 pictures a second), and its first polygons were projected at its start.
+  // (A room polygon looks back that far; characters and weapons tell their
+  // states apart by recency and keep the short default.)
+  for (int i = 0; i < 5; ++i)
     modelrep::gtecap::tick();
   EXPECT_FALSE(modelrep::gtecap::lookup(xy(167, 117), h));
-  EXPECT_FALSE(modelrep::gtecap::lookupVector(v, h));
+  EXPECT_TRUE(modelrep::gtecap::lookup(xy(167, 117), h, modelrep::gtecap::kRoomAge));
+  EXPECT_TRUE(modelrep::gtecap::lookupVector(v, h, modelrep::gtecap::kRoomAge));
+  for (int i = 0; i < 8; ++i)
+    modelrep::gtecap::tick();
+  EXPECT_FALSE(modelrep::gtecap::lookup(xy(167, 117), h, modelrep::gtecap::kRoomAge));
+  EXPECT_FALSE(modelrep::gtecap::lookupVector(v, h, modelrep::gtecap::kRoomAge));
 }
 
 void drawArea(GPU &gpu, int x, int y, int w, int h) {
@@ -662,6 +671,59 @@ TEST_F(ModelReplaceTest, DrawsTheReplacementRoomInsteadOfItsPolygons) {
   std::vector<uint8_t> noRoom;
   ASSERT_TRUE(gone.composeHiResDisplay(noRoom, w, h));
   EXPECT_EQ(noRoom, base);
+}
+
+// A room polygon is drawn some VBlanks after its corners were projected (the
+// game builds a whole picture's lists first, 2 to 5 VBlanks at its frame rate):
+// the corners must still be found then, or the polygon is left to the original
+// and draws over the replacement (Snowfly Forest 40:0: pale wedges, one picture
+// in a few). Not after the capture has long expired.
+TEST_F(ModelReplaceTest, RoomPolygonDrawnAfterAPicturesBuildTimeIsStillReplaced) {
+  const std::vector<uint8_t> g = roomSection();
+  std::copy(g.begin(), g.end(), ram.begin() + 0x2000);
+  modelrep::Room r;
+  ASSERT_TRUE(modelrep::parseRoom(g.data(), g.size(), r));
+  const int16_t corners[4][3] = {{-16, -16, 0}, {16, -16, 0}, {-16, 16, 0}, {16, 16, 0}};
+  auto frame = [&](GPU &gp, int ticks) {
+    gp.reset();
+    drawArea(gp, 0, 0, 320, 240);
+    gp.setInternalRes(2);
+    upload(gp, 640, 0, 16, 16, weaponTexture());
+    modelrep::gtecap::clear();
+    gteState(1000);
+    for (const auto &c : corners)
+      modelrep::gtecap::record(xy(160 + c[0], 120 + c[1]), cop2c, c[0], c[1], c[2], 1, 1);
+    for (int i = 0; i < ticks; ++i)
+      modelrep::gtecap::tick();
+    gp.writeGP0(0x2D808080); // textured quad, raw
+    gp.writeGP0(xy(144, 104));
+    gp.writeGP0(0u << 16 | 0);
+    gp.writeGP0(xy(176, 104));
+    gp.writeGP0(static_cast<uint32_t>((2u << 7) | (640 / 64)) << 16 | 15);
+    gp.writeGP0(xy(144, 136));
+    gp.writeGP0(15u << 8 | 0);
+    gp.writeGP0(xy(176, 136));
+    gp.writeGP0(15u << 8 | 15);
+  };
+  char name[32];
+  std::snprintf(name, sizeof name, "room_%016llx", static_cast<unsigned long long>(r.key));
+  writeModel(dir / "pack" / "models", name);
+  texrep::controller().setPack((dir / "pack").string());
+  std::vector<uint8_t> rgb;
+  uint32_t w = 0, h = 0;
+  for (int ticks : {0, 5}) { // (the room is drawn: the replacement's red at the centre)
+    GPU gp;
+    frame(gp, ticks);
+    ASSERT_TRUE(gp.composeHiResDisplay(rgb, w, h));
+    const auto c = at(rgb, w, 320, 240);
+    EXPECT_GE(c[0], 240) << ticks;
+    EXPECT_EQ(c[1], 0) << ticks;
+  }
+  GPU old; // (a capture 20 VBlanks old is no capture of this picture: the original's grey)
+  frame(old, 20);
+  ASSERT_TRUE(old.composeHiResDisplay(rgb, w, h));
+  const auto c = at(rgb, w, 320, 240);
+  EXPECT_EQ(c[0], c[1]);
 }
 
 // A corner's screen word that another model projected to the same pixel

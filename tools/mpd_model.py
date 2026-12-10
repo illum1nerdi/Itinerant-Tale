@@ -197,6 +197,11 @@ def _tris(q):
     return [(0, 2, 1)] if not q.quad else [(0, 2, 1), (1, 2, 3)]
 
 
+def pack_stem(key: str) -> str:
+    """File stem a pack needs for a room: models/room_<key>.gltf (the runtime's name)."""
+    return f"room_{key}"
+
+
 def gltf_of(m: Mpd, key: str, pics: dict):
     """(gltf dict, bin bytes, {png name: (w, h, rgba)}): a node "group<N>" per
     non-empty group (the game hides geometry per group, section 0x11; the
@@ -282,7 +287,7 @@ def gltf_of(m: Mpd, key: str, pics: dict):
         "nodes": nodes,
         "meshes": meshes,
         "materials": mats,
-        "buffers": [{"uri": f"{key}.bin", "byteLength": len(blob)}],
+        "buffers": [{"uri": f"{pack_stem(key)}.bin", "byteLength": len(blob)}],
         "bufferViews": views, "accessors": accessors,
         "extras": {"vagrant_story": {"kind": "room", "content_key": key, "units_per_metre": round(1 / SCALE),
                                      "axes": "glTF (x,y,z) = 0.01 * game (X,-Y,-Z)",

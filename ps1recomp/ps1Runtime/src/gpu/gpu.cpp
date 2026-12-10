@@ -1281,30 +1281,45 @@ bool GPU::roomPoly(const HiResTri &in) {
   int found = 0;
   uint64_t foreignIds[3];
   int nForeign = 0;
-  for (int i = 0; i < 3; ++i) {
-    const uint32_t word =
-        (static_cast<uint32_t>(static_cast<uint16_t>(in.v[i].y - drawOffsetY_)) << 16) |
-        static_cast<uint16_t>(in.v[i].x - drawOffsetX_);
-    modelrep::gtecap::Hit h;
-    if (!modelrep::gtecap::lookup(word, h))
-      continue;
-    // (A word that something else projected to the same pixel after the
-    // room's corner -- a character, a prop -- is not this corner: skip it
-    // and go on with the others. Refusing the polygon left the game's own
-    // to draw over the replacement, in front of foliage it is behind. Only
-    // a foreign hit made with a later state than the room's counts as
-    // taken over; an older or equal one may be the polygon's own, so the
-    // polygon is refused below.)
-    if (!(h.v[0] || h.v[1] || h.v[2]) || !rb.room->verts.count(modelrep::packVec(h.v))) {
-      foreignIds[nForeign++] = h.snap.id;
-      continue;
+  // The corners are looked up among the last 3 VBlanks' projections; a polygon
+  // that finds fewer than two there looks again further back (a slow picture:
+  // the game builds its lists first and draws them up to 5 VBlanks later, so
+  // the first polygons' corners are older; left to the original they drew over
+  // the replacement as pale wedges, Snowfly Forest 40:0). Only for polygons
+  // not found at once: a stale third corner must not refuse a polygon the short window accepts.
+  auto collect = [&](uint32_t maxAge) {
+    found = 0;
+    nForeign = 0;
+    for (int i = 0; i < 3; ++i) {
+      const uint32_t word =
+          (static_cast<uint32_t>(static_cast<uint16_t>(in.v[i].y - drawOffsetY_)) << 16) |
+          static_cast<uint16_t>(in.v[i].x - drawOffsetX_);
+      modelrep::gtecap::Hit h;
+      if (!modelrep::gtecap::lookup(word, h, maxAge))
+        continue;
+      // (A word that something else projected to the same pixel after the
+      // room's corner -- a character, a prop -- is not this corner: skip it
+      // and go on with the others. Refusing the polygon left the game's own
+      // to draw over the replacement, in front of foliage it is behind. Only
+      // a foreign hit made with a later state than the room's counts as
+      // taken over; an older or equal one may be the polygon's own, so the
+      // polygon is refused below.)
+      if (!(h.v[0] || h.v[1] || h.v[2]) || !rb.room->verts.count(modelrep::packVec(h.v))) {
+        foreignIds[nForeign++] = h.snap.id;
+        continue;
+      }
+      if (!found)
+        first = h;
+      else if (h.snap.id != first.snap.id)
+        return false;
+      hits[found++] = h;
     }
-    if (!found)
-      first = h;
-    else if (h.snap.id != first.snap.id)
-      return false;
-    hits[found++] = h;
-  }
+    return true;
+  };
+  if (!collect(3))
+    return false;
+  if (found < 2 && !collect(modelrep::gtecap::kRoomAge))
+    return false;
   if (found < 2)
     return false;
   for (int i = 0; i < nForeign; ++i)
