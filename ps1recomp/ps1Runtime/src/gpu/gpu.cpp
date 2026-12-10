@@ -122,6 +122,8 @@ void GPU::record(char tag, const void *data, size_t bytes, const void *data2, si
 }
 
 void GPU::reset() {
+  roomZ_.clear();
+  roomZDrop();
   // 0x14802000: post-reset hardware default, bit 23 = display disabled.
   // The real BIOS sends GP1(0x03,0) to enable display after booting.
   // main_host.cpp does this explicitly after initialization.
@@ -200,6 +202,8 @@ void GPU::setInternalRes(int scale) {
   hrScale_ = scale;
   hrRetag_ = false;
   roomZ_.clear(); // regions made at the old scale
+  roomBind_.drawn = ~0u;
+  roomBind_.cam = {};
   if (scale == 1)
     shadowStop();
   if (scale == 1) {
@@ -1222,6 +1226,7 @@ bool GPU::roomPoly(const HiResTri &in) {
         fmt::print(stderr, "[modelrep] room {:016x} at RAM {:#x} is gone\n", rb.room->key,
                    rb.room->addr);
       rb.room.reset();
+      roomZDrop();
       rb.next = 0;
     }
   }
@@ -1867,6 +1872,7 @@ void GPU::rasterModel(const modelrep::Model &m, const ModelInst &inst,
   float *zb;
   if (shared) { // the game's later primitives test against it (shadowTriangle)
     shared->reset(t.pix, zx0, zy0, zw, zh, vblanks_);
+    shared->key = roomBind_.room ? roomBind_.room->key : 0;
     zb = shared->z.data();
   } else {
     zLocal.assign(static_cast<size_t>(zw) * zh, 0.0f);
@@ -2794,6 +2800,7 @@ void GPU::loadState(state::Reader &r) {
   hrRetag_ = false;
   primClass_ = 1;
   notDrawn();
+  roomZDrop();
   for (WideSlot &ws : wide_) {
     ws.key.store(0, std::memory_order_relaxed);
     ws.n3d.store(0, std::memory_order_relaxed);

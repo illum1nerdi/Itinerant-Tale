@@ -4,6 +4,7 @@
 #include "runtime/gpu/gpu.h"
 #include "runtime/gpu/model_replace.h"
 #include "runtime/gpu/texture_replace.h"
+#include "runtime/state_io.h"
 #include <gtest/gtest.h>
 
 #include <array>
@@ -694,7 +695,7 @@ TEST_F(ModelReplaceTest, RoomHidesAFartherReplacementWeapon) {
     gp.writeGP0(xy(x1, y1));
     gp.writeGP0(15u << 8 | 15);
   };
-  auto frame = [&](GPU &gp, int weaponZ, bool split = false) {
+  auto frame = [&](GPU &gp, int weaponZ, int mode = 0) {
     gp.reset();
     drawArea(gp, 0, 0, 320, 240);
     gp.setInternalRes(2);
@@ -705,8 +706,16 @@ TEST_F(ModelReplaceTest, RoomHidesAFartherReplacementWeapon) {
     for (const auto &c : rc)
       modelrep::gtecap::record(xy(160 + c[0], 120 + c[1]), cop2c, c[0], c[1], c[2], 1, 1);
     quad(gp, 144, 104, 176, 136, 704);
-    if (split)
+    if (mode == 1 || mode == 2)
       gp.onVBlank(); // the frame's lists run on past a VBlank
+    if (mode == 2) // ... and a room polygon comes after it: the room is drawn again
+      quad(gp, 144, 104, 176, 136, 704);
+    if (mode == 3) { // a state is loaded: the room drawn before it is gone
+      ps1::state::Writer sw;
+      gp.saveState(sw);
+      ps1::state::Reader sr(sw.data().data(), sw.data().size());
+      gp.loadState(sr);
+    }
     gteState(weaponZ);
     cop2c[26] = 1000; // the room's camera lens
     cop2c[5] = 15 * weaponZ / 1000; // the weapon is 15 px right of the room
@@ -740,11 +749,11 @@ TEST_F(ModelReplaceTest, RoomHidesAFartherReplacementWeapon) {
   // Beyond the room (it ends at 2x pixel 360) the weapon shows either way (20 units: 20 * 1000 / z px wide).
   EXPECT_GE(at(farImg, w, 365, 240)[1], 240);
   EXPECT_EQ(farGpu.getVRAM()[120 * 1024 + 160].raw, nearGpu.getVRAM()[120 * 1024 + 160].raw);
-  // The same frame with a VBlank between the room and the weapon: the room's
-  // depth of the VBlank before still applies.
+  // A VBlank between the room and a room polygon that comes after it: the
+  // room is drawn again with a fresh buffer, and the weapon after it is tested.
   GPU splitFar, splitNear;
-  frame(splitFar, 2000, true);
-  frame(splitNear, 500, true);
+  frame(splitFar, 2000, 2);
+  frame(splitNear, 500, 2);
   std::vector<uint8_t> sfImg, snImg;
   ASSERT_TRUE(splitFar.composeHiResDisplay(sfImg, w, h));
   ASSERT_TRUE(splitNear.composeHiResDisplay(snImg, w, h));
@@ -752,6 +761,14 @@ TEST_F(ModelReplaceTest, RoomHidesAFartherReplacementWeapon) {
   EXPECT_EQ(at(sfImg, w, 340, 240)[1], 0);
   EXPECT_GE(at(snImg, w, 340, 240)[1], 240);
   EXPECT_EQ(at(snImg, w, 340, 240)[0], 0);
+  // A state loaded after the room: the room drawn before it is void, so the
+  // far weapon is not hidden by it (the old buffer must not be used); one drawn without a load is live.
+  GPU loaded;
+  frame(loaded, 2000, 3);
+  EXPECT_FALSE(loaded.roomDepthLive());
+  GPU fresh;
+  frame(fresh, 2000, 0);
+  EXPECT_TRUE(fresh.roomDepthLive());
 }
 
 } // namespace

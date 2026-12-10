@@ -296,6 +296,8 @@ public:
   bool lastPrimitiveWasPrecise() const { return primPrecise_; }
   // The same from the live buffers (game thread; tests).
   bool composeHiResDisplay(std::vector<uint8_t> &rgb, uint32_t &w, uint32_t &h) const;
+  /// A replacement room's depth buffer is live (tests).
+  bool roomDepthLive() const { return roomZAny(); }
 
   /// Push accumulated GPU counters into ps1::metrics at shutdown.
   /// `ps1::metrics::count()` accumulates, so this publishes only what has
@@ -923,13 +925,20 @@ private:
   std::vector<modelrep::depth::Buffer> roomZ_;
   modelrep::depth::Buffer &roomZFor(const void *target);
   const modelrep::depth::Buffer *roomZLive(const void *target) const;
-  // A buffer is live in the VBlank it was made and the next one: a frame's
-  // lists that split across a VBlank still test against the room drawn
-  // before the split.
+  // A buffer is live in the VBlank it was made, for the room still bound
+  // (a room change, an unbind, a reset or a loaded state leaves none). A
+  // frame whose lists split across a VBlank loses the test for the rest of
+  // it: the room is drawn again in the new VBlank (see the notes).
   bool roomZIsLive(const modelrep::depth::Buffer &b) const {
-    return b.vblank == vblanks_ || b.vblank + 1 == vblanks_;
+    return b.vblank == vblanks_ && roomBind_.room && b.key == roomBind_.room->key;
   }
-  bool roomZAny() const { // a room was drawn this VBlank (or the last)
+  void roomZDrop() { // the buffers and the room's drawn-this-frame mark are void
+    for (auto &b : roomZ_)
+      b.vblank = ~0u;
+    roomBind_.drawn = ~0u;
+    roomBind_.cam = {};
+  }
+  bool roomZAny() const { // a room was drawn this VBlank
     for (const auto &b : roomZ_)
       if (roomZIsLive(b))
         return true;

@@ -220,6 +220,7 @@ struct Buffer {
   const void *target = nullptr; // the pixel array it was drawn into
   int x0 = 0, y0 = 0, w = 0, h = 0;
   uint32_t vblank = ~0u; // when it was made
+  uint64_t key = 0;      // the room it was made for
   std::vector<float> z;
   void reset(const void *tgt, int rx0, int ry0, int rw, int rh, uint32_t vb) {
     target = tgt;
