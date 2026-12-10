@@ -860,15 +860,15 @@ TEST(SettingsMenu, LeftRightChangeTheRowUnderTheCursor) {
   EXPECT_FLOAT_EQ(m.values().crtCurvature, 0.1f);
 }
 
-// Geometry: Clean (the default) or Original, right after the internal
-// resolution.
+// Geometry: Clean (the default) or Original, after the internal resolution
+// and its Supersampling row.
 TEST(SettingsMenu, Geometry) {
   SettingsMenu m(PortSettings{}, SettingsContext{});
   const auto its = m.items();
   const int geo = static_cast<int>(std::find(its.begin(), its.end(), Item::Geometry) - its.begin());
   const int res =
       static_cast<int>(std::find(its.begin(), its.end(), Item::InternalRes) - its.begin());
-  ASSERT_EQ(geo, res + 1);
+  ASSERT_EQ(geo, res + 2);
   EXPECT_TRUE(m.values().geometryClean);
   EXPECT_EQ(m.view({}).rows[geo].value, "Clean");
   while (m.cursor() < geo)
@@ -909,6 +909,38 @@ TEST(SettingsMenu, TextureFiltering) {
     SettingsMenu m2(q, SettingsContext{});
     EXPECT_FALSE(m2.view({}).rows[tf].enabled) << k;
   }
+}
+
+// Supersampling (downsample): Off (the default) or On, right after the
+// internal resolution; greyed at 1x, where there is nothing to average.
+TEST(SettingsMenu, Supersampling) {
+  PortSettings ps;
+  ps.internalRes = 3;
+  SettingsMenu m(ps, SettingsContext{});
+  const auto its = m.items();
+  const int res =
+      static_cast<int>(std::find(its.begin(), its.end(), Item::InternalRes) - its.begin());
+  const int ds =
+      static_cast<int>(std::find(its.begin(), its.end(), Item::Downsample) - its.begin());
+  ASSERT_EQ(ds, res + 1);
+  EXPECT_FALSE(m.values().downsample);
+  EXPECT_TRUE(m.view({}).rows[ds].enabled);
+  EXPECT_EQ(m.view({}).rows[ds].label, "Supersampling");
+  EXPECT_EQ(m.view({}).rows[ds].value, "Off");
+  EXPECT_FALSE(m.view({}).rows[ds].canLeft);
+  EXPECT_TRUE(m.view({}).rows[ds].canRight);
+  while (m.cursor() < ds)
+    m.handle(Action::Down);
+  m.handle(Action::Right);
+  EXPECT_TRUE(m.values().downsample);
+  EXPECT_EQ(m.view({}).rows[ds].value, "On");
+  m.handle(Action::Left);
+  EXPECT_FALSE(m.values().downsample);
+
+  PortSettings q;
+  q.internalRes = 1;
+  SettingsMenu m2(q, SettingsContext{});
+  EXPECT_FALSE(m2.view({}).rows[ds].enabled);
 }
 
 // Classic Framerate and black frame insertion (frame_pacing.h): BFI greys

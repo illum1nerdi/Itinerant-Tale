@@ -686,3 +686,66 @@ TEST_F(GpuInternalResTest, SwitchWhileSnapshotsOverlap) {
   gpu.writeGP0(0xE1000200);
   EXPECT_EQ(gpu.internalRes(), 3);
 }
+
+// Supersampling (the Downsample setting): the N x picture box-averaged back
+// to the logical size.
+TEST(Downsample, BoxAverageKeepsFlatBlocksAndAveragesEdges) {
+  for (uint32_t n = 2; n <= 4; ++n) {
+    const uint32_t lw = 5, lh = 3, w = lw * n, h = lh * n;
+    std::vector<uint8_t> rgb(static_cast<size_t>(w) * h * 3);
+    // Logical pixel (x, y) is a flat block of its own colour, except pixel
+    // (1, 1), whose block is half white / half black (a polygon edge).
+    for (uint32_t y = 0; y < h; ++y)
+      for (uint32_t x = 0; x < w; ++x) {
+        uint8_t *p = &rgb[(static_cast<size_t>(y) * w + x) * 3];
+        const uint32_t lx = x / n, ly = y / n;
+        p[0] = static_cast<uint8_t>(lx * 40);
+        p[1] = static_cast<uint8_t>(ly * 70);
+        p[2] = static_cast<uint8_t>(200);
+        if (lx == 1 && ly == 1) {
+          const uint8_t c = (x % n) < n / 2 ? 255 : 0;
+          p[0] = p[1] = p[2] = c;
+        }
+      }
+    downsampleRgb(rgb, w, h, n);
+    ASSERT_EQ(rgb.size(), static_cast<size_t>(lw) * lh * 3) << n;
+    for (uint32_t ly = 0; ly < lh; ++ly)
+      for (uint32_t lx = 0; lx < lw; ++lx) {
+        const uint8_t *p = &rgb[(static_cast<size_t>(ly) * lw + lx) * 3];
+        if (lx == 1 && ly == 1) {
+          // Half the block lit: the rounded mean, ~128 (n=3: 1/3 lit, 85).
+          const int lit = static_cast<int>(n / 2);
+          const int want = (255 * lit * static_cast<int>(n) + static_cast<int>(n * n / 2)) /
+                           static_cast<int>(n * n);
+          EXPECT_EQ(p[0], want) << n;
+          EXPECT_EQ(p[1], want) << n;
+          EXPECT_EQ(p[2], want) << n;
+        } else {
+          EXPECT_EQ(p[0], lx * 40) << n;
+          EXPECT_EQ(p[1], ly * 70) << n;
+          EXPECT_EQ(p[2], 200) << n;
+        }
+      }
+  }
+}
+
+TEST(Downsample, OneOrMismatchedSizeIsANoOp) {
+  std::vector<uint8_t> rgb(6 * 4 * 3, 7);
+  const auto before = rgb;
+  downsampleRgb(rgb, 6, 4, 1);
+  EXPECT_EQ(rgb, before);
+  downsampleRgb(rgb, 6, 4, 4); // 6 is not a multiple of 4
+  EXPECT_EQ(rgb, before);
+}
+
+TEST(Downsample, SettingsFileKey) {
+  FilterSettings s;
+  std::vector<std::string> errors;
+  EXPECT_FALSE(s.downsample.load());
+  EXPECT_EQ(applyDisplayToml("[display]\ndownsample = true\n", s, errors), 1);
+  EXPECT_TRUE(s.downsample.load());
+  EXPECT_EQ(applyDisplayToml("[display]\ndownsample = \"off\"\n", s, errors), 1);
+  EXPECT_FALSE(s.downsample.load());
+  EXPECT_EQ(applyDisplayToml("[display]\ndownsample = 2\n", s, errors), 0);
+  EXPECT_EQ(errors.size(), 1u);
+}

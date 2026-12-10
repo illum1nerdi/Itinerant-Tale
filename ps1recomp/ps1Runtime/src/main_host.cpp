@@ -3009,6 +3009,7 @@ static ps1::ui::PortSettings currentPortSettings() {
   s.geometryClean = fs.preciseGeometry.load(std::memory_order_relaxed);
   s.textureFilter = fs.textureFilter.load(std::memory_order_relaxed);
   s.internalRes = fs.internalRes.load(std::memory_order_relaxed);
+  s.downsample = fs.downsample.load(std::memory_order_relaxed);
   s.aspectRatio = fs.aspectRatio.load(std::memory_order_relaxed);
   s.cutscene43 = fs.cutscene43.load(std::memory_order_relaxed);
   s.texturePacks = ps1::gpu::texrep::makePackList(
@@ -3167,6 +3168,11 @@ static void applyPortSettings(const ps1::ui::PortSettings &s, const ps1::ui::Por
     if (g_gpu)
       g_gpu->requestInternalRes(s.internalRes);
     fmt::print("[display] internal resolution {}x\n", s.internalRes);
+  }
+  if (s.downsample != was.downsample) {
+    // Live: the presenters read it for each new picture.
+    fs.downsample.store(s.downsample, std::memory_order_relaxed);
+    put("display", "downsample", s.downsample);
   }
   if (s.aspectRatio != was.aspectRatio) {
     // Startup only: the GTE squeeze and the wide buffers are set before the
@@ -4415,6 +4421,9 @@ int main(int argc, char *argv[]) {
     ps1::gpu::filterSettings().textureFilter.store(std::string_view(e) == "bilinear",
                                                    std::memory_order_relaxed);
   gpu.setTextureFilter(ps1::gpu::filterSettings().textureFilter.load(std::memory_order_relaxed));
+  if (const char *e = std::getenv("PS1_DOWNSAMPLE"); e && *e) // 0|1 (tests, captures)
+    ps1::gpu::filterSettings().downsample.store(std::string_view(e) == "1",
+                                                std::memory_order_relaxed);
   // Internal resolution (settings.toml [display] internal_resolution, or
   // PS1_INTERNAL_RES=1..4): polygons are also drawn at that scale into a
   // shadow buffer, which the presenters show (docs/notes/hardware-renderer.md,

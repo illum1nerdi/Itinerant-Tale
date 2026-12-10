@@ -449,7 +449,14 @@ RendererOpenGL::Source RendererOpenGL::uploadSnapshot() {
   // still go by the logical size.
   if (!hostPic && hi) {
     composeHiResFrame(*hi, rgbBuf_);
-    const uint32_t cw = hi->w * hi->n, ch = hi->h * hi->n;
+    // Downsample (supersampling): box-average the N x picture back to the
+    // logical size, then show it as a 1x picture.
+    uint32_t n = hi->n;
+    if (n > 1 && filterSettings().downsample.load(std::memory_order_relaxed)) {
+      downsampleRgb(rgbBuf_, hi->w * n, hi->h * n, n);
+      n = 1;
+    }
+    const uint32_t cw = hi->w * n, ch = hi->h * n;
     drawOsd(rgbBuf_, cw, ch, ff, banner);
     if (!hiTexture_) {
       glGenTextures(1, &hiTexture_);
@@ -465,7 +472,7 @@ RendererOpenGL::Source RendererOpenGL::uploadSnapshot() {
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, cw, ch, GL_RGB, GL_UNSIGNED_BYTE, rgbBuf_.data());
     src = {hiTexture_, 0.0f, 0.0f, static_cast<int>(hi->w), static_cast<int>(hi->h), false,
-           static_cast<int>(hi->n), static_cast<int>(GPU::kHiResMaxW),
+           static_cast<int>(n), static_cast<int>(GPU::kHiResMaxW),
            static_cast<int>(GPU::kHiResMaxH)};
     return src;
   }

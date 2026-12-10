@@ -39,9 +39,17 @@ void composeDisplaySnapshot(const GPU &gpu, std::vector<Color16> &vram, DisplayS
 /// the snapshot's internal-resolution picture when it has one (`scale` N,
 /// `w` x `h` N x the logical size; GPU::setInternalRes). The layout and the
 /// screen filters go by the logical size, `w / scale` x `h / scale`.
+/// With the Downsample setting (FilterSettings::downsample) on, the N x
+/// picture comes back box-averaged to the logical size, `scale` 1.
 void composePresentSnapshot(const GPU &gpu, std::vector<Color16> &vram, DisplayState &ds,
                             std::vector<uint8_t> &rgb, uint32_t &w, uint32_t &h,
                             uint32_t &scale);
+
+/// Supersampling: box-averages an RGB888 picture `w` x `h` (both whole
+/// multiples of `n`) down by `n` in place, to (w/n) x (h/n). Each output
+/// pixel is the rounded mean of its n x n block, so a block of one colour
+/// (2D sprites and text drawn at N x) comes back exactly. `n` <= 1: no-op.
+void downsampleRgb(std::vector<uint8_t> &rgb, uint32_t w, uint32_t h, uint32_t n);
 
 /// Write the displayed image (composeDisplay of live VRAM, or its true-colour
 /// picture when true colour is on) as a P6 PPM. Game thread only.

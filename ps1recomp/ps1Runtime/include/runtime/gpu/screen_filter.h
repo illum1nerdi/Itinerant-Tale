@@ -164,6 +164,11 @@ struct FilterSettings {
   /// The internal resolution, 1..4 (GPU::setInternalRes): read at start-up
   /// only (PS1_INTERNAL_RES overrides it).
   std::atomic<int> internalRes{1};
+  /// Downsample (supersampling; live): at an internal resolution above 1x,
+  /// the N x picture is box-averaged back to the PS1's own resolution before
+  /// it is presented (downsampleRgb, vram_dump.h). Smooth polygon edges, the
+  /// original pixel size. PS1_DOWNSAMPLE=0/1 overrides it.
+  std::atomic<bool> downsample{false};
   /// The aspect ratio (an AspectRatio, widescreen.h; 0 = 4:3): read at
   /// start-up only (PS1_ASPECT overrides it).
   std::atomic<int> aspectRatio{0};

@@ -262,6 +262,15 @@ int applyDisplayToml(std::string_view text, FilterSettings &s, std::vector<std::
         continue;
       }
       s.internalRes.store(static_cast<int>(v.as_integer()), std::memory_order_relaxed);
+    } else if (name == "downsample") {
+      bool on = false;
+      if (v.is_boolean())
+        on = v.as_boolean();
+      else if (!v.is_string() || !parseOnOff(v.as_string(), on)) {
+        errors.push_back(fmt::format("{}: expected true or false", where));
+        continue;
+      }
+      s.downsample.store(on, std::memory_order_relaxed);
     } else if (name == "aspect_ratio") {
       AspectRatio a;
       if (!v.is_string() || !parseAspect(v.as_string(), a)) {

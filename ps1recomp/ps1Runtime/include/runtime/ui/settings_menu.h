@@ -12,6 +12,7 @@
 // Categories (L1/R1, or Left/Right on the category row at the top):
 //   Video     display mode, scaling, filter, scanline strength,
 //             signal, CRT curvature, phosphor glow, brightness, gamma, dithering, internal resolution,
+//             downsample (supersampling),
 //             geometry, aspect ratio, overscan, texture packs (a sub-screen)
 //   Motion    Classic Framerate, black frame insertion (mode, 240 Hz ratio,
 //             brightness boost; a photosensitivity line while on)
@@ -55,6 +56,7 @@ struct PortSettings {
   bool textureFilter = false; // Bilinear on 3D at 2x-4x (live)
   bool geometryClean = true; // Clean (sub-pixel, perspective) or Original
   int internalRes = 1; // 1..4; applied live
+  bool downsample = false; // supersampling: show the N x picture at 1x (live)
   int aspectRatio = 0; // a gpu::AspectRatio; takes effect on the next start
   bool cutscene43 = true; // 4:3 cutscenes in widescreen (live)
   gpu::texrep::PackList texturePacks; // the packs, in priority order, and which are on (live)
@@ -127,7 +129,7 @@ public:
     // Video
     DisplayMode, Scaling, Overscan, Filter, Scanlines, Signal, Curvature, Glow, Brightness,
     Gamma, Dither,
-    InternalRes, Geometry, TextureFilter, Aspect, Cutscene43, TexturePack, ClassicFramerate, FrameCap, Bfi, BfiRatio, BfiBoost,
+    InternalRes, Downsample, Geometry, TextureFilter, Aspect, Cutscene43, TexturePack, ClassicFramerate, FrameCap, Bfi, BfiRatio, BfiBoost,
     BfiWarning, // a line, not a setting: shown while black frame insertion is on
     // Audio
     Volume, FastForwardAudio, SoundMode, // SoundMode: the game's stereo / mono
