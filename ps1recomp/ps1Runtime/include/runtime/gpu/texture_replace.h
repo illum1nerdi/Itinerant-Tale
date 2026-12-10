@@ -101,6 +101,11 @@ public:
   /// Bumps whenever the list changes.
   uint32_t generation() const { return gen_; }
   size_t size() const { return src_.size(); }
+  /// The list, oldest first (save states).
+  const std::vector<Source> &sources() const { return src_; }
+  /// Replaces the list with a saved one (a state load). Entries that are not
+  /// inside VRAM are dropped; the list is capped as addHashed caps it.
+  void restore(std::vector<Source> list);
 
 private:
   std::vector<Source> src_;
