@@ -204,6 +204,7 @@ void GPU::setInternalRes(int scale) {
   roomZ_.clear(); // regions made at the old scale
   roomBind_.drawn = ~0u;
   roomBind_.curSeen.clear();
+  roomBind_.seen1.clear();
   roomBind_.groupDrawn.clear();
   roomBind_.cam = {};
   if (scale == 1)
@@ -1294,17 +1295,28 @@ bool GPU::roomPoly(const HiResTri &in) {
   }
   if (found < 2)
     return false;
-  if (rb.drawn == vblanks_) {
+  // A new picture: the game's draw environment or display area changed since
+  // the last polygon placed (a picture whose lists run past a VBlank is the
+  // same picture).
+  const bool newFrame = rb.drawn == ~0u || rb.pic != pictureSeq_;
+  if (!newFrame) {
     const auto &a = first.snap, &b = rb.cam;
     if (!std::equal(a.r, a.r + 9, b.r) || !std::equal(a.tr, a.tr + 3, b.tr) || a.h != b.h ||
         a.ofx != b.ofx || a.ofy != b.ofy)
       return false;
   }
   rb.lastHit = vblanks_;
-  const bool newFrame = rb.drawn != vblanks_;
-  std::vector<uint8_t> prev; // the groups submitted last frame
-  if (newFrame && rb.drawn + 1 == vblanks_)
-    prev = rb.curSeen;
+  // The groups to carry into a new picture: seen in each of the last two
+  // pictures (a wall the game just hid does not flash for one more picture),
+  // if the last polygon placed was lately (the game draws a picture every
+  // 2 to 4 VBlanks).
+  const bool recent = rb.drawn != ~0u && vblanks_ - rb.lastPlaced <= 4;
+  std::vector<uint8_t> prev;
+  if (newFrame && recent) {
+    prev.assign(std::min(rb.curSeen.size(), rb.seen1.size()), 0);
+    for (size_t g = 0; g < prev.size(); ++g)
+      prev[g] = rb.curSeen[g] && rb.seen1[g];
+  }
   // The groups this polygon belongs to (grouped packs): by its corner
   // triple, else by its edges; an ambiguous match (an edge shared by groups
   // the game may have culled) counts only for a group already known this
@@ -1384,11 +1396,21 @@ bool GPU::roomPoly(const HiResTri &in) {
     // a group first seen late in the frame would paint over what the game
     // drew before it. (A group new this frame draws when it shows up: one
     // frame of latency.)
+    rb.seen1 = recent ? rb.curSeen : std::vector<uint8_t>();
     rb.drawn = vblanks_;
+    rb.pic = pictureSeq_;
     rb.cam = first.snap;
     rb.groupDrawn.assign(rb.room->groups, 0);
     rb.curSeen.assign(rb.room->groups, 0);
     rb.ungroupedDrawn = false;
+    for (auto &b : roomZ_) // (a new picture: a fresh depth buffer)
+      b.vblank = ~0u;
+    if (log && model->hasGroups) {
+      static int n = 0;
+      if (n++ < 40)
+        fmt::print(stderr, "[modelrep] vblank {} picture {}: carrying {} groups\n", vblanks_,
+                   pictureSeq_, std::count(prev.begin(), prev.end(), uint8_t{1}));
+    }
     if (model->hasGroups) {
       for (size_t g = 0; g < prev.size() && g < rb.groupDrawn.size(); ++g)
         if (prev[g]) {
@@ -1401,6 +1423,14 @@ bool GPU::roomPoly(const HiResTri &in) {
         }
     }
   }
+  if (!newFrame && rb.drawn != vblanks_) {
+    // The same picture, past a VBlank: its depth buffers go on.
+    for (auto &b : roomZ_)
+      if (b.key == rb.room->key && b.vblank == rb.drawn)
+        b.vblank = vblanks_;
+    rb.drawn = vblanks_;
+  }
+  rb.lastPlaced = vblanks_;
   if (!model->hasGroups) {
     // No group info in the pack: the whole room at its first polygon.
     if (!rb.ungroupedDrawn) {
@@ -3630,6 +3660,8 @@ void GPU::writeGP1(uint32_t val) {
     break;
   case 0x05: { // Start of Display Area (in VRAM)
     const uint32_t oldX = displayVRAMXStart_, oldY = displayVRAMYStart_;
+    if (displayVRAMXStart_ != (val & 0x3FF) || displayVRAMYStart_ != ((val >> 10) & 0x1FF))
+      ++pictureSeq_; // (a flip: the game finished a picture)
     displayVRAMXStart_ = val & 0x3FF;
     displayVRAMYStart_ = (val >> 10) & 0x1FF;
     displayAreaSet_ = true;
@@ -4060,6 +4092,8 @@ void GPU::executeGP0Command() {
     executeTextureWindow();
     break;
   case 0xE3: // Set Drawing Area top left
+    if (drawAreaX1_ != static_cast<int>(cmd & 0x3FF) || drawAreaY1_ != static_cast<int>((cmd >> 10) & 0x3FF))
+      ++pictureSeq_; // (a new draw environment: the game's next picture)
     drawAreaX1_ = cmd & 0x3FF;
     drawAreaY1_ = (cmd >> 10) & 0x3FF;
     curSlot_ = -2;

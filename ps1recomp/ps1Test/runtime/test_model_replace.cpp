@@ -784,11 +784,13 @@ TEST_F(ModelReplaceTest, DrawsOnlyTheRoomGroupsTheGameSubmitted) {
   }
 }
 
-// A group the game submitted last frame is drawn at the first room polygon of
-// this one, so a late polygon of it does not paint over a primitive (a
-// character) the game drew meanwhile. A group first seen late does paint (one
-// frame of latency); a polygon whose corners match no group is left to the original.
-TEST_F(ModelReplaceTest, RoomGroupsSeenLastFrameDrawFirst) {
+// A group the game submitted in each of the last two pictures is drawn at
+// the first room polygon of this one, so a late polygon of it does not paint
+// over a primitive (a character) the game drew meanwhile. A picture is the
+// game's draw environment (it comes every 2 to 4 VBlanks); a picture whose
+// lists run past a VBlank is the same picture. A group first seen late does
+// paint (one picture of latency).
+TEST_F(ModelReplaceTest, RoomGroupsSeenInTheLastTwoPicturesDrawFirst) {
   const std::vector<uint8_t> g = roomSection2();
   std::copy(g.begin(), g.end(), ram.begin() + 0x2000);
   modelrep::Room r;
@@ -830,32 +832,53 @@ TEST_F(ModelReplaceTest, RoomGroupsSeenLastFrameDrawFirst) {
     gp.writeGP0(xy(300, 110));
     gp.writeGP0(xy(250, 160));
   };
-  // seenLast: group 1 was submitted in the VBlank before.
-  auto run = [&](bool seenLast) {
+  struct Case {
+    int gap;           // VBlanks between pictures
+    bool triInP2;      // group 1 submitted in the second picture
+    bool straddle;     // the third picture's lists run past a VBlank
+  };
+  // The third picture: the quad (its first room polygon), the game's
+  // character, then group 1's polygon. Returns the pixel in group 1's square.
+  auto run = [&](Case c) {
     GPU gp;
     gp.reset();
-    drawArea(gp, 0, 0, 320, 240);
     gp.setInternalRes(2);
     upload(gp, 640, 0, 16, 16, weaponTexture());
     modelrep::gtecap::clear();
     gteState(1000);
+    auto vblanks = [&](int n) {
+      for (int i = 0; i < n; ++i)
+        gp.onVBlank();
+    };
+    drawArea(gp, 0, 0, 320, 240); // picture 1 (each picture's draw environment differs)
     submitQuad(gp);
-    if (seenLast)
+    submitTri(gp);
+    vblanks(c.gap);
+    drawArea(gp, 1, 0, 319, 240); // picture 2
+    submitQuad(gp);
+    if (c.triInP2)
       submitTri(gp);
-    gp.onVBlank();
-    submitQuad(gp); // the first room polygon of the frame
-    character(gp);  // drawn by the game before group 1's polygon
+    vblanks(c.gap);
+    drawArea(gp, 0, 0, 320, 240); // picture 3
+    submitQuad(gp);
+    if (c.straddle) {
+      vblanks(1);
+      submitQuad(gp); // another room polygon, in the next VBlank of the same picture
+    }
+    character(gp);
     submitTri(gp);
     std::vector<uint8_t> rgb;
     uint32_t w = 0, h = 0;
     EXPECT_TRUE(gp.composeHiResDisplay(rgb, w, h));
     return at(rgb, w, 520, 240);
   };
-  const auto carried = run(true);
-  EXPECT_EQ(carried[0], 0);   // the character is not painted over
-  EXPECT_GE(carried[1], 200); // (the flat green)
-  const auto late = run(false);
-  EXPECT_GE(late[0], 240); // a new group draws when it shows up: over the character
+  auto green = [](std::array<uint8_t, 3> p) { return p[0] == 0 && p[1] >= 200; };
+  auto red = [](std::array<uint8_t, 3> p) { return p[0] >= 240 && p[1] == 0; };
+  EXPECT_TRUE(green(run({2, true, false})));  // carried: the character stays
+  EXPECT_TRUE(green(run({4, true, false})));  // 4 VBlanks between pictures (15 fps)
+  EXPECT_TRUE(green(run({2, true, true})));   // a straddling picture: no redraw mid-picture
+  EXPECT_TRUE(red(run({6, true, false})));    // too long a gap: nothing carried
+  EXPECT_TRUE(red(run({2, false, false})));   // seen in one picture only: not carried
 }
 
 // The primitives the game draws after the replacement room are tested

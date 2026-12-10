@@ -862,9 +862,12 @@ private:
     uint32_t lastHit = 0, bound = 0;      // the last room polygon seen; when it was bound
     modelrep::gtecap::Snap cam;           // the camera state it was drawn with
     std::vector<uint8_t> groupDrawn;      // per group: drawn this VBlank (hasGroups packs)
-    std::vector<uint8_t> curSeen;         // per group: a polygon submitted this VBlank (next frame's carry)
+    std::vector<uint8_t> curSeen;         // per group: a polygon submitted in this picture
+    std::vector<uint8_t> seen1;           // ... in the picture before
+    uint32_t pic = ~0u;                   // pictureSeq_ of the picture being drawn
+    uint32_t lastPlaced = 0;              // the VBlank of the last polygon placed
     uint64_t warnedKey = 0;               // the room whose pack group ids were checked
-    bool ungroupedDrawn = false;          // the group-less meshes (or a whole pack room) drawn this VBlank
+    bool ungroupedDrawn = false;          // the group-less meshes (or a whole pack room) drawn this picture
     std::vector<uint16_t> scratch;
   } roomBind_;
   struct ModelInst {
@@ -946,11 +949,12 @@ private:
       b.vblank = ~0u;
     roomBind_.drawn = ~0u;
     roomBind_.curSeen.clear(); // (no carried groups after a load, unbind, change or reset)
+    roomBind_.seen1.clear();
     roomBind_.groupDrawn.clear();
     roomBind_.cam = {};
     roomBind_.scan = {}; // a partial RAM scan restarts (a state load or reset changed RAM)
   }
-  bool roomZAny() const { // a room was drawn this VBlank
+  bool roomZAny() const { // a room was drawn this picture
     for (const auto &b : roomZ_)
       if (roomZIsLive(b))
         return true;
@@ -1011,6 +1015,7 @@ private:
   // data, and each vertex (VRAM position) with it.
   bool primPrecise_ = false;
   uint32_t vblanks_ = 0; // onVBlank calls (diagnostics)
+  uint32_t pictureSeq_ = 0; // draw-environment / display-area changes: one per picture the game draws
   uint32_t wideLines3D_ = 0, wideLines2D_ = 0; // wide-pass line segments by class
   // Snow wrap: matching rectangles (flat, translucent, <= 2x2) drawn into each
   // wide slot this frame / in its previous frame; the wrap needs a snowfall's worth.
