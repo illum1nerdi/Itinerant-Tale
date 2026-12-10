@@ -940,6 +940,7 @@ private:
       b.vblank = ~0u;
     roomBind_.drawn = ~0u;
     roomBind_.cam = {};
+    roomBind_.scan = {}; // a partial RAM scan restarts (a state load or reset changed RAM)
   }
   bool roomZAny() const { // a room was drawn this VBlank
     for (const auto &b : roomZ_)
