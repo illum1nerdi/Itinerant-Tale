@@ -174,7 +174,7 @@ def run_batch(out, card, a, batch, results, lock):
             "PS1_CHEATS": a.cheats,
             # A coarse filmstrip of the displayed frame (VRAM dumps deleted):
             # the last screen of a room that never arrives.
-            "PS1_SHOT_EVERY": "600", "PS1_SHOT_DIR": shots,
+            "PS1_SHOT_EVERY": os.environ.get("ROOM_SWEEP_SHOT_EVERY", "600"), "PS1_SHOT_DIR": shots,
         }
         if a.advance != "none":
             # Per room: once zoneContext names it (zndId, mapId) and the
