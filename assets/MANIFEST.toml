@@ -171,6 +171,38 @@ author = "Itinerant-Tale project (procedural, tools/make_test_texture_pack.py)"
 license = "GPL-3.0-or-later"
 created = 2026-12-08
 description = "Test texture pack: checkerboard with its key printed, 3x of 128x128 texels; replaces Ashley's texture, any CLUT"
+
+[[asset]]
+path = "texture_packs/test-checker-b/a6019a19472d2862.png"
+origin = "original"
+author = "Itinerant-Tale project (procedural, tools/make_test_texture_pack.py)"
+license = "GPL-3.0-or-later"
+created = 2026-12-09
+description = "Test texture pack (second, rotated hues): checkerboard with its key printed, 3x of 256x256 texels; replaces a room texture page, any CLUT"
+
+[[asset]]
+path = "texture_packs/test-checker-b/d8da92e621b6dc26.png"
+origin = "original"
+author = "Itinerant-Tale project (procedural, tools/make_test_texture_pack.py)"
+license = "GPL-3.0-or-later"
+created = 2026-12-09
+description = "Test texture pack (second, rotated hues): checkerboard with its key printed, 3x of 256x256 texels; replaces a room texture page, any CLUT"
+
+[[asset]]
+path = "texture_packs/test-checker-b/876afaad5d0844b8_9af5b7c2.png"
+origin = "original"
+author = "Itinerant-Tale project (procedural, tools/make_test_texture_pack.py)"
+license = "GPL-3.0-or-later"
+created = 2026-12-09
+description = "Test texture pack (second, rotated hues): checkerboard with its key printed, 3x of 256x256 texels; replaces a room texture page, one CLUT (exact key)"
+
+[[asset]]
+path = "texture_packs/test-checker-b/f9cb26653aea4d39.png"
+origin = "original"
+author = "Itinerant-Tale project (procedural, tools/make_test_texture_pack.py)"
+license = "GPL-3.0-or-later"
+created = 2026-12-09
+description = "Test texture pack (second, rotated hues): checkerboard with its key printed, 3x of 128x128 texels; replaces Ashley's texture, any CLUT"
 # END tools/make_test_texture_pack.py
 
 # BEGIN tools/make_test_model.py (generated; do not edit by hand)

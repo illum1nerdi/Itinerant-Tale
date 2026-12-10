@@ -182,7 +182,7 @@ texture_filter = "Texture filtering"
 internal_res = "Internal resolution"
 aspect = "Aspect ratio"
 cutscene43 = "4:3 cutscenes"
-texture_pack = "Texture pack"
+texture_packs = "Texture packs..."
 classic_framerate = "Classic Framerate"
 frame_cap = "Frame-rate cap"
 bfi = "Black frame insertion"
@@ -231,7 +231,6 @@ times = "{value}x"
 internal_res = "{value}x{note}"
 aspect = "{value}{note}"
 on_restart = " (on restart)"
-texture_pack_none = "None"
 cap_display = "Display"
 cap_hz = "{value} Hz"
 cap_inactive = "{value} (not while BFI or Classic Framerate is on)"
@@ -260,7 +259,7 @@ geometry = "Clean: 3D holds still and textures keep their perspective (at an int
 internal_res = "Draws 3D at up to 4x the PS1's resolution: sharper edges, same picture size."
 aspect = "16:9, 16:10 and 21:9 show more of the scene at the sides; the HUD stays in the 4:3 middle, and 2D screens and movies get black bars. Never stretched. Takes effect on the next start."
 cutscene43 = "On: scripted cutscenes show the original 4:3 picture with black bars, as they were framed. Off: they are widened like the rest of the game, which may show unfinished edges, missing actors or an empty backdrop; if a scene looks broken, turn this back on. Movies always stay 4:3. Only has an effect at 16:9, 16:10 and 21:9. Applies at once."
-texture_pack = "Replacement textures from a folder in texture_packs/. They show at an internal resolution above 1x, and on 3D in widescreen."
+texture_packs = "Choose which replacement texture packs are on, and their order: a pack higher in the list wins where two replace the same texture. Packs show at an internal resolution above 1x, and on 3D in widescreen."
 classic_framerate = "Holds every picture for two 60 Hz refreshes, the original's 30 fps, menus included."
 frame_cap = "The most pictures per second shown. Display: no limit of its own. The game makes at most 60 a second, so this only matters while fast forwarding. Black frame insertion and Classic Framerate hold the display's rate and ignore it."
 bfi = "Black between pictures for CRT-like motion clarity; needs a display at a multiple of 60 Hz (120 Hz+, or 60 Hz with Classic Framerate). Beam simulation sweeps a lit band down the screen like a CRT's beam: less flicker, needs 120 Hz+."
@@ -290,6 +289,27 @@ rumble_strength = "How hard your controller rumbles when the game vibrates. Off 
 prompts_follow = "Which icons the game shows for its buttons. Last device used switches when you press a key or button (a small mouse bump does not); the other two never switch."
 prompt_icons = "Which button set a controller shows. Automatic uses the controller's own kind, and Xbox when it can't tell. This also changes the icons in the port's own menus."
 controls = "Choose which controller button and which key press each PS1 button."
+
+# --- Texture packs screen (Settings > Video > Texture packs...) ---------------
+[texpacks]
+title = "TEXTURE PACKS"
+
+[texpacks.row]
+back = "Back"
+
+[texpacks.help]
+row = "Left/Right or Confirm: on or off. L2/R2: move the pack up or down. Higher packs win. Changes apply at once."
+back = "Back to Settings. Changes are already saved."
+none = "No packs found. Put pack folders in texture_packs/ beside the game."
+
+[texpacks.prompt]
+move = "Order"
+toggle = "On/Off"
+
+[texpacks.status]
+moved = "{pack} is now number {place}."
+at_top = "Already first."
+at_bottom = "Already last."
 
 # --- Controls screen (Settings > Controller > Controls) -----------------------
 [controls]

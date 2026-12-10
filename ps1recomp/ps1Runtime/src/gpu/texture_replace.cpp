@@ -439,17 +439,67 @@ void Controller::setDumpDir(const std::string &dir) {
 }
 
 void Controller::setPack(const std::string &name) {
+  setPacks(name.empty() || name == "none" ? std::vector<std::string>{}
+                                          : std::vector<std::string>{name});
+}
+
+void Controller::setPacks(const std::vector<std::string> &names) {
   {
     std::lock_guard<std::mutex> lk(mu_);
-    pack_ = name == "none" ? std::string() : name;
-    packOn_.store(!pack_.empty());
+    packs_.clear();
+    for (const std::string &n : names)
+      if (!n.empty() && n != "none" && std::find(packs_.begin(), packs_.end(), n) == packs_.end())
+        packs_.push_back(n);
+    packOn_.store(!packs_.empty());
   }
   packDirty_.store(true);
 }
 
+std::vector<std::string> Controller::packs() const {
+  std::lock_guard<std::mutex> lk(mu_);
+  return packs_;
+}
+
 std::string Controller::pack() const {
   std::lock_guard<std::mutex> lk(mu_);
-  return pack_;
+  return packs_.empty() ? std::string() : packs_.front();
+}
+
+void Controller::mergeIndex(Index &lo, Index &&hi) {
+  for (const auto &[tex, paths] : hi.byTex) {
+    (void)paths;
+    for (auto it = lo.files.lower_bound(Key{tex, 0}); it != lo.files.end() && it->first.tex == tex;)
+      it = lo.files.erase(it);
+    lo.anyClut.erase(tex);
+    lo.byTex.erase(tex);
+  }
+  for (auto &kv : hi.files)
+    lo.files[kv.first] = std::move(kv.second);
+  for (auto &kv : hi.anyClut)
+    lo.anyClut[kv.first] = std::move(kv.second);
+  for (auto &kv : hi.byTex)
+    lo.byTex[kv.first] = std::move(kv.second);
+  for (auto &kv : hi.models)
+    lo.models[kv.first] = std::move(kv.second);
+  for (auto &kv : hi.rooms)
+    lo.rooms[kv.first] = std::move(kv.second);
+}
+
+std::unique_ptr<Controller::Index> Controller::indexPacks(const std::vector<std::string> &names) {
+  std::unique_ptr<Index> out;
+  for (size_t i = names.size(); i-- > 0;) { // lowest priority first
+    auto ix = indexPack(names[i]);
+    if (!ix)
+      continue;
+    if (!out)
+      out = std::move(ix);
+    else
+      mergeIndex(*out, std::move(*ix));
+  }
+  if (out && names.size() > 1)
+    fmt::print(stderr, "[texpack] {} packs merged: {} textures, {} for any CLUT\n", names.size(),
+               out->files.size(), out->anyClut.size());
+  return out;
 }
 
 std::vector<std::string> Controller::listPacks() {
@@ -573,11 +623,11 @@ void Controller::reindex() {
   models_.clear();
   modelPending_.clear();
   modelsChanged();
-  const std::string name = pack();
+  const std::vector<std::string> name = packs();
   if (name.empty())
     return;
   if (!async()) {
-    index_ = indexPack(name);
+    index_ = indexPacks(name);
     if (!index_)
       index_ = std::make_unique<Index>();
     modelsChanged();
@@ -594,7 +644,7 @@ void Controller::reindex() {
     }
     Result r;
     r.gen = gen;
-    r.index = indexPack(name);
+    r.index = indexPacks(name);
     if (!r.index)
       r.index = std::make_unique<Index>(); // not found: an empty pack
     if (gen == curGen_.load()) {

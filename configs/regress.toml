@@ -870,6 +870,26 @@ expect = ['\[settings\] Settings menu opened', '\[settings\] game\.list_paging =
           '\[settings\] Settings menu closed(?! \()', 'wait:0x800F51C0=0x3F/3000 met']
 forbid = ['\[settings\] Settings menu closed \(window closed\)']
 
+# The Texture packs screen (runtime/ui/texture_packs_menu.h): Settings > Video,
+# Up wraps to the last row ("Texture packs..."), Confirm opens it; the script
+# switches the first pack on, the second on, moves the second above the first
+# (L2) and leaves. Each change applies at once and is logged; settings.toml
+# gets the enabled list and the full order (the run's own scratch file).
+[[checkpoint]]
+name = "texpacks-screen"
+seconds = 30
+shots = 0
+input = "900:settings,wait:0x800EFDF8=1/3000,+300:start,wait:0x800F51C0=0x3F/3000"
+env = ["PS1_SETTINGS_SCRIPT=up,confirm,back",
+       "PS1_TEXPACKS_SCRIPT=confirm,down,confirm,l2,back"]
+expect = ['\[texpack\] Texture packs screen opened', '\[texpack\] texture packs: test-checker(?![|-])',
+          '\[texpack\] texture packs: test-checker\|test-checker-b(?!\|)',
+          '\[texpack\] texture packs: test-checker-b\|test-checker(?!\|)',
+          '\[settings\] display\.texture_packs = "test-checker-b\|test-checker"',
+          '\[settings\] display\.texture_pack_order = "test-checker-b\|test-checker\|test-room"',
+          '\[texpack\] Texture packs screen closed(?! \()', '\[settings\] Settings menu closed(?! \()']
+forbid = ['\[texpack\] Texture packs screen closed \(window closed\)']
+
 # SETTINGS as a fifth entry of the title's own wheel (src/psyq/vs_title.cpp):
 # its label is composed in RAM from the title's own pictures. From NEW GAME,
 # Up wraps to SETTINGS; Start opens the Settings menu (walked as above);
@@ -1326,6 +1346,52 @@ to = 'down l3'
 rgb_min = [200, 150, 0]
 rgb_max = [255, 255, 110]
 min = 500
+
+# Texture pack order (ROADMAP "Texture and model replacement", enabling and
+# ordering packs): two test packs replace the same Wine Cellar textures, one in
+# reds, greens and blues and one in rotated hues (tools/make_test_texture_pack.py);
+# PS1_TEXTURE_PACK takes them in priority order and the first wins. The same
+# room is drawn in both orders; the red wall and floor checker (about 39000 red pixels in the 960x672 hires shot) shows only when
+# test-checker is first; test-checker-b first leaves under 2000.
+[[checkpoint]]
+name = "pack-order-checker-first"
+seconds = 60
+no_state = true  # a save state forgets the texture sources: the room must upload them itself
+shots = 120
+from_save = "wine-cellar"
+input = "wait:0x800F196C=1/1500,+900:l3/1"
+env = ["PS1_INTERNAL_RES=3", "PS1_TEXTURE_PACK=test-checker|test-checker-b"]
+expect = ['\[texpack\] texture packs: test-checker\|test-checker-b', '\[texpack\] 2 packs merged',
+          'vsync=\d+ down l3']
+[[checkpoint.pixels]]
+name = "red checker wins"
+image = "hires"
+from = 'wait:0x800F196C=1/1500 met'
+from_offset = 240
+to = 'down l3'
+rgb_min = [120, 0, 0]
+rgb_max = [255, 70, 60]
+min = 20000
+
+[[checkpoint]]
+name = "pack-order-checker-second"
+seconds = 60
+no_state = true  # a save state forgets the texture sources: the room must upload them itself
+shots = 120
+from_save = "wine-cellar"
+input = "wait:0x800F196C=1/1500,+900:l3/1"
+env = ["PS1_INTERNAL_RES=3", "PS1_TEXTURE_PACK=test-checker-b|test-checker"]
+expect = ['\[texpack\] texture packs: test-checker-b\|test-checker', '\[texpack\] 2 packs merged',
+          'vsync=\d+ down l3']
+[[checkpoint.pixels]]
+name = "first pack's red hidden"
+image = "hires"
+from = 'wait:0x800F196C=1/1500 met'
+from_offset = 240
+to = 'down l3'
+rgb_min = [120, 0, 0]
+rgb_max = [255, 70, 60]
+max = 5000
 
 [[checkpoint]]
 name = "latency-paced"

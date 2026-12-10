@@ -161,6 +161,12 @@ bool SettingsMenu::takeFirstBootRequest() {
   return r;
 }
 
+bool SettingsMenu::takeTexturePacksRequest() {
+  const bool r = texturePacks_;
+  texturePacks_ = false;
+  return r;
+}
+
 bool SettingsMenu::takeControlsRequest() {
   const bool r = controls_;
   controls_ = false;
@@ -281,16 +287,8 @@ Row SettingsMenu::row(Item it) const {
     onOff("settings.label.cutscene43", v.cutscene43);
     break;
   case Item::TexturePack: {
-    // None, then each pack found; a configured pack that is missing shows
-    // by its name at the end.
-    std::vector<std::string> packs = ctx_.texturePacks;
-    if (!v.texturePack.empty() &&
-        std::find(packs.begin(), packs.end(), v.texturePack) == packs.end())
-      packs.push_back(v.texturePack);
-    const auto it = std::find(packs.begin(), packs.end(), v.texturePack);
-    const int i = v.texturePack.empty() ? 0 : static_cast<int>(it - packs.begin()) + 1;
-    list("settings.label.texture_pack", i, static_cast<int>(packs.size()) + 1,
-         v.texturePack.empty() ? tr("settings.value.texture_pack_none") : v.texturePack);
+    r.kind = Row::Kind::Action;
+    r.label = tr("settings.label.texture_packs");
     break;
   }
   case Item::ClassicFramerate: onOff("settings.label.classic_framerate", v.classicFramerate); break;
@@ -460,16 +458,7 @@ void SettingsMenu::change(Item it, int d) {
   case Item::InternalRes: v.internalRes = step(kInternalRes, v.internalRes, d); break;
   case Item::Aspect: v.aspectRatio = step(kAspects, v.aspectRatio, d); break;
   case Item::Cutscene43: v.cutscene43 = !right; break;
-  case Item::TexturePack: {
-    std::vector<std::string> packs{std::string()};
-    packs.insert(packs.end(), ctx_.texturePacks.begin(), ctx_.texturePacks.end());
-    if (std::find(packs.begin(), packs.end(), v.texturePack) == packs.end())
-      packs.push_back(v.texturePack);
-    const int i = static_cast<int>(std::find(packs.begin(), packs.end(), v.texturePack) -
-                                   packs.begin());
-    v.texturePack = packs[std::clamp(i + d, 0, static_cast<int>(packs.size()) - 1)];
-    break;
-  }
+  case Item::TexturePack: break; // an Action row: Confirm opens the screen
   case Item::ClassicFramerate: v.classicFramerate = !right; break;
   case Item::FrameCap:
     v.frameCap = gpu::kFrameCaps[std::clamp(
@@ -552,6 +541,8 @@ void SettingsMenu::handle(Action a) {
       firstBoot_ = true;
     else if (its[cursor_] == Item::Controls)
       controls_ = true;
+    else if (its[cursor_] == Item::TexturePack)
+      texturePacks_ = true;
     else if (its[cursor_] == Item::BackToTitle)
       finished_ = true;
     else if (its[cursor_] == Item::Filter)
@@ -582,7 +573,7 @@ std::string SettingsMenu::help(Item it) const {
   case Item::InternalRes: return tr("settings.help.internal_res");
   case Item::Aspect: return tr("settings.help.aspect");
   case Item::Cutscene43: return tr("settings.help.cutscene43");
-  case Item::TexturePack: return tr("settings.help.texture_pack");
+  case Item::TexturePack: return tr("settings.help.texture_packs");
   case Item::ClassicFramerate: return tr("settings.help.classic_framerate");
   case Item::FrameCap: return tr("settings.help.frame_cap");
   case Item::Bfi: return tr("settings.help.bfi");

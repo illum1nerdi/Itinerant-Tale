@@ -30,7 +30,7 @@ Every texture has a **key**, a name made from the texture's contents: `<tex>_<cl
 
 ## 3. Put it together
 
-A pack is a folder of `<key>.png` files; subfolders are fine (sort by zone, by character...). Put it in `texture_packs/<name>/` next to the game (or in `assets/texture_packs/`), then choose it in **Settings > Video > Texture pack**. Switching is live.
+A pack is a folder of `<key>.png` files; subfolders are fine (sort by zone, by character...). Put it in `texture_packs/<name>/` next to the game (or in `assets/texture_packs/`), then turn it on in **Settings > Video > Texture packs...**. That screen lists every pack found with an On/Off switch; L2/R2 move the highlighted pack up or down the list, and a pack higher in the list wins where two packs replace the same texture (the whole texture, exact or any-CLUT file alike; a pack lower down still supplies the textures the higher ones lack). Changes are live: the next draw uses them, with decoding on worker threads as before.
 
 Check it before you share it:
 
