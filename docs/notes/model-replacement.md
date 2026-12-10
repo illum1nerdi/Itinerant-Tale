@@ -53,7 +53,7 @@ Measured on the disc; every WEP's face list parses to exactly the texture sectio
 
 - Weapons only. Characters (SHP: animated skeletons, 4-bit textures shared between models) and rooms (MPD) are the next increments; the per-bone path here is the start of skinning against the game's own bone matrices.
 - Model loading runs on a pack worker; a model is ready a frame or two after its first polygon is drawn (the original shows meanwhile).
-- The WEP search scans 2 MB of RAM once per weapon (a few ms); a weapon loaded at another address keeps the cached geometry (same key, same file).
+- The WEP search scans 2 MB of RAM once per weapon (a few ms before 2026-12-09, see "RAM-scan cost" below); a weapon loaded at another address keeps the cached geometry (same key, same file).
 - Lighting is an approximation (the polygon's colour and a view-facing shade), not the game's light matrix.
 
 ## Characters (SHP), increment 2
@@ -106,3 +106,21 @@ The replacement room keeps a 1/z buffer per display-only target (`GPU::roomZ_`, 
 Depth for replaced characters and weapons (increment 5, 2026-12-09): `rasterModel` (no `shared`) reads the room buffer, per sample, `depth::hidden` as for game primitives (tests `RoomHidesAFartherReplacementWeapon`, with and without a VBlank between room and weapon). A buffer is live only in the VBlank it was made and for the room still bound (`Buffer::key`, `GPU::roomZIsLive`); a room change, unbind, `reset()` or `loadState` voids it and the room's drawn mark (`roomZDrop`), so no old room's depth is used in the first frame after. Tests: a state loaded after the room, and a room polygon after a VBlank split (the room is drawn again with a fresh buffer and the weapon after it is tested). The runtime SHP/WEP parser (`parseWepBlock`/`shpKey`) reads vertices and keys only, never UV pairs (UVs come from the glTF), so the one-place-ahead UV pairing of `first_boot_stills.cpp` / `tools/dump_models.py` does not apply to it.
 
 Left: a frame whose lists split across a VBlank: the room is drawn again at V+1 by its next polygon (a fresh buffer), so characters already drawn in V+1 before that polygon are painted over and are not tested (liveness is per VBlank; a display-flip / ordering-table boundary would fix it); primitives the game draws before the room's first polygon are still painted over by the room (they would need per-pixel depth of earlier primitives; the room is drawn at its far end so it is rare); sprites/rects get no depth test; the buffer is cleared in full each frame (about 20 MB at 8x). The weapon/character camera gate compares H/OFX/OFY only: its GTE state has its own rotation and translation, so R/TR cannot be compared with the room camera's.
+
+## RAM-scan cost (2026-12-09)
+
+`PS1_PROFILE=1` has a `modelscan` stage (game thread; it is inside `gpu`, not extra): the time in `findRoom`/`findShp`/`findWep` and the rechecks (`parseRoom` of the bound room, `parseShpBlock` of a bound character), ms per VBlank. Scenes (3x, test-mannequin|test-room|test-checker, `PS1_PROFILE_SECS=1`; frames over the whole run; the p95 is the median of the one-second windows' p95s; max is the worst single VBlank). Another worker was running game copies, so the maxima carry some noise (each scene's before/after were run back to back).
+
+| Scene (checkpoint) | Frames | Before avg / p95 / max | After avg / p95 / max |
+| --- | --- | --- | --- |
+| Wine Cellar field + fight (`shp-wep-field`) | ~950 | 0.100 / 0.27 / 1.07 | 0.040 / 0.10 / 0.54 |
+| First fight (`rumble-fight`, short) | ~175 | 0.259 / 0.75 / 2.97 | 0.070 / 0.28 / 0.36 |
+| Zone change (`warp-snowfly`) | ~3150 | 0.012 / 0.01 / 3.21 | 0.004 / 0.09 / 0.38 |
+| Packs off (all three) | 7000-27000 | 0.000 / 0.00 / 0.00 | (unchanged: nothing scans) |
+
+Before: the average was within budget (0.3 ms) but single frames reached 1-3 ms. A per-function timer showed two causes:
+
+- **`findShp` / `findWep`**: the time was `std::search` for the 8-byte vertex record over the 2 MB RAM (0.4-3 ms per attempt; a texture key's attempt, one per VBlank, backed off 1-30 s per key, and every room texture key tries once). Now `findRecord` compares the aligned words (SSE2, 16 bytes a step, then a scalar tail): the same aligned positions in the same order, so the same block is found. An attempt costs about 0.1 ms plus the block checks.
+- **`findRoom`**: one pass over 2 MB took 0.8-1.7 ms, once a second while no room is bound (e.g. any zone the pack has no room for). Now `findRoomSlice` does 256 KB a VBlank (eight VBlanks a pass, the first match in address order, as before); the next pass starts a second after the end of the last. A room appears at most 7 VBlanks later than before.
+
+Tests: `ModelRepScan.WepFoundAtEveryWordOffsetAndNearTheEnd` (the block at each lane offset of the vector loads and at the end of RAM, with an unaligned decoy), `ModelRepScan.RoomSlicesFindTheFirstMatchLikeOnePass` (slices of 4 bytes to 4 KB find the first of two copies; More / NotFound bookkeeping). Not done: skipping scans by RAM write epochs (the interpreter has none; the code epoch is only bumped by CD DMA and state loads), nor caching found addresses (the existing per-key caches already do).
