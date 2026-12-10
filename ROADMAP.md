@@ -836,7 +836,7 @@ Order matters here. Reach gameplay first, then do controller support **before an
 
 - [ ] **Model replacement: resumed (user, 2026-12-09 evening).** Held branch `worktree-agent-a714c08521d533f30` (depth test against the replacement room) is being finished.
   - Done before the hold: WEP weapons (merge 42), SHP characters (merge 48), the MPD room dumper (merge 52), runtime MPD rooms (merge 56) and room depth ordering + near-plane clip (merge 57). Notes and the "Left" list: `docs/notes/model-replacement.md`.
-  - Still open when resumed: the RAM-scan cost measurement; characters and weapons reading the room depth buffer; the reviewer's #2/#3 and perf nits.
+  - Still open when resumed: the RAM-scan cost measurement; (characters and weapons reading the room depth buffer: done 2026-12-09, merge 117; split-frame liveness and the other Left items in the notes); the reviewer's #2/#3 and perf nits.
   - **Original spec:** match the game's model data by hash at load time and draw the replacement mesh (glTF, with its own textures and higher poly count) with the original skeleton/animation where it has one. Needs mapping the game's model formats (rood-reverse has the file formats).
 
 ## Known issues / parking lot

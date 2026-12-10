@@ -122,6 +122,8 @@ void GPU::record(char tag, const void *data, size_t bytes, const void *data2, si
 }
 
 void GPU::reset() {
+  roomZ_.clear();
+  roomZDrop();
   // 0x14802000: post-reset hardware default, bit 23 = display disabled.
   // The real BIOS sends GP1(0x03,0) to enable display after booting.
   // main_host.cpp does this explicitly after initialization.
@@ -200,6 +202,8 @@ void GPU::setInternalRes(int scale) {
   hrScale_ = scale;
   hrRetag_ = false;
   roomZ_.clear(); // regions made at the old scale
+  roomBind_.drawn = ~0u;
+  roomBind_.cam = {};
   if (scale == 1)
     shadowStop();
   if (scale == 1) {
@@ -1222,6 +1226,7 @@ bool GPU::roomPoly(const HiResTri &in) {
         fmt::print(stderr, "[modelrep] room {:016x} at RAM {:#x} is gone\n", rb.room->key,
                    rb.room->addr);
       rb.room.reset();
+      roomZDrop();
       rb.next = 0;
     }
   }
@@ -1691,7 +1696,7 @@ modelrep::depth::Buffer &GPU::roomZFor(const void *target) {
 const modelrep::depth::Buffer *GPU::roomZLive(const void *target) const {
   for (const auto &b : roomZ_)
     if (b.target == target)
-      return b.vblank == vblanks_ ? &b : nullptr;
+      return roomZIsLive(b) ? &b : nullptr;
   return nullptr;
 }
 
@@ -1867,11 +1872,18 @@ void GPU::rasterModel(const modelrep::Model &m, const ModelInst &inst,
   float *zb;
   if (shared) { // the game's later primitives test against it (shadowTriangle)
     shared->reset(t.pix, zx0, zy0, zw, zh, vblanks_);
+    shared->key = roomBind_.room ? roomBind_.room->key : 0;
     zb = shared->z.data();
   } else {
     zLocal.assign(static_cast<size_t>(zw) * zh, 0.0f);
     zb = zLocal.data();
   }
+  // A replacement character or weapon behind this VBlank's replacement room
+  // (roomZ_, same target) is hidden where the room is nearer.
+  // Only for the room's own camera (a menu's model has its own projection).
+  const modelrep::depth::Buffer *roomZ = (!inst.vcol && !legacy) ? roomZLive(t.pix) : nullptr;
+  if (roomZ && (s.h != roomBind_.cam.h || s.ofx != roomBind_.cam.ofx || s.ofy != roomBind_.cam.ofy))
+    roomZ = nullptr;
   const bool maskCheck = maskCheck_;
   const uint16_t maskSet = maskSet_;
   for (size_t mi = 0; mi < m.meshes.size(); ++mi) {
@@ -1938,6 +1950,8 @@ void GPU::rasterModel(const modelrep::Model &m, const ModelInst &inst,
           const double iz = l0 * a.iz + l1 * b.iz + l2 * c.iz;
           float &z = zb[static_cast<size_t>(sy - zy0) * zw + (sx - zx0)];
           if (iz <= z)
+            continue;
+          if (roomZ && roomZ->has(sx, sy) && modelrep::depth::hidden(roomZ->at(sx, sy), iz))
             continue;
           float tx[4];
           texel((l0 * u0 + l1 * u1 + l2 * u2) / iz, (l0 * v0 + l1 * v1 + l2 * v2) / iz, tx);
@@ -2802,6 +2816,7 @@ void GPU::loadState(state::Reader &r) {
   hrRetag_ = false;
   primClass_ = 1;
   notDrawn();
+  roomZDrop();
   for (WideSlot &ws : wide_) {
     ws.key.store(0, std::memory_order_relaxed);
     ws.n3d.store(0, std::memory_order_relaxed);
