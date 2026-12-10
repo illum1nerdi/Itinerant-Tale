@@ -1152,6 +1152,7 @@ TEST(SettingsMenu, SystemRunsFirstBootAndBacksOut) {
   SettingsMenu m(PortSettings{}, SettingsContext{});
   m.handle(Action::PrevPage);
   ASSERT_EQ(m.category(), Cat::System);
+  m.handle(Action::Down); // past Language
   m.handle(Action::Confirm);
   EXPECT_TRUE(m.takeFirstBootRequest());
   EXPECT_FALSE(m.takeFirstBootRequest());
@@ -1159,6 +1160,43 @@ TEST(SettingsMenu, SystemRunsFirstBootAndBacksOut) {
   m.handle(Action::Down);
   m.handle(Action::Confirm);
   EXPECT_TRUE(m.finished());
+}
+
+// Language (System, first row): Automatic (names the disc's language), then
+// every embedded language by its own name; not past the ends.
+TEST(SettingsMenu, LanguageRowStepsFromAutomaticThroughEveryLanguage) {
+  SettingsContext ctx;
+  ctx.discLanguage = "fr";
+  SettingsMenu m(PortSettings{}, ctx);
+  m.handle(Action::PrevPage);
+  ASSERT_EQ(m.category(), Cat::System);
+  ASSERT_EQ(m.items().front(), Item::Language);
+  EXPECT_EQ(m.values().language, "");
+  View v = m.view({});
+  EXPECT_EQ(v.rows[0].label, "Language");
+  EXPECT_EQ(v.rows[0].value, "Automatic: Fran\xC3\xA7" "ais");
+  EXPECT_FALSE(v.rows[0].canLeft);
+  EXPECT_TRUE(v.rows[0].canRight);
+  // French is still a machine translation: the help says so; English not.
+  EXPECT_NE(v.footnote.find("Fran\xC3\xA7" "ais is a machine translation"), std::string::npos)
+      << v.footnote;
+  m.handle(Action::Right);
+  EXPECT_EQ(m.values().language, "en");
+  EXPECT_EQ(m.view({}).rows[0].value, "English");
+  EXPECT_EQ(m.view({}).footnote.find("machine"), std::string::npos);
+  const auto langs = ps1::ui::strings::languages();
+  for (size_t i = 1; i < langs.size(); ++i)
+    m.handle(Action::Right);
+  EXPECT_EQ(m.values().language, langs.back());
+  EXPECT_FALSE(m.view({}).rows[0].canRight);
+  m.handle(Action::Right); // the end: stays
+  EXPECT_EQ(m.values().language, langs.back());
+  for (size_t i = 0; i < langs.size() + 2; ++i)
+    m.handle(Action::Left);
+  EXPECT_EQ(m.values().language, ""); // back to Automatic
+  EXPECT_EQ(ps1::ui::strings::languageName("de"), "Deutsch");
+  EXPECT_EQ(ps1::ui::strings::languageName("es"), "Espa\xC3\xB1ol");
+  EXPECT_EQ(ps1::ui::strings::languageName("xx"), "xx");
 }
 
 TEST(SettingsMenu, EveryCategoryDraws) {

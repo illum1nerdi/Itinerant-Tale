@@ -24,7 +24,8 @@
 //             always keyboard), vibration (the game's own flag, where it
 //             can be reached), rumble strength, Controls (rebinding screen,
 //             runtime/ui/controls_menu.h)
-//   System    run the First Boot menu again, back to the title
+//   System    language of the port's own text, run the First Boot menu again,
+//             back to the title
 // (Motion sits after Gameplay so the older page numbers stay put.)
 
 #include "runtime/gpu/gpu.h"
@@ -92,6 +93,10 @@ struct PortSettings {
   // Controls (Android only: the on-screen touch buttons)
   bool touchControls = true;
   int touchOpacity = 60; // 10..100, steps of 10
+  // System
+  /// The language of the port's own text: "" follows the disc, else a code
+  /// of strings::languages() (settings.toml [ui] language; live).
+  std::string language;
 
   bool operator==(const PortSettings &) const = default;
 };
@@ -113,6 +118,9 @@ struct SettingsContext {
   /// The game's sound mode and vibration flag can be reached (they are
   /// read from and written to its RAM): their rows show.
   bool gameFlags = false;
+  /// The language the disc picks (strings::languages() code): the Language
+  /// row's "Automatic" shows its name.
+  std::string discLanguage = "en";
 };
 
 /// What Confirm on a Video row asks the host for: the in-game live preview
@@ -141,7 +149,7 @@ public:
     Confirm, Chest, ChestLimits, SaveList, ListPaging, ForestMap, HoldMap, HoldMapMs, FastForwardSpeed,
     TouchControls, TouchOpacity, // Android only
     // System
-    RunFirstBoot, BackToTitle,
+    Language, RunFirstBoot, BackToTitle,
   };
 #if defined(__ANDROID__) // as input::kFastForwardSpeeds
   static constexpr int kFastForwardSpeeds[] = {2, 3, 4};

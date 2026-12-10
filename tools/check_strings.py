@@ -108,10 +108,11 @@ def flatten(prefix: str, node, out: dict):
         out[prefix] = node
 
 
-# Non-English work is on hold (user, 2026-12-08). Until it resumes, an id missing
-# from a translation is a note, not a failure: the runtime falls back to English
-# (ui/strings.cpp lookup). Set to False when translation work resumes.
-TRANSLATIONS_ON_HOLD = True
+# While translation work is on hold, an id missing from a translation is a note,
+# not a failure (the runtime falls back to English, ui/strings.cpp lookup). The
+# hold of 2026-12-08 was lifted by the user on 2026-12-10, so a missing
+# translation fails again: add it with tools/sync_lang.py --merge.
+TRANSLATIONS_ON_HOLD = False
 NOTES: list = []
 
 def check_languages(en: dict) -> list:

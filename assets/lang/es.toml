@@ -19,6 +19,9 @@ volume = "Volumen"
 [prompt]
 category = "Categoría"
 change = "Cambiar"
+preview = "Probar"
+keep = "Conservar"
+cancel = "Cancelar"
 select = "Elegir"
 next = "Siguiente"
 start = "Inicio"
@@ -32,6 +35,13 @@ rooms = "Salas"
 run = "Ejecutar"
 zones = "Zonas"
 close = "Cerrar"
+column = "Columna"
+rebind = "Reasignar"
+
+[preview]
+filter = "Filtro"
+signal = "Señal"
+curvature = "Curvatura"
 
 [video.display]
 fullscreen = "Pantalla completa"
@@ -59,6 +69,10 @@ rf = "RF"
 original = "Original"
 highres = "Tramado alta res."
 
+[video.texfilter]
+off = "No"
+bilinear = "Bilineal"
+
 [video.geometry]
 clean = "Limpia"
 original = "Original"
@@ -84,7 +98,7 @@ body2 = "Llenar pantalla: la imagen 4:3 tan grande como permita la pantalla. Nin
 
 [first_boot.filter]
 heading = "Filtro de pantalla"
-body = "¿Cómo debe verse la imagen? Pasa por cada filtro para verlo en esta pantalla y elige uno."
+body = "¿Cómo debe verse la imagen? Cada cambio se ve al instante en esta pantalla."
 
 [first_boot.curvature]
 label = "Curvatura"
@@ -93,7 +107,7 @@ label = "Curvatura"
 heading = "Baúl de almacenaje"
 body1 = "Clásico: los límites de la PS1 (32 armas, 64 hojas, 192 gemas, 256 objetos, ...)."
 body2 = "Moderno: el doble de espacio. La segunda mitad se guarda en su propio archivo junto a la tarjeta de memoria."
-footnote = "* Una partida con un baúl Moderno no se puede exportar a otras versiones del juego."
+footnote = "* Solo los objetos del almacenaje extra no se pueden exportar a otras versiones del juego."
 modern = "Moderno *"
 
 [first_boot.calibration]
@@ -155,10 +169,13 @@ glow = "Brillo de fósforo"
 overscan = "Sobrebarrido"
 dither = "Tramado"
 geometry = "Geometría"
+texture_filter = "Filtrado de texturas"
 internal_res = "Resolución interna"
 aspect = "Relación de aspecto"
-cutscene43 = "4:3 cutscenes"
+cutscene43 = "Escenas en 4:3"
+texture_packs = "Packs de texturas..."
 classic_framerate = "Fotogramas clásicos"
+frame_cap = "Límite de fotogramas"
 bfi = "Cuadros negros (BFI)"
 bfi_ratio = "Luz / negro a 240 Hz"
 bfi_boost = "Refuerzo de brillo BFI"
@@ -175,14 +192,28 @@ hold_time = "Tiempo de pulsación"
 ff_speed = "Velocidad de avance"
 touch = "Botones táctiles"
 touch_opacity = "Opacidad táctil"
+language = "Idioma"
 first_boot = "Repetir el primer inicio"
 back_to_title = "Volver al título"
 sound_mode = "Sonido"
 vibration = "Vibración"
+rumble_strength = "Fuerza de vibración"
+prompts_follow = "Iconos según"
+prompt_icons = "Iconos de botones"
+controls = "Controles..."
 
 [settings.value]
+lang_auto = "Automático: {lang}"
 ff_play = "Suena"
 ff_mute = "Mudo"
+prompts_last = "Último dispositivo"
+prompts_controller = "Siempre el mando"
+prompts_keyboard = "Siempre el teclado"
+icons_auto = "Automático"
+icons_xbox = "Xbox"
+icons_playstation = "PlayStation"
+icons_nintendo = "Nintendo"
+icons_generic = "Genéricos"
 chest_instant = "Instantáneo"
 chest_classic_hidden = "Clásico (mitad 2 oculta)"
 chest_modern = "Moderno *"
@@ -193,6 +224,9 @@ times = "{value}x"
 internal_res = "{value}x{note}"
 aspect = "{value}{note}"
 on_restart = " (al reiniciar)"
+cap_display = "Pantalla"
+cap_hz = "{value} Hz"
+cap_inactive = "{value} (no con BFI ni fotogramas clásicos)"
 bfi_needs_refresh = "No (120 Hz, ahora {hz})"
 bfi_needs_refresh_classic = "No (60/120 Hz, ahora {hz})"
 bfi_needs_fixed = "No (no con frecuencia variable)"
@@ -213,11 +247,14 @@ overscan = "Sí: oculta el borde fino que tapaba el marco de un televisor y ampl
 brightness = "Se aplica al final, también a los vídeos. 0 deja la imagen como está."
 gamma = "Por encima de 1 aclara los tonos medios, por debajo los oscurece."
 dither = "Original: el tramado 4x4 de la PS1 a su tamaño de píxel. Tramado alta res.: el mismo patrón a la resolución interna."
+texture_filter = "No: texels nítidos, el aspecto original. Bilineal: suaviza las texturas 3D con resolución interna sobre 1x; los huecos de las texturas siguen siendo huecos, y menús y textos siguen nítidos. Necesita una resolución interna sobre 1x y la geometría Limpia."
 geometry = "Limpia: el 3D se queda quieto y las texturas conservan la perspectiva (con resolución interna sobre 1x, o en panorámica). Original: los vértices temblorosos y las texturas deformadas de la PS1."
 internal_res = "Dibuja el 3D hasta a 4x la resolución de la PS1: bordes más nítidos, mismo tamaño de imagen."
 aspect = "16:9, 16:10 y 21:9 muestran más escena a los lados; la interfaz queda en el centro 4:3, y las pantallas 2D y los vídeos llevan franjas negras. Nunca estirado. Surte efecto en el próximo inicio."
-cutscene43 = "On: scripted cutscenes show the original 4:3 picture with black bars, as they were framed. Off: they are widened like the rest of the game, which may show unfinished edges, missing actors or an empty backdrop; if a scene looks broken, turn this back on. Movies always stay 4:3. Only has an effect at 16:9, 16:10 and 21:9. Applies at once."
+cutscene43 = "Sí: las escenas guionizadas muestran la imagen 4:3 original con franjas negras, tal como se encuadraron. No: se ensanchan como el resto del juego, lo que puede mostrar bordes sin terminar, personajes ausentes o un fondo vacío; si una escena se ve rota, vuelve a poner Sí. Los vídeos siempre quedan en 4:3. Solo tiene efecto en 16:9, 16:10 y 21:9. Se aplica al instante."
+texture_packs = "Elige qué packs de texturas de reemplazo están activos y su orden: un pack más arriba en la lista gana cuando dos reemplazan la misma textura. Los packs se ven con resolución interna sobre 1x, y en el 3D en panorámica."
 classic_framerate = "Mantiene cada imagen dos refrescos de 60 Hz, los 30 fps originales, menús incluidos."
+frame_cap = "El máximo de imágenes por segundo mostradas. Pantalla: sin límite propio. El juego produce como mucho 60 por segundo, así que esto solo importa en avance rápido. Los cuadros negros y los fotogramas clásicos siguen la frecuencia de la pantalla y lo ignoran."
 bfi = "Negro entre imágenes para la nitidez de movimiento de un CRT; necesita una pantalla a un múltiplo de 60 Hz (120 Hz+, o 60 Hz con fotogramas clásicos). La simulación del haz barre una banda luminosa por la pantalla como el haz de un CRT: menos parpadeo, necesita 120 Hz+."
 bfi_ratio = "A 240 Hz: 1 encendido + 3 negros da el movimiento más nítido, 2 + 2 es más brillante. Con fotogramas clásicos cada imagen se enciende la mitad de sus refrescos."
 bfi_boost = "Aviva los refrescos encendidos para compensar los negros. Las zonas claras pueden saturarse."
@@ -235,13 +272,113 @@ ff_speed = "A qué velocidad corre el juego con el avance rápido pulsado: 2x, 3
 ff_speed_android = "A qué velocidad corre el juego con el avance rápido pulsado: 2x, 3x o 4x."
 touch = "Los botones dibujados en pantalla. Se ocultan solos cuando hay un mando conectado."
 touch_opacity = "Lo sólidos que se ven los botones en pantalla."
+language = "El idioma de los menús y mensajes propios del port. Automático sigue al disco: un disco francés o alemán muestra francés o alemán, los demás inglés. El texto del propio juego sigue siendo el del disco. Se aplica al instante."
+lang_machine = "{lang}: traducción automática, aún sin revisar por un hablante nativo."
 first_boot = "Muestra de nuevo las páginas de configuración del primer inicio, desde la primera."
 back_to_title = "Cierra Ajustes. Cada cambio ya está guardado."
-
-# --- Debug menu (debug mode only) --------------------------------------------
 sound_mode = "El ajuste de sonido del propio juego: estéreo o mono. Se guarda con la partida."
 vibration = "El ajuste de vibración del propio juego: sí o no. Se guarda con la partida."
+rumble_strength = "Con qué fuerza vibra el mando cuando el juego vibra. No silencia el mando; el ajuste Vibración del juego es aparte."
+prompts_follow = "Qué iconos muestra el juego para sus botones. Último dispositivo cambia al pulsar una tecla o un botón (un leve movimiento del ratón no); los otros dos nunca cambian."
+prompt_icons = "Qué juego de botones muestra un mando. Automático usa el tipo del propio mando, y Xbox cuando no lo sabe. También cambia los iconos de los menús propios del port."
+controls = "Elige qué botón del mando y qué tecla pulsan cada botón de PS1."
 
+# --- Texture packs screen (Settings > Video > Texture packs...) ---------------
+[texpacks]
+title = "PACKS DE TEXTURAS"
+
+[texpacks.row]
+back = "Atrás"
+
+[texpacks.help]
+row = "Izquierda/Derecha o Confirmar: activo o no. L2/R2: sube o baja el pack. Los packs de arriba ganan. Los cambios se aplican al instante."
+back = "Volver a Ajustes. Los cambios ya están guardados."
+none = "No hay packs. Pon las carpetas de packs en texture_packs/ junto al juego."
+
+[texpacks.prompt]
+move = "Orden"
+toggle = "Sí/No"
+
+[texpacks.status]
+moved = "{pack} es ahora el número {place}."
+at_top = "Ya es el primero."
+at_bottom = "Ya es el último."
+
+# --- Controls screen (Settings > Controller > Controls) -----------------------
+[controls]
+title = "CONTROLES"
+none = "Ninguno"
+wait_pad = "Pulsa el nuevo botón del mando para {button}. {seconds} s"
+wait_key = "Pulsa la nueva tecla para {button}. Esc cancela. {seconds} s"
+
+[controls.col]
+pad = "Mando"
+key = "Teclado"
+
+[controls.row]
+reset = "Restablecer valores"
+reset_sure = "Pulsa otra vez para restablecerlo todo"
+back = "Atrás"
+
+[controls.action]
+up = "Arriba"
+down = "Abajo"
+left = "Izquierda"
+right = "Derecha"
+cross = "Acción"
+circle = "Ataque"
+square = "Salto"
+triangle = "Menú"
+l1 = "Girar a la izquierda"
+r1 = "Girar a la derecha"
+l2 = "Atajos"
+r2 = "Caminar"
+l3 = "Sin uso"
+r3 = "Primera persona"
+start = "Vista libre"
+select = "Zoom"
+
+[controls.button]
+fast_forward = "Avance rápido"
+
+[controls.help]
+row = "Izquierda/Derecha: mando o teclado. Confirma y pulsa una entrada nueva; si ya está en uso, se intercambian."
+fast_forward = "Mantén pulsado para que el juego vaya más rápido. No hace nada con un menú abierto."
+reset = "Devuelve cada botón del mando y cada tecla a la distribución estándar."
+back = "Volver a Ajustes. Los cambios ya están guardados."
+
+[controls.prompt]
+cancel = "Esc: cancelar"
+clear = "Supr / Cuadrado: borrar"
+
+[controls.status]
+rebound = "{button} reasignado."
+swapped = "{button} y {other} intercambiados."
+took_over = "{button} reasignado. {other} ya no tiene entrada."
+unchanged = "{button} ya usa esa."
+cancelled = "Cancelado."
+timeout = "Sin pulsación; cancelado."
+triggers = "Los gatillos siempre hacen de L2 y R2."
+cant_bind = "Eso no se puede usar."
+reserved_key = "{key} se usa para {use}."
+reserved_pad = "Ese botón se usa para {use}."
+reset_confirm = "Pulsa Confirmar otra vez para restablecer todas las asignaciones."
+reset_done = "Todas las asignaciones vuelven a la distribución estándar."
+already_default = "Ya es la distribución estándar."
+cleared = "{button} borrado."
+already_none = "{button} no tiene entrada ahí."
+keep_pad = "{button} debe conservar un botón del mando, o los menús no se podrán usar."
+
+[controls.reserved]
+escape = "cerrar menús"
+function = "los atajos del port"
+system = "el sistema"
+map = "el mapa"
+bug_report = "los informes de errores"
+debug_menu = "el menú de depuración"
+clear = "borrar una asignación"
+
+# --- Debug menu (debug mode only) --------------------------------------------
 [debug]
 title = "DEPURACIÓN"
 

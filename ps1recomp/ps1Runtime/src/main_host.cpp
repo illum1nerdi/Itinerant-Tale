@@ -2251,7 +2251,11 @@ static std::string g_firstBootDisc; // the image the guest will mount
 // language (the release the serial names: FR and DE discs show French and
 // German, the US and EU discs English); English when that has no table (yet).
 // "auto" or an empty value in either place means "follow the disc". Called
-// before First Boot and again when its game-files page takes a disc.
+// before First Boot, again when its game-files page takes a disc, and when the
+// Settings Language row changes.
+static std::string g_discLanguage = "en"; // what "follow the disc" gives (Settings shows it)
+static std::string g_discLanguageOf;      // the image g_discLanguage was read from
+static std::string g_discLanguageDisc;    // the disc's own language, even one with no table ("ja")
 static void chooseLanguage(const std::string &discPath) {
   std::string want;
   const char *how = "";
@@ -2264,21 +2268,30 @@ static void chooseLanguage(const std::string &discPath) {
   }
   if (want == "auto")
     want.clear();
-  if (want.empty() && !discPath.empty()) {
+  // The disc's language, read once per image (the Settings row names it even
+  // when an override is set).
+  if (discPath != g_discLanguageOf) {
+    g_discLanguageOf = discPath;
+    std::string disc;
     std::error_code ec;
-    if (std::filesystem::is_regular_file(discPath, ec)) {
+    if (!discPath.empty() && std::filesystem::is_regular_file(discPath, ec)) {
       try {
         std::string err;
         if (auto img = ps1::cdrom::DiscImage::open(discPath, &err)) {
           const auto id = ps1::cdrom::identify(*img);
           if (id.filesystem && !id.serial.empty())
-            want = ps1::release::languageOf(id.serial);
-          if (!want.empty())
-            how = "the disc";
+            disc = ps1::release::languageOf(id.serial);
         }
       } catch (const std::exception &) {
       }
     }
+    const auto known = ps1::ui::strings::languages();
+    g_discLanguage = std::find(known.begin(), known.end(), disc) != known.end() ? disc : "en";
+    g_discLanguageDisc = disc;
+  }
+  if (want.empty() && !g_discLanguageDisc.empty()) {
+    want = g_discLanguageDisc;
+    how = "the disc";
   }
   if (want.empty())
     want = "en";
@@ -3049,6 +3062,9 @@ static ps1::ui::PortSettings currentPortSettings() {
   s.fastForwardSpeed = ps1::input::snapFastForwardSpeed(g_ffSpeed);
   s.touchControls = g_touchEnabled;
   s.touchOpacity = g_touchOpacity;
+  s.language = g_settings.getString("ui", "language", "");
+  if (s.language == "auto")
+    s.language.clear();
   return s;
 }
 
@@ -3292,6 +3308,12 @@ static void applyPortSettings(const ps1::ui::PortSettings &s, const ps1::ui::Por
     put("touch", "enabled", s.touchControls);
     put("touch", "opacity", static_cast<int64_t>(s.touchOpacity));
     applyTouchControls();
+  }
+  if (s.language != was.language) {
+    // Live: every menu builds its text with tr() as it draws. PS1_LANG, when
+    // set, still wins (chooseLanguage logs which).
+    put("ui", "language", s.language.empty() ? std::string("auto") : s.language);
+    chooseLanguage(g_firstBootDisc);
   }
   if (!(s == was))
     saveSettingsFile();
@@ -3764,6 +3786,7 @@ static bool runSettingsMenu(ps1::gpu::Presenter &renderer,
   ctx.activeInternalRes = g_gpu ? g_gpu->wantedInternalRes() : 1;
   ctx.activeAspect = static_cast<int>(ps1::gpu::widescreen());
   ctx.gameFlags = vs_title_game_flags(nullptr, nullptr);
+  ctx.discLanguage = g_discLanguage;
   {
     const auto &ps = ps1::gpu::pacingShared();
     const int mhz = ps.refreshMilliHz.load(std::memory_order_relaxed);
