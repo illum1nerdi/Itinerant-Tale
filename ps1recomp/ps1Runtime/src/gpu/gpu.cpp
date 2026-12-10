@@ -1440,7 +1440,7 @@ bool GPU::charPoly(const HiResTri &in) {
       }
     fmt::print(stderr, "[modelrep] SHP {:016x} at RAM {:#x} ({} vertices, {} bones){}\n", shp->key,
                g.addr, g.verts.size(), g.origin.size(),
-               texrep::controller().hasModels() ? "" : "");
+               texrep::controller().hasModels() ? "" : " (the packs have no models)");
     shps_.push_back(std::move(e));
     return false; // (drawn from its next polygon)
   }

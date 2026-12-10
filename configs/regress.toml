@@ -886,7 +886,7 @@ expect = ['\[texpack\] Texture packs screen opened', '\[texpack\] texture packs:
           '\[texpack\] texture packs: test-checker\|test-checker-b(?!\|)',
           '\[texpack\] texture packs: test-checker-b\|test-checker(?!\|)',
           '\[settings\] display\.texture_packs = "test-checker-b\|test-checker"',
-          '\[settings\] display\.texture_pack_order = "test-checker-b\|test-checker\|test-room"',
+          '\[settings\] display\.texture_pack_order = "test-checker-b\|test-checker(?:\|test-mannequin)?\|test-room"',
           '\[texpack\] Texture packs screen closed(?! \()', '\[settings\] Settings menu closed(?! \()']
 forbid = ['\[texpack\] Texture packs screen closed \(window closed\)']
 
@@ -1748,3 +1748,22 @@ wide = true
 min_polys = 20000
 min_precise = 0.98
 max_cracks = 30
+
+# Characters (SHP) and weapons (WEP) replaced by test packs in a field scene
+# (docs/notes/model-replacement.md): the Wine Cellar fixture at 3x with the
+# local test-mannequin pack (python -I tools/make_test_model.py --mannequin,
+# not committed; Ashley's SHP key df3a17818aa91039), the committed test-room
+# and test-checker (its procedural sword, texture key 95860e76b39dec9f).
+# Two Circles draw the weapon (battle mode).
+[[checkpoint]]
+name = "shp-wep-field"
+seconds = 60
+shots = 60
+from_save = "wine-cellar"
+input = "wait:0x800F196C=1/1500,+200:circle,+300:circle,+400:l3/1"
+env = ["PS1_INTERNAL_RES=3", "PS1_MODEL_LOG=1", "PS1_TEXTURE_PACK=test-mannequin|test-room|test-checker"]
+expect = ['\[modelrep\] SHP df3a17818aa91039 at RAM \S+ \(255 vertices, 24 bones\)',
+          '\[modelrep\] 95860e76b39dec9f: WEP at RAM \S+ \(\d+ vertices, 3 bones\)',
+          '\[modelrep\] vblank \d+ character df3a17818aa91039 at \S+: anchor bone \d+, (?:2[0-4])/24 bones posed',
+          '\[modelpack\] ready df3a17818aa91039\.gltf', '\[modelpack\] ready 95860e76b39dec9f\.gltf',
+          'vsync=\d+ down l3']
