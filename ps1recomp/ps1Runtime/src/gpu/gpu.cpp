@@ -1691,7 +1691,7 @@ modelrep::depth::Buffer &GPU::roomZFor(const void *target) {
 const modelrep::depth::Buffer *GPU::roomZLive(const void *target) const {
   for (const auto &b : roomZ_)
     if (b.target == target)
-      return b.vblank == vblanks_ ? &b : nullptr;
+      return roomZIsLive(b) ? &b : nullptr;
   return nullptr;
 }
 

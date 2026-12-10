@@ -923,9 +923,15 @@ private:
   std::vector<modelrep::depth::Buffer> roomZ_;
   modelrep::depth::Buffer &roomZFor(const void *target);
   const modelrep::depth::Buffer *roomZLive(const void *target) const;
-  bool roomZAny() const { // a room was drawn this VBlank
+  // A buffer is live in the VBlank it was made and the next one: a frame's
+  // lists that split across a VBlank still test against the room drawn
+  // before the split.
+  bool roomZIsLive(const modelrep::depth::Buffer &b) const {
+    return b.vblank == vblanks_ || b.vblank + 1 == vblanks_;
+  }
+  bool roomZAny() const { // a room was drawn this VBlank (or the last)
     for (const auto &b : roomZ_)
-      if (b.vblank == vblanks_)
+      if (roomZIsLive(b))
         return true;
     return false;
   }

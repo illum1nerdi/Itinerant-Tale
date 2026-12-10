@@ -694,7 +694,7 @@ TEST_F(ModelReplaceTest, RoomHidesAFartherReplacementWeapon) {
     gp.writeGP0(xy(x1, y1));
     gp.writeGP0(15u << 8 | 15);
   };
-  auto frame = [&](GPU &gp, int weaponZ) {
+  auto frame = [&](GPU &gp, int weaponZ, bool split = false) {
     gp.reset();
     drawArea(gp, 0, 0, 320, 240);
     gp.setInternalRes(2);
@@ -705,6 +705,8 @@ TEST_F(ModelReplaceTest, RoomHidesAFartherReplacementWeapon) {
     for (const auto &c : rc)
       modelrep::gtecap::record(xy(160 + c[0], 120 + c[1]), cop2c, c[0], c[1], c[2], 1, 1);
     quad(gp, 144, 104, 176, 136, 704);
+    if (split)
+      gp.onVBlank(); // the frame's lists run on past a VBlank
     gteState(weaponZ);
     cop2c[26] = 1000; // the room's camera lens
     cop2c[5] = 15 * weaponZ / 1000; // the weapon is 15 px right of the room
@@ -719,6 +721,17 @@ TEST_F(ModelReplaceTest, RoomHidesAFartherReplacementWeapon) {
   uint32_t w = 0, h = 0;
   ASSERT_TRUE(farGpu.composeHiResDisplay(farImg, w, h));
   ASSERT_TRUE(nearGpu.composeHiResDisplay(nearImg, w, h));
+  if (const char *dump = std::getenv("PS1_DEPTH_DUMP")) { // contact-sheet pictures (PPM)
+    auto ppm = [&](const char *name, const std::vector<uint8_t> &img) {
+      if (FILE *f = std::fopen((std::string(dump) + name).c_str(), "wb")) {
+        std::fprintf(f, "P6 %u %u 255\n", w, h);
+        std::fwrite(img.data(), 1, static_cast<size_t>(w) * h * 3, f);
+        std::fclose(f);
+      }
+    };
+    ppm("_far.ppm", farImg);
+    ppm("_near.ppm", nearImg);
+  }
   const auto behind = at(farImg, w, 340, 240), front = at(nearImg, w, 340, 240);
   EXPECT_GE(behind[0], 240); // the room's red: the weapon is behind it
   EXPECT_EQ(behind[1], 0);
@@ -727,6 +740,18 @@ TEST_F(ModelReplaceTest, RoomHidesAFartherReplacementWeapon) {
   // Beyond the room (it ends at 2x pixel 360) the weapon shows either way (20 units: 20 * 1000 / z px wide).
   EXPECT_GE(at(farImg, w, 365, 240)[1], 240);
   EXPECT_EQ(farGpu.getVRAM()[120 * 1024 + 160].raw, nearGpu.getVRAM()[120 * 1024 + 160].raw);
+  // The same frame with a VBlank between the room and the weapon: the room's
+  // depth of the VBlank before still applies.
+  GPU splitFar, splitNear;
+  frame(splitFar, 2000, true);
+  frame(splitNear, 500, true);
+  std::vector<uint8_t> sfImg, snImg;
+  ASSERT_TRUE(splitFar.composeHiResDisplay(sfImg, w, h));
+  ASSERT_TRUE(splitNear.composeHiResDisplay(snImg, w, h));
+  EXPECT_GE(at(sfImg, w, 340, 240)[0], 240);
+  EXPECT_EQ(at(sfImg, w, 340, 240)[1], 0);
+  EXPECT_GE(at(snImg, w, 340, 240)[1], 240);
+  EXPECT_EQ(at(snImg, w, 340, 240)[0], 0);
 }
 
 } // namespace

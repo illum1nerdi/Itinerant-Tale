@@ -835,7 +835,7 @@ Order matters here. Reach gameplay first, then do controller support **before an
 
 - [ ] **ON HOLD: model replacement (user decision, 2026-12-08). Lowest priority: do not start or continue any part of it until the user says otherwise.** Don't dispatch it, don't pick it as the next item, and don't fix its follow-ups.
   - Done before the hold: WEP weapons (merge 42), SHP characters (merge 48), the MPD room dumper (merge 52), runtime MPD rooms (merge 56) and room depth ordering + near-plane clip (merge 57). Notes and the "Left" list: `docs/notes/model-replacement.md`.
-  - Still open when resumed: the RAM-scan cost measurement; characters and weapons reading the room depth buffer; the reviewer's #2/#3 and perf nits.
+  - Still open when resumed: the RAM-scan cost measurement; (characters and weapons reading the room depth buffer: done 2026-12-09, increment 5; remaining Left items in the notes); the reviewer's #2/#3 and perf nits.
   - **Original spec:** match the game's model data by hash at load time and draw the replacement mesh (glTF, with its own textures and higher poly count) with the original skeleton/animation where it has one. Needs mapping the game's model formats (rood-reverse has the file formats).
 
 ## Known issues / parking lot
