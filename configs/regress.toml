@@ -1356,7 +1356,6 @@ min = 500
 [[checkpoint]]
 name = "pack-order-checker-first"
 seconds = 60
-no_state = true  # a save state forgets the texture sources: the room must upload them itself
 shots = 120
 from_save = "wine-cellar"
 input = "wait:0x800F196C=1/1500,+900:l3/1"
@@ -1376,7 +1375,6 @@ min = 20000
 [[checkpoint]]
 name = "pack-order-checker-second"
 seconds = 60
-no_state = true  # a save state forgets the texture sources: the room must upload them itself
 shots = 120
 from_save = "wine-cellar"
 input = "wait:0x800F196C=1/1500,+900:l3/1"

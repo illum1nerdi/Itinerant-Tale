@@ -249,6 +249,16 @@ void Tracker::reset() {
   ++gen_;
 }
 
+void Tracker::restore(std::vector<Source> list) {
+  std::erase_if(list, [](const Source &s) {
+    return s.w <= 0 || s.h <= 0 || s.x < 0 || s.y < 0 || s.w > 1024 - s.x || s.h > 512 - s.y;
+  });
+  if (list.size() > 2048)
+    list.erase(list.begin(), list.end() - 2048);
+  src_ = std::move(list);
+  ++gen_;
+}
+
 void Tracker::add(const uint16_t *vram, int x, int y, int w, int h) {
   if (w <= 0 || h <= 0)
     return;

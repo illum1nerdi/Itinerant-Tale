@@ -210,6 +210,7 @@ public:
   /// Texture sources being tracked (texture_replace.h), and the textured
   /// primitives looked up / found in one / drawn with a replacement.
   size_t textureSourceCount() const { return texSrc_.size(); }
+  const std::vector<texrep::Tracker::Source> &textureSources() const { return texSrc_.sources(); }
   uint64_t textureLookups() const { return texLookups_; }
   uint64_t textureFound() const { return texFound_; }
   uint64_t textureReplaced() const { return texReplaced_; }
