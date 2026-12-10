@@ -4,6 +4,12 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 
 ---
 
+
+## 2026-12-10: PAL discs pass LibCrypt; JP menus in the disc's font (branch claude/project-thread-d2andc)
+- **What:** LibCrypt emulation (`runtime/cdrom/libcrypt.h`: `.sbi` or the release's key; GetlocP skips modified sectors); keys EU 0x1FC1, FR 0x5917, DE 0xE076 found from each disc's own check (unique checksum match). COP0 debug registers now survive callback/IRQ returns; GetID completes with INT2 and the region letter. JP: `configs/jp_text_codes.txt` (2,011 glyph codes, transcribed from contact sheets) + `runtime/ui/jp_disc_font.h` decode the disc's 12x11 font at run time for the menus. Built on PR 2's Japanese UI branch (merged in). Notes: `docs/notes/libcrypt.md`, international.md section 8.
+- **Evidence:** before the PR 2 merge, full regress interp `-j 2`: 86/86 in 889 s. Unit tests 1926 passed (with PR 2). Smokes: EU (`runs/20261210-172706-lc-eu4`), FR and DE (`runs/20261210-172958-lc-*`) show the opening dialogue in English/French/German after NOW LOADING; before, EU looped on MAP177 at NOW LOADING. JP Settings in Japanese with the disc's glyphs (`jp-font6`).
+- **Build note:** an existing build dir keeps `PS1_LANG_CODES` cached without `ja`: `cmake -U PS1_LANG_CODES build/game`.
+
 ## Loop state (read first; updated by every loop run, see docs/loop-runbook.md)
 - **Runner (changed 2026-12-08 ~20:50 UTC, user decision):** the scheduled task `itinerant-loop` is **paused**. The loop runs again as a single `/loop` in one main session that reports progress in its own thread (the user found per-run sessions too hard to follow). The main session holds `.git/itinerant-loop.lock` while it merges the last workers; any old run session woken by an agent finishing must only file the report and stop. After those merges, testing pauses until the user restarts the loop.
 - **Handoff to the next main session (2026-12-09 ~07:00 local).** Start it with `/loop` (single thread). This session merged 79-93 overnight; nothing is in flight (no workers running, no unmerged worker branches except the held model-replacement branch `worktree-agent-a714c08521d533f30`, still on hold).
