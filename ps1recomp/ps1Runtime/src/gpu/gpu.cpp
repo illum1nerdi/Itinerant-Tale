@@ -1,3 +1,4 @@
+#include <map>
 #include "runtime/gpu/gpu.h"
 #include "runtime/profile.h"
 #include "runtime/gpu/vram_dump.h"
@@ -205,8 +206,6 @@ void GPU::setInternalRes(int scale) {
   roomBind_.drawn = ~0u;
   roomBind_.curSeen.clear();
   roomBind_.seen1.clear();
-  roomBind_.curOwn.clear();
-  roomBind_.own1.clear();
   roomBind_.groupDrawn.clear();
   roomBind_.cam = {};
   if (scale == 1)
@@ -1398,13 +1397,41 @@ bool GPU::roomPoly(const HiResTri &in) {
           first.snap.ofy != rb.cam.ofy)
         return false;
     } else if (newFrame) {
-      // The first polygon of a picture sets the camera: not a glow with its
-      // own rotation, nor a group that moved in the last picture (the
-      // original draws that polygon; the next polygon starts the picture).
-      if (rb.cam.id != 0 && glow && !std::equal(first.snap.r, first.snap.r + 9, rb.cam.r))
-        return false;
-      if (recent && single && mine[0] < rb.curOwn.size() && rb.curOwn[mine[0]])
-        return false;
+      // The first polygon of a picture sets the camera, so it must be a
+      // camera polygon: its state is the one most groups' headers carry. A
+      // moving group's (a lift starting to move, or the first polygon after a
+      // gap) is not: the original draws it and the next polygon starts the
+      // picture. (Headers are current at the first polygon: measured in a
+      // room with a lift.) If the headers keep disagreeing (a room where they
+      // are not the GTE state), the rule is dropped.
+      if (rb.cameraMiss < 200) {
+        std::map<std::array<int32_t, 12>, int> cnt;
+        for (uint32_t g = 0; g < rb.room->groups; ++g) {
+          int16_t r2[9];
+          int32_t t2[3];
+          if (!modelrep::roomGroupState(ram + rb.room->addr, rb.room->groups, g, r2, t2))
+            continue;
+          std::array<int32_t, 12> k;
+          std::copy(r2, r2 + 9, k.begin());
+          std::copy(t2, t2 + 3, k.begin() + 9);
+          ++cnt[k];
+        }
+        int best = 0;
+        std::array<int32_t, 12> bk{};
+        for (const auto &kv : cnt)
+          if (kv.second > best) {
+            best = kv.second;
+            bk = kv.first;
+          }
+        std::array<int32_t, 12> sk;
+        std::copy(first.snap.r, first.snap.r + 9, sk.begin());
+        std::copy(first.snap.tr, first.snap.tr + 3, sk.begin() + 9);
+        if (best >= 2 && sk != bk) {
+          ++rb.cameraMiss;
+          return false;
+        }
+        rb.cameraMiss = 0;
+      }
     }
     rb.lastHit = vblanks_;
   }
@@ -1438,13 +1465,12 @@ bool GPU::roomPoly(const HiResTri &in) {
     // drew before it. (A group new this frame draws when it shows up: one
     // frame of latency.)
     rb.seen1 = recent ? rb.curSeen : std::vector<uint8_t>();
-    rb.own1 = recent ? rb.curOwn : std::vector<uint8_t>();
     rb.drawn = vblanks_;
     rb.pic = pictureSeq_;
     rb.cam = first.snap;
     rb.groupDrawn.assign(rb.room->groups, 0);
     rb.curSeen.assign(rb.room->groups, 0);
-    rb.curOwn.assign(rb.room->groups, 0);
+    rb.ownIds.clear();
     rb.ungroupedDrawn = false;
     for (auto &b : roomZ_) // (a new picture: a fresh depth buffer)
       b.vblank = ~0u;
@@ -1456,15 +1482,26 @@ bool GPU::roomPoly(const HiResTri &in) {
     }
     if (model->hasGroups) {
       for (size_t g = 0; g < prev.size() && g < rb.groupDrawn.size(); ++g)
-        // (A group that moved in the last picture is not carried: its pose
-        // is only known from its own polygon.)
-        if (prev[g] && !(g < rb.own1.size() && rb.own1[g])) {
+        if (prev[g]) {
           if (!rb.ungroupedDrawn) {
             rb.ungroupedDrawn = true;
             drawGroup(-1);
           }
           rb.groupDrawn[g] = 1;
-          drawGroup(static_cast<int>(g));
+          // A carried group moves with its header (the game has written this
+          // picture's, as it has for the first polygon): its own transform if
+          // that is not the camera's.
+          modelrep::gtecap::Snap own = first.snap;
+          int16_t hr[9];
+          int32_t ht[3];
+          const bool moved = modelrep::roomGroupState(ram + rb.room->addr, rb.room->groups,
+                                                      static_cast<uint32_t>(g), hr, ht) &&
+                             !(std::equal(hr, hr + 9, own.r) && std::equal(ht, ht + 3, own.tr));
+          if (moved) {
+            std::copy(hr, hr + 9, own.r);
+            std::copy(ht, ht + 3, own.tr);
+          }
+          drawGroup(static_cast<int>(g), moved ? &own : nullptr);
         }
     }
   }
@@ -1492,8 +1529,10 @@ bool GPU::roomPoly(const HiResTri &in) {
     // tile and view); meshes without a group go with the first group drawn.
     for (uint16_t gi : mine) {
       rb.curSeen[gi] = 1;
-      if (own)
-        rb.curOwn[gi] = 1;
+      if (own) {
+        if (std::find(rb.ownIds.begin(), rb.ownIds.end(), first.snap.id) == rb.ownIds.end())
+          rb.ownIds.push_back(first.snap.id);
+      }
       if (rb.groupDrawn[gi])
         continue;
       if (!rb.ungroupedDrawn) {
@@ -1926,6 +1965,7 @@ void GPU::primDepth(HiResTri &tri) const {
     double z;
     // (A word the room itself projected may be a room vertex sharing the pixel: no depth then.)
     if (!modelrep::gtecap::lookup(word, h) || h.snap.id == roomBind_.cam.id ||
+        std::find(roomBind_.ownIds.begin(), roomBind_.ownIds.end(), h.snap.id) != roomBind_.ownIds.end() ||
         !modelrep::depth::matches(h.snap, h.v, px, py, 2.0, z))
       return;
     iz[i] = static_cast<float>(1.0 / z);

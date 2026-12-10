@@ -895,6 +895,132 @@ TEST_F(ModelReplaceTest, MovingRoomGroupFollowsItsHeaderMatrix) {
   EXPECT_FALSE(redAt(90, 45, 260, 120));
 }
 
+// roomSection2 plus a third group (a triangle far to the left that is never
+// submitted): a room with three headers, so two carrying the camera's state
+// make the camera the state most headers have.
+std::vector<uint8_t> roomSection3() {
+  std::vector<uint8_t> g2 = roomSection2();
+  std::vector<uint8_t> g;
+  g.insert(g.end(), g2.begin(), g2.begin() + 4 + 64 * 2);
+  g.insert(g.end(), 64, 0);
+  g.insert(g.end(), g2.begin() + 4 + 64 * 2, g2.end());
+  put32(g, 0, 3);
+  const size_t at = g.size();
+  g.resize(at + 8 + 32, 0);
+  put32(g, at, 1);
+  put32(g, at + 4, 0);
+  put16(g, at + 8, -100);
+  g[at + 8 + 6] = 4;
+  g[at + 8 + 10] = 4;
+  g[at + 8 + 15] = 0x34;
+  return g;
+}
+
+// The first polygon of a picture sets the camera, so it must be a camera
+// polygon: a moving group's triangle submitted first (the picture in which a
+// lift starts to move, or the first after a long gap) must not become the
+// camera and displace the carried static groups. Camera: R = identity, TR
+// x = 40 (group 0's quad at screen x 200); group 1 turned 90 degrees with its
+// own TR (its square at (160, 220)).
+TEST_F(ModelReplaceTest, MovingGroupFirstInAPictureDoesNotBecomeTheCamera) {
+  const std::vector<uint8_t> g = roomSection3();
+  modelrep::Room r;
+  ASSERT_TRUE(modelrep::parseRoom(g.data(), g.size(), r));
+  char name[32];
+  std::snprintf(name, sizeof name, "room_%016llx", static_cast<unsigned long long>(r.key));
+  writeGroupedRoom(dir / "pack" / "models", name);
+  texrep::controller().setPack((dir / "pack").string());
+  const int16_t quad[4][3] = {{-16, -16, 0}, {16, -16, 0}, {-16, 16, 0}, {16, 16, 0}};
+  const int16_t tri[3][3] = {{100, 0, 0}, {132, 0, 0}, {100, 32, 0}};
+  const uint32_t tp = static_cast<uint32_t>((2u << 7) | (640 / 64)) << 16;
+  auto setGte = [&](bool turned) {
+    gteState(1000);
+    if (turned) { // R = 90 degrees about Z, TR = (0, 0, 1000)
+      cop2c[0] = static_cast<uint32_t>(static_cast<uint16_t>(-4096)) << 16;
+      cop2c[1] = 4096u << 16;
+      cop2c[2] = 0;
+    } else {
+      cop2c[5] = 40;
+    }
+  };
+  auto header = [&](int group, bool turned) {
+    const int m[9] = {turned ? 0 : 4096, turned ? -4096 : 0, 0, turned ? 4096 : 0, turned ? 0 : 4096, 0, 0, 0, 4096};
+    const size_t h = 0x2000 + 4 + 64 * static_cast<size_t>(group);
+    for (int k = 0; k < 9; ++k)
+      put16(ram, h + 32 + 2 * k, m[k]);
+    put32(ram, h + 52, turned ? 0 : 40);
+    put32(ram, h + 56, 0);
+    put32(ram, h + 60, 1000);
+  };
+  auto submitQuad = [&](GPU &gp) {
+    setGte(false);
+    for (const auto &c : quad)
+      modelrep::gtecap::record(xy(200 + c[0], 120 + c[1]), cop2c, c[0], c[1], c[2], 1, 1);
+    gp.writeGP0(0x2D808080);
+    gp.writeGP0(xy(184, 104));
+    gp.writeGP0(0u << 16 | 0);
+    gp.writeGP0(xy(216, 104));
+    gp.writeGP0(tp | 15);
+    gp.writeGP0(xy(184, 136));
+    gp.writeGP0(15u << 8 | 0);
+    gp.writeGP0(xy(216, 136));
+    gp.writeGP0(15u << 8 | 15);
+  };
+  auto submitTri = [&](GPU &gp, bool turned) {
+    setGte(turned);
+    int px[3], py[3];
+    for (int i = 0; i < 3; ++i) {
+      px[i] = turned ? 160 - tri[i][1] : 200 + tri[i][0];
+      py[i] = turned ? 120 + tri[i][0] : 120 + tri[i][1];
+      modelrep::gtecap::record(xy(px[i], py[i]), cop2c, tri[i][0], tri[i][1], tri[i][2], 1, 1);
+    }
+    gp.writeGP0(0x25808080);
+    gp.writeGP0(xy(px[0], py[0]));
+    gp.writeGP0(0u << 16 | 0);
+    gp.writeGP0(xy(px[1], py[1]));
+    gp.writeGP0(tp | 15);
+    gp.writeGP0(xy(px[2], py[2]));
+    gp.writeGP0(15u << 8 | 0);
+  };
+  auto red = [](std::array<uint8_t, 3> c) { return c[0] >= 240 && c[1] == 0; };
+  for (const int gap : {2, 14}) {
+    std::copy(g.begin(), g.end(), ram.begin() + 0x2000);
+    header(0, false);
+    header(1, false);
+    header(2, false);
+    GPU gp;
+    gp.reset();
+    gp.setInternalRes(2);
+    upload(gp, 640, 0, 16, 16, weaponTexture());
+    modelrep::gtecap::clear();
+    drawArea(gp, 0, 0, 320, 240);
+    auto flip = [&](int k) { gp.writeGP1(0x05000000u | (static_cast<uint32_t>(k * 16) << 10)); };
+    for (int p = 1; p <= 3; ++p) { // three still pictures: both groups seen
+      flip(p);
+      submitQuad(gp);
+      submitTri(gp, false);
+      for (int i = 0; i < gap; ++i)
+        gp.onVBlank();
+    }
+    if (gap > 10) // (the gap is before the picture in which the lift moves)
+      for (int i = 0; i < gap; ++i)
+        gp.onVBlank();
+    header(1, true); // the lift starts to move
+    flip(4);
+    submitTri(gp, true); // its polygon comes first
+    submitQuad(gp);
+    submitTri(gp, true);
+    gp.writeGP1(0x05000000u); // (show the drawing area again)
+    std::vector<uint8_t> rgb;
+    uint32_t w = 0, h = 0;
+    ASSERT_TRUE(gp.composeHiResDisplay(rgb, w, h));
+    EXPECT_TRUE(red(at(rgb, w, 400, 240))) << "gap " << gap;   // group 0 at the camera's place (200, 120)
+    EXPECT_FALSE(red(at(rgb, w, 320, 240))) << "gap " << gap;  // not displaced by the lift's state
+    EXPECT_TRUE(red(at(rgb, w, 320, 440))) << "gap " << gap;   // the lift's square follows its header
+    EXPECT_FALSE(red(at(rgb, w, 520, 240))) << "gap " << gap;  // not at rest
+  }
+}
+
 // A group the game submitted in each of the last two pictures is drawn at
 // the first room polygon of this one, so a late polygon of it does not paint
 // over a primitive (a character) the game drew meanwhile. A picture is the
