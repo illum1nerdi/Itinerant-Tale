@@ -486,6 +486,62 @@ TEST(ModelRepRoom, ParsesTheSectionAndFindsItInRam) {
   EXPECT_EQ(found.key, want.key);
 }
 
+// The RAM scans find what a byte-by-byte search would, wherever the record
+// sits relative to the 16-byte vector loads and the end of RAM.
+TEST(ModelRepScan, WepFoundAtEveryWordOffsetAndNearTheEnd) {
+  const int16_t want[3] = {52, 3, -4};
+  for (size_t base : {size_t(0x4000), size_t(0x4004), size_t(0x4008), size_t(0x400C), size_t(0x4010),
+                      size_t(0xFE00)}) {
+    std::vector<uint8_t> ram(0x10000, 0);
+    const std::vector<uint8_t> inRam = wepBlock(static_cast<int64_t>(base));
+    std::copy(inRam.begin(), inRam.end(), ram.begin() + static_cast<std::ptrdiff_t>(base));
+    // An unaligned copy of the record first (not a vertex list: skipped).
+    put16(ram, 0x103, 52);
+    put16(ram, 0x105, 3);
+    put16(ram, 0x107, -4);
+    modelrep::Wep r;
+    ASSERT_TRUE(modelrep::findWep(ram.data(), ram.size(), want, r)) << base;
+    EXPECT_EQ(r.addr, base);
+  }
+}
+
+TEST(ModelRepScan, RoomSlicesFindTheFirstMatchLikeOnePass) {
+  const std::vector<uint8_t> g = roomSection();
+  modelrep::Room want;
+  ASSERT_TRUE(modelrep::parseRoom(g.data(), g.size(), want));
+  std::vector<uint8_t> ram(0x4000, 0);
+  std::copy(g.begin(), g.end(), ram.begin() + 0x1230);
+  std::copy(g.begin(), g.end(), ram.begin() + 0x2000);
+  const std::unordered_set<uint64_t> keys{want.key};
+  for (size_t slice : {size_t(0x100), size_t(0x1234 & ~3), size_t(0x4)}) {
+    modelrep::RoomScan scan;
+    modelrep::Room found;
+    int calls = 0;
+    modelrep::ScanResult st;
+    do {
+      st = modelrep::findRoomSlice(ram.data(), ram.size(), keys, found, scan, slice);
+      ++calls;
+    } while (st == modelrep::ScanResult::More && calls < 100000);
+    ASSERT_EQ(st, modelrep::ScanResult::Found) << slice;
+    EXPECT_EQ(found.addr, 0x1230u);
+    EXPECT_EQ(scan.cursor, 0u); // ready for the next pass
+    if (slice <= 0x1000)
+      EXPECT_GT(calls, 1);
+  }
+  // No match: More until the end, then NotFound, and the next pass starts over.
+  modelrep::RoomScan scan;
+  modelrep::Room found;
+  int more = 0;
+  modelrep::ScanResult st;
+  const std::unordered_set<uint64_t> none{want.key + 1};
+  while ((st = modelrep::findRoomSlice(ram.data(), ram.size(), none, found, scan, 0x400)) ==
+         modelrep::ScanResult::More)
+    ++more;
+  EXPECT_EQ(st, modelrep::ScanResult::NotFound);
+  EXPECT_EQ(more, 15); // (0x4000 bytes in 0x400 slices)
+  EXPECT_EQ(scan.cursor, 0u);
+}
+
 // A room's polygons (the quad's four corners are vertices of the room in
 // RAM) are left out of the 2x picture and the pack's room drawn where the
 // camera's GTE state puts it; 1x VRAM is what the game drew; with no pack

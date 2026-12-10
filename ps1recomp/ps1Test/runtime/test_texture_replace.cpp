@@ -532,6 +532,39 @@ TEST_F(TextureReplaceTest, PackOrderDecidesWhichWins) {
   EXPECT_EQ(c.pack(), a.string());
 }
 
+// Model entries (a weapon's or a character's key, a room's) survive the merge in
+// either pack order: a model-only pack under a texture pack, a texture pack
+// over a model-only pack, and two packs that both have models. The higher
+// pack wins a key both have; every other key stays.
+TEST_F(TextureReplaceTest, ModelsSurviveMergingPacks) {
+  const fs::path a = dir / "packModelsA", b = dir / "packTexturesB", c = dir / "packModelsC";
+  for (const fs::path &p : {a, b, c})
+    fs::create_directories(p / "models");
+  auto touch = [](const fs::path &p) { std::ofstream(p, std::ios::binary) << "x"; };
+  touch(a / "models" / "df3a17818aa91039.gltf");      // a character (SHP key)
+  touch(a / "models" / "room_8811e30267632754.gltf"); // a room
+  touch(c / "models" / "95860e76b39dec9f.gltf");      // a weapon
+  touch(c / "models" / "df3a17818aa91039.gltf");      // the same character again
+  writeSolid(b / "0123456789abcdef.png", 8, 8, 1, 2, 3); // textures only
+  for (const auto &order : {std::vector<std::string>{a.string(), b.string()},
+                            std::vector<std::string>{b.string(), a.string()},
+                            std::vector<std::string>{b.string(), c.string(), a.string()}}) {
+    const auto ix = texrep::Controller::indexPacks(order);
+    ASSERT_TRUE(ix);
+    EXPECT_EQ(ix->models.count(0xdf3a17818aa91039ull), 1u);
+    EXPECT_EQ(ix->rooms.count(0x8811e30267632754ull), 1u);
+    EXPECT_EQ(ix->files.size() + ix->anyClut.size(), 1u);
+  }
+  const auto cf = texrep::Controller::indexPacks({c.string(), a.string()});
+  ASSERT_TRUE(cf);
+  EXPECT_EQ(cf->models.size(), 2u);
+  EXPECT_EQ(cf->models.at(0xdf3a17818aa91039ull), (c / "models" / "df3a17818aa91039.gltf").string());
+  const auto af = texrep::Controller::indexPacks({a.string(), c.string()});
+  ASSERT_TRUE(af);
+  EXPECT_EQ(af->models.at(0xdf3a17818aa91039ull), (a / "models" / "df3a17818aa91039.gltf").string());
+  EXPECT_EQ(af->models.count(0x95860e76b39dec9full), 1u);
+}
+
 // Save states carry which VRAM rectangles are which textures, so a pack covers
 // the same textures after a load as before it.
 TEST(TextureStateTest, SourcesSurviveStateLoad) {

@@ -3,8 +3,12 @@
 
 #define CGLTF_IMPLEMENTATION
 #include <cgltf.h>
+#if defined(__SSE2__)
+#include <emmintrin.h>
+#endif
 
 #include <runtime/gpu/model_replace.h>
+#include <runtime/profile.h>
 
 #include <algorithm>
 #include <cmath>
@@ -332,6 +336,48 @@ bool parseWep(const uint8_t *d, size_t len, Wep &out) {
 namespace {
 // The block (a WEP or SHP block, same shape) whose vertex list holds the
 // record {v, 0}: `ok(blk)` checks and parses a candidate.
+
+// The next 4-aligned offset a >= from with a + 16 <= size where the 8 bytes
+// at ram + a are `rec` (the same set of positions, in order, as searching
+// every byte offset and keeping the aligned ones); size if none. Vertex
+// lists are word-aligned, so the callers skip the others anyway.
+size_t findRecord(const uint8_t *ram, size_t size, size_t from, const uint8_t rec[8]) {
+  if (size < 16)
+    return size;
+  const size_t last = size - 16; // the original's std::search(p, ram + size - 8) range
+  uint32_t w0, w1;
+  std::memcpy(&w0, rec, 4);
+  std::memcpy(&w1, rec + 4, 4);
+  size_t a = (from + 3) & ~size_t(3);
+#if defined(__SSE2__)
+  const __m128i v0 = _mm_set1_epi32(static_cast<int>(w0));
+  for (; a + 32 <= size; a += 16) {
+    // (words a, a+4, a+8, a+12 against w0; each hit checks its next word)
+    const __m128i x = _mm_loadu_si128(reinterpret_cast<const __m128i *>(ram + a));
+    unsigned m = static_cast<unsigned>(_mm_movemask_ps(_mm_castsi128_ps(_mm_cmpeq_epi32(x, v0))));
+    while (m) {
+      const unsigned k = static_cast<unsigned>(__builtin_ctz(m));
+      m &= m - 1;
+      const size_t c = a + 4 * k;
+      uint32_t n;
+      std::memcpy(&n, ram + c + 4, 4);
+      if (n == w1)
+        return c;
+    }
+  }
+#endif
+  for (; a <= last; a += 4) {
+    uint32_t x, n;
+    std::memcpy(&x, ram + a, 4);
+    if (x != w0)
+      continue;
+    std::memcpy(&n, ram + a + 4, 4);
+    if (n == w1)
+      return a;
+  }
+  return size;
+}
+
 template <class Ok>
 bool findBlock(const uint8_t *ram, size_t ramSize, const int16_t v[3], size_t window, Ok ok) {
   if (!ram || ramSize < 0x100)
@@ -342,14 +388,7 @@ bool findBlock(const uint8_t *ram, size_t ramSize, const int16_t v[3], size_t wi
   uint8_t rec[8] = {static_cast<uint8_t>(v[0]), static_cast<uint8_t>(v[0] >> 8),
                     static_cast<uint8_t>(v[1]), static_cast<uint8_t>(v[1] >> 8),
                     static_cast<uint8_t>(v[2]), static_cast<uint8_t>(v[2] >> 8), 0, 0};
-  const uint8_t *end = ram + ramSize - 8;
-  for (const uint8_t *p = ram; p < end; ++p) {
-    p = std::search(p, end, rec, rec + 8);
-    if (p >= end)
-      break;
-    if ((p - ram) & 3)
-      continue;
-    const size_t a = static_cast<size_t>(p - ram);
+  for (size_t a = findRecord(ram, ramSize, 0, rec); a < ramSize; a = findRecord(ram, ramSize, a + 4, rec)) {
     for (size_t blk = a; blk + window > a && blk >= 4; blk -= 4) {
       if (blk + 0x40 > ramSize)
         continue;
@@ -405,6 +444,7 @@ bool shpKey(const uint8_t *bones, size_t facesOff, size_t endOff, uint64_t &key)
 }
 
 bool parseShpBlock(const uint8_t *b, size_t len, Shp &out, int64_t ramAddr) {
+  const prof::Scope profScope(prof::ModelScan);
   out = {};
   if (!parseWepBlock(b, len, out.geo, ramAddr))
     return false;
@@ -463,6 +503,7 @@ void Room::groupsFor(const uint64_t *c, int n, std::vector<uint16_t> &out) const
 }
 
 bool parseRoom(const uint8_t *g, size_t len, Room &out, bool withGroups) {
+  const prof::Scope profScope(prof::ModelScan);
   out = {};
   if (len < 4 + 64 + 8)
     return false;
@@ -542,9 +583,12 @@ bool parseRoom(const uint8_t *g, size_t len, Room &out, bool withGroups) {
   return out.polys > 0; // (a section with no polygons: nothing to replace)
 }
 
-bool findRoom(const uint8_t *ram, size_t ramSize, const std::unordered_set<uint64_t> &wanted,
-              Room &out) {
-  for (size_t p = 0; p + 4 + 64 + 8 <= ramSize; p += 4) {
+ScanResult findRoomSlice(const uint8_t *ram, size_t ramSize, const std::unordered_set<uint64_t> &wanted,
+                         Room &out, RoomScan &scan, size_t slice) {
+  const prof::Scope profScope(prof::ModelScan);
+  size_t p = scan.cursor & ~size_t(3);
+  const size_t stop = slice >= ramSize - std::min(ramSize, p) ? ramSize : p + slice;
+  for (; p + 4 + 64 + 8 <= ramSize && p < stop; p += 4) {
     const uint32_t ng = rd32(ram + p);
     if (ng == 0 || ng > 4096)
       continue;
@@ -563,9 +607,21 @@ bool findRoom(const uint8_t *ram, size_t ramSize, const std::unordered_set<uint6
       continue;
     r.addr = static_cast<uint32_t>(p);
     out = std::move(r);
-    return true;
+    scan.cursor = 0;
+    return ScanResult::Found;
   }
-  return false;
+  if (p + 4 + 64 + 8 <= ramSize) {
+    scan.cursor = p;
+    return ScanResult::More;
+  }
+  scan.cursor = 0;
+  return ScanResult::NotFound;
+}
+
+bool findRoom(const uint8_t *ram, size_t ramSize, const std::unordered_set<uint64_t> &wanted,
+              Room &out) {
+  RoomScan scan;
+  return findRoomSlice(ram, ramSize, wanted, out, scan, ramSize) == ScanResult::Found;
 }
 
 bool parseShp(const uint8_t *d, size_t len, Shp &out) {
@@ -577,6 +633,7 @@ bool parseShp(const uint8_t *d, size_t len, Shp &out) {
 }
 
 bool findShp(const uint8_t *ram, size_t ramSize, const int16_t v[3], Shp &out) {
+  const prof::Scope profScope(prof::ModelScan);
   return findBlock(ram, ramSize, v, 0x10000, [&](size_t blk) {
     if (!parseShpBlock(ram + blk, ramSize - blk, out, static_cast<int64_t>(blk)))
       return false;
@@ -586,6 +643,7 @@ bool findShp(const uint8_t *ram, size_t ramSize, const int16_t v[3], Shp &out) {
 }
 
 bool findWep(const uint8_t *ram, size_t ramSize, const int16_t v[3], Wep &out) {
+  const prof::Scope profScope(prof::ModelScan);
   if (!ram || ramSize < 0x100)
     return false;
   // A record of zeros (a vertex at the origin) matches all over free RAM:
@@ -599,14 +657,8 @@ bool findWep(const uint8_t *ram, size_t ramSize, const int16_t v[3], Wep &out) {
   uint8_t rec[8] = {static_cast<uint8_t>(v[0]), static_cast<uint8_t>(v[0] >> 8),
                     static_cast<uint8_t>(v[1]), static_cast<uint8_t>(v[1] >> 8),
                     static_cast<uint8_t>(v[2]), static_cast<uint8_t>(v[2] >> 8), 0, 0};
-  const uint8_t *end = ram + ramSize - 8;
-  for (const uint8_t *p = ram; p < end; ++p) {
-    p = std::search(p, end, rec, rec + 8);
-    if (p >= end)
-      break;
-    if ((p - ram) & 3) // vertex lists are word-aligned
-      continue;
-    const size_t a = static_cast<size_t>(p - ram);
+  // (Vertex lists are word-aligned.)
+  for (size_t a = findRecord(ram, ramSize, 0, rec); a < ramSize; a = findRecord(ram, ramSize, a + 4, rec)) {
     for (size_t blk = a; blk + 0x8000 > a && blk >= 4; blk -= 4) {
       if (blk + 0x40 > ramSize)
         continue;

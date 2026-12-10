@@ -155,6 +155,20 @@ inline uint64_t packVec(const int16_t *v) {
 bool findRoom(const uint8_t *ram, size_t ramSize, const std::unordered_set<uint64_t> &wanted,
               Room &out);
 
+/// A findRoom spread over several calls (the RAM scan cost a frame about a
+/// millisecond; a slice is an eighth of it). `cursor` is the next byte to try
+/// (0: a new pass); `slice` is how many bytes of RAM one call covers.
+struct RoomScan {
+  size_t cursor = 0;
+  uint32_t lastTick = ~0u; // the caller's own bookkeeping (e.g. the VBlank of the last slice)
+};
+enum class ScanResult { Found, More, NotFound };
+/// Scans the next `slice` bytes. Found: `out` is set and `scan` reset. More:
+/// call again. NotFound: the pass reached the end of RAM (`scan` reset). The
+/// first match in address order is the one findRoom finds.
+ScanResult findRoomSlice(const uint8_t *ram, size_t ramSize, const std::unordered_set<uint64_t> &wanted,
+                         Room &out, RoomScan &scan, size_t slice);
+
 /// The GTE state a vertex was projected with.
 namespace gtecap {
 /// On while the pack has models (Controller sets it).

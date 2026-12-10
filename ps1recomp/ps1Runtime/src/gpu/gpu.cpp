@@ -1233,15 +1233,27 @@ bool GPU::roomPoly(const HiResTri &in) {
     }
   }
   if (!rb.room) {
-    if (vblanks_ < rb.next)
+    if (vblanks_ < rb.next || rb.scan.lastTick == vblanks_)
       return false;
-    rb.next = vblanks_ + 60;
-    rb.keys.clear(); // (the pack may have changed)
-    for (uint64_t k : texrep::controller().roomKeys())
-      rb.keys.insert(k);
+    rb.scan.lastTick = vblanks_;
+    if (rb.scan.cursor == 0) { // a new pass
+      rb.keys.clear();         // (the pack may have changed)
+      for (uint64_t k : texrep::controller().roomKeys())
+        rb.keys.insert(k);
+      if (rb.keys.empty()) {
+        rb.next = vblanks_ + 60;
+        return false;
+      }
+    }
+    // (A slice of RAM a VBlank, an eighth of it; a pass ends a second after
+    // the last one began.)
     auto r = std::make_shared<modelrep::Room>();
-    if (rb.keys.empty() || !modelrep::findRoom(ram, 0x200000, rb.keys, *r))
+    const auto st = modelrep::findRoomSlice(ram, 0x200000, rb.keys, *r, rb.scan, 0x40000);
+    if (st != modelrep::ScanResult::Found) {
+      if (st == modelrep::ScanResult::NotFound)
+        rb.next = vblanks_ + 60;
       return false;
+    }
     fmt::print(stderr, "[modelrep] room {:016x} at RAM {:#x} ({} polygons, {} corners)\n", r->key,
                r->addr, r->polys, r->verts.size());
     rb.room = std::move(r);
@@ -1556,7 +1568,7 @@ bool GPU::charPoly(const HiResTri &in) {
       }
     fmt::print(stderr, "[modelrep] SHP {:016x} at RAM {:#x} ({} vertices, {} bones){}\n", shp->key,
                g.addr, g.verts.size(), g.origin.size(),
-               texrep::controller().hasModels() ? "" : "");
+               texrep::controller().hasModels() ? "" : " (the packs have no models)");
     shps_.push_back(std::move(e));
     return false; // (drawn from its next polygon)
   }

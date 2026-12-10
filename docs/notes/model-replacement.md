@@ -53,7 +53,7 @@ Measured on the disc; every WEP's face list parses to exactly the texture sectio
 
 - Weapons only. Characters (SHP: animated skeletons, 4-bit textures shared between models) and rooms (MPD) are the next increments; the per-bone path here is the start of skinning against the game's own bone matrices.
 - Model loading runs on a pack worker; a model is ready a frame or two after its first polygon is drawn (the original shows meanwhile).
-- The WEP search scans 2 MB of RAM once per weapon (a few ms); a weapon loaded at another address keeps the cached geometry (same key, same file).
+- The WEP search scans 2 MB of RAM once per weapon (a few ms before 2026-12-09, see "RAM-scan cost" below); a weapon loaded at another address keeps the cached geometry (same key, same file).
 - Lighting is an approximation (the polygon's colour and a view-facing shade), not the game's light matrix.
 
 ## Characters (SHP), increment 2
@@ -65,6 +65,14 @@ Measured on the disc; every WEP's face list parses to exactly the texture sectio
 - **Normals** go through R's cofactor matrix (right under the non-uniform battle-mode scale); this also applies to weapons.
 - **Test mannequin (not committed):** `python -I tools/make_test_model.py --mannequin` builds a procedural mannequin (a capsule per bone) for Ashley into the ignored `game_assets/texture_packs/test-mannequin/models/`; its skeleton (bone lengths, which bones carry vertices) is read from the user's own disc dump (made from `ISO/` if missing), so it is never shipped. Use it with `PS1_TEXTURE_PACKS_DIR=game_assets/texture_packs PS1_TEXTURE_PACK=test-mannequin`. The committed `test-checker` pack has only the procedural sword.
 - **Known limits:** a primitive the game drew before the first room polygon of the frame is painted over by the carried groups (as before for the whole room); a group new this frame paints over what was drawn before its polygon. The log prints the first 40 draws only.
+
+### SHP/WEP in a field scene with several packs (2026-12-09 check)
+
+Report: Wine Cellar with `test-mannequin` and `test-room` on replaced only the room. **Not reproduced.** Measured from the `wine-cellar` fixture (save state and `--no-state`, `--strict-state`), 2x, 3x and 4x, 1x with 16:9, and the packs in four orders (`test-mannequin|test-room`, `test-room|test-mannequin|test-checker`, ...): every run logs `[modelrep] SHP df3a17818aa91039 at RAM 0x122890 (255 vertices, 24 bones)`, `[modelpack] ready df3a17818aa91039.gltf` and about 28 `character ... 21/24 bones posed` lines; with two Circles (battle mode) and `test-checker` on, `95860e76b39dec9f: WEP at RAM ...`. Checked and found sound: the SHP key (unchanged since merge 48: it hashes bones, faces and vertex fields, not texels or UV pairing, so the merge 107/109 parser fixes do not move it, and the pack file name still equals the runtime key), `mergeIndex` (models and rooms of every pack are kept; new test `TextureReplaceTest.ModelsSurviveMergingPacks`), the source-map state load. The weapon key `95860e76b39dec9f` is still what `dump_models.py` writes for that weapon (the weapon key is the texture key, and merge 109's UV/CLUT change did not alter it).
+
+What can still make the SHP silent, by design: at 1x with 4:3 no display-only target draws, so `modelPoly` is never reached (not even the room); a pack folder the game cannot see (`game_assets/texture_packs` was not a pack root: only `PS1_TEXTURE_PACKS_DIR` found `test-mannequin`; it now is, beside `texture_packs/` and `assets/texture_packs/`); a pack list with a separator other than `|`; a weapon is drawn only in battle mode. The `[modelrep] SHP ... at RAM` line now says "(the packs have no models)" when none are indexed. If it recurs, send the run's `[texpack] pack '...': N models` lines and the `SHP` lines.
+
+Regress `shp-wep-field` (Wine Cellar fixture, 3x, `test-mannequin|test-room|test-checker`, two Circles) asserts the SHP match with its counts (255 vertices, 24 bones), the WEP match (3 bones), both packs ready and at least 20 of 24 bones posed. It needs the local mannequin (`python -I tools/make_test_model.py --mannequin`). Contact sheet (not committed): `C:/tmp/model_shp_field.png`: original and replaced Wine Cellar at 1x and 3x; the mannequin sits on Ashley's pose (feet on the floor, no offset); at 1x the game's own picture is unchanged by design.
 
 ## Rooms (MPD), increment 3: dumper and round trip
 
@@ -110,3 +118,21 @@ The game hides room geometry per tile and view (MPD section 0x11), so it submits
 - **Tests:** `ModelRepRoom.MapsAPolygonToItsGroup`, `ModelRepLoad.ReadsAGroupFromANodeName`, `RoomGroupsSeenLastFrameDrawFirst`, `ModelReplaceTest.DrawsOnlyTheRoomGroupsTheGameSubmitted` (a group whose polygon was not submitted is not drawn).
 - **Measured (Wine Cellar entrance, the full dump as a pack, 3x):** whole room drawn: the near walls and ceiling fill the view; per group: the floor, props and far walls show as the original does (about 17 of 50 groups drawn per frame).
 - **Known limits:** a primitive the game drew before the first room polygon of the frame is painted over by the carried groups (as before for the whole room); a group new this frame paints over what was drawn before its polygon. The log prints the first 40 draws only.
+
+## RAM-scan cost (2026-12-09)
+
+`PS1_PROFILE=1` has a `modelscan` stage (game thread; it is inside `gpu`, not extra): the time in `findRoom`/`findShp`/`findWep` and the rechecks (`parseRoom` of the bound room, `parseShpBlock` of a bound character), ms per VBlank. Scenes (3x, test-mannequin|test-room|test-checker, `PS1_PROFILE_SECS=1`; frames over the whole run; the p95 is the median of the one-second windows' p95s; max is the worst single VBlank). Another worker was running game copies, so the maxima carry some noise (each scene's before/after were run back to back).
+
+| Scene (checkpoint) | Frames | Before avg / p95 / max | After avg / p95 / max |
+| --- | --- | --- | --- |
+| Wine Cellar field + fight (`shp-wep-field`) | ~950 | 0.100 / 0.27 / 1.07 | 0.040 / 0.10 / 0.54 |
+| First fight (`rumble-fight`, short) | ~175 | 0.259 / 0.75 / 2.97 | 0.070 / 0.28 / 0.36 |
+| Zone change (`warp-snowfly`) | ~3150 | 0.012 / 0.01 / 3.21 | 0.004 / 0.09 / 0.38 |
+| Packs off (all three) | 7000-27000 | 0.000 / 0.00 / 0.00 | (unchanged: nothing scans) |
+
+Before: the average was within budget (0.3 ms) but single frames reached 1-3 ms. A per-function timer showed two causes:
+
+- **`findShp` / `findWep`**: the time was `std::search` for the 8-byte vertex record over the 2 MB RAM (0.4-3 ms per attempt; a texture key's attempt, one per VBlank, backed off 1-30 s per key, and every room texture key tries once). Now `findRecord` compares the aligned words (SSE2, 16 bytes a step, then a scalar tail): the same aligned positions in the same order, so the same block is found. An attempt costs about 0.1 ms plus the block checks.
+- **`findRoom`**: one pass over 2 MB took 0.8-1.7 ms, once a second while no room is bound (e.g. any zone the pack has no room for). Now `findRoomSlice` does 256 KB a VBlank (eight VBlanks a pass, the first match in address order, as before); the next pass starts a second after the end of the last. A room appears at most 7 VBlanks later than before.
+
+Tests: `ModelRepScan.WepFoundAtEveryWordOffsetAndNearTheEnd` (the block at each lane offset of the vector loads and at the end of RAM, with an unaligned decoy), `ModelRepScan.RoomSlicesFindTheFirstMatchLikeOnePass` (slices of 4 bytes to 4 KB find the first of two copies; More / NotFound bookkeeping). Not done: skipping scans by RAM write epochs (the interpreter has none; the code epoch is only bumped by CD DMA and state loads), nor caching found addresses (the existing per-key caches already do).

@@ -57,9 +57,11 @@ std::vector<fs::path> packRoots() {
   for (const char *up : {"", "../", "../../", "../../../", "../../../../"}) {
     roots.emplace_back(base + up + "texture_packs");
     roots.emplace_back(base + up + "assets/texture_packs");
+    roots.emplace_back(base + up + "game_assets/texture_packs");
   }
   roots.emplace_back("texture_packs");
   roots.emplace_back("assets/texture_packs");
+  roots.emplace_back("game_assets/texture_packs");
   return roots;
 }
 

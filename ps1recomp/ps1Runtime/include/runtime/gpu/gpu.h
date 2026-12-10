@@ -857,6 +857,7 @@ private:
     std::shared_ptr<modelrep::Room> room; // the pack room whose section is in RAM
     std::unordered_set<uint64_t> keys;    // the pack's room keys
     uint32_t checked = 0, next = 0;       // VBlanks: last check, next search
+    modelrep::RoomScan scan;              // the search for the section, a slice a VBlank
     uint32_t drawn = ~0u;                 // the VBlank its replacement was drawn
     uint32_t lastHit = 0, bound = 0;      // the last room polygon seen; when it was bound
     modelrep::gtecap::Snap cam;           // the camera state it was drawn with
@@ -947,6 +948,7 @@ private:
     roomBind_.curSeen.clear(); // (no carried groups after a load, unbind, change or reset)
     roomBind_.groupDrawn.clear();
     roomBind_.cam = {};
+    roomBind_.scan = {}; // a partial RAM scan restarts (a state load or reset changed RAM)
   }
   bool roomZAny() const { // a room was drawn this VBlank
     for (const auto &b : roomZ_)
