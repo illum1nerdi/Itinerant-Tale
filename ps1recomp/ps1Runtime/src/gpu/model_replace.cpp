@@ -699,7 +699,7 @@ bool g_on = false;
 
 namespace {
 constexpr size_t kSnaps = 2048; // ring
-constexpr size_t kSlots = 1 << 14;
+constexpr size_t kSlots = 1 << 17; // (a room projects thousands of corners a picture; 1 << 14 lost a tenth of them)
 struct Entry {
   uint32_t word = 0;   // the SXY word (by-word table) or 0 (by-vector table)
   uint32_t vblank = 0; // 0: empty
@@ -714,11 +714,21 @@ Entry g_tab[kSlots];  // by SXY word
 Entry g_vtab[kSlots]; // by input vector
 uint32_t g_vblank = 1;
 
-size_t slotOf(uint32_t w) { return (w * 2654435761u) >> 18; }
+// (A murmur finaliser: screen words and vectors are lattices, which a
+// single multiply spreads badly.)
+size_t mix32(uint32_t h) {
+  h ^= h >> 16;
+  h *= 0x85EBCA6Bu;
+  h ^= h >> 13;
+  h *= 0xC2B2AE35u;
+  h ^= h >> 16;
+  return h & (kSlots - 1);
+}
+size_t slotOf(uint32_t w) { return mix32(w); }
 size_t slotOfV(const int16_t *v) {
   const uint32_t h = static_cast<uint16_t>(v[0]) * 73856093u ^ static_cast<uint16_t>(v[1]) * 19349663u ^
                      static_cast<uint16_t>(v[2]) * 83492791u;
-  return (h * 2654435761u) >> 18;
+  return mix32(h);
 }
 bool fresh(const Entry &e) {
   return e.vblank != 0 && g_vblank - e.vblank <= 3 && g_snaps[e.snap].id == e.id;

@@ -600,6 +600,119 @@ TEST_F(ModelReplaceTest, DrawsTheReplacementRoomInsteadOfItsPolygons) {
   EXPECT_EQ(noRoom, base);
 }
 
+// A corner's screen word that another model projected to the same pixel
+// afterwards is skipped, not a reason to leave the polygon to the original
+// (Snowfly Forest 40:0: pale wedges drawn over the replacement foliage).
+TEST_F(ModelReplaceTest, ARoomCornerWordTakenByAnotherModelDoesNotRefuseThePolygon) {
+  const std::vector<uint8_t> g = roomSection();
+  std::copy(g.begin(), g.end(), ram.begin() + 0x2000);
+  modelrep::Room r;
+  ASSERT_TRUE(modelrep::parseRoom(g.data(), g.size(), r));
+  const int16_t corners[4][3] = {{-16, -16, 0}, {16, -16, 0}, {-16, 16, 0}, {16, 16, 0}};
+  auto frame = [&](GPU &gp) {
+    gp.reset();
+    drawArea(gp, 0, 0, 320, 240);
+    gp.setInternalRes(2);
+    upload(gp, 640, 0, 16, 16, weaponTexture());
+    modelrep::gtecap::clear();
+    gteState(1000);
+    for (const auto &c : corners)
+      modelrep::gtecap::record(xy(160 + c[0], 120 + c[1]), cop2c, c[0], c[1], c[2], 1, 1);
+    // A foreign vector lands on a corner's pixel later, with a later state
+    // (a character; not a room vertex).
+    gteState(1001);
+    modelrep::gtecap::record(xy(144, 104), cop2c, 7, 7, 7, 1, 1);
+    gp.writeGP0(0x2D808080);
+    gp.writeGP0(xy(144, 104));
+    gp.writeGP0(0u << 16 | 0);
+    gp.writeGP0(xy(176, 104));
+    gp.writeGP0(static_cast<uint32_t>((2u << 7) | (640 / 64)) << 16 | 15);
+    gp.writeGP0(xy(144, 136));
+    gp.writeGP0(15u << 8 | 0);
+    gp.writeGP0(xy(176, 136));
+    gp.writeGP0(15u << 8 | 15);
+  };
+  char name[32];
+  std::snprintf(name, sizeof name, "room_%016llx", static_cast<unsigned long long>(r.key));
+  writeModel(dir / "pack" / "models", name);
+  texrep::controller().setPack((dir / "pack").string());
+  frame(gpu);
+  std::vector<uint8_t> rgb;
+  uint32_t w = 0, h = 0;
+  ASSERT_TRUE(gpu.composeHiResDisplay(rgb, w, h));
+  const auto c = at(rgb, w, 320, 240);
+  EXPECT_GE(c[0], 240); // the replacement's red: the polygon was placed
+  EXPECT_EQ(c[1], 0);
+}
+
+// The other order: a character's corners were projected first, then the room's
+// corners landed on two of the same pixels. The older foreign hit may be the
+// polygon's own, so the polygon is refused and the original draws it.
+TEST_F(ModelReplaceTest, AnOlderForeignCornerStillRefusesTheRoomPolygon) {
+  const std::vector<uint8_t> g = roomSection();
+  std::copy(g.begin(), g.end(), ram.begin() + 0x2000);
+  modelrep::Room r;
+  ASSERT_TRUE(modelrep::parseRoom(g.data(), g.size(), r));
+  auto frame = [&](GPU &gp) {
+    gp.reset();
+    drawArea(gp, 0, 0, 320, 240);
+    gp.setInternalRes(2);
+    upload(gp, 640, 0, 16, 16, weaponTexture());
+    modelrep::gtecap::clear();
+    gteState(900);
+    const int16_t foreign[4][2] = {{144, 104}, {176, 104}, {144, 136}, {176, 136}};
+    for (const auto &f : foreign)
+      modelrep::gtecap::record(xy(f[0], f[1]), cop2c, 7, 7, 7, 1, 1);
+    gteState(1000);
+    modelrep::gtecap::record(xy(160 - 16, 120 - 16), cop2c, -16, -16, 0, 1, 1);
+    modelrep::gtecap::record(xy(160 + 16, 120 - 16), cop2c, 16, -16, 0, 1, 1);
+    gp.writeGP0(0x2D808080);
+    gp.writeGP0(xy(144, 104));
+    gp.writeGP0(0u << 16 | 0);
+    gp.writeGP0(xy(176, 104));
+    gp.writeGP0(static_cast<uint32_t>((2u << 7) | (640 / 64)) << 16 | 15);
+    gp.writeGP0(xy(144, 136));
+    gp.writeGP0(15u << 8 | 0);
+    gp.writeGP0(xy(176, 136));
+    gp.writeGP0(15u << 8 | 15);
+  };
+  char name[32];
+  std::snprintf(name, sizeof name, "room_%016llx", static_cast<unsigned long long>(r.key));
+  writeModel(dir / "pack" / "models", name);
+  texrep::controller().setPack((dir / "pack").string());
+  frame(gpu);
+  std::vector<uint8_t> rgb;
+  uint32_t w = 0, h = 0;
+  ASSERT_TRUE(gpu.composeHiResDisplay(rgb, w, h));
+  const auto c = at(rgb, w, 300, 220); // inside the first half (the polygon refused is the one with the older foreign corner)
+  EXPECT_EQ(c[0], c[1]); // the original's grey: the polygon was not placed
+}
+
+// The capture table keeps thousands of projected words of one picture (a
+// room's corners): a direct-mapped table of 16384 lost about a tenth.
+TEST(ModelRepCapture, KeepsAPicturesWorthOfProjectedWords) {
+  const bool wasOn = modelrep::gtecap::g_on;
+  modelrep::gtecap::g_on = true;
+  modelrep::gtecap::clear();
+  uint32_t cop2c[32] = {};
+  cop2c[0] = 0x1000; // identity rotation
+  cop2c[26] = 1000;
+  const int n = 9000;
+  for (int i = 0; i < n; ++i) {
+    const uint32_t word = (static_cast<uint32_t>(i / 90 * 3 + 5) << 16) | static_cast<uint16_t>(i % 90 * 3 + 7);
+    modelrep::gtecap::record(word, cop2c, static_cast<int16_t>(i), static_cast<int16_t>(i / 2), 3, 1, 1);
+  }
+  int found = 0;
+  for (int i = 0; i < n; ++i) {
+    const uint32_t word = (static_cast<uint32_t>(i / 90 * 3 + 5) << 16) | static_cast<uint16_t>(i % 90 * 3 + 7);
+    modelrep::gtecap::Hit hh;
+    found += modelrep::gtecap::lookup(word, hh) ? 1 : 0;
+  }
+  EXPECT_GE(found, n * 95 / 100);
+  modelrep::gtecap::clear();
+  modelrep::gtecap::g_on = wasOn;
+}
+
 // Two groups: group 0 the quad at (-16..16, z 0), group 1 the triangle at (100, 0, 0).
 std::vector<uint8_t> roomSection2() {
   std::vector<uint8_t> g(4 + 64 * 2 + 8 + 40 + 8 + 32, 0);

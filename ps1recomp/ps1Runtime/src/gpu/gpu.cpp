@@ -1279,6 +1279,8 @@ bool GPU::roomPoly(const HiResTri &in) {
   // state must be the camera's: a character's or prop's is another matrix.
   modelrep::gtecap::Hit first, hits[3];
   int found = 0;
+  uint64_t foreignIds[3];
+  int nForeign = 0;
   for (int i = 0; i < 3; ++i) {
     const uint32_t word =
         (static_cast<uint32_t>(static_cast<uint16_t>(in.v[i].y - drawOffsetY_)) << 16) |
@@ -1286,8 +1288,17 @@ bool GPU::roomPoly(const HiResTri &in) {
     modelrep::gtecap::Hit h;
     if (!modelrep::gtecap::lookup(word, h))
       continue;
-    if (!(h.v[0] || h.v[1] || h.v[2]) || !rb.room->verts.count(modelrep::packVec(h.v)))
-      return false;
+    // (A word that something else projected to the same pixel after the
+    // room's corner -- a character, a prop -- is not this corner: skip it
+    // and go on with the others. Refusing the polygon left the game's own
+    // to draw over the replacement, in front of foliage it is behind. Only
+    // a foreign hit made with a later state than the room's counts as
+    // taken over; an older or equal one may be the polygon's own, so the
+    // polygon is refused below.)
+    if (!(h.v[0] || h.v[1] || h.v[2]) || !rb.room->verts.count(modelrep::packVec(h.v))) {
+      foreignIds[nForeign++] = h.snap.id;
+      continue;
+    }
     if (!found)
       first = h;
     else if (h.snap.id != first.snap.id)
@@ -1296,6 +1307,9 @@ bool GPU::roomPoly(const HiResTri &in) {
   }
   if (found < 2)
     return false;
+  for (int i = 0; i < nForeign; ++i)
+    if (foreignIds[i] <= first.snap.id)
+      return false;
   // A new picture: the game's draw environment or display area changed since
   // the last polygon placed (a picture whose lists run past a VBlank is the
   // same picture).
