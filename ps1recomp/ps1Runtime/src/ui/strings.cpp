@@ -38,6 +38,7 @@ struct State {
   std::string langCode = "en";
   std::set<std::string> warned;
   bool loaded = false;
+  std::map<std::string, Table, std::less<>> others; // textIn's parsed translations
 };
 
 State &state() {
@@ -242,6 +243,33 @@ bool machineTranslated(std::string_view code) {
            text.rfind("review = \"machine\"", 0) == 0;
   }
   return false;
+}
+
+std::string textIn(std::string_view code, std::string_view id) {
+  {
+    State &s = state();
+    std::lock_guard<std::mutex> lock(s.mu);
+    ensureLoaded(s);
+    if (code != "en") {
+      auto it = s.others.find(code);
+      if (it == s.others.end()) {
+        Table t;
+        for (int i = 0; i < kEmbeddedLangCount; ++i)
+          if (code == kEmbeddedLangs[i].code) {
+            std::string err;
+            parseInto(std::string_view(reinterpret_cast<const char *>(kEmbeddedLangs[i].data),
+                                       static_cast<size_t>(kEmbeddedLangs[i].size)),
+                      t, err);
+          }
+        it = s.others.emplace(std::string(code), std::move(t)).first;
+      }
+      if (const auto f = it->second.find(id); f != it->second.end())
+        return f->second;
+    }
+    if (const auto f = s.table.find(id); f != s.table.end())
+      return f->second;
+  }
+  return std::string(id);
 }
 
 bool has(std::string_view id) {

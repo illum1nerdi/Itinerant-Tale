@@ -96,6 +96,12 @@ ratio_2_2 = "2 lit + 2 black"
 [first_boot]
 title = "FIRST BOOT"
 
+# The first page: a list of languages beside the welcome, which fades through
+# every language in turn (each shown in its own).
+[first_boot.language]
+heading = "Language"
+welcome = "Welcome to Itinerant Tale! Please choose a language."
+
 [first_boot.welcome]
 text = "Welcome. A few choices before the game starts; each one applies at once, and all of them can be changed later in Settings."
 

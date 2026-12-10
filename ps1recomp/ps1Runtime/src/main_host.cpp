@@ -1615,6 +1615,7 @@ static ps1::ui::FirstBootChoices currentChoices() {
   c.gamma = fs.gamma.load(std::memory_order_relaxed);
   c.volumePercent =
       std::clamp(static_cast<int>(std::lround(g_volume.load() * 10.0 / 256.0)) * 10, 0, 100);
+  c.language = ps1::ui::strings::language();
   return c;
 }
 
@@ -1654,6 +1655,9 @@ static void applyChoices(const ps1::ui::FirstBootChoices &c, const ChoicesOrigin
   g_bindings.confirmSwap = c.confirmModern;
   g_chestLimits = c.chestModern ? "modern" : "classic";
   recomp_set_flag("chestmodern", c.chestModern);
+  // The language page: every menu's text follows the cursor at once.
+  if (c.language != ps1::ui::strings::language() && ps1::ui::strings::setLanguage(c.language))
+    fmt::print("[lang] {} from First Boot\n", c.language);
 }
 
 // Writes the settings that differ from `before` to settings.toml, in
@@ -1688,6 +1692,8 @@ static void storeChoices(const ps1::ui::FirstBootChoices &c,
                    std::string(c.chestModern ? "modern" : "classic"));
   if (c.volumePercent != before.volumePercent)
     g_settings.set("audio", "volume", c.volumePercent / 100.0);
+  if (c.language != before.language) // the one the disc gave stays "follow the disc"
+    g_settings.set("ui", "language", c.language);
 }
 
 // A host menu drawn with the toolkit (runtime/ui/menu.h) while nothing else
@@ -2454,7 +2460,12 @@ static bool runFirstBoot(ps1::gpu::Presenter &renderer,
       hooks.game = g_gameFilesDb->game;
     page.emplace(std::move(hooks), files->startDir, files->message);
   }
-  auto onFilesPage = [&] { return page && !page->accepted(); };
+  // The language page comes first, even before the game-files page.
+  auto onFilesPage = [&] {
+    return page && !page->accepted() &&
+           !(firstBoot && fb.page() == ps1::ui::FirstBootMenu::Page::Language);
+  };
+  const uint32_t openedMs = SDL_GetTicks();
   bool scriptedMenu = false;
 
   HostMenu menu;
@@ -2502,6 +2513,7 @@ static bool runFirstBoot(ps1::gpu::Presenter &renderer,
   menu.confirmModern = [&] { return fb.chosen().confirmModern; };
   menu.apply = [&](bool scripted) {
     scriptedMenu = scripted;
+    fb.setClock(static_cast<uint32_t>((SDL_GetTicks() - openedMs) * 60ull / 1000));
     applyChoices(fb.live(), origin, !scripted);
   };
   menu.view = [&](const ps1::ui::FirstBootIcons &icons, const ps1::ui::IconAtlas &atlas,

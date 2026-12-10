@@ -88,6 +88,10 @@ ratio_2_2 = "2 allumées + 2 noires"
 [first_boot]
 title = "PREMIER LANCEMENT"
 
+[first_boot.language]
+heading = "Langue"
+welcome = "Bienvenue dans Itinerant Tale ! Veuillez choisir une langue."
+
 [first_boot.welcome]
 text = "Bienvenue. Quelques choix avant de lancer le jeu ; chacun s'applique tout de suite et tous peuvent être modifiés plus tard dans les Réglages."
 

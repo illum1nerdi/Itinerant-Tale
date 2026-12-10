@@ -65,6 +65,10 @@ std::string languageName(std::string_view code);
 /// True for an embedded translation still marked `review = "machine"` (not yet
 /// checked by a native speaker); false for English and unknown codes.
 bool machineTranslated(std::string_view code);
+/// The text of `id` in language `code`, whatever language is active (the
+/// First Boot language page shows its welcome in each); English where that
+/// language lacks it.
+std::string textIn(std::string_view code, std::string_view id);
 /// Drops merged tables and goes back to the embedded English (tests).
 void reset();
 /// Every id in the table (sorted), for tests and tools.
