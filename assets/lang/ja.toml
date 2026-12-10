@@ -1,0 +1,471 @@
+# Itinerant Tale: the port's own player-visible text, Japanese.
+# MACHINE TRANSLATION, pending review by a native speaker. The ids and the
+# {placeholders} are those of en.toml; see the header there. Kana and kanji
+# come from the bundled M+ 10-dot font (third_party/fonts/mplus), or the
+# Japanese disc's own font when that disc is in use. The on-screen banners
+# and chest labels use the game's upper-case Latin fonts, which have no
+# Japanese, so those stay in English.
+review = "machine"
+
+[common]
+on = "オン"
+off = "オフ"
+classic = "クラシック"
+modern = "モダン"
+original = "オリジナル"
+continue = "次へ"
+brightness = "明るさ"
+gamma = "ガンマ"
+volume = "音量"
+
+[prompt]
+category = "カテゴリー"
+change = "変更"
+preview = "プレビュー"
+keep = "決定"
+cancel = "キャンセル"
+select = "選択"
+next = "次へ"
+start = "スタート"
+back = "戻る"
+scroll = "スクロール"
+up_folder = "上のフォルダ"
+page = "ページ"
+switch = "切替"
+warp = "ワープ"
+rooms = "部屋"
+run = "実行"
+zones = "ゾーン"
+close = "閉じる"
+column = "列"
+rebind = "割り当て"
+
+[preview]
+filter = "フィルタ"
+signal = "信号"
+curvature = "曲率"
+
+[video.display]
+fullscreen = "フルスクリーン"
+window = "ウィンドウ"
+
+[video.scaling]
+integer = "整数倍"
+fill = "画面いっぱい"
+
+[video.filter]
+none = "くっきりドット"
+bilinear = "なめらか"
+scanlines = "走査線"
+crt = "ブラウン管"
+lcd = "携帯機の液晶"
+
+[video.signal]
+rgb = "RGB"
+component = "コンポーネント"
+svideo = "S端子"
+composite = "コンポジット"
+rf = "RF"
+
+[video.dither]
+original = "オリジナル"
+highres = "高解像度ディザ"
+
+[video.texfilter]
+off = "オフ"
+bilinear = "バイリニア"
+
+[video.geometry]
+clean = "クリーン"
+original = "オリジナル"
+
+[video.bfi]
+off = "オフ"
+full = "フレーム全体"
+beam = "ビーム再現"
+ratio_1_3 = "点灯1＋黒3"
+ratio_2_2 = "点灯2＋黒2"
+
+# --- First Boot -------------------------------------------------------------
+[first_boot]
+title = "初回設定"
+
+[first_boot.language]
+heading = "言語"
+welcome = "Itinerant Taleへようこそ！言語を選んでください。"
+
+[first_boot.welcome]
+text = "ようこそ。ゲームを始める前にいくつか選んでください。どれもすぐに反映され、あとで設定から変更できます。"
+
+[first_boot.scaling]
+heading = "拡大方法"
+body1 = "整数倍：最もくっきりした画面。PS1の画素を整数倍で表示し、周りは黒い縁になります。"
+body2 = "画面いっぱい：4:3の画面を入るかぎり大きく表示します。どちらも引き伸ばしはしません。"
+
+[first_boot.filter]
+heading = "画面フィルタ"
+body = "画面の見た目を選んでください。変更はこの画面にすぐ反映されます。"
+
+[first_boot.curvature]
+label = "曲率"
+
+[first_boot.chest]
+heading = "倉庫"
+body1 = "クラシック：PS1の上限（武器32、刃64、ジェム192、アイテム256など）。"
+body2 = "モダン：容量が2倍。後半はメモリーカードの横の別ファイルに保存されます。"
+footnote = "※ 追加の倉庫にあるアイテムだけは、ほかの版のゲームへ持ち出せません。"
+modern = "モダン ※"
+
+[first_boot.calibration]
+heading = "明るさ"
+body = "それぞれの記号がかろうじて見えるまで調整してください。黒の上の暗い記号と、白の上の明るい記号です。"
+
+[first_boot.done]
+start_game = "ゲームを始める"
+
+[game_files]
+heading = "ゲームファイル"
+the_game = "ゲーム"
+intro = "{game}のディスクイメージを選んでください（BIN/CUE、CHD、ECM、ISO、PBP、CCD、MDS、CSO、CDI）。"
+drives = "ドライブ"
+open_dialog = "ファイルを開く..."
+choose_image = "ディスクイメージを選ぶ..."
+up_one = "../  （上のフォルダ）"
+quit = "終了"
+cant_open_folder = "フォルダ{path}を開けません。"
+no_disc_found = "ディスクイメージが見つかりません。DISCフォルダにコピーするか、ここで選んでください。"
+no_disc_android = "ディスクイメージを選んでください。ファイル選択画面に端末のファイルとフォルダが表示されます。"
+picker_note = "BIN/CUEの場合は.cueファイルを選び、それが入っているフォルダへのアクセスを許可してください。"
+not_found = "見つかりません：{path}"
+no_checker = "チェッカーなし"
+unknown_error = "不明なエラー"
+continue_hint = "もう一度選ぶと、そのまま遊べます。"
+
+[game_files.check]
+cant_open = "{name}を開けません：{error}"
+not_ps1_disc = "{name}はプレイステーションのゲームディスクではありません（{missing}がありません）。{game}のディスクイメージを選んでください。"
+other_game = "{name}は{game}ではなく、別のゲーム（{serial}）です。"
+cant_read_pvd = "{name}を読み込めません（セクタ16）。ダンプが壊れている可能性があります。"
+incomplete = "{name}は不完全です。ディスクは{volume}セクタありますが、イメージは{total}しかありません。ディスクをダンプし直してください。"
+cant_read_end = "{name}を最後まで読み込めません（セクタ{sector}）。ダンプが壊れている可能性があります。"
+cooked = "{name}のセクタは2048バイトのため、ムービーと音声が抜けます。生のBIN/CUE、またはそれから作ったCHDなら入っています。"
+bad_dump = "{name}は{game}の壊れたか改変されたダンプです。表示の乱れ、ムービーや音声の欠落、クラッシュが起こるかもしれません。"
+cant_read = "{name}を読み込めません：{error}"
+
+# --- Settings ---------------------------------------------------------------
+[settings]
+title = "設定"
+
+[settings.category]
+video = "映像"
+audio = "音声"
+gameplay = "ゲーム"
+motion = "動き"
+controller = "コントローラ"
+system = "システム"
+
+[settings.label]
+display = "表示"
+scaling = "拡大方法"
+filter = "画面フィルタ"
+scanlines = "走査線の濃さ"
+signal = "映像信号"
+curvature = "ブラウン管の曲率"
+glow = "蛍光体の残光"
+overscan = "オーバースキャン"
+dither = "ディザ"
+geometry = "ジオメトリ"
+texture_filter = "テクスチャフィルタ"
+internal_res = "内部解像度"
+aspect = "アスペクト比"
+cutscene43 = "イベントシーンを4:3で"
+texture_packs = "テクスチャパック..."
+classic_framerate = "クラシックフレームレート"
+frame_cap = "フレームレート上限"
+bfi = "黒フレーム挿入"
+bfi_ratio = "240Hzでの点灯／黒"
+bfi_boost = "BFIの明るさ補正"
+bfi_warning = "ちらつき：光過敏の方はご注意ください"
+ff_audio = "早送り中の音"
+confirm = "決定／キャンセル"
+chest = "倉庫"
+chest_limits = "倉庫の上限"
+save_list = "セーブ一覧"
+list_paging = "リストのページ送り（L2/R2）"
+forest_map = "スノウフライの森の地図"
+hold_map = "長押しで地図"
+hold_time = "長押しの時間"
+ff_speed = "早送りの速さ"
+touch = "タッチボタン"
+touch_opacity = "タッチボタンの濃さ"
+language = "言語"
+first_boot = "初回設定をやり直す"
+back_to_title = "タイトルに戻る"
+sound_mode = "サウンド"
+vibration = "振動"
+rumble_strength = "振動の強さ"
+prompts_follow = "ボタン表示の対象"
+prompt_icons = "ボタンアイコン"
+controls = "操作設定..."
+
+[settings.value]
+lang_auto = "自動：{lang}"
+ff_play = "鳴らす"
+ff_mute = "消す"
+prompts_last = "最後に使った機器"
+prompts_controller = "常にコントローラ"
+prompts_keyboard = "常にキーボード"
+icons_auto = "自動"
+icons_xbox = "Xbox"
+icons_playstation = "PlayStation"
+icons_nintendo = "Nintendo"
+icons_generic = "汎用"
+chest_instant = "即時"
+chest_classic_hidden = "クラシック（後半は非表示）"
+chest_modern = "モダン ※"
+save_list_50 = "50件の一覧"
+percent = "{value}%"
+millis = "{value}ミリ秒"
+times = "{value}倍"
+internal_res = "{value}倍{note}"
+aspect = "{value}{note}"
+on_restart = "（再起動後）"
+cap_display = "ディスプレイ"
+cap_hz = "{value}Hz"
+cap_inactive = "{value}（BFIかクラシックフレームレート中は無効）"
+bfi_needs_refresh = "オフ（120Hzが必要、現在{hz}Hz）"
+bfi_needs_refresh_classic = "オフ（60か120Hzが必要、現在{hz}Hz）"
+bfi_needs_fixed = "オフ（可変リフレッシュレートでは不可）"
+bfi_inactive = "{value}（{hz}Hzでは無効）"
+boost = "+{value}%"
+stereo = "ステレオ"
+mono = "モノラル"
+
+[settings.help]
+display = "フルスクリーンかウィンドウか。F11かAlt+Enterでも切り替わります。"
+scaling = "整数倍：最もくっきり、PS1の画素の整数倍。画面いっぱい：4:3の画面を入るかぎり大きく。引き伸ばしはしません。"
+filter = "拡大したあとの画面の見た目。"
+scanlines = "画面の走査線のあいだの暗さ（走査線フィルタ）。"
+signal = "テレビへのケーブル。RGBが最もきれいで、コンポジットとRFは古いテレビの色のにじみを加えます。"
+curvature = "テレビのガラスの曲がり具合（ブラウン管フィルタ）。"
+glow = "明るい光が周りのガラスににじみ、数フレームかけて消えます。明るく動くものの後ろに短い尾が残ります（ブラウン管フィルタ）。0でオフ。"
+overscan = "オン：テレビの枠に隠れていた細い縁を隠し、残りを拡大して埋めます（引き伸ばしなし）。ワイド画面では上下と、4:3の場面の左右だけです。"
+brightness = "最後にかかり、ムービーにも効きます。0なら画面はそのままです。"
+gamma = "1より上で中間の明るさを持ち上げ、下で暗くします。"
+dither = "オリジナル：PS1の4x4ディザを本来の画素サイズで。高解像度ディザ：同じ模様を内部解像度で。"
+texture_filter = "オフ：くっきりしたテクセル、本来の見た目。バイリニア：内部解像度1倍超で3Dのテクスチャをなめらかにします。テクスチャの穴は穴のまま、メニューと文字はくっきりのまま。内部解像度1倍超とクリーンなジオメトリが必要です。"
+geometry = "クリーン：3Dが揺れず、テクスチャが遠近感を保ちます（内部解像度1倍超か、ワイド画面で）。オリジナル：PS1の揺れる頂点とゆがむテクスチャ。"
+internal_res = "3DをPS1の解像度の最大4倍で描きます。輪郭がくっきりし、画面の大きさは同じです。"
+aspect = "16:9、16:10、21:9では場面の左右がより広く見えます。HUDは4:3の中央に残り、2D画面とムービーには黒帯が付きます。引き伸ばしはしません。次回の起動から反映されます。"
+cutscene43 = "オン：スクリプトのイベントシーンは、作られたとおり4:3の画面に黒帯で表示します。オフ：ほかと同じく横に広げます。未完成の端や、いない人物、空の背景が見えることがあります。場面が崩れて見えたらオンに戻してください。ムービーは常に4:3です。16:9、16:10、21:9でのみ有効。すぐに反映されます。"
+texture_packs = "どの差し替えテクスチャパックを使うかと、その順番を選びます。同じテクスチャを2つが差し替えるときは、一覧の上のパックが優先されます。パックは内部解像度1倍超と、ワイド画面の3Dで表示されます。"
+classic_framerate = "どの画面も60Hzの2回分表示し続けます。本来の30fpsで、メニューも同じです。"
+frame_cap = "1秒に表示する画面の最大数。ディスプレイ：独自の上限なし。ゲームは1秒に最大60枚しか作らないので、早送り中だけ意味があります。黒フレーム挿入とクラシックフレームレートはディスプレイのレートを保ち、これを無視します。"
+bfi = "画面のあいだに黒を入れ、ブラウン管のような動きの鮮明さにします。60Hzの倍数のディスプレイが必要です（120Hz以上、またはクラシックフレームレートで60Hz）。ビーム再現はブラウン管のビームのように光の帯を上から下へ走らせます。ちらつきが少なく、120Hz以上が必要です。"
+bfi_ratio = "240Hzで：点灯1＋黒3が最も動きが鮮明、2＋2はより明るくなります。クラシックフレームレートでは各画面がリフレッシュの半分だけ点灯します。"
+bfi_boost = "黒の分を補うため、点灯するリフレッシュを明るくします。明るい部分は白飛びすることがあります。"
+volume = "ゲームの音の大きさ。変えるとテスト音が鳴ります。"
+ff_audio = "早送りボタンを押している間の音。"
+confirm = "モダン：下のボタンで決定。オリジナル：PS1と同じく右のボタン。変わるのはメニューだけです。"
+chest = "即時：倉庫はすぐ開き、閉じると保存されます。クラシック：本来のメモリーカード画面。"
+chest_half2 = "セーブにある倉庫の後半は非表示のまま保たれ、どのセーブにも引き継がれます。モダンに戻すとまた使えます。"
+save_list = "50件の一覧：10個のカードファイルにまたがる1つのセーブ枠一覧。クラシック：2枚のカードから選ぶ画面。"
+list_paging = "L2/R2でメニューのアイテム一覧をページ送りします。"
+forest_map = "モダン：森の出口は、通ったあと地図とミニマップに文字が付きます（反対側にも同じ文字）。それまでは？です。クラシック：表示なし。"
+hold_map = "フィールドでメニューボタンを長押しすると地図が開きます。軽く押せば今までどおりメニューです。"
+hold_time = "地図を開くのにメニューボタンを押し続ける時間。"
+ff_speed = "早送りボタンを押している間のゲームの速さ：2倍、3倍、4倍、8倍。"
+ff_speed_android = "早送りボタンを押している間のゲームの速さ：2倍、3倍、4倍。"
+touch = "画面に表示されるボタン。コントローラがつながっている間は自動で隠れます。"
+touch_opacity = "画面上のボタンの濃さ。"
+language = "移植版独自のメニューとメッセージの言語。自動ではディスクに合わせます：フランス版、ドイツ版、日本版ならその言語、ほかは英語です。ゲーム本来の文章はディスクのままです。すぐに反映されます。"
+lang_machine = "{lang}は機械翻訳で、まだネイティブスピーカーの確認を受けていません。"
+first_boot = "初回設定のページを最初からもう一度表示します。"
+back_to_title = "設定を閉じます。変更はすべて保存済みです。"
+sound_mode = "ゲーム本来のサウンド設定：ステレオかモノラル。セーブデータに保存されます。"
+vibration = "ゲーム本来の振動設定：オンかオフ。セーブデータに保存されます。"
+rumble_strength = "ゲームが振動させるときのコントローラの揺れの強さ。オフでコントローラは揺れません。ゲームの振動設定とは別です。"
+prompts_follow = "ゲームがボタンに表示するアイコン。最後に使った機器：キーかボタンを押すと切り替わります（マウスを少し動かしただけでは切り替わりません）。ほかの2つは切り替わりません。"
+prompt_icons = "コントローラに表示するボタンの種類。自動ではコントローラの種類に合わせ、わからないときはXboxにします。移植版独自のメニューのアイコンも変わります。"
+controls = "PS1の各ボタンに、どのコントローラのボタンとどのキーを割り当てるかを選びます。"
+
+# --- Texture packs screen (Settings > Video > Texture packs...) ---------------
+[texpacks]
+title = "テクスチャパック"
+
+[texpacks.row]
+back = "戻る"
+
+[texpacks.help]
+row = "左右か決定：オン／オフ。L2/R2：パックを上下に移動。上のパックが優先されます。変更はすぐに反映されます。"
+back = "設定に戻ります。変更は保存済みです。"
+none = "パックが見つかりません。ゲームと同じ場所のtexture_packs/にパックのフォルダを入れてください。"
+
+[texpacks.prompt]
+move = "順番"
+toggle = "オン／オフ"
+
+[texpacks.status]
+moved = "{pack}は{place}番目になりました。"
+at_top = "すでに先頭です。"
+at_bottom = "すでに最後です。"
+
+# --- Controls screen (Settings > Controller > Controls) -----------------------
+[controls]
+title = "操作設定"
+none = "なし"
+wait_pad = "{button}に割り当てるコントローラのボタンを押してください。{seconds}秒"
+wait_key = "{button}に割り当てるキーを押してください。Escで中止。{seconds}秒"
+
+[controls.col]
+pad = "コントローラ"
+key = "キーボード"
+
+[controls.row]
+reset = "初期設定に戻す"
+reset_sure = "もう一度押すとすべて戻します"
+back = "戻る"
+
+[controls.action]
+up = "上へ移動"
+down = "下へ移動"
+left = "左へ移動"
+right = "右へ移動"
+cross = "アクション"
+circle = "攻撃"
+square = "ジャンプ"
+triangle = "メニュー"
+l1 = "左に回転"
+r1 = "右に回転"
+l2 = "ショートカット"
+r2 = "歩く"
+l3 = "未使用"
+r3 = "一人称視点"
+start = "フリールック"
+select = "ズーム"
+
+[controls.button]
+fast_forward = "早送り"
+
+[controls.help]
+row = "左右：コントローラかキーボード。決定して新しい入力を押します。使用中のものは入れ替わります。"
+fast_forward = "押している間ゲームが速く進みます。メニューを開いている間は効きません。"
+reset = "コントローラのボタンとキーをすべて標準の配置に戻します。"
+back = "設定に戻ります。変更は保存済みです。"
+
+[controls.prompt]
+cancel = "Esc：中止"
+clear = "Del／□：解除"
+
+[controls.status]
+rebound = "{button}を割り当てました。"
+swapped = "{button}と{other}を入れ替えました。"
+took_over = "{button}を割り当てました。{other}は入力なしになりました。"
+unchanged = "{button}はすでにそれを使っています。"
+cancelled = "中止しました。"
+timeout = "入力がなかったので中止しました。"
+triggers = "トリガーは常にL2とR2として働きます。"
+cant_bind = "それは使えません。"
+reserved_key = "{key}は{use}に使われています。"
+reserved_pad = "そのボタンは{use}に使われています。"
+reset_confirm = "もう一度決定を押すと、すべての割り当てを戻します。"
+reset_done = "すべての割り当てを標準の配置に戻しました。"
+already_default = "すでに標準の配置です。"
+cleared = "{button}の割り当てを解除しました。"
+already_none = "{button}にはそこに入力がありません。"
+keep_pad = "{button}にはコントローラのボタンが必要です。ないとメニューが操作できません。"
+
+[controls.reserved]
+escape = "メニューを閉じる操作"
+function = "移植版のホットキー"
+system = "システム"
+map = "地図"
+bug_report = "バグ報告"
+debug_menu = "デバッグメニュー"
+clear = "割り当ての解除"
+
+# --- Debug menu (debug mode only) --------------------------------------------
+[debug]
+title = "デバッグ"
+
+[debug.page]
+cheats = "チート"
+warp = "ワープ"
+warp_zone = "ワープ：ゾーン"
+warp_zone_n = "ワープ：ゾーン{zone}"
+actions = "アクション"
+info = "情報"
+
+[debug.empty]
+cheats = "チートなし：ゲームの設定に登録がありません（[[debug.cheats]]）。"
+rooms = "部屋なし：ディスクのマップ情報（SMALL/SCEN*.ARM）を読み込めませんでした。"
+actions = "このゲームのアクションはありません。"
+
+[debug.warp]
+zone_row = "ゾーン{zone}  {name}{more}"
+more = "  （+{count}）"
+zones_note = "{count}ゾーン。左右：1ページずつ。ワープはフィールドが落ち着いてから行われます。"
+room_row = "{zone}:{map}  {name}"
+room_note = "決定でそこへワープし（扉から部屋へ）、メニューを閉じます。"
+
+[debug.action.fill_inventory]
+label = "持ち物を満たす"
+about = "袋の空きを埋めます：武器、刃、柄、盾、防具、ジェム、鍵、シジル、アイテム、グリモア。"
+
+[debug.action.texture_dump]
+label = "テクスチャ出力：{state}"
+about = "ゲームが描画に使うテクスチャを、1つにつき1回ずつPNGとしてgame_assets/texture_dump/に書き出します。"
+
+[debug.action.max_level]
+label = "最大レベル"
+about = "HP/MP 999、STR/INT/AGL 999、RISK 0。すべてのブレイクアーツ、バトルアビリティ、魔法。"
+
+[debug.info]
+zone_room = "ゾーン{zone}  部屋{room}  {name}"
+vblank = "VBlank {count}"
+speed = "速度{speed}倍  （基本{base}倍、早送り{ff}）"
+ff_held = "押下中"
+ff_off = "オフ"
+control = "操作モード{mode}{free}"
+control_free = "  （アシュレイ自由）"
+menu = "メニュー 0x{id}{none}  画面遷移{transition}"
+menu_none = "（なし）"
+ashley = "アシュレイ HP {hp}/{hp_max}  MP {mp}/{mp_max}  RISK {risk}  STR {str}"
+ashley_unloaded = "アシュレイのステータス：未読み込み"
+cheats_on = "有効なチート：{list}"
+cheats_none = "なし"
+
+# --- On-screen banners (upper case: the banner font has no lower case) -------
+[osd]
+report_saving = "SAVING BUG REPORT"
+report_saved = "BUG REPORT SAVED"
+report_failed = "BUG REPORT FAILED"
+report_busy = "BUG REPORT BUSY"
+brightness = "BRIGHTNESS {value}"
+gamma = "GAMMA {value}"
+state_saved = "STATE {slot} SAVED"
+state_loaded = "STATE {slot} LOADED"
+state_slot = "STATE SLOT {slot}"
+state_slot_used = "STATE SLOT {slot}  {when}"
+state_empty = "STATE SLOT {slot} EMPTY"
+state_failed = "STATE {slot} NOT SAVED"
+state_bad = "STATE {slot} IS DAMAGED"
+state_mismatch = "STATE {slot} IS FROM ANOTHER BUILD"
+state_waiting = "SAVING STATE {slot}..."
+state_confirm = "PRESS AGAIN TO LOAD SLOT {slot}"
+
+# --- Title screen -----------------------------------------------------------
+[title]
+settings_hint = "設定"
+
+[notice]
+dump_title = "注意"
+dump_dismiss = "いずれかのキーかボタンを押すと閉じます。"
+
+# --- Labels the port adds to the game's own screens (the game's upper-case font) ---
+[chest]
+expanded = "CHEST: EXPANDED"
+normal = "CHEST: NORMAL"
+switch = "SWITCH"
+kept_one = "{count} ITEM KEPT IN THE MODERN HALF"
+kept_other = "{count} ITEMS KEPT IN THE MODERN HALF"

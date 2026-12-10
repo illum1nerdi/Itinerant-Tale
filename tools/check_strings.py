@@ -35,9 +35,14 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 EN = REPO / "assets" / "lang" / "en.toml"
 LANG_DIR = REPO / "assets" / "lang"
-LANGS = ["fr", "it", "de", "es"]  # the translations; ja comes later
+LANGS = ["fr", "it", "de", "es", "ja"]  # the translations
 # Non-ASCII letters the host menu font (ui/menu.cpp) can draw.
 FONT_EXTRA = set("àáâäèéêëìíîïòóôöùúûüñçßÀÁÂÄÈÉÊËÌÍÎÏÒÓÔÖÙÚÛÜÑÇ¡¿")
+# The bundled Japanese glyphs (ui/menu.cpp draws them for any code point
+# beyond the Latin font): what ja.toml may use besides ASCII.
+CJK_FONT = REPO / "third_party" / "fonts" / "mplus" / "mplus_j10r.txt"
+CJK_CHARS = {chr(int(l.split()[0], 16)) for l in CJK_FONT.read_text(encoding="ascii").splitlines()
+             if l and not l.startswith("#")} if CJK_FONT.exists() else set()
 # The game's own upper-case fonts (the chest labels) and the banner font have no accents.
 ASCII_ONLY_GROUPS = {"osd", "chest"}
 SRC_ROOTS = [REPO / "ps1recomp" / "ps1Runtime" / "src", REPO / "ps1recomp" / "ps1Runtime" / "include"]
@@ -150,7 +155,8 @@ def check_languages(en: dict) -> list:
             for ch in v:
                 if ord(ch) < 128:
                     continue
-                if ascii_only or ch not in FONT_EXTRA:
+                drawable = FONT_EXTRA | (CJK_CHARS if code == "ja" else set())
+                if ascii_only or ch not in drawable:
                     problems.append(f"{path.name}: {i}: {ch!r} cannot be drawn there")
                     break
     return problems

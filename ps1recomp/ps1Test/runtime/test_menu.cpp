@@ -90,6 +90,63 @@ TEST(MenuText, AccentedLatinHasGlyphsAndNarrowWidths) {
   EXPECT_EQ(textWidth("\xF0\x9F\x98\x80"), 3); // not in the font: a space's width
 }
 
+TEST(MenuText, JapaneseHasGlyphsOnATenPixelPitch) {
+  // The bundled M+ 10-dot font: kana, kanji and full-width punctuation.
+  for (const char32_t cp : {U'あ', U'ア', U'語', U'設', U'。', U'、', U'ー', U'！'})
+    EXPECT_TRUE(hasGlyph(cp)) << static_cast<uint32_t>(cp);
+  EXPECT_FALSE(hasGlyph(U'\U0001F600'));
+  EXPECT_EQ(textWidth("日本語"), 3 * kCjkW - 1);
+  Canvas c;
+  c.clear({0, 0, 0});
+  drawText(c, 4, 10, "語", kTextColor);
+  bool any = false;
+  for (int y = 0; y < 30 && !any; ++y)
+    for (int x = 0; x < 20 && !any; ++x)
+      any = c.at(x, y).r > 100;
+  EXPECT_TRUE(any);
+}
+
+TEST(MenuText, ADiscFontReplacesTheBundledOneAndGoesBack) {
+  ASSERT_EQ(cjkGlyphSource(), "bundled");
+  const auto table = parseCjkTable("# test\n3042 3ff 0 0 0 0 0 0 0 0 0 0\n");
+  ASSERT_EQ(table.size(), 1u);
+  EXPECT_EQ(table.at(U'あ').rows[0], 0x3ff);
+  setCjkGlyphs(table, "disc");
+  EXPECT_EQ(cjkGlyphSource(), "disc");
+  EXPECT_TRUE(hasGlyph(U'あ'));
+  EXPECT_FALSE(hasGlyph(U'語')); // only what the disc's font has
+  Canvas c;
+  c.clear({0, 0, 0});
+  drawText(c, 4, 10, "あ", kTextColor);
+  int lit = 0; // the one full top row, nothing else
+  for (int y = 0; y < 30; ++y)
+    for (int x = 0; x < 20; ++x)
+      lit += c.at(x, y).r > 100;
+  EXPECT_EQ(lit, 10);
+  setCjkGlyphs({}, "");
+  EXPECT_EQ(cjkGlyphSource(), "bundled");
+  EXPECT_TRUE(hasGlyph(U'語'));
+}
+
+TEST(MenuText, JapaneseWrapsBetweenCharactersButNotBeforeClosingMarks) {
+  const std::string text = "ようこそ。ゲームを始める前に、いくつか選んでください。";
+  for (int chars = 3; chars <= 12; ++chars) {
+    const int maxW = chars * kCjkW;
+    const auto lines = wrapText(text, maxW);
+    std::string joined;
+    for (const auto &l : lines) {
+      EXPECT_LE(textWidth(l), maxW + kCjkW) << l; // kinsoku may hang one mark
+      EXPECT_NE(l.rfind("。", 0), 0u) << "line starts with 。: " << l;
+      EXPECT_NE(l.rfind("、", 0), 0u) << "line starts with 、: " << l;
+      joined += l;
+    }
+    EXPECT_EQ(joined, text); // nothing lost or added
+  }
+  // Latin words inside Japanese still break at spaces only.
+  for (const auto &l : wrapText("Itinerant Taleへようこそ", 9 * kCjkW))
+    EXPECT_NE(l, "Itinera");
+}
+
 // Every First Boot and Settings screen, in every language, fits its panels:
 // no header into its page number, no label into its value, no text past the
 // body window, no prompt bar wider than the screen.
