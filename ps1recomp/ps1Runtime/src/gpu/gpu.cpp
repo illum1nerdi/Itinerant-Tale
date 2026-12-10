@@ -1273,6 +1273,40 @@ bool GPU::roomPoly(const HiResTri &in) {
       fmt::print(stderr, "[modelrep] room {:016x}: {} mesh(es) name a group the room does not have ({} groups)\n",
                  rb.room->key, bad, rb.room->groups);
   }
+  // Polygons the game animates in RAM (it rewrites their UVs every picture:
+  // water, flowing light) are left to the original, and the pack's triangles
+  // at their corners are not drawn: the pack has the disc's still UVs. Sampled
+  // every other VBlank; a room just bound is re-based for half a second (the
+  // game's own fixups after loading are not animation).
+  {
+    // (PS1_ROOM_NOANIM=1: no tracking, the pack's still UVs for everything, for A/B pictures.)
+    static const bool noAnim = [] {
+      const char *e = std::getenv("PS1_ROOM_NOANIM");
+      return e && *e && *e != '0';
+    }();
+    if (noAnim) {
+    } else if (rb.anim.key != rb.room->key || rb.anim.addr != rb.room->addr) {
+      rb.anim.init(ram + rb.room->addr, 0x200000 - rb.room->addr, *rb.room);
+      rb.animAt = rb.animBound = vblanks_;
+      rb.mask.reset();
+      rb.maskVersion = ~0u;
+      rb.maskModel = nullptr;
+    } else if (vblanks_ - rb.animAt >= 2) {
+      rb.animAt = vblanks_;
+      const uint32_t before = rb.anim.animated;
+      rb.anim.sample(ram + rb.room->addr, vblanks_ - rb.animBound >= 30);
+      if (log && rb.anim.animated != before)
+        fmt::print(stderr, "[modelrep] vblank {} room {:016x}: {} polygon(s) animate (UV scroll), left to the original\n",
+                   vblanks_, rb.room->key, rb.anim.animated);
+    }
+    if (rb.anim.version != rb.maskVersion || rb.maskModel != model) {
+      rb.maskVersion = rb.anim.version;
+      rb.maskModel = model;
+      rb.mask = rb.anim.corners.empty()
+                    ? nullptr
+                    : std::make_shared<const modelrep::TriMask>(modelrep::roomAnimMask(*model, rb.anim));
+    }
+  }
   // A polygon of the room: at least two corners were projected lately, all
   // with one GTE state, and every one is a vertex of the room (not (0,0,0),
   // which any model has). Once the room is drawn this frame, the polygon's
@@ -1325,6 +1359,15 @@ bool GPU::roomPoly(const HiResTri &in) {
   for (int i = 0; i < nForeign; ++i)
     if (foreignIds[i] <= first.snap.id)
       return false;
+  if (!rb.anim.corners.empty()) { // an animated polygon: the original draws it
+    const bool animated =
+        found == 3 ? rb.anim.corners.count(modelrep::Room::cornerKey(
+                         modelrep::packVec(hits[0].v), modelrep::packVec(hits[1].v), modelrep::packVec(hits[2].v)))
+                   : rb.anim.edges.count(modelrep::Room::edgeKey(modelrep::packVec(hits[0].v),
+                                                                  modelrep::packVec(hits[1].v)));
+    if (animated)
+      return false;
+  }
   // A new picture: the game's draw environment or display area changed since
   // the last polygon placed (a picture whose lists run past a VBlank is the
   // same picture).
@@ -1491,6 +1534,7 @@ bool GPU::roomPoly(const HiResTri &in) {
     ModelInst inst;
     inst.key = rb.room->key;
     inst.vcol = true;
+    inst.skip = rb.mask;
     inst.bones.resize(1);
     ModelInst::Bone &mb = inst.bones[0];
     for (int k = 0; k < 9; ++k)
@@ -2404,6 +2448,8 @@ void GPU::rasterModel(const modelrep::Model &m, const ModelInst &inst,
     };
     for (size_t ti = 0; ti + 2 < me.idx.size(); ti += 3) {
       const uint32_t i0 = me.idx[ti], i1 = me.idx[ti + 1], i2 = me.idx[ti + 2];
+      if (inst.skip && mi < inst.skip->size() && ti / 3 < (*inst.skip)[mi].size() && (*inst.skip)[mi][ti / 3])
+        continue; // (an animated polygon: the original draws it)
       const PV &a = pv[i0], &b = pv[i1], &c = pv[i2];
       if (!a.ok || !b.ok || !c.ok)
         continue; // (a body part the game doesn't draw)

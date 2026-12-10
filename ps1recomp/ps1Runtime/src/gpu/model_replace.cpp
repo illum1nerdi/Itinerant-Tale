@@ -622,6 +622,110 @@ bool parseRoom(const uint8_t *g, size_t len, Room &out, bool withGroups) {
   return out.polys > 0; // (a section with no polygons: nothing to replace)
 }
 
+namespace {
+// The animated fields of the polygon at `p`: UV bytes, CLUT word, texture page word.
+uint64_t polyFingerprint(const uint8_t *p, bool quad) {
+  uint64_t h = 0xCBF29CE484222325ull;
+  auto mix = [&](uint8_t b) { h = (h ^ b) * 0x100000001B3ull; };
+  for (const int o : {19, 23, 24, 25, 26, 27, 28, 29, 30, 31})
+    mix(p[o]);
+  if (quad) {
+    mix(p[35]);
+    mix(p[39]);
+  }
+  return h;
+}
+void polyCorners(const uint8_t *p, bool quad, uint64_t cs[4], int &n) {
+  const int16_t v1[3] = {rd16s(p), rd16s(p + 2), rd16s(p + 4)};
+  cs[0] = packVec(v1);
+  n = 1;
+  for (const int o : {6, 9, 32}) {
+    if (o == 32 && !quad)
+      break;
+    int16_t v[3];
+    for (int a = 0; a < 3; ++a)
+      v[a] = static_cast<int16_t>(v1[a] + 8 * static_cast<int8_t>(p[o + a]));
+    cs[n++] = packVec(v);
+  }
+}
+} // namespace
+
+bool RoomAnim::init(const uint8_t *g, size_t len, const Room &room) {
+  *this = RoomAnim();
+  key = room.key;
+  addr = room.addr;
+  if (len < 4)
+    return false;
+  const uint32_t ng = rd32(g);
+  size_t p = 4 + 64 * static_cast<size_t>(ng);
+  for (uint32_t gi = 0; gi < ng; ++gi) {
+    if (p + 8 > len)
+      return false;
+    const uint32_t nt = rd32(g + p), nq = rd32(g + p + 4);
+    p += 8;
+    for (uint32_t k = 0; k < nt + nq; ++k) {
+      const bool q = k >= nt;
+      const size_t n = q ? 40 : 32;
+      if (p + n > len)
+        return false;
+      off.push_back(static_cast<uint32_t>(p));
+      quad.push_back(q);
+      last.push_back(polyFingerprint(g + p, q));
+      p += n;
+    }
+  }
+  changes.assign(off.size(), 0);
+  return true;
+}
+
+bool RoomAnim::sample(const uint8_t *g, bool count) {
+  bool marked = false;
+  for (size_t i = 0; i < off.size(); ++i) {
+    const uint64_t f = polyFingerprint(g + off[i], quad[i]);
+    if (f == last[i])
+      continue;
+    last[i] = f;
+    if (!count || changes[i] >= kChanges)
+      continue;
+    if (++changes[i] < kChanges)
+      continue;
+    uint64_t cs[4];
+    int n;
+    polyCorners(g + off[i], quad[i], cs, n);
+    for (int a = 0; a < n; ++a)
+      for (int b = a + 1; b < n; ++b) {
+        edges.insert(Room::edgeKey(cs[a], cs[b]));
+        for (int c = b + 1; c < n; ++c)
+          corners.insert(Room::cornerKey(cs[a], cs[b], cs[c]));
+      }
+    ++animated;
+    marked = true;
+  }
+  if (marked)
+    ++version;
+  return marked;
+}
+
+TriMask roomAnimMask(const Model &m, const RoomAnim &a) {
+  TriMask out(m.meshes.size());
+  if (a.corners.empty())
+    return out;
+  for (size_t mi = 0; mi < m.meshes.size(); ++mi) {
+    const Mesh &me = m.meshes[mi];
+    out[mi].assign(me.idx.size() / 3, 0);
+    auto pk = [&](uint32_t i) {
+      const int16_t v[3] = {static_cast<int16_t>(std::lround(me.pos[i * 3])),
+                            static_cast<int16_t>(std::lround(me.pos[i * 3 + 1])),
+                            static_cast<int16_t>(std::lround(me.pos[i * 3 + 2]))};
+      return packVec(v);
+    };
+    for (size_t t = 0; t + 2 < me.idx.size(); t += 3)
+      out[mi][t / 3] =
+          a.corners.count(Room::cornerKey(pk(me.idx[t]), pk(me.idx[t + 1]), pk(me.idx[t + 2]))) ? 1 : 0;
+  }
+  return out;
+}
+
 ScanResult findRoomSlice(const uint8_t *ram, size_t ramSize, const std::unordered_set<uint64_t> &wanted,
                          Room &out, RoomScan &scan, size_t slice) {
   const prof::Scope profScope(prof::ModelScan);

@@ -874,6 +874,13 @@ private:
     uint64_t warnedKey = 0;               // the room whose pack group ids were checked
     bool ungroupedDrawn = false;          // the group-less meshes (or a whole pack room) drawn this picture
     std::vector<uint16_t> scratch;
+    // Polygons the game animates in RAM (scrolling UVs): left to the original.
+    modelrep::RoomAnim anim;
+    uint32_t animAt = 0;                  // the VBlank of the last sample
+    uint32_t animBound = 0;               // the VBlank this room's tracking began
+    const modelrep::Model *maskModel = nullptr; // the pack room the mask was made for
+    uint32_t maskVersion = ~0u;           // RoomAnim::version it was made at
+    std::shared_ptr<const modelrep::TriMask> mask; // null: nothing animated
   } roomBind_;
   struct ModelInst {
     uint64_t key = 0;
@@ -886,6 +893,7 @@ private:
       uint64_t snap = 0;           // the GTE state (gtecap::Snap::id)
       bool claimed = false;        // unresolved: snap is its first polygon's
     };
+    std::shared_ptr<const modelrep::TriMask> skip; // a room: triangles left to the original (animated polygons)
     bool vcol = false;       // a room: the mesh's vertex colours, no view shading
     int group = -2;          // a room: draw only the meshes of this group (-2: all)
     int phase = 0;           // a room: 1 only its opaque meshes, 2 only its blended ones, 0 both
