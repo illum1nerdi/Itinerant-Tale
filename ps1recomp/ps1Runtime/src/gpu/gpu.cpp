@@ -1980,7 +1980,11 @@ bool GPU::charPoly(const HiResTri &in) {
   drawModel(*model, inst, S, se->light, in.blend ? blendMode_ : -1);
   se->lastInsts.push_back({inst, S, se->light, in.blend ? blendMode_ : -1});
   ++modelInst_;
-  if (log && modelInst_ <= 60)
+  // (Its own counter: room groups drawn first bump modelInst_ past a shared
+  // cap, so which frame the character's first pose lands in -- a save
+  // state's moment, say -- must not decide whether its lines are logged.)
+  static int charLogged = 0;
+  if (log && charLogged++ < 60)
     fmt::print(stderr,
                "[modelrep] vblank {} character {:016x} at {:#x}: anchor bone {}, {}/{} bones posed, "
                "states {}..{}, light {},{},{}{}\n",
