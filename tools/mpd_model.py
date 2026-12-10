@@ -248,7 +248,10 @@ def gltf_of(m: Mpd, key: str, pics: dict):
                         uvs.append(((u + u_org) / tw, (v + v_org) / th))
                     else:
                         uvs.append((u / 256.0, v / 256.0))
-                    col.append(tuple(min(c / 128.0, 1.0) for c in q.col[k]) + (1.0,))
+                    # /128 as the GPU modulates: 128 is neutral (1.0), up to 255 is 1.99
+                    # (the lit parts of a room are over-bright; clamping them took the
+                    # torchlight's orange away)
+                    col.append(tuple(c / 128.0 for c in q.col[k]) + (1.0,))
             cnt = len(pos)
             mn = [min(p[i] for p in pos) for i in range(3)]
             mx = [max(p[i] for p in pos) for i in range(3)]
@@ -337,7 +340,7 @@ def reload_check(g: dict, blob: bytes, m: Mpd, pics: dict) -> str:
                     p = (round(pos[k][0] / SCALE), round(-pos[k][1] / SCALE), round(-pos[k][2] / SCALE))
                     if p != tuple(v):
                         return f"group {gi} page {key}: corner {p} != {v}"
-                    if tuple(min(round(x * 128.0), 128) for x in col[k][:3]) != tuple(min(x, 128) for x in c):
+                    if tuple(round(x * 128.0) for x in col[k][:3]) != tuple(c):
                         return f"group {gi} page {key}: colour differs"
                     if pic:
                         _, px, py, pw, ph, depth, _ = pic

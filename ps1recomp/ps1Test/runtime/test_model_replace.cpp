@@ -809,7 +809,8 @@ std::vector<uint8_t> roomSection2() {
 // `back`: each triangle's winding turned over (clockwise from the front);
 // `doubleSided`: the material's glTF flag (omitted: glTF's default, false).
 void writeGroupedRoom(const fs::path &models, const std::string &name, bool back = false,
-                      const char *doubleSided = "", uint8_t texAlpha = 255) {
+                      const char *doubleSided = "", uint8_t texAlpha = 255, float vcol = -1.0f,
+                      std::array<uint8_t, 3> texel = {255, 0, 0}) {
   const float s = 0.20f, ox = 1.0f; // metres
   std::vector<float> pos, uv;
   for (int gi = 0; gi < 2; ++gi) {
@@ -823,35 +824,51 @@ void writeGroupedRoom(const fs::path &models, const std::string &name, bool back
       uv.insert(uv.end(), tc[k], tc[k] + 2);
     }
   }
-  std::vector<uint8_t> bin(pos.size() * 4 + uv.size() * 4);
+  std::vector<float> colv; // COLOR_0 (a room's vertex colour, 1.0 = neutral), if asked
+  if (vcol >= 0.0f)
+    for (int i = 0; i < 12; ++i)
+      colv.insert(colv.end(), {vcol, vcol, vcol});
+  std::vector<uint8_t> bin(pos.size() * 4 + uv.size() * 4 + colv.size() * 4);
   std::memcpy(bin.data(), pos.data(), pos.size() * 4);
   std::memcpy(bin.data() + pos.size() * 4, uv.data(), uv.size() * 4);
+  if (!colv.empty())
+    std::memcpy(bin.data() + pos.size() * 4 + uv.size() * 4, colv.data(), colv.size() * 4);
   std::ofstream(models / "r.bin", std::ios::binary)
       .write(reinterpret_cast<const char *>(bin.data()), static_cast<std::streamsize>(bin.size()));
   texrep::RgbaImage img;
   img.w = img.h = 4;
   for (int i = 0; i < 16; ++i)
-    img.rgba.insert(img.rgba.end(), {255, 0, 0, texAlpha});
+    img.rgba.insert(img.rgba.end(), {texel[0], texel[1], texel[2], texAlpha});
   const std::vector<uint8_t> png = texrep::encodePng(img);
   std::ofstream(models / "red.png", std::ios::binary)
       .write(reinterpret_cast<const char *>(png.data()), static_cast<std::streamsize>(png.size()));
+  const std::string ca0 = colv.empty() ? "" : ", \"COLOR_0\": 4";
+  const std::string ca1 = colv.empty() ? "" : ", \"COLOR_0\": 5";
+  const std::string cview =
+      colv.empty() ? ""
+                   : ",\n {\"buffer\": 0, \"byteOffset\": 240, \"byteLength\": 72},\n"
+                     " {\"buffer\": 0, \"byteOffset\": 312, \"byteLength\": 72}";
+  const std::string cacc =
+      colv.empty() ? ""
+                   : ",\n {\"bufferView\": 3, \"componentType\": 5126, \"count\": 6, \"type\": \"VEC3\"},\n"
+                     " {\"bufferView\": 4, \"componentType\": 5126, \"count\": 6, \"type\": \"VEC3\"}";
   std::ofstream(models / (name + ".gltf")) << R"({
  "asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0, 1]}],
  "nodes": [{"name": "group0", "mesh": 0}, {"name": "group1", "mesh": 1}],
- "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "TEXCOORD_0": 2}, "material": 0}]},
-            {"primitives": [{"attributes": {"POSITION": 1, "TEXCOORD_0": 3}, "material": 0}]}],
+ "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "TEXCOORD_0": 2)" << ca0 << R"(}, "material": 0}]},
+            {"primitives": [{"attributes": {"POSITION": 1, "TEXCOORD_0": 3)" << ca1 << R"(}, "material": 0}]}],
  "materials": [{)" << doubleSided << R"("pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}}],
  "textures": [{"source": 0}], "images": [{"uri": "red.png"}],
- "buffers": [{"uri": "r.bin", "byteLength": 192}],
+ "buffers": [{"uri": "r.bin", "byteLength": )" << bin.size() << R"(}],
  "bufferViews": [{"buffer": 0, "byteOffset": 0, "byteLength": 72},
                  {"buffer": 0, "byteOffset": 72, "byteLength": 72},
-                 {"buffer": 0, "byteOffset": 144, "byteLength": 48}],
+                 {"buffer": 0, "byteOffset": 144, "byteLength": 48})" << cview << R"(],
  "accessors": [{"bufferView": 0, "componentType": 5126, "count": 6, "type": "VEC3",
                 "min": [-0.2, -0.2, 0], "max": [0.2, 0.2, 0]},
                {"bufferView": 1, "componentType": 5126, "count": 6, "type": "VEC3",
                 "min": [0.8, -0.2, 0], "max": [1.2, 0.2, 0]},
                {"bufferView": 2, "componentType": 5126, "count": 6, "type": "VEC2"},
-               {"bufferView": 2, "byteOffset": 0, "componentType": 5126, "count": 6, "type": "VEC2"}]
+               {"bufferView": 2, "byteOffset": 0, "componentType": 5126, "count": 6, "type": "VEC2"})" << cacc << R"(]
 })";
 }
 
@@ -902,6 +919,25 @@ TEST(ModelRepLoad, ReadsAGroupFromANodeName) {
   ASSERT_EQ(m.meshes.size(), 2u);
   EXPECT_EQ(m.meshes[0].group, 0);
   EXPECT_EQ(m.meshes[1].group, 1);
+  std::error_code ec;
+  fs::remove_all(d, ec);
+}
+
+// COLOR_0 is read as it is: a room's over-bright colour (colour / 128 up to
+// 1.99) is not clamped to 1.0.
+TEST(ModelRepLoad, ReadsVertexColourAboveOneUnclamped) {
+  const fs::path d = fs::temp_directory_path() / "ps1_modelrep_vcol";
+  fs::create_directories(d);
+  writeGroupedRoom(d, "room_x", false, "", 1.75f);
+  modelrep::Model m;
+  std::string err;
+  ASSERT_TRUE(modelrep::loadModel((d / "room_x.gltf").string(), m, err)) << err;
+  ASSERT_EQ(m.meshes.size(), 2u);
+  for (const auto &me : m.meshes) {
+    ASSERT_EQ(me.col.size(), 18u);
+    for (float c : me.col)
+      EXPECT_FLOAT_EQ(c, 1.75f);
+  }
   std::error_code ec;
   fs::remove_all(d, ec);
 }
@@ -1074,6 +1110,57 @@ TEST_F(ModelReplaceTest, RoomMeshesBlendWithTheGpuModes) {
   expectRgb(drawn("\"extras\": {\"ps1_blend\": 3}, ", 128), 23, 16, 16, "B+F/4");
   expectRgb(drawn("\"alphaMode\": \"BLEND\", ", 128), 24, 8, 8, "glTF BLEND: alpha 0.5");
   expectRgb(drawn("\"alphaMode\": \"BLEND\", ", 255), 31, 0, 0, "glTF BLEND, alpha 1");
+}
+
+// Vertex colours as the GPU modulates them (texel * colour / 128): a room's
+// colour above 128 is over-bright, glTF COLOR_0 up to 1.99 (the dumper writes
+// colour / 128 unclamped) must brighten the texel, 1.0 leaves it as it is.
+TEST_F(ModelReplaceTest, RoomVertexColourAboveNeutralBrightensTheTexel) {
+  const std::vector<uint8_t> g = roomSection2();
+  std::copy(g.begin(), g.end(), ram.begin() + 0x2000);
+  modelrep::Room r;
+  ASSERT_TRUE(modelrep::parseRoom(g.data(), g.size(), r));
+  char name[32];
+  std::snprintf(name, sizeof name, "room_%016llx", static_cast<unsigned long long>(r.key));
+  const int16_t quad[4][3] = {{-16, -16, 0}, {16, -16, 0}, {-16, 16, 0}, {16, 16, 0}};
+  const uint32_t tp = static_cast<uint32_t>((2u << 7) | (640 / 64)) << 16;
+  auto drawn = [&](float vcol) {
+    fs::remove_all(dir / "pack" / "models");
+    fs::create_directories(dir / "pack" / "models");
+    writeGroupedRoom(dir / "pack" / "models", name, false, "", 255, vcol, {60, 40, 0});
+    texrep::controller().setPack("");
+    texrep::controller().setPack((dir / "pack").string());
+    GPU gp;
+    drawArea(gp, 0, 0, 320, 240);
+    gp.setInternalRes(2);
+    upload(gp, 640, 0, 16, 16, weaponTexture());
+    modelrep::gtecap::clear();
+    gteState(1000);
+    for (const auto &c : quad)
+      modelrep::gtecap::record(xy(160 + c[0], 120 + c[1]), cop2c, c[0], c[1], c[2], 1, 1);
+    gp.writeGP0(0x2D808080);
+    gp.writeGP0(xy(144, 104));
+    gp.writeGP0(0u << 16 | 0);
+    gp.writeGP0(xy(176, 104));
+    gp.writeGP0(tp | 15);
+    gp.writeGP0(xy(144, 136));
+    gp.writeGP0(15u << 8 | 0);
+    gp.writeGP0(xy(176, 136));
+    gp.writeGP0(15u << 8 | 15);
+    std::vector<uint8_t> rgb;
+    uint32_t w = 0, h = 0;
+    EXPECT_TRUE(gp.composeHiResDisplay(rgb, w, h));
+    return at(rgb, w, 320, 240);
+  };
+  const auto none = drawn(-1.0f);        // no COLOR_0: the texel as it is
+  const auto neutral = drawn(1.0f);      // 128: the same
+  const auto bright = drawn(1.9921875f); // 255: twice the texel
+  EXPECT_NEAR(none[0], 60, 8);
+  EXPECT_NEAR(neutral[0], 60, 8);
+  EXPECT_NEAR(neutral[1], 40, 8);
+  EXPECT_NEAR(bright[0], 119, 8);
+  EXPECT_NEAR(bright[1], 79, 8);
+  EXPECT_EQ(bright[2], 0);
 }
 
 // A moving group: the game writes the transform it draws a group with (a libgte

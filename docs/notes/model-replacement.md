@@ -141,6 +141,22 @@ Checked and ruled out: the RAM copy of the room against the disc (`C:/tmp` scrip
 
 - **For a reviewer (GPU path):** (1) the sign of `area` in `rasterModel::emit` against the game's NCLIP for the dumper's (0,2,1) order (test `RoomCullsBackFacesUnlessDoubleSided`: front/back x single/double sided); (2) the mirrored-node index swap in `loadModel` only changes the order, never the geometry; (3) culling applies to `inst.vcol` meshes only, so weapons and characters draw as before; (4) `PS1_ROOM_SKIP_GROUPS` returns before any depth-buffer work (diagnostic only).
 
+### Rooms: colour (2026-12-10)
+
+Replacement rooms looked paler and greener than the original, without the torchlight's orange (`C:/tmp/room_glow.png`).
+
+- **Cause: the dumper clamped the vertex colours.** `COLOR_0` was `min(colour / 128, 1.0)`. The game's polygon colours go to 255 (the GPU modulates `texel * colour / 128`, so 128 is neutral and above it brightens): 8-12% of the Wine Cellar's red values, 2-6% of green, are over 128 (maximum 255). The lit patches around torches have red above green, so clamping removed most of red's boost there: paler and, relative to red, greener.
+- **Checked and fine:** the RAM copy of a room matches the disc's colours (see Snowfly wedges: CLUT, command byte and colours identical), so the game does not rewrite them (no runtime lighting of room polygons; it draws the packet from the polygon's own colours); `rasterModel` computes `tex * kr * shade * vcol` with `kr = base * light / 128` (light 128 for a neutral packet) and vertex colour as 1.0 = neutral, clamped to 255 at the end, no clamp of `COLOR_0`; the 5 to 8 bit texel scaling `(c << 3) | (c >> 2)` maps 31 to 255 and the output `>> 3` returns it; no gamma or dither is involved in the replacement.
+- **Fix (dumper only):** `COLOR_0 = colour / 128` unclamped (up to 1.992), reload check without the clamp. glTF's COLOR_0 is a linear multiplier, so values above 1.0 are valid for floats; an artist pack's 1.0 is still neutral. Old dumps (clamped) keep working; re-dump to get the colour. The runtime needed no change.
+- **Tests:** `ModelRepLoad.ReadsVertexColourAboveOneUnclamped`, `ModelReplaceTest.RoomVertexColourAboveNeutralBrightensTheTexel` (texel (60, 40, 0): no COLOR_0 and 1.0 stay as they are, 1.992 doubles it), `tools/test_mpd_model.py` `VertexColour`.
+- **Measured (3x, `room_sweep` warps with `ROOM_SWEEP_SHOT_EVERY=75`, packs of the zone 9 and 40 rooms dumped before/after into `C:/tmp/roomcol`; sheet `C:/tmp/room_colour.png`, not committed):** mean colour of the lit pixels in the view region, orig / before / after (R, G, B), and warmth R/G:
+  - Wine Cellar 9:0: (88.2, 60.5, 24.8) R/G 1.456 / (85.9, 61.3, 25.3) 1.403 / (88.4, 60.6, 24.9) 1.459.
+  - Wine Guild Hall 9:5: (104.2, 66.6, 26.7) 1.565 / (96.1, 66.6, 27.8) 1.443 / (105.8, 67.9, 27.4) 1.558.
+  - Snowfly Forest 40:0: (102.8, 101.2, 80.9) 1.016 / (102.7, 103.1, 82.9) 0.996 / (105.4, 103.8, 83.9) 1.015.
+  Whole-frame mean absolute difference to the original (character pose and replacement geometry add noise to it): 9:0 2.06 to 1.89, 9:5 2.49 to 1.94, 40:0 3.44 to 3.46; signed red in the view region 9:5 -1.99 to +2.36 (the after frame is about 2% too red, the before one 2% too dark and green).
+- **One stray frame:** in one 3x frame of Snowfly after the fix (vblank 4278 of the 75-cadence run) large pale wedges showed; not seen in 218 frames at a 10 VBlank cadence (nor in the before run). It is a sporadic one-picture flash like the earlier wedges, not caused by colour (no colour path could make a polygon appear); not chased further.
+- **Gotcha for packs:** the room glTF must be named `room_<key>.gltf` (the dumper writes `<key>.gltf`; the sweeps' pack directories rename them).
+
 ## RAM-scan cost (2026-12-09)
 
 `PS1_PROFILE=1` has a `modelscan` stage (game thread; it is inside `gpu`, not extra): the time in `findRoom`/`findShp`/`findWep` and the rechecks (`parseRoom` of the bound room, `parseShpBlock` of a bound character), ms per VBlank. Scenes (3x, test-mannequin|test-room|test-checker, `PS1_PROFILE_SECS=1`; frames over the whole run; the p95 is the median of the one-second windows' p95s; max is the worst single VBlank). Another worker was running game copies, so the maxima carry some noise (each scene's before/after were run back to back).

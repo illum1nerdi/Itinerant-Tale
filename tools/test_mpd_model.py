@@ -89,6 +89,27 @@ class SemiTransparent(unittest.TestCase):
         self.assertEqual(len(g["materials"]), 2)
 
 
+class VertexColour(unittest.TestCase):
+    """The GPU modulates texel * colour / 128: 128 is neutral and the lit
+    parts of a room go to 255, so COLOR_0 is colour / 128 unclamped (clamping
+    to 1.0 took a room's torchlight away)."""
+
+    def test_over_bright_colours_are_not_clamped(self):
+        b = bytearray(poly(False, [(1, 2)] * 3))
+        b[12:15] = bytes((255, 128, 32))
+        b[16:19] = bytes((64, 200, 128))
+        m = mpd_model.Mpd(mpd([bytes(b)], 1, 0))
+        g, blob, _ = mpd_model.gltf_of(m, "k", {})
+        self.assertEqual(mpd_model.reload_check(g, blob, m, {}), "")
+        import numpy as np
+        acc = g["accessors"][g["meshes"][0]["primitives"][0]["attributes"]["COLOR_0"]]
+        bv = g["bufferViews"][acc["bufferView"]]
+        c = np.frombuffer(blob, "<f4", acc["count"] * 4, bv["byteOffset"]).reshape(-1, 4)
+        self.assertAlmostEqual(float(c.max()), 255 / 128.0, places=5)
+        self.assertAlmostEqual(float(c[:, 0].max()), 255 / 128.0, places=5)
+        self.assertAlmostEqual(float(c[:, 1].max()), 200 / 128.0, places=5)
+
+
 class UvPairing(unittest.TestCase):
     def test_triangle_vertex_k_takes_pair_k_plus_1(self):
         pairs = [(10, 11), (20, 21), (30, 31)]
