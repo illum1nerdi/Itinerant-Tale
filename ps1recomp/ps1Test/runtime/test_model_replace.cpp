@@ -728,6 +728,80 @@ TEST_F(ModelReplaceTest, DrawsOnlyTheRoomGroupsTheGameSubmitted) {
   }
 }
 
+// A group the game submitted last frame is drawn at the first room polygon of
+// this one, so a late polygon of it does not paint over a primitive (a
+// character) the game drew meanwhile. A group first seen late does paint (one
+// frame of latency); a polygon whose corners match no group is left to the original.
+TEST_F(ModelReplaceTest, RoomGroupsSeenLastFrameDrawFirst) {
+  const std::vector<uint8_t> g = roomSection2();
+  std::copy(g.begin(), g.end(), ram.begin() + 0x2000);
+  modelrep::Room r;
+  ASSERT_TRUE(modelrep::parseRoom(g.data(), g.size(), r));
+  char name[32];
+  std::snprintf(name, sizeof name, "room_%016llx", static_cast<unsigned long long>(r.key));
+  writeGroupedRoom(dir / "pack" / "models", name);
+  texrep::controller().setPack((dir / "pack").string());
+  const int16_t quad[4][3] = {{-16, -16, 0}, {16, -16, 0}, {-16, 16, 0}, {16, 16, 0}};
+  const int16_t tri[3][3] = {{100, 0, 0}, {132, 0, 0}, {100, 32, 0}};
+  const uint32_t tp = static_cast<uint32_t>((2u << 7) | (640 / 64)) << 16;
+  auto submitQuad = [&](GPU &gp) {
+    for (const auto &c : quad)
+      modelrep::gtecap::record(xy(160 + c[0], 120 + c[1]), cop2c, c[0], c[1], c[2], 1, 1);
+    gp.writeGP0(0x2D808080);
+    gp.writeGP0(xy(144, 104));
+    gp.writeGP0(0u << 16 | 0);
+    gp.writeGP0(xy(176, 104));
+    gp.writeGP0(tp | 15);
+    gp.writeGP0(xy(144, 136));
+    gp.writeGP0(15u << 8 | 0);
+    gp.writeGP0(xy(176, 136));
+    gp.writeGP0(15u << 8 | 15);
+  };
+  auto submitTri = [&](GPU &gp) {
+    for (const auto &c : tri)
+      modelrep::gtecap::record(xy(160 + c[0], 120 + c[1]), cop2c, c[0], c[1], c[2], 1, 1);
+    gp.writeGP0(0x25808080);
+    gp.writeGP0(xy(260, 120));
+    gp.writeGP0(0u << 16 | 0);
+    gp.writeGP0(xy(292, 120));
+    gp.writeGP0(tp | 15);
+    gp.writeGP0(xy(260, 152));
+    gp.writeGP0(15u << 8 | 0);
+  };
+  auto character = [&](GPU &gp) { // a flat green triangle over group 1's square
+    gp.writeGP0(0x2000FF00);
+    gp.writeGP0(xy(250, 110));
+    gp.writeGP0(xy(300, 110));
+    gp.writeGP0(xy(250, 160));
+  };
+  // seenLast: group 1 was submitted in the VBlank before.
+  auto run = [&](bool seenLast) {
+    GPU gp;
+    gp.reset();
+    drawArea(gp, 0, 0, 320, 240);
+    gp.setInternalRes(2);
+    upload(gp, 640, 0, 16, 16, weaponTexture());
+    modelrep::gtecap::clear();
+    gteState(1000);
+    submitQuad(gp);
+    if (seenLast)
+      submitTri(gp);
+    gp.onVBlank();
+    submitQuad(gp); // the first room polygon of the frame
+    character(gp);  // drawn by the game before group 1's polygon
+    submitTri(gp);
+    std::vector<uint8_t> rgb;
+    uint32_t w = 0, h = 0;
+    EXPECT_TRUE(gp.composeHiResDisplay(rgb, w, h));
+    return at(rgb, w, 520, 240);
+  };
+  const auto carried = run(true);
+  EXPECT_EQ(carried[0], 0);   // the character is not painted over
+  EXPECT_GE(carried[1], 200); // (the flat green)
+  const auto late = run(false);
+  EXPECT_GE(late[0], 240); // a new group draws when it shows up: over the character
+}
+
 // The primitives the game draws after the replacement room are tested
 // against its depth: a flat triangle farther than the room's quad is hidden
 // there, one nearer shows; 1x VRAM has both either way.

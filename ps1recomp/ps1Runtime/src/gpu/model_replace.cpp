@@ -248,6 +248,14 @@ bool loadModel(const std::string &path, Model &out, std::string &err) {
     err = "no triangle meshes";
     return false;
   }
+  if (out.hasGroups) {
+    size_t loose = 0;
+    for (const Mesh &me : out.meshes)
+      loose += me.group < 0;
+    if (loose)
+      warn += (warn.empty() ? "" : "; ") + std::to_string(loose) +
+              " mesh(es) have no group<N> node (drawn with the first group of each frame)";
+  }
   if (!warn.empty())
     err = warn; // usable, with a warning
   return true;
@@ -549,7 +557,9 @@ bool findRoom(const uint8_t *ram, size_t ramSize, const std::unordered_set<uint6
     if (nt + nq == 0 && ng == 1)
       continue; // (zeroed RAM)
     Room r;
-    if (!parseRoom(ram + p, ramSize - p, r, true) || !wanted.count(r.key))
+    if (!parseRoom(ram + p, ramSize - p, r) || !wanted.count(r.key))
+      continue;
+    if (!parseRoom(ram + p, ramSize - p, r, true)) // (the group map only for the match)
       continue;
     r.addr = static_cast<uint32_t>(p);
     out = std::move(r);

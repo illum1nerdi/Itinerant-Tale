@@ -861,6 +861,9 @@ private:
     uint32_t lastHit = 0, bound = 0;      // the last room polygon seen; when it was bound
     modelrep::gtecap::Snap cam;           // the camera state it was drawn with
     std::vector<uint8_t> groupDrawn;      // per group: drawn this VBlank (hasGroups packs)
+    std::vector<uint8_t> curSeen;         // per group: a polygon submitted this VBlank (next frame's carry)
+    uint64_t warnedKey = 0;               // the room whose pack group ids were checked
+    bool ungroupedDrawn = false;          // the group-less meshes (or a whole pack room) drawn this VBlank
     std::vector<uint16_t> scratch;
   } roomBind_;
   struct ModelInst {
@@ -941,6 +944,8 @@ private:
     for (auto &b : roomZ_)
       b.vblank = ~0u;
     roomBind_.drawn = ~0u;
+    roomBind_.curSeen.clear(); // (no carried groups after a load, unbind, change or reset)
+    roomBind_.groupDrawn.clear();
     roomBind_.cam = {};
   }
   bool roomZAny() const { // a room was drawn this VBlank

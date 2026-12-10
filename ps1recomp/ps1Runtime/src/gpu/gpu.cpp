@@ -203,6 +203,8 @@ void GPU::setInternalRes(int scale) {
   hrRetag_ = false;
   roomZ_.clear(); // regions made at the old scale
   roomBind_.drawn = ~0u;
+  roomBind_.curSeen.clear();
+  roomBind_.groupDrawn.clear();
   roomBind_.cam = {};
   if (scale == 1)
     shadowStop();
@@ -1248,6 +1250,15 @@ bool GPU::roomPoly(const HiResTri &in) {
   const modelrep::Model *model = texrep::controller().findRoom(rb.room->key);
   if (!model)
     return false; // still loading: the original draws
+  if (model->hasGroups && rb.warnedKey != rb.room->key) {
+    rb.warnedKey = rb.room->key;
+    int bad = 0;
+    for (const modelrep::Mesh &me : model->meshes)
+      bad += me.group >= static_cast<int>(rb.room->groups);
+    if (bad)
+      fmt::print(stderr, "[modelrep] room {:016x}: {} mesh(es) name a group the room does not have ({} groups)\n",
+                 rb.room->key, bad, rb.room->groups);
+  }
   // A polygon of the room: at least two corners were projected lately, all
   // with one GTE state, and every one is a vertex of the room (not (0,0,0),
   // which any model has). Once the room is drawn this frame, the polygon's
@@ -1278,29 +1289,111 @@ bool GPU::roomPoly(const HiResTri &in) {
       return false;
   }
   rb.lastHit = vblanks_;
-  if (rb.drawn != vblanks_) {
+  const bool newFrame = rb.drawn != vblanks_;
+  std::vector<uint8_t> prev; // the groups submitted last frame
+  if (newFrame && rb.drawn + 1 == vblanks_)
+    prev = rb.curSeen;
+  // The groups this polygon belongs to (grouped packs): by its corner
+  // triple, else by its edges; an ambiguous match (an edge shared by groups
+  // the game may have culled) counts only for a group already known this
+  // frame, and otherwise the original polygon draws.
+  std::vector<uint16_t> &mine = rb.scratch;
+  mine.clear();
+  if (model->hasGroups) {
+    const size_t ng = rb.room->groups;
+    auto known = [&](uint16_t g) {
+      if (g >= ng)
+        return false;
+      if (newFrame)
+        return g < prev.size() && prev[g];
+      return rb.groupDrawn[g] || rb.curSeen[g];
+    };
+    uint64_t cs[3];
+    int nc = 0;
+    for (int i = 0; i < found; ++i)
+      cs[nc++] = modelrep::packVec(hits[i].v);
+    std::vector<uint16_t> tmp;
+    if (nc == 3) {
+      rb.room->groupsFor(cs, 3, mine);
+      if (mine.empty()) { // the triple missed: try the edges
+        for (int a = 0; a < 3; ++a) {
+          const uint64_t e[2] = {cs[a], cs[(a + 1) % 3]};
+          rb.room->groupsFor(e, 2, tmp);
+          if (tmp.size() == 1)
+            mine.push_back(tmp[0]);
+          else
+            for (uint16_t g : tmp)
+              if (known(g))
+                mine.push_back(g);
+        }
+      }
+    } else {
+      rb.room->groupsFor(cs, 2, tmp);
+      if (tmp.size() == 1)
+        mine = tmp;
+      else
+        for (uint16_t g : tmp)
+          if (known(g))
+            mine.push_back(g);
+    }
+    std::sort(mine.begin(), mine.end());
+    mine.erase(std::unique(mine.begin(), mine.end()), mine.end());
+    mine.erase(std::remove_if(mine.begin(), mine.end(), [&](uint16_t g) { return g >= ng; }),
+               mine.end());
+    if (mine.empty())
+      return false; // not a polygon we can place: the original draws
+  }
+  auto makeInst = [&] {
+    // One instance, the camera: game space -> camera is R v + TR.
+    ModelInst inst;
+    inst.key = rb.room->key;
+    inst.vcol = true;
+    inst.bones.resize(1);
+    ModelInst::Bone &mb = inst.bones[0];
+    for (int k = 0; k < 9; ++k)
+      mb.r[k] = rb.cam.r[k] / 4096.0;
+    for (int k = 0; k < 3; ++k)
+      mb.t[k] = rb.cam.tr[k];
+    mb.ok = true;
+    mb.snap = rb.cam.id;
+    return inst;
+  };
+  auto drawGroup = [&](int g) { // -1: the meshes that have no group
+    ModelInst inst = makeInst();
+    inst.group = g;
+    drawModel(*model, inst, rb.cam, {128, 128, 128}, -1);
+    ++modelInst_;
+    if (log && modelInst_ <= 40)
+      fmt::print(stderr, "[modelrep] vblank {} room {:016x} drawn group {}\n", vblanks_,
+                 rb.room->key, g);
+  };
+  if (newFrame) {
+    // The groups submitted last frame are drawn now, at the first polygon:
+    // a group first seen late in the frame would paint over what the game
+    // drew before it. (A group new this frame draws when it shows up: one
+    // frame of latency.)
     rb.drawn = vblanks_;
     rb.cam = first.snap;
     rb.groupDrawn.assign(rb.room->groups, 0);
+    rb.curSeen.assign(rb.room->groups, 0);
+    rb.ungroupedDrawn = false;
+    if (model->hasGroups) {
+      for (size_t g = 0; g < prev.size() && g < rb.groupDrawn.size(); ++g)
+        if (prev[g]) {
+          if (!rb.ungroupedDrawn) {
+            rb.ungroupedDrawn = true;
+            drawGroup(-1);
+          }
+          rb.groupDrawn[g] = 1;
+          drawGroup(static_cast<int>(g));
+        }
+    }
   }
-  // One instance, the camera: game space -> camera is R v + TR.
-  ModelInst inst;
-  inst.key = rb.room->key;
-  inst.vcol = true;
-  inst.bones.resize(1);
-  ModelInst::Bone &mb = inst.bones[0];
-  for (int k = 0; k < 9; ++k)
-    mb.r[k] = rb.cam.r[k] / 4096.0;
-  for (int k = 0; k < 3; ++k)
-    mb.t[k] = rb.cam.tr[k];
-  mb.ok = true;
-  mb.snap = rb.cam.id;
   if (!model->hasGroups) {
     // No group info in the pack: the whole room at its first polygon.
-    if (rb.groupDrawn.empty())
-      rb.groupDrawn.assign(1, 0);
-    if (!rb.groupDrawn[0]) {
-      rb.groupDrawn[0] = 1;
+    if (!rb.ungroupedDrawn) {
+      rb.ungroupedDrawn = true;
+      ModelInst inst = makeInst();
       drawModel(*model, inst, rb.cam, {128, 128, 128}, -1);
       ++modelInst_;
       if (log && modelInst_ <= 40)
@@ -1308,23 +1401,18 @@ bool GPU::roomPoly(const HiResTri &in) {
                    rb.room->key);
     }
   } else {
-    // Only the groups the game submitted a polygon of this frame (it hides
-    // the rest per tile and view), each at its first polygon.
-    uint64_t cs[3];
-    int nc = 0;
-    for (int i = 0; i < found; ++i)
-      cs[nc++] = modelrep::packVec(hits[i].v);
-    rb.room->groupsFor(cs, nc, rb.scratch);
-    for (uint16_t gi : rb.scratch) {
-      if (gi >= rb.groupDrawn.size() || rb.groupDrawn[gi])
+    // Only the groups the game submitted a polygon of (it hides the rest per
+    // tile and view); meshes without a group go with the first group drawn.
+    for (uint16_t gi : mine) {
+      rb.curSeen[gi] = 1;
+      if (rb.groupDrawn[gi])
         continue;
+      if (!rb.ungroupedDrawn) {
+        rb.ungroupedDrawn = true;
+        drawGroup(-1);
+      }
       rb.groupDrawn[gi] = 1;
-      inst.group = gi;
-      drawModel(*model, inst, rb.cam, {128, 128, 128}, -1);
-      ++modelInst_;
-      if (log && modelInst_ <= 40)
-        fmt::print(stderr, "[modelrep] vblank {} room {:016x} drawn group {}\n", vblanks_,
-                   rb.room->key, gi);
+      drawGroup(gi);
     }
   }
   return suppressModelPoly(in);
