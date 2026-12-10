@@ -1390,8 +1390,14 @@ bool GPU::roomPoly(const HiResTri &in) {
     int16_t hr[9];
     int32_t ht[3];
     if (single && modelrep::roomGroupState(ram + rb.room->addr, rb.room->groups, mine[0], hr, ht) &&
-        std::equal(hr, hr + 9, first.snap.r) && std::equal(ht, ht + 3, first.snap.tr))
+        std::equal(hr, hr + 9, first.snap.r) && std::equal(ht, ht + 3, first.snap.tr)) {
       own = !camSame;
+      // The header of this group mirrors the GTE (the game writes it): from now on it is trusted.
+      if (rb.hdrOk.size() != rb.room->groups)
+        rb.hdrOk.assign(rb.room->groups, 0);
+      rb.hdrOk[mine[0]] = 1;
+      rb.anyHdrOk = true;
+    }
     if (!camSame) {
       if (!own || glow || first.snap.h != rb.cam.h || first.snap.ofx != rb.cam.ofx ||
           first.snap.ofy != rb.cam.ofy)
@@ -1404,7 +1410,7 @@ bool GPU::roomPoly(const HiResTri &in) {
       // picture. (Headers are current at the first polygon: measured in a
       // room with a lift.) If the headers keep disagreeing (a room where they
       // are not the GTE state), the rule is dropped.
-      if (rb.cameraMiss < 200) {
+      if (rb.anyHdrOk && rb.cameraMiss < 200) {
         std::map<std::array<int32_t, 12>, int> cnt;
         for (uint32_t g = 0; g < rb.room->groups; ++g) {
           int16_t r2[9];
@@ -1416,18 +1422,24 @@ bool GPU::roomPoly(const HiResTri &in) {
           std::copy(t2, t2 + 3, k.begin() + 9);
           ++cnt[k];
         }
-        int best = 0;
+        int best = 0, ties = 0;
         std::array<int32_t, 12> bk{};
         for (const auto &kv : cnt)
           if (kv.second > best) {
             best = kv.second;
             bk = kv.first;
+            ties = 1;
+          } else if (kv.second == best) {
+            ++ties;
           }
         std::array<int32_t, 12> sk;
         std::copy(first.snap.r, first.snap.r + 9, sk.begin());
         std::copy(first.snap.tr, first.snap.tr + 3, sk.begin() + 9);
-        if (best >= 2 && sk != bk) {
-          ++rb.cameraMiss;
+        if (best >= 2 && ties == 1 && sk != bk) {
+          if (rb.missPic != pictureSeq_) { // (one refusal counts once a picture)
+            rb.missPic = pictureSeq_;
+            ++rb.cameraMiss;
+          }
           return false;
         }
         rb.cameraMiss = 0;
@@ -1490,11 +1502,13 @@ bool GPU::roomPoly(const HiResTri &in) {
           rb.groupDrawn[g] = 1;
           // A carried group moves with its header (the game has written this
           // picture's, as it has for the first polygon): its own transform if
-          // that is not the camera's.
+          // that is not the camera's. Only for a group whose header was seen
+          // to mirror the GTE (an unwritten header is the disc's identity).
           modelrep::gtecap::Snap own = first.snap;
           int16_t hr[9];
           int32_t ht[3];
-          const bool moved = modelrep::roomGroupState(ram + rb.room->addr, rb.room->groups,
+          const bool moved = g < rb.hdrOk.size() && rb.hdrOk[g] &&
+                             modelrep::roomGroupState(ram + rb.room->addr, rb.room->groups,
                                                       static_cast<uint32_t>(g), hr, ht) &&
                              !(std::equal(hr, hr + 9, own.r) && std::equal(ht, ht + 3, own.tr));
           if (moved) {

@@ -865,7 +865,10 @@ private:
     std::vector<uint8_t> curSeen;         // per group: a polygon submitted in this picture
     std::vector<uint8_t> seen1;           // ... in the picture before
     std::vector<uint64_t> ownIds;         // GTE states (gtecap ids) of moving groups drawn in this picture
-    uint32_t cameraMiss = 0;              // polygons in a row refused as the picture's camera (headers disagree: the rule is dropped)
+    uint32_t cameraMiss = 0;              // pictures in a row whose first polygon was refused as the camera (headers disagree: the rule is dropped)
+    uint32_t missPic = ~0u;               // the picture (pictureSeq_) last counted in cameraMiss
+    std::vector<uint8_t> hdrOk;           // per group: a polygon's GTE state equalled its header (the game writes this group's header)
+    bool anyHdrOk = false;
     uint32_t pic = ~0u;                   // pictureSeq_ of the picture being drawn
     uint32_t lastPlaced = 0;              // the VBlank of the last polygon placed
     uint64_t warnedKey = 0;               // the room whose pack group ids were checked
@@ -954,6 +957,9 @@ private:
     roomBind_.seen1.clear();
     roomBind_.ownIds.clear();
     roomBind_.cameraMiss = 0;
+    roomBind_.missPic = ~0u;
+    roomBind_.hdrOk.clear();
+    roomBind_.anyHdrOk = false;
     roomBind_.groupDrawn.clear();
     roomBind_.cam = {};
     roomBind_.scan = {}; // a partial RAM scan restarts (a state load or reset changed RAM)

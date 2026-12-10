@@ -1021,6 +1021,78 @@ TEST_F(ModelReplaceTest, MovingGroupFirstInAPictureDoesNotBecomeTheCamera) {
   }
 }
 
+// A room whose headers the game does not write (they hold the disc's identity
+// matrix and TR = 0, which is not the camera's): the replacement must go on
+// drawing every group with the camera, in the first picture and carried into
+// the later ones; the header is trusted only once a polygon's GTE state has
+// equalled it.
+TEST_F(ModelReplaceTest, UnwrittenRoomHeadersAreNotTrusted) {
+  const std::vector<uint8_t> g = roomSection3();
+  modelrep::Room r;
+  ASSERT_TRUE(modelrep::parseRoom(g.data(), g.size(), r));
+  char name[32];
+  std::snprintf(name, sizeof name, "room_%016llx", static_cast<unsigned long long>(r.key));
+  writeGroupedRoom(dir / "pack" / "models", name);
+  texrep::controller().setPack((dir / "pack").string());
+  std::copy(g.begin(), g.end(), ram.begin() + 0x2000);
+  for (int gi = 0; gi < 3; ++gi) { // the disc's header: identity, TR 0
+    const size_t h = 0x2000 + 4 + 64 * static_cast<size_t>(gi);
+    put16(ram, h + 32, 4096);
+    put16(ram, h + 40, 4096);
+    put16(ram, h + 48, 4096);
+  }
+  const int16_t quad[4][3] = {{-16, -16, 0}, {16, -16, 0}, {-16, 16, 0}, {16, 16, 0}};
+  const int16_t tri[3][3] = {{100, 0, 0}, {132, 0, 0}, {100, 32, 0}};
+  const uint32_t tp = static_cast<uint32_t>((2u << 7) | (640 / 64)) << 16;
+  GPU gp;
+  gp.reset();
+  gp.setInternalRes(2);
+  upload(gp, 640, 0, 16, 16, weaponTexture());
+  modelrep::gtecap::clear();
+  drawArea(gp, 0, 0, 320, 240);
+  auto flip = [&](int k) { gp.writeGP1(0x05000000u | (static_cast<uint32_t>(k * 16) << 10)); };
+  auto red = [](std::array<uint8_t, 3> c) { return c[0] >= 240 && c[1] == 0; };
+  for (int p = 1; p <= 5; ++p) {
+    flip(p);
+    gp.writeGP0(0x02000000u); // clear the picture (fill 320 x 240 black)
+    gp.writeGP0(0);
+    gp.writeGP0(240u << 16 | 320);
+    gteState(1000);
+    cop2c[5] = 40; // the camera: TR x = 40
+    if (p != 4) { // (in picture 4 only the triangle is submitted: the quad's group is carried)
+      for (const auto &c : quad)
+        modelrep::gtecap::record(xy(200 + c[0], 120 + c[1]), cop2c, c[0], c[1], c[2], 1, 1);
+      gp.writeGP0(0x2D808080);
+      gp.writeGP0(xy(184, 104));
+      gp.writeGP0(0u << 16 | 0);
+      gp.writeGP0(xy(216, 104));
+      gp.writeGP0(tp | 15);
+      gp.writeGP0(xy(184, 136));
+      gp.writeGP0(15u << 8 | 0);
+      gp.writeGP0(xy(216, 136));
+      gp.writeGP0(15u << 8 | 15);
+    }
+    for (const auto &c : tri)
+      modelrep::gtecap::record(xy(200 + c[0], 120 + c[1]), cop2c, c[0], c[1], c[2], 1, 1);
+    gp.writeGP0(0x25808080);
+    gp.writeGP0(xy(300, 120));
+    gp.writeGP0(0u << 16 | 0);
+    gp.writeGP0(xy(332, 120));
+    gp.writeGP0(tp | 15);
+    gp.writeGP0(xy(300, 152));
+    gp.writeGP0(15u << 8 | 0);
+    gp.onVBlank();
+    gp.onVBlank();
+    gp.writeGP1(0x05000000u); // (show the drawing area again)
+    std::vector<uint8_t> rgb;
+    uint32_t w = 0, h = 0;
+    ASSERT_TRUE(gp.composeHiResDisplay(rgb, w, h));
+    EXPECT_TRUE(red(at(rgb, w, 600, 240))) << "picture " << p;       // the triangle's group at (300, 120)
+    EXPECT_TRUE(red(at(rgb, w, 400, 240))) << "picture " << p;       // the quad's group at (200, 120) (carried in 4)
+    EXPECT_FALSE(red(at(rgb, w, 320, 240))) << "picture " << p;      // nothing at the identity's place
+  }
+}
+
 // A group the game submitted in each of the last two pictures is drawn at
 // the first room polygon of this one, so a late polygon of it does not paint
 // over a primitive (a character) the game drew meanwhile. A picture is the
