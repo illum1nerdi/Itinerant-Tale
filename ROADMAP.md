@@ -836,6 +836,7 @@ Order matters here. Reach gameplay first, then do controller support **before an
 
 - [ ] **Model replacement: resumed (user, 2026-12-09 evening).** Held branch `worktree-agent-a714c08521d533f30` (depth test against the replacement room) is being finished.
   - Done before the hold: WEP weapons (merge 42), SHP characters (merge 48), the MPD room dumper (merge 52), runtime MPD rooms (merge 56) and room depth ordering + near-plane clip (merge 57). Notes and the "Left" list: `docs/notes/model-replacement.md`.
+  - **SHP/WEP in a field scene with several packs (2026-12-09):** the reported missing SHP match did not reproduce; regress `shp-wep-field` now asserts the SHP and WEP matches; `game_assets/texture_packs` is a default pack root; see `docs/notes/model-replacement.md`.
   - Still open when resumed: the RAM-scan cost measurement; characters and weapons reading the room depth buffer; the reviewer's #2/#3 and perf nits.
   - **Original spec:** match the game's model data by hash at load time and draw the replacement mesh (glTF, with its own textures and higher poly count) with the original skeleton/animation where it has one. Needs mapping the game's model formats (rood-reverse has the file formats).
 
