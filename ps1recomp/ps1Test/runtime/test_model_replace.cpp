@@ -928,7 +928,7 @@ TEST(ModelRepLoad, ReadsAGroupFromANodeName) {
 TEST(ModelRepLoad, ReadsVertexColourAboveOneUnclamped) {
   const fs::path d = fs::temp_directory_path() / "ps1_modelrep_vcol";
   fs::create_directories(d);
-  writeGroupedRoom(d, "room_x", false, "", 1.75f);
+  writeGroupedRoom(d, "room_x", false, "", 255, 1.75f);
   modelrep::Model m;
   std::string err;
   ASSERT_TRUE(modelrep::loadModel((d / "room_x.gltf").string(), m, err)) << err;
