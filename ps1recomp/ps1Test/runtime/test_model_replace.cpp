@@ -629,7 +629,10 @@ std::vector<uint8_t> roomSection2() {
 
 // A grouped replacement room: nodes "group0" (a red square at the origin) and
 // "group1" (the same, 100 game units to the right), 20 units of half-size.
-void writeGroupedRoom(const fs::path &models, const std::string &name) {
+// `back`: each triangle's winding turned over (clockwise from the front);
+// `doubleSided`: the material's glTF flag (omitted: glTF's default, false).
+void writeGroupedRoom(const fs::path &models, const std::string &name, bool back = false,
+                      const char *doubleSided = "") {
   const float s = 0.20f, ox = 1.0f; // metres
   std::vector<float> pos, uv;
   for (int gi = 0; gi < 2; ++gi) {
@@ -638,8 +641,9 @@ void writeGroupedRoom(const fs::path &models, const std::string &name) {
                             {x0 + s, -s, 0}, {x0 + s, s, 0},  {x0 - s, s, 0}};
     const float tc[6][2] = {{0, 1}, {1, 1}, {0, 0}, {1, 1}, {1, 0}, {0, 0}};
     for (int i = 0; i < 6; ++i) {
-      pos.insert(pos.end(), sq[i], sq[i] + 3);
-      uv.insert(uv.end(), tc[i], tc[i] + 2);
+      const int k = back ? (i % 3 == 1 ? i + 1 : i % 3 == 2 ? i - 1 : i) : i;
+      pos.insert(pos.end(), sq[k], sq[k] + 3);
+      uv.insert(uv.end(), tc[k], tc[k] + 2);
     }
   }
   std::vector<uint8_t> bin(pos.size() * 4 + uv.size() * 4);
@@ -659,7 +663,7 @@ void writeGroupedRoom(const fs::path &models, const std::string &name) {
  "nodes": [{"name": "group0", "mesh": 0}, {"name": "group1", "mesh": 1}],
  "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "TEXCOORD_0": 2}, "material": 0}]},
             {"primitives": [{"attributes": {"POSITION": 1, "TEXCOORD_0": 3}, "material": 0}]}],
- "materials": [{"pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}}],
+ "materials": [{)" << doubleSided << R"("pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}}],
  "textures": [{"source": 0}], "images": [{"uri": "red.png"}],
  "buffers": [{"uri": "r.bin", "byteLength": 192}],
  "bufferViews": [{"buffer": 0, "byteOffset": 0, "byteLength": 72},
@@ -783,6 +787,55 @@ TEST_F(ModelReplaceTest, DrawsOnlyTheRoomGroupsTheGameSubmitted) {
     EXPECT_EQ(isRed(at(rgb, w, 320, 240)), mode != 1) << "mode " << mode;
     EXPECT_EQ(isRed(at(rgb, w, 520, 240)), mode != 0) << "mode " << mode;
   }
+}
+
+// Back faces: the game's room emitter culls a polygon whose NCLIP is negative
+// unless its double-sided bit is set. A pack room's single-sided mesh (glTF
+// default) draws front faces only (counter-clockwise from outside, which is
+// the dumper's winding); a double-sided one draws both; the original polygon
+// is left out either way (a culled face is a hole, not the original).
+TEST_F(ModelReplaceTest, RoomCullsBackFacesUnlessDoubleSided) {
+  const std::vector<uint8_t> g = roomSection2();
+  std::copy(g.begin(), g.end(), ram.begin() + 0x2000);
+  modelrep::Room r;
+  ASSERT_TRUE(modelrep::parseRoom(g.data(), g.size(), r));
+  char name[32];
+  std::snprintf(name, sizeof name, "room_%016llx", static_cast<unsigned long long>(r.key));
+  const int16_t quad[4][3] = {{-16, -16, 0}, {16, -16, 0}, {-16, 16, 0}, {16, 16, 0}};
+  const uint32_t tp = static_cast<uint32_t>((2u << 7) | (640 / 64)) << 16;
+  auto drawn = [&](bool back, const char *ds) {
+    fs::remove_all(dir / "pack" / "models");
+    fs::create_directories(dir / "pack" / "models");
+    writeGroupedRoom(dir / "pack" / "models", name, back, ds);
+    texrep::controller().setPack("");
+    texrep::controller().setPack((dir / "pack").string());
+    GPU gp;
+    drawArea(gp, 0, 0, 320, 240);
+    gp.setInternalRes(2);
+    upload(gp, 640, 0, 16, 16, weaponTexture());
+    modelrep::gtecap::clear();
+    gteState(1000);
+    for (const auto &c : quad)
+      modelrep::gtecap::record(xy(160 + c[0], 120 + c[1]), cop2c, c[0], c[1], c[2], 1, 1);
+    gp.writeGP0(0x2D808080);
+    gp.writeGP0(xy(144, 104));
+    gp.writeGP0(0u << 16 | 0);
+    gp.writeGP0(xy(176, 104));
+    gp.writeGP0(tp | 15);
+    gp.writeGP0(xy(144, 136));
+    gp.writeGP0(15u << 8 | 0);
+    gp.writeGP0(xy(176, 136));
+    gp.writeGP0(15u << 8 | 15);
+    std::vector<uint8_t> rgb;
+    uint32_t w = 0, h = 0;
+    EXPECT_TRUE(gp.composeHiResDisplay(rgb, w, h));
+    const auto c = at(rgb, w, 320, 240);
+    return c[0] >= 240 && c[1] == 0;
+  };
+  EXPECT_TRUE(drawn(false, ""));                         // front face, single-sided
+  EXPECT_FALSE(drawn(true, ""));                         // back face, single-sided: culled
+  EXPECT_TRUE(drawn(true, "\"doubleSided\": true, "));   // back face, double-sided
+  EXPECT_TRUE(drawn(false, "\"doubleSided\": true, "));  // front face, double-sided
 }
 
 // A moving group: the game writes the transform it draws a group with (a libgte

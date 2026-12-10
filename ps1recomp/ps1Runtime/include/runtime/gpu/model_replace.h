@@ -45,6 +45,10 @@ struct Mesh {
   std::vector<float> col;    // rgb per vertex (COLOR_0, 1.0 = the texel as it is); empty: none
   int image = -1;            // into Model::images; -1: untextured
   int group = -1;            // a room: the original's group (node "group<N>"); -1: none
+  // glTF material.doubleSided (default false). A room's single-sided meshes
+  // draw front faces only, as the game's NCLIP test does (the winding is
+  // glTF's: counter-clockwise from outside, in the mesh's world space).
+  bool doubleSided = false;
   float color[4] = {1, 1, 1, 1}; // base colour factor
   // Skinned: per vertex up to 4 (game bone, weight); empty: rigid.
   std::vector<std::array<uint8_t, 4>> bones;
