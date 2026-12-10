@@ -28,6 +28,8 @@ public:
   // (CHD hunk, ECM sector, PBP block, file position), so reading through it
   // directly needs lockImage() held while other threads may use the disc.
   DiscImage *image() const { return image_.get(); }
+  // The path loadDisc() mounted (empty when none).
+  const std::filesystem::path &imagePath() const { return imagePath_; }
   std::unique_lock<std::recursive_mutex> lockImage() const {
     return std::unique_lock<std::recursive_mutex>(mutex_);
   }
@@ -69,6 +71,7 @@ private:
   std::vector<std::filesystem::path> discPaths_;
   uint32_t currentDiscIndex_ = 0;
   std::string lastError_;
+  std::filesystem::path imagePath_;
   struct FileSpan {
     uint32_t lba, sectors;
     std::string name;

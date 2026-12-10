@@ -44,6 +44,7 @@
 #include <runtime/cdrom/cdrom_controller.h>
 #include <runtime/cdrom/disc_verify.h>
 #include <runtime/cdrom/virtual_fs.h>
+#include <runtime/cdrom/libcrypt.h>
 #include <runtime/cpu_context.h>
 #include <runtime/dma/dma.h>
 #include <runtime/emuptr.h>
@@ -5351,6 +5352,17 @@ int main(int argc, char *argv[]) {
     if (!serial.empty())
       fmt::print("[release] {} {} ({}, {}, {}){}\n", serial, rel.id, rel.name, rel.video,
                  rel.language, rel.base ? "" : "; interpreter, ported addresses only");
+    {
+      // LibCrypt (PAL): which sectors' subchannel Q a pressed disc has altered,
+      // from an .sbi beside the image or the release's known key.
+      std::string src;
+      auto lc = ps1::cdrom::libcrypt::sectorsFor(fs.imagePath(), serial, &src);
+      if (!lc.empty()) {
+        fmt::print("[libcrypt] {} modified sectors (from {})\n", lc.size(),
+                   src == "sbi" ? "the .sbi file" : "the release's known key");
+        cdromCtrl.setLibCryptSectors(std::move(lc));
+      }
+    }
     if (!rel.base) {
       // Config addresses are the USA build's: swap in this release's, and turn
       // a feature off when any address it needs didn't port.

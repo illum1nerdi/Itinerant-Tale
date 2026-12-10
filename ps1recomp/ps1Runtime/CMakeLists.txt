@@ -74,6 +74,7 @@ add_library(ps1Disc_lib STATIC
     src/cdrom/disc_image_pbp.cpp
     src/cdrom/disc_image_cso.cpp
     src/cdrom/disc_verify.cpp
+    src/cdrom/libcrypt.cpp
     src/cdrom/game_files.cpp
 )
 target_include_directories(ps1Disc_lib

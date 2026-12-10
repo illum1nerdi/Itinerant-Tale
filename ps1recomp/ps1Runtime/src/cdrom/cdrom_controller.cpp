@@ -489,6 +489,7 @@ void CdromController::tick(uint32_t cycles, uint32_t wallCycles) {
       if (vfs_) {
         auto sector = vfs_->readSector(currentLba_);
         ++sectorsRead_;
+        lastReadLba_ = currentLba_; // the sector under the head (GetlocP)
         // XA-ADPCM mode (bit 6): a Mode 2 real-time audio sector (submode
         // RT 0x40 + audio 0x04) that passes the filter goes to the XA
         // decoder, never to the data FIFO, and raises no INT1. With the
@@ -802,6 +803,7 @@ void CdromController::startRead(bool streaming) {
   ++readsStarted_;
   streaming_ = streaming; // before applySectorPeriod: streams keep real time
   currentLba_ = seekTarget_;
+  lastReadLba_ = UINT32_MAX;
   // A new read discards the drive's buffered sector. The data FIFO is only
   // reset by the request register, so a handler can still DMA the rest of
   // the current sector after queueing the next read.
@@ -966,8 +968,18 @@ void CdromController::cmdGetLocL() {
 }
 
 void CdromController::cmdGetLocP() {
+  uint32_t lba = currentLba_;
+  if (!libcryptSectors_.empty()) {
+    // LibCrypt: while reading, Q is the sector last read. A modified sector's
+    // Q has a bad CRC, which the drive drops, so it keeps reporting the last
+    // good position (psx-spx "CDROM Protection - LibCrypt").
+    if (state_ == CdromState::ReadingData && lastReadLba_ != UINT32_MAX)
+      lba = lastReadLba_;
+    while (lba > 0 && libcryptSectors_.count(lba))
+      --lba;
+  }
   uint8_t m, s, f;
-  lbaToMsf(currentLba_ + 150, m, s, f);
+  lbaToMsf(lba + 150, m, s, f);
   pushResponse(INT_ACKNOWLEDGE, {0x01, 0x01, toBcd(m), toBcd(s), toBcd(f),
                                  toBcd(m), toBcd(s), toBcd(f)});
 }
