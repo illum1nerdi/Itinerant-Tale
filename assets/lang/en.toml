@@ -96,6 +96,12 @@ ratio_2_2 = "2 lit + 2 black"
 [first_boot]
 title = "FIRST BOOT"
 
+# The first page: a list of languages beside the welcome, which fades through
+# every language in turn (each shown in its own).
+[first_boot.language]
+heading = "Language"
+welcome = "Welcome to Itinerant Tale! Please choose a language."
+
 [first_boot.welcome]
 text = "Welcome. A few choices before the game starts; each one applies at once, and all of them can be changed later in Settings."
 
@@ -201,6 +207,7 @@ hold_time = "Hold time"
 ff_speed = "Fast forward speed"
 touch = "Touch buttons"
 touch_opacity = "Touch opacity"
+language = "Language"
 first_boot = "Run First Boot again"
 back_to_title = "Back to the title"
 sound_mode = "Sound"
@@ -211,6 +218,8 @@ prompt_icons = "Button icons"
 controls = "Controls..."
 
 [settings.value]
+# {lang}: the language the disc picks, by its own name (English, Français, ...).
+lang_auto = "Automatic: {lang}"
 ff_play = "Play"
 ff_mute = "Mute"
 prompts_last = "Last device used"
@@ -279,10 +288,11 @@ ff_speed = "How fast the game runs while fast forward is held: 2x, 3x, 4x or 8x.
 ff_speed_android = "How fast the game runs while fast forward is held: 2x, 3x or 4x."
 touch = "The buttons drawn on the screen. They hide by themselves while a controller is connected."
 touch_opacity = "How solid the on-screen buttons look."
+language = "The language of the port's own menus and messages. Automatic follows the disc: a French, German or Japanese disc shows its own language, the others English. The game's own text stays the disc's. Applies at once."
+lang_machine = "{lang} is a machine translation, not yet checked by a native speaker."
 first_boot = "Shows the First Boot setup pages again, from the first one."
 back_to_title = "Closes Settings. Every change is already saved."
 
-# --- Debug menu (debug mode only) --------------------------------------------
 sound_mode = "The game's own sound setting: stereo or mono. It is saved with your game."
 vibration = "The game's own vibration setting: on or off. It is saved with your game."
 rumble_strength = "How hard your controller rumbles when the game vibrates. Off silences the controller; the game's Vibration setting is separate."
@@ -388,6 +398,7 @@ bug_report = "bug reports"
 debug_menu = "the debug menu"
 clear = "clearing a binding"
 
+# --- Debug menu (debug mode only) --------------------------------------------
 [debug]
 title = "DEBUG"
 

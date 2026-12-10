@@ -68,7 +68,31 @@ int textWidth(std::string_view text);
 /// Unknown characters draw as nothing (a space's width). Returns the width.
 int drawText(Canvas &c, int x, int y, std::string_view text, Rgb color);
 /// Splits `text` into lines no wider than `maxW` (at spaces; '\n' breaks).
+/// Japanese, which has no spaces, breaks between any two kana or kanji,
+/// keeping closing punctuation (、。」 small kana ...) off the start of a line
+/// and opening brackets off its end.
 std::vector<std::string> wrapText(std::string_view text, int maxW);
+
+// --- Japanese glyphs -------------------------------------------------------
+
+/// One kana or kanji: 10 x 11 pixels (ascent 9, descent 2), rows top first,
+/// bit 9 the leftmost pixel. Drawn from one row above the Latin cap line, on
+/// a 10 px pitch.
+struct CjkGlyph {
+  std::array<uint16_t, 11> rows{};
+};
+constexpr int kCjkW = 10, kCjkH = 11;
+/// Replaces the kana and kanji the menus draw (a Japanese disc's own font,
+/// built at runtime into game_assets/); an empty table goes back to the
+/// bundled M+ BITMAP FONTS 10-dot font. `source` names it for logs and tests.
+void setCjkGlyphs(std::map<char32_t, CjkGlyph> glyphs, std::string source);
+/// "bundled" or the source given to setCjkGlyphs.
+std::string cjkGlyphSource();
+/// True when the menu font (Latin, accents or the Japanese glyphs) draws `cp`.
+bool hasGlyph(char32_t cp);
+/// The bundled table's text form (third_party/fonts/mplus/mplus_j10r.txt):
+/// "<hex code point> <11 rows of hex>" per line, '#' comments.
+std::map<char32_t, CjkGlyph> parseCjkTable(std::string_view text);
 
 // Text colours, after the game's: light parchment white, a dim grey for
 // what can't be chosen, a gold for headings, an amber for the asterisk.

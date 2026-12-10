@@ -90,6 +90,63 @@ TEST(MenuText, AccentedLatinHasGlyphsAndNarrowWidths) {
   EXPECT_EQ(textWidth("\xF0\x9F\x98\x80"), 3); // not in the font: a space's width
 }
 
+TEST(MenuText, JapaneseHasGlyphsOnATenPixelPitch) {
+  // The bundled M+ 10-dot font: kana, kanji and full-width punctuation.
+  for (const char32_t cp : {U'あ', U'ア', U'語', U'設', U'。', U'、', U'ー', U'！'})
+    EXPECT_TRUE(hasGlyph(cp)) << static_cast<uint32_t>(cp);
+  EXPECT_FALSE(hasGlyph(U'\U0001F600'));
+  EXPECT_EQ(textWidth("日本語"), 3 * kCjkW - 1);
+  Canvas c;
+  c.clear({0, 0, 0});
+  drawText(c, 4, 10, "語", kTextColor);
+  bool any = false;
+  for (int y = 0; y < 30 && !any; ++y)
+    for (int x = 0; x < 20 && !any; ++x)
+      any = c.at(x, y).r > 100;
+  EXPECT_TRUE(any);
+}
+
+TEST(MenuText, ADiscFontReplacesTheBundledOneAndGoesBack) {
+  ASSERT_EQ(cjkGlyphSource(), "bundled");
+  const auto table = parseCjkTable("# test\n3042 3ff 0 0 0 0 0 0 0 0 0 0\n");
+  ASSERT_EQ(table.size(), 1u);
+  EXPECT_EQ(table.at(U'あ').rows[0], 0x3ff);
+  setCjkGlyphs(table, "disc");
+  EXPECT_EQ(cjkGlyphSource(), "disc");
+  EXPECT_TRUE(hasGlyph(U'あ'));
+  EXPECT_FALSE(hasGlyph(U'語')); // only what the disc's font has
+  Canvas c;
+  c.clear({0, 0, 0});
+  drawText(c, 4, 10, "あ", kTextColor);
+  int lit = 0; // the one full top row, nothing else
+  for (int y = 0; y < 30; ++y)
+    for (int x = 0; x < 20; ++x)
+      lit += c.at(x, y).r > 100;
+  EXPECT_EQ(lit, 10);
+  setCjkGlyphs({}, "");
+  EXPECT_EQ(cjkGlyphSource(), "bundled");
+  EXPECT_TRUE(hasGlyph(U'語'));
+}
+
+TEST(MenuText, JapaneseWrapsBetweenCharactersButNotBeforeClosingMarks) {
+  const std::string text = "ようこそ。ゲームを始める前に、いくつか選んでください。";
+  for (int chars = 3; chars <= 12; ++chars) {
+    const int maxW = chars * kCjkW;
+    const auto lines = wrapText(text, maxW);
+    std::string joined;
+    for (const auto &l : lines) {
+      EXPECT_LE(textWidth(l), maxW + kCjkW) << l; // kinsoku may hang one mark
+      EXPECT_NE(l.rfind("。", 0), 0u) << "line starts with 。: " << l;
+      EXPECT_NE(l.rfind("、", 0), 0u) << "line starts with 、: " << l;
+      joined += l;
+    }
+    EXPECT_EQ(joined, text); // nothing lost or added
+  }
+  // Latin words inside Japanese still break at spaces only.
+  for (const auto &l : wrapText("Itinerant Taleへようこそ", 9 * kCjkW))
+    EXPECT_NE(l, "Itinera");
+}
+
 // Every First Boot and Settings screen, in every language, fits its panels:
 // no header into its page number, no label into its value, no text past the
 // body window, no prompt bar wider than the screen.
@@ -245,7 +302,13 @@ TEST(MenuView, DrawsWithoutTouchingOutsideTheCanvas) {
 }
 
 namespace {
-FirstBootMenu fresh() { return FirstBootMenu(FirstBootChoices{}); }
+// A First Boot menu past its first page (Language: Confirm keeps English).
+FirstBootMenu pastLanguage(FirstBootChoices init) {
+  FirstBootMenu m(init);
+  m.handle(Action::Confirm);
+  return m;
+}
+FirstBootMenu fresh() { return pastLanguage(FirstBootChoices{}); }
 } // namespace
 
 namespace {
@@ -263,23 +326,95 @@ void toFilter(FirstBootMenu &m) {
 }
 } // namespace
 
-TEST(FirstBoot, TheFlowIsFourPagesInOrder) {
+TEST(FirstBoot, TheFlowIsFivePagesInOrder) {
+  FirstBootMenu first(FirstBootChoices{});
+  EXPECT_EQ(first.pageCount(), 5);
+  EXPECT_EQ(first.page(), Page::Language);
+  EXPECT_EQ(first.pageNumber(), 1);
   auto m = fresh();
-  EXPECT_EQ(m.pageCount(), 4);
   EXPECT_EQ(m.page(), Page::Scaling);
-  EXPECT_EQ(m.pageNumber(), 1);
-  toFilter(m);
   EXPECT_EQ(m.pageNumber(), 2);
+  toFilter(m);
+  EXPECT_EQ(m.pageNumber(), 3);
   goTo(m, 2); // Continue (no curvature row without CRT)
   m.handle(Action::Confirm);
   EXPECT_EQ(m.page(), Page::Chest);
-  EXPECT_EQ(m.pageNumber(), 3);
+  EXPECT_EQ(m.pageNumber(), 4);
   m.handle(Action::Confirm); // Classic
   EXPECT_EQ(m.page(), Page::Calibration);
-  EXPECT_EQ(m.pageNumber(), 4);
+  EXPECT_EQ(m.pageNumber(), 5);
   EXPECT_EQ(m.pageNumber(), m.pageCount());
   m.handle(Action::Back);
   EXPECT_EQ(m.page(), Page::Chest);
+}
+
+// The first page: every language by its own name, the one in use marked and
+// under the cursor; moving previews it (live), Confirm picks it and goes on.
+// Back on the next page returns here; Back here does nothing.
+TEST(FirstBoot, LanguagePageListsEveryLanguageAndPicksOne) {
+  FirstBootChoices init;
+  init.language = "de";
+  FirstBootMenu m(init);
+  ASSERT_EQ(m.page(), Page::Language);
+  const auto codes = ps1::ui::strings::languages();
+  View v = m.view({}, nullptr, "");
+  ASSERT_EQ(v.rows.size(), codes.size());
+  EXPECT_EQ(v.rows[0].label, "English");
+  int de = -1;
+  for (int i = 0; i < static_cast<int>(codes.size()); ++i)
+    if (codes[i] == "de")
+      de = i;
+  ASSERT_GE(de, 0);
+  EXPECT_EQ(v.rows[de].label, "Deutsch");
+  EXPECT_TRUE(v.rows[de].marked);
+  EXPECT_EQ(m.cursor(), de);
+  EXPECT_TRUE(static_cast<bool>(v.preview));
+  m.handle(Action::Back);
+  EXPECT_EQ(m.page(), Page::Language);
+  m.handle(Action::Up);
+  EXPECT_EQ(m.live().language, codes[de - 1]);
+  EXPECT_EQ(m.chosen().language, "de"); // only previewed
+  m.handle(Action::Confirm);
+  EXPECT_EQ(m.chosen().language, codes[de - 1]);
+  EXPECT_TRUE(m.takeSaveRequest());
+  EXPECT_EQ(m.page(), Page::Scaling);
+  m.handle(Action::Back);
+  EXPECT_EQ(m.page(), Page::Language);
+  EXPECT_EQ(m.cursor(), de - 1);
+}
+
+// The welcome phrase: each language in turn, fading in and out, the full
+// cycle covering every language once.
+TEST(FirstBoot, WelcomeFadesThroughEveryLanguage) {
+  using FB = FirstBootMenu;
+  const auto codes = ps1::ui::strings::languages();
+  EXPECT_EQ(FB::welcomeAt(0).first, codes[0]);
+  EXPECT_EQ(FB::welcomeAt(0).second, 0);
+  EXPECT_EQ(FB::welcomeAt(FB::kWelcomeTicks / 2).second, 256);
+  EXPECT_GT(FB::welcomeAt(FB::kWelcomeFade / 2).second, 0);
+  EXPECT_LT(FB::welcomeAt(FB::kWelcomeFade / 2).second, 256);
+  EXPECT_LT(FB::welcomeAt(FB::kWelcomeTicks - 2).second, 64);
+  for (size_t i = 0; i < codes.size(); ++i)
+    EXPECT_EQ(FB::welcomeAt(static_cast<uint32_t>(i) * FB::kWelcomeTicks + 60).first, codes[i]);
+  EXPECT_EQ(FB::welcomeAt(static_cast<uint32_t>(codes.size()) * FB::kWelcomeTicks).first, codes[0]);
+  // The phrase itself, in each language whatever is active.
+  EXPECT_EQ(ps1::ui::strings::textIn("en", "first_boot.language.welcome"),
+            "Welcome to Itinerant Tale! Please choose a language.");
+  for (const auto &code : codes)
+    EXPECT_FALSE(ps1::ui::strings::textIn(code, "first_boot.language.welcome").empty());
+  EXPECT_NE(ps1::ui::strings::textIn("de", "first_boot.language.welcome"),
+            ps1::ui::strings::textIn("en", "first_boot.language.welcome"));
+  EXPECT_EQ(ps1::ui::strings::language(), "en"); // nothing switched
+  // Drawn: the preview at full opacity differs from one at none.
+  FirstBootMenu m(FirstBootChoices{});
+  Canvas a, b;
+  a.clear({0, 0, 0});
+  b.clear({0, 0, 0});
+  m.setClock(0);
+  m.view({}, nullptr, "").preview(a, 8, 40, 172, 84);
+  m.setClock(FB::kWelcomeTicks / 2);
+  m.view({}, nullptr, "").preview(b, 8, 40, 172, 84);
+  EXPECT_NE(a.rgb, b.rgb);
 }
 
 TEST(FirstBoot, ScalingPageCarriesTheWelcomeLine) {
@@ -309,7 +444,7 @@ TEST(FirstBoot, ScalingPageCarriesTheWelcomeLine) {
   EXPECT_EQ(m.live().scaling, ps1::gpu::Scaling::Integer);
   FirstBootChoices init;
   init.scaling = ps1::gpu::Scaling::Fit;
-  EXPECT_EQ(FirstBootMenu(init).view({}, nullptr, "").rows[0].value, tr("video.scaling.fill"));
+  EXPECT_EQ(pastLanguage(init).view({}, nullptr, "").rows[0].value, tr("video.scaling.fill"));
   EXPECT_EQ(m.page(), Page::Scaling); // a picker never advances
 }
 
@@ -536,7 +671,7 @@ TEST(FirstBoot, DroppedPagesKeepTheirChoices) {
   init.windowMode = ps1::gpu::WindowMode::Windowed;
   init.confirmModern = false;
   init.volumePercent = 70;
-  FirstBootMenu m(init);
+  FirstBootMenu m = pastLanguage(init);
   toFilter(m);
   goTo(m, 2);
   m.handle(Action::Confirm);
@@ -550,9 +685,9 @@ TEST(FirstBoot, DroppedPagesKeepTheirChoices) {
 }
 
 TEST(FirstBoot, BackOnTheFirstPageStays) {
-  auto m = fresh();
+  FirstBootMenu m(FirstBootChoices{});
   m.handle(Action::Back);
-  EXPECT_EQ(m.page(), Page::Scaling);
+  EXPECT_EQ(m.page(), Page::Language);
   EXPECT_FALSE(m.finished());
 }
 
@@ -563,10 +698,15 @@ TEST(FirstBoot, PromptsUseTheGivenIcons) {
   icons.back = "face_right";
   icons.left = "dpad_left";
   icons.right = "dpad_right";
+  FirstBootMenu lang(FirstBootChoices{});
+  const View top = lang.view(icons, nullptr, "playstation");
+  ASSERT_EQ(top.prompts.size(), 1u); // Select; no Back on the first page
+  EXPECT_EQ(top.prompts[0].icons[0], "face_bottom");
   const View first = m.view(icons, nullptr, "playstation");
-  ASSERT_EQ(first.prompts.size(), 2u); // Change, Next; no Back on the first page
+  ASSERT_EQ(first.prompts.size(), 3u); // Change, Next, Back (to the language page)
   EXPECT_EQ(first.prompts[0].icons[0], "dpad_left");
   EXPECT_EQ(first.prompts[1].icons[0], "face_bottom");
+  EXPECT_EQ(first.prompts[2].icons[0], "face_right");
   goTo(m, 2);
   m.handle(Action::Confirm);
   const View second = m.view(icons, nullptr, "playstation");
@@ -1152,6 +1292,7 @@ TEST(SettingsMenu, SystemRunsFirstBootAndBacksOut) {
   SettingsMenu m(PortSettings{}, SettingsContext{});
   m.handle(Action::PrevPage);
   ASSERT_EQ(m.category(), Cat::System);
+  m.handle(Action::Down); // past Language
   m.handle(Action::Confirm);
   EXPECT_TRUE(m.takeFirstBootRequest());
   EXPECT_FALSE(m.takeFirstBootRequest());
@@ -1159,6 +1300,43 @@ TEST(SettingsMenu, SystemRunsFirstBootAndBacksOut) {
   m.handle(Action::Down);
   m.handle(Action::Confirm);
   EXPECT_TRUE(m.finished());
+}
+
+// Language (System, first row): Automatic (names the disc's language), then
+// every embedded language by its own name; not past the ends.
+TEST(SettingsMenu, LanguageRowStepsFromAutomaticThroughEveryLanguage) {
+  SettingsContext ctx;
+  ctx.discLanguage = "fr";
+  SettingsMenu m(PortSettings{}, ctx);
+  m.handle(Action::PrevPage);
+  ASSERT_EQ(m.category(), Cat::System);
+  ASSERT_EQ(m.items().front(), Item::Language);
+  EXPECT_EQ(m.values().language, "");
+  View v = m.view({});
+  EXPECT_EQ(v.rows[0].label, "Language");
+  EXPECT_EQ(v.rows[0].value, "Automatic: Fran\xC3\xA7" "ais");
+  EXPECT_FALSE(v.rows[0].canLeft);
+  EXPECT_TRUE(v.rows[0].canRight);
+  // French is still a machine translation: the help says so; English not.
+  EXPECT_NE(v.footnote.find("Fran\xC3\xA7" "ais is a machine translation"), std::string::npos)
+      << v.footnote;
+  m.handle(Action::Right);
+  EXPECT_EQ(m.values().language, "en");
+  EXPECT_EQ(m.view({}).rows[0].value, "English");
+  EXPECT_EQ(m.view({}).footnote.find("machine"), std::string::npos);
+  const auto langs = ps1::ui::strings::languages();
+  for (size_t i = 1; i < langs.size(); ++i)
+    m.handle(Action::Right);
+  EXPECT_EQ(m.values().language, langs.back());
+  EXPECT_FALSE(m.view({}).rows[0].canRight);
+  m.handle(Action::Right); // the end: stays
+  EXPECT_EQ(m.values().language, langs.back());
+  for (size_t i = 0; i < langs.size() + 2; ++i)
+    m.handle(Action::Left);
+  EXPECT_EQ(m.values().language, ""); // back to Automatic
+  EXPECT_EQ(ps1::ui::strings::languageName("de"), "Deutsch");
+  EXPECT_EQ(ps1::ui::strings::languageName("es"), "Espa\xC3\xB1ol");
+  EXPECT_EQ(ps1::ui::strings::languageName("xx"), "xx");
 }
 
 TEST(SettingsMenu, EveryCategoryDraws) {
@@ -1648,7 +1826,7 @@ TEST(FirstBoot, RowsFitBesideTheStills) {
   for (int aspect : {0, 3}) {
     FirstBootChoices init;
     init.aspect = aspect;
-    FirstBootMenu m(init);
+    FirstBootMenu m = pastLanguage(init);
     m.setStills(&stills);
     m.setActiveAspect(0);
     for (int step = 0; step < 6 && !m.finished(); ++step) {
