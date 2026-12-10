@@ -512,6 +512,8 @@ bool parseRoom(const uint8_t *g, size_t len, Room &out, bool withGroups) {
     return false;
   size_t p = 4 + 64 * static_cast<size_t>(ng);
   out.groups = ng;
+  if (withGroups)
+    out.glow.assign(ng, 0);
   auto addGroup = [&](uint64_t key, uint32_t gi) {
     auto &v = out.groupOf[key];
     if (v.empty() || v.back() != gi)
@@ -524,6 +526,7 @@ bool parseRoom(const uint8_t *g, size_t len, Room &out, bool withGroups) {
     if (nt > 65536 || nq > 65536)
       return false;
     p += 8;
+    uint32_t opaque = 0;
     for (uint32_t k = 0; k < nt + nq; ++k) {
       const bool quad = k >= nt;
       const size_t n = quad ? 40 : 32;
@@ -551,7 +554,10 @@ bool parseRoom(const uint8_t *g, size_t len, Room &out, bool withGroups) {
           }
       p += n;
       ++out.polys;
+      opaque += !(g[p - n + 15] & 2);
     }
+    if (withGroups)
+      out.glow[gi] = nt + nq && !opaque;
   }
   if (!out.polys)
     return false; // (a section with no polygons: nothing to replace)
