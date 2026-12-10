@@ -74,6 +74,18 @@ file(WRITE "${PS1_CJK_CPP}.tmp"
     "extern const unsigned long kEmbeddedCjkFontSize = sizeof(kEmbeddedCjkFont) - 1;\n")
 file(COPY_FILE "${PS1_CJK_CPP}.tmp" "${PS1_CJK_CPP}" ONLY_IF_DIFFERENT)
 
+# Which character each glyph of the Japanese disc's font is
+# (configs/jp_text_codes.txt: codes and characters only, no glyph data).
+set(PS1_JP_CODES "${CMAKE_CURRENT_SOURCE_DIR}/../../configs/jp_text_codes.txt")
+set(PS1_JP_CODES_CPP "${CMAKE_CURRENT_BINARY_DIR}/jp_text_codes_embedded.cpp")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${PS1_JP_CODES}")
+file(READ "${PS1_JP_CODES}" PS1_JP_CODES_HEX HEX)
+string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," PS1_JP_CODES_HEX "${PS1_JP_CODES_HEX}")
+file(WRITE "${PS1_JP_CODES_CPP}.tmp"
+    "extern const unsigned char kEmbeddedJpTextCodes[] = {${PS1_JP_CODES_HEX}0};\n"
+    "extern const unsigned long kEmbeddedJpTextCodesSize = sizeof(kEmbeddedJpTextCodes) - 1;\n")
+file(COPY_FILE "${PS1_JP_CODES_CPP}.tmp" "${PS1_JP_CODES_CPP}" ONLY_IF_DIFFERENT)
+
 # Disc images (every format), ISO 9660 and dump verification.  No SDL, so
 # command-line tools can use it.
 add_library(ps1Disc_lib STATIC
@@ -81,6 +93,7 @@ add_library(ps1Disc_lib STATIC
     ${PS1_STRINGS_CPP}
     ${PS1_LANG_CPP}
     ${PS1_CJK_CPP}
+    ${PS1_JP_CODES_CPP}
     src/cdrom/cue_parser.cpp
     src/cdrom/bin_reader.cpp
     src/cdrom/iso9660.cpp
@@ -168,6 +181,7 @@ add_library(ps1Runtime_lib STATIC
     src/config.cpp
     src/release.cpp
     src/ui/menu.cpp
+    src/ui/jp_disc_font.cpp
     src/ui/first_boot.cpp
     src/ui/first_boot_stills.cpp
     src/ui/game_files_page.cpp

@@ -75,6 +75,7 @@
 #include <runtime/ui/first_boot.h>
 #include <runtime/release.h>
 #include <runtime/ui/strings.h>
+#include <runtime/ui/jp_disc_font.h>
 #include <runtime/ui/game_files_page.h>
 #include <runtime/ui/native_file_dialog.h>
 #if defined(__ANDROID__)
@@ -5387,6 +5388,9 @@ int main(int argc, char *argv[]) {
     if (!serial.empty())
       fmt::print("[release] {} {} ({}, {}, {}){}\n", serial, rel.id, rel.name, rel.video,
                  rel.language, rel.base ? "" : "; interpreter, ported addresses only");
+    // The Japanese disc: the menus draw kana and kanji in the disc's own font.
+    if (rel.id == "jp")
+      ps1::ui::useJpDiscFont(fs);
     {
       // LibCrypt (PAL): which sectors' subchannel Q a pressed disc has altered,
       // from an .sbi beside the image or the release's known key.

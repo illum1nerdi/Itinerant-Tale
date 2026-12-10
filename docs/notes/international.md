@@ -329,3 +329,24 @@ Items 1–6 need no new discs and can start now.
    - Or must host text in Japanese also look like the game's own font, which would mean drawing it from the disc?
 5. **Native reviewers:** do you have any for ja/fr/it/de/es? Until then, should machine translations be shown with a "(machine translation)" tag, or hidden?
 6. **Debug menu:** translate it too, or keep it English as a developer tool?
+
+## 8. Status (2026-12-10)
+
+- **PAL discs:** LibCrypt is emulated (`docs/notes/libcrypt.md`). EU, FR and DE
+  go from the title through NOW LOADING into the opening scene (screenshots:
+  the opening dialogue in English, French and German).
+- **JP disc:** New Game plays the opening. Its text font is
+  `BATTLE/SYSTEM.DAT` section 7: 12x11 glyphs, two 2-bit planes per 4-bit
+  texel, 21 per row; code = (block << 9) | cell, block = page * 2 + plane,
+  pages uploaded at VRAM (832,0), (896,0) and (960,66), so blocks 4-5 start at
+  cell 126. `MENU/FONT14.BIN` is the same glyphs at 14x14 (name entry only).
+  Strings: a byte below 0xE5 is a code; 0xEC-0xF7 + n gives ((b - 0xEC) << 8) | n;
+  0xE7 ends a string; 0xF8-0xFF take one argument. The glyph order is the
+  game's own (kana in its own order, kanji roughly by stroke count), with no
+  JIS table on the disc, so `configs/jp_text_codes.txt` (2,011 codes, read by
+  hand off contact sheets; `tools/make_jp_font_map.py` draws them) names each
+  glyph. With a JP disc the port's menus draw kana and kanji from the disc's
+  font (`runtime/ui/jp_disc_font.h`), the bundled M+ font for the rest.
+- **Not yet:** 50 Hz PAL timing, a save and reload on each non-US disc, and the
+  US-only extras (chest, save list, forest map, warp, debug tools) on the
+  other releases.

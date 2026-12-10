@@ -32,6 +32,7 @@ add_executable(ps1Runtime_tests
     runtime/test_virtual_fs.cpp
     runtime/test_disc_image.cpp
     runtime/test_libcrypt.cpp
+    runtime/test_jp_disc_font.cpp
     runtime/test_heap.cpp
     runtime/test_event_system.cpp
     runtime/test_file_io.cpp
