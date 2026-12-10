@@ -2,6 +2,7 @@
 // here (an ISO 9660 file system with a SYSTEM.CNF, a boot EXE and a few
 // XA Form 2 sectors).  No game data.
 
+#include "test_env.h"
 #include "runtime/cdrom/cd_sector.h"
 #include "runtime/cdrom/disc_image.h"
 #include "runtime/cdrom/disc_verify.h"
@@ -747,6 +748,134 @@ TEST_F(DiscImageTest, ChdReadsTracksAndSectors) {
   ASSERT_EQ(img->tracks().size(), 1u);
   EXPECT_EQ(img->getTotalSectors(), kSectors);
   expectSameSectors(*img);
+}
+
+// --- CHD read-ahead ---------------------------------------------------------
+
+namespace {
+
+// A large synthetic disc (every sector distinct), 8 frames per hunk.
+std::vector<Raw> bigDisc(uint32_t n) {
+  std::vector<Raw> d(n);
+  uint32_t x = 12345;
+  for (uint32_t i = 0; i < n; ++i)
+    for (auto &b : d[i]) {
+      x = x * 1664525u + 1013904223u;
+      b = uint8_t(x >> 24);
+    }
+  return d;
+}
+
+void setCdThread(const char *v) {
+  if (*v)
+    setenv("PS1_CD_THREAD", v, 1);
+  else
+    unsetenv("PS1_CD_THREAD");
+  unsetenv("PS1_CD_SLOTS");
+}
+
+} // namespace
+
+TEST_F(DiscImageTest, ChdReadAheadHitsOnSequentialReads) {
+  setCdThread("");
+  const auto big = bigDisc(400); // 50 hunks
+  auto img = open(write("big.chd", makeChd(big)));
+  ASSERT_TRUE(img);
+  for (uint32_t lba = 0; lba < 400; ++lba) {
+    auto s = img->readSector(lba);
+    ASSERT_TRUE(s) << lba;
+    ASSERT_EQ(std::memcmp(s->raw, big[lba].data(), 2352), 0) << lba;
+  }
+  const auto st = img->readAheadStats();
+  EXPECT_EQ(st.misses, 1u);  // hunk 0
+  EXPECT_EQ(st.hits, 49u);   // every later hunk came from the prefetch
+  EXPECT_EQ(st.prefetched, 49u);
+}
+
+TEST_F(DiscImageTest, ChdSeekFallsBackToSynchronousRead) {
+  setCdThread("");
+  const auto big = bigDisc(400);
+  auto img = open(write("big.chd", makeChd(big)));
+  ASSERT_TRUE(img);
+  for (uint32_t lba : {0u, 8u, 300u, 16u, 17u, 399u, 3u}) {
+    auto s = img->readSector(lba);
+    ASSERT_TRUE(s) << lba;
+    EXPECT_EQ(std::memcmp(s->raw, big[lba].data(), 2352), 0) << lba;
+  }
+  const auto st = img->readAheadStats();
+  EXPECT_EQ(st.hits, 2u);   // hunk 1 after 0, and hunk 2 (still prefetched across the seek)
+  EXPECT_EQ(st.misses, 4u); // hunk 0, three seeks (the last evicted hunk 0 from the 4 slots)
+}
+
+// The guest alternates two streams a few hunks apart; a one-hunk cache
+// re-decoded on every read.  Each hunk is decoded once, from the prefetch.
+TEST_F(DiscImageTest, ChdInterleavedStreamsDecodeEachHunkOnce) {
+  setCdThread("");
+  const auto big = bigDisc(400);
+  auto img = open(write("big.chd", makeChd(big)));
+  ASSERT_TRUE(img);
+  for (uint32_t i = 0; i < 300; ++i)
+    for (uint32_t lba : {i, i + 16}) {
+      auto s = img->readSector(lba);
+      ASSERT_TRUE(s) << lba;
+      ASSERT_EQ(std::memcmp(s->raw, big[lba].data(), 2352), 0) << lba;
+    }
+  const auto st = img->readAheadStats();
+  EXPECT_LE(st.misses, 4u); // the start of each stream, at most
+  EXPECT_GE(st.hits, 35u);
+}
+
+TEST_F(DiscImageTest, ChdThreadedAndInlineReturnIdenticalBytes) {
+  const auto big = bigDisc(400);
+  const auto path = write("big.chd", makeChd(big));
+  setCdThread("0");
+  auto inl = open(path);
+  setCdThread("");
+  auto thr = open(path);
+  setCdThread("");
+  ASSERT_TRUE(inl);
+  ASSERT_TRUE(thr);
+  EXPECT_EQ(inl->readAheadStats().prefetched, 0u);
+  std::vector<uint32_t> order;
+  for (uint32_t i = 0; i < 400; ++i)
+    order.push_back(i);
+  for (int pass = 0; pass < 2; ++pass) {
+    for (uint32_t lba : order) {
+      auto a = inl->readSector(lba), b = thr->readSector(lba);
+      ASSERT_TRUE(a && b) << lba;
+      ASSERT_EQ(std::memcmp(a->raw, b->raw, 2352), 0) << "lba " << lba;
+      ASSERT_EQ(std::memcmp(a->raw, big[lba].data(), 2352), 0) << "lba " << lba;
+    }
+    // Second pass: pseudo-random order, with runs.
+    uint32_t x = 99;
+    for (auto &v : order) {
+      x = x * 1664525u + 1013904223u;
+      v = (x >> 8) % 400;
+    }
+  }
+  EXPECT_EQ(bool(inl->readSector(400)), bool(thr->readSector(400)));
+}
+
+TEST_F(DiscImageTest, ChdReadAheadShutsDownWithWorkInFlight) {
+  setCdThread("");
+  const auto big = bigDisc(400);
+  const auto path = write("big.chd", makeChd(big));
+  for (int i = 0; i < 100; ++i) {
+    auto img = open(path);
+    ASSERT_TRUE(img);
+    ASSERT_TRUE(img->readSector(uint32_t(i % 49) * 8)); // posts a prefetch
+    if (i % 3 == 0)
+      ASSERT_TRUE(img->readSector(uint32_t(i % 49) * 8 + 8)); // consume it, post the next
+    img.reset(); // joins the worker with a decode pending or just done
+  }
+  // And a disc swap: a second image opened over the same file while the
+  // first is torn down.
+  auto a = open(path);
+  ASSERT_TRUE(a->readSector(0));
+  auto b = open(path);
+  a.reset();
+  ASSERT_TRUE(b->readSector(0));
+  EXPECT_EQ(std::memcmp(b->readSector(1)->raw, big[1].data(), 2352), 0);
 }
 
 // Track metadata fields used to be scanned into 64-byte buffers (a long
