@@ -1,0 +1,65 @@
+name: linux
+
+# Builds the Linux desktop version without any game data, runs the unit tests
+# and packages the portable tar.gz and the AppImage (docs/linux.md). The
+# packages are uploaded as workflow artifacts for testing (Steam Deck); the
+# public ones come from release.yml.
+#
+# Ubuntu 22.04 (glibc 2.35) so the packages run on older distros and SteamOS.
+# SDL2 is built from source (tools/android.py fetch) and shipped beside the
+# executable: SDL dlopens X11, Wayland, PipeWire/PulseAudio/ALSA and udev, so
+# their -dev packages below only decide which backends get compiled in.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: linux-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    env:
+      CC: gcc-12
+      CXX: g++-12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc-12 g++-12 cmake ninja-build pkg-config glslang-tools file \
+            libgl-dev libegl-dev libgles-dev libdrm-dev libgbm-dev \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev \
+            libxi-dev libxss-dev libxkbcommon-dev \
+            libwayland-dev wayland-protocols libdecor-0-dev \
+            libpulse-dev libasound2-dev libpipewire-0.3-dev \
+            libudev-dev libdbus-1-dev libibus-1.0-dev
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Fetch SDL2 source
+        run: python -I tools/android.py fetch
+      - name: Configure
+        run: >-
+          cmake -S . -B build/linux-release -G Ninja -DCMAKE_BUILD_TYPE=Release
+          -DIT_SDL2_SOURCE_DIR="$PWD/android/third_party/SDL2"
+          -DPS1RECOMP_BUILD_TESTS=ON
+      - name: Build
+        run: cmake --build build/linux-release -j "$(nproc)"
+      - name: Unit tests
+        run: ctest --test-dir build/linux-release -j "$(nproc)" --output-on-failure
+      - name: Package (tar.gz + AppImage)
+        run: python -I tools/package_release.py linux --no-build --appimage --version "ci-${GITHUB_SHA::10}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-x86_64
+          path: |
+            dist/*-linux-x86_64.tar.gz
+            dist/*-x86_64.AppImage

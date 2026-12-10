@@ -1,6 +1,6 @@
 name: release
 
-# Builds the two public packages WITHOUT any game data and attaches them to a
+# Builds the public packages (Windows, Android, Linux) WITHOUT any game data and attaches them to a
 # DRAFT release for a human to review and publish (docs/releasing.md).
 # Never runs on push. Trigger: a manually started run, or pushing a v* tag.
 #
@@ -112,8 +112,47 @@ jobs:
           name: android
           path: dist/*-android.apk
 
+  linux:
+    needs: guard
+    runs-on: ubuntu-22.04 # glibc 2.35: older distros and SteamOS (docs/linux.md)
+    env:
+      CC: gcc-12
+      CXX: g++-12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Install build dependencies (same list as linux.yml)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc-12 g++-12 cmake ninja-build pkg-config glslang-tools file \
+            libgl-dev libegl-dev libgles-dev libdrm-dev libgbm-dev \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev \
+            libxi-dev libxss-dev libxkbcommon-dev \
+            libwayland-dev wayland-protocols libdecor-0-dev \
+            libpulse-dev libasound2-dev libpipewire-0.3-dev \
+            libudev-dev libdbus-1-dev libibus-1.0-dev
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Version
+        id: v
+        run: |
+          V="${{ github.event.inputs.version }}"
+          if [ -z "$V" ]; then V="${GITHUB_REF_NAME#v}"; fi
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+      - name: Package
+        run: python -I tools/package_release.py linux --appimage --version "${{ steps.v.outputs.version }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: |
+            dist/*-linux-x86_64.tar.gz
+            dist/*-x86_64.AppImage
+
   draft-release:
-    needs: [windows, android]
+    needs: [windows, android, linux]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -128,4 +167,4 @@ jobs:
           if [ -z "$V" ]; then V="${GITHUB_REF_NAME#v}"; fi
           gh release create "v$V" dist/* --repo "$GITHUB_REPOSITORY" --draft \
             --title "Itinerant Tale $V" \
-            --notes "Interpreter-only builds: no game code and no game data inside. You need your own US Vagrant Story disc image (see README.txt in the Windows package, or the first-launch picker on Android)."
+            --notes "Interpreter-only builds: no game code and no game data inside. You need your own US Vagrant Story disc image (see README.txt in the Windows and Linux packages, or the first-launch picker on Android)."

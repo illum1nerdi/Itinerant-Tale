@@ -350,10 +350,13 @@ Order matters here. Reach gameplay first, then do controller support **before an
   - Post-process looks (CRT, scanlines) are the separate "Screen filters" item in Phase 3.
   - *Done when:* the known cases match a reference frame, and a pass through the opening, the first fight and the menus shows no effect that differs from the reference.
 
-- [ ] **ON HOLD (user, 2026-12-09): don't start, continue or dispatch any part of it until the user says otherwise.** **Linux desktop build (user question, 2026-12-09).** Today only Windows and Android are built (release.yml); the Android build already covers the POSIX paths.
-  - **Build:** a desktop Linux CMake target (SDL2, Vulkan with the GL fallback), fix what breaks.
-  - **Test:** WSL Ubuntu on the user's PC (installed): unit tests and the full regress against the local disc via `/mnt/c`; WSLg gives a window and OpenGL, Vulkan may only fall back to GL there. The user runs the package install once (sudo): `build-essential cmake ninja-build git pkg-config libsdl2-dev libvulkan-dev mesa-vulkan-drivers glslang-tools zlib1g-dev` (may grow). Final check on real Linux hardware (a Steam Deck or Linux PC over SSH, or the user's own try).
-  - **Proposed (not yet decided by the user):** package as an AppImage (one file) rather than Flatpak; add an `ubuntu-latest` CI job that builds Linux and runs the unit tests without game data.
+- [ ] **Linux desktop build (user question, 2026-12-09; hold lifted 2026-12-10, goal includes Steam Deck).** Today only Windows and Android are built (release.yml); the Android build already covers the POSIX paths. Guide: `docs/linux.md`.
+  - [x] **Build:** the desktop CMake target builds on Linux (SDL2, Vulkan with the GL fallback). 2026-12-10: one fix (Xlib macros from `SDL_syswm.h`, now Windows-only). GCC 12 and 13.
+  - [x] **Unit tests on Linux:** 2026-12-10, Ubuntu 24.04 container: all pass (ctest 1942 passed, 2 skipped, 2 disabled). `ctest --test-dir <build>` works from the build root.
+  - [x] **Packaging (user goal: Steam Deck):** `tools/package_release.py linux [--appimage]`: portable tar.gz (`play.sh`) and an AppImage (data in `~/.local/share/ItinerantTale`). SDL2 built from source and shipped beside the exe (only libc/libm; X11/Wayland/PipeWire/Pulse/ALSA/udev dlopened), static libstdc++, built on Ubuntu 22.04 (glibc 2.35). 2026-12-10: AppImage starts in Xvfb at 1280x800 and shows First Boot's Game files page.
+  - [x] **CI:** `.github/workflows/linux.yml` builds, runs the unit tests and packages on every push to main and every PR (artifacts: tar.gz + AppImage); release.yml drafts the Linux packages too.
+  - [ ] **Full regress in WSL:** WSL Ubuntu on the user's PC (installed): the full regress against the local disc via `/mnt/c`; WSLg gives a window and OpenGL, Vulkan may only fall back to GL there. Packages: `build-essential cmake ninja-build git pkg-config libsdl2-dev libgl-dev glslang-tools` (docs/linux.md). Lockstep (`PS1_STEP`) FIFOs are POSIX already.
+  - [ ] **Real hardware (Steam Deck):** the AppImage runs the Wine Cellar in Gaming Mode (Gamescope, 1280x800, Steam Input "Gamepad" layout); check frame pacing at 60 Hz, interpreter CPU headroom, suspend/resume, Vulkan on RADV.
   - *Done when:* a Linux build passes the unit tests and the full regress in WSL, an AppImage runs the Wine Cellar on real Linux hardware, and CI builds it on every push.
 
 ## Phase 3: Enhancements
