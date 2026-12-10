@@ -2765,6 +2765,10 @@ template <class Ar> void GPU::stateIo(Ar &a) {
 void GPU::saveState(state::Writer &w) const {
   w.begin("GPU ");
   const_cast<GPU *>(this)->stateIo(w);
+  // Optional tail (older states end before it): which VRAM rectangles are
+  // which textures, so texture packs cover the same after a load.
+  std::vector<texrep::Tracker::Source> src = texSrc_.sources();
+  w.io(src);
   w.end();
 }
 
@@ -2775,13 +2779,25 @@ void GPU::loadState(state::Reader &r) {
     return;
   stateIo(r);
   texUpload_.clear(); // an upload in progress then hashes VRAM
+  std::vector<texrep::Tracker::Source> src;
+  const bool hasSources = r.ok() && r.sectionLeft() > 0;
+  if (hasSources)
+    r.io(src);
   r.end();
   if (!r.ok())
     return;
   // Derived, display-only state: drop it so the display falls back to the 1x
   // VRAM until the game draws again.
   polyLog_.clear();
-  texSrc_.reset(); // textures are known again as the game uploads them
+  // A state from before the tail has no list: textures are then known again
+  // as the game uploads them.
+  texSrc_.reset();
+  if (hasSources) {
+    texSrc_.restore(std::move(src));
+    if (texrep::controller().active())
+      for (const auto &s : texSrc_.sources())
+        texrep::controller().prefetch(s.hash, s.w, s.h);
+  }
   gp0Addr_ = cmdAddr_ = 0;
   hrRetag_ = false;
   primClass_ = 1;

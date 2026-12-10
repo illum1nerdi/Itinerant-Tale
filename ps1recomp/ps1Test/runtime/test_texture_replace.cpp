@@ -3,10 +3,12 @@
 #include "runtime/gpu/gpu.h"
 #include "runtime/gpu/texture_replace.h"
 #include "runtime/gpu/widescreen.h"
+#include "runtime/state_io.h"
 #include <gtest/gtest.h>
 
 #include <algorithm>
 #include <array>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -528,4 +530,50 @@ TEST_F(TextureReplaceTest, PackOrderDecidesWhichWins) {
   c.setPacks({a.string(), b.string()});
   EXPECT_EQ(c.packs().size(), 2u);
   EXPECT_EQ(c.pack(), a.string());
+}
+
+// Save states carry which VRAM rectangles are which textures, so a pack covers
+// the same textures after a load as before it.
+TEST(TextureStateTest, SourcesSurviveStateLoad) {
+  using ps1::gpu::GPU;
+  GPU a;
+  std::vector<uint16_t> t1(16 * 8), t2(8 * 8);
+  for (size_t i = 0; i < t1.size(); ++i)
+    t1[i] = static_cast<uint16_t>(0x1234 + i);
+  for (size_t i = 0; i < t2.size(); ++i)
+    t2[i] = static_cast<uint16_t>(0x4321 + i * 3);
+  a.writeVramWords(320, 0, 16, 8, t1.data());
+  a.writeVramWords(640, 64, 8, 8, t2.data());
+  ASSERT_EQ(a.textureSources().size(), 2u);
+
+  ps1::state::Writer w;
+  a.saveState(w);
+  GPU b;
+  b.writeVramWords(0, 0, 8, 8, t2.data()); // a stale source that the load must replace
+  ps1::state::Reader r(w.data().data(), w.data().size());
+  b.loadState(r);
+  ASSERT_TRUE(r.ok()) << r.error();
+  ASSERT_EQ(b.textureSources().size(), 2u);
+  for (size_t i = 0; i < 2; ++i) {
+    const auto &x = a.textureSources()[i], &y = b.textureSources()[i];
+    EXPECT_EQ(x.x, y.x);
+    EXPECT_EQ(x.y, y.y);
+    EXPECT_EQ(x.w, y.w);
+    EXPECT_EQ(x.h, y.h);
+    EXPECT_EQ(x.hash, y.hash);
+  }
+
+  // A state written before the list existed (its section ends after the
+  // GPU's registers) still loads, with no sources.
+  std::vector<uint8_t> old = w.data();
+  const size_t tail = 4 + a.textureSources().size() * sizeof(ps1::gpu::texrep::Tracker::Source);
+  old.resize(old.size() - tail);
+  const uint32_t len = static_cast<uint32_t>(old.size() - 8);
+  std::memcpy(old.data() + 4, &len, 4);
+  GPU c;
+  c.writeVramWords(0, 0, 8, 8, t2.data());
+  ps1::state::Reader r2(old.data(), old.size());
+  c.loadState(r2);
+  ASSERT_TRUE(r2.ok()) << r2.error();
+  EXPECT_EQ(c.textureSources().size(), 0u);
 }

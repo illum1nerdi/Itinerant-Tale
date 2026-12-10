@@ -78,6 +78,7 @@ public:
     int x, y, w, h; // VRAM words
     uint64_t hash;  // of the words, with the size
   };
+  static_assert(sizeof(Source) == 24, "Source is saved in states as raw bytes");
   void reset();
   /// A new source (an upload or a copy destination) over `vram`.
   /// Sources it covers entirely are dropped; ones it overlaps stay (their
@@ -101,6 +102,11 @@ public:
   /// Bumps whenever the list changes.
   uint32_t generation() const { return gen_; }
   size_t size() const { return src_.size(); }
+  /// The list, oldest first (save states).
+  const std::vector<Source> &sources() const { return src_; }
+  /// Replaces the list with a saved one (a state load). Entries that are not
+  /// inside VRAM are dropped; the list is capped as addHashed caps it.
+  void restore(std::vector<Source> list);
 
 private:
   std::vector<Source> src_;
