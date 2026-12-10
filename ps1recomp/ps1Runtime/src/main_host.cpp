@@ -5355,6 +5355,11 @@ int main(int argc, char *argv[]) {
     {
       // LibCrypt (PAL): which sectors' subchannel Q a pressed disc has altered,
       // from an .sbi beside the image or the release's known key.
+      // GetID's region letter follows the serial (SLES/SCES Europe, SLUS/SCUS America).
+      if (serial.size() > 3 && serial[2] == 'E')
+        cdromCtrl.setRegionLetter('E');
+      else if (serial.size() > 3 && serial[2] == 'U')
+        cdromCtrl.setRegionLetter('A');
       std::string src;
       auto lc = ps1::cdrom::libcrypt::sectorsFor(fs.imagePath(), serial, &src);
       if (!lc.empty()) {

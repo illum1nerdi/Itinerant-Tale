@@ -35,6 +35,20 @@ TEST(LibCrypt, KeyBitsMapToFourSectorsEach) {
   EXPECT_EQ(sectorsForKey(0xFF00).size(), 32u);
 }
 
+TEST(LibCrypt, VagrantStoryEuropeKey) {
+  ASSERT_TRUE(knownKey("SLES-02754"));
+  EXPECT_EQ(*knownKey("SLES-02754"), 0x1FC1);
+  // The protection code's probe 3 (03:14:29) and 15 (03:35:42) are modified,
+  // probe 0 (03:08:05) is not.
+  const auto s = sectorsForKey(0x1FC1);
+  EXPECT_TRUE(s.count(14429) && s.count(14434) && s.count(16017) && s.count(16022));
+  EXPECT_FALSE(s.count(13955));
+  EXPECT_EQ(s.size(), 32u); // 16 on minute 03, 16 backups on minute 09
+  EXPECT_EQ(*knownKey("SLES-02755"), 0x5917); // France
+  EXPECT_EQ(*knownKey("SLES-02756"), 0xE076); // Germany
+  EXPECT_TRUE(sectorsForKey(0xE076).count(13955)); // DE: probe 0 is modified
+}
+
 TEST(LibCrypt, UnknownSerialHasNoKey) {
   EXPECT_FALSE(knownKey("SLUS-01040"));
   EXPECT_TRUE(sectorsFor("does/not/exist.cue", "SLUS-01040", nullptr).empty());

@@ -105,6 +105,8 @@ public:
   // "modified" on a pressed disc. GetlocP skips back over them. Empty: off.
   void setLibCryptSectors(std::set<uint32_t> s) { libcryptSectors_ = std::move(s); }
   size_t libCryptSectorCount() const { return libcryptSectors_.size(); }
+  // GetID's licence string "SCE<letter>" (the disc's region).
+  void setRegionLetter(char c) { regionLetter_ = c; }
   // ~2800 sectors/s at 2x (~1400 at 1x), banked up to kBankSectors.
   static constexpr uint32_t kFastSectorCycles = 12000;
   // A banked sector is due: the host may wake an idle game thread so its
@@ -295,6 +297,7 @@ private:
   uint32_t seekTarget_ = 0;
   uint32_t lastReadLba_ = UINT32_MAX; // last sector read since ReadN/ReadS
   std::set<uint32_t> libcryptSectors_; // sectors whose Q the drive drops
+  char regionLetter_ = 'I'; // GetID's "SCEx": I Japan, A America, E Europe
 
   // Mode
   uint8_t mode_ = 0; // bit7=speed, bit6=XA-ADPCM, bit5=sector size,

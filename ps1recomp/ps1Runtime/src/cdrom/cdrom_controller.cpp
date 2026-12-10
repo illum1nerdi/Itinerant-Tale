@@ -561,6 +561,7 @@ void CdromController::passSectors(int64_t cycles) {
       continue;
     auto sector = vfs_->readSector(currentLba_);
     ++sectorsRead_;
+    lastReadLba_ = currentLba_;
     if (sector && isAdpcmSector(sector->raw)) {
       if (currentLba_ >= xaAheadLba_)
         playXaSector(sector->raw);
@@ -980,6 +981,9 @@ void CdromController::cmdGetLocP() {
   }
   uint8_t m, s, f;
   lbaToMsf(lba + 150, m, s, f);
+  if (s_cdTrace && !libcryptSectors_.empty())
+    fmt::print("[CDTRACE] GetlocP lba={} (head {}, last read {})\n", lba, currentLba_,
+               int64_t(lastReadLba_ == UINT32_MAX ? -1 : int64_t(lastReadLba_)));
   pushResponse(INT_ACKNOWLEDGE, {0x01, 0x01, toBcd(m), toBcd(s), toBcd(f),
                                  toBcd(m), toBcd(s), toBcd(f)});
 }
@@ -1028,8 +1032,10 @@ void CdromController::cmdGetID() {
   // 20,00,53,43,45,49 = "  SCEI"
   hasSecondaryResponse_ = true;
   secondaryResponseDelay_ = 20000;    // Arbitrary mechanical delay
-  secondaryInterrupt_ = INT_DATA_END; // INT5
-  secondaryData_ = {0x02, 0x00, 0x20, 0x00, 0x53, 0x43, 0x45, 0x49};
+  // A licensed disc completes with INT2 (INT5 is for no disc / unlicensed,
+  // psx-spx "GetID"); the PAL discs' LibCrypt check waits for that INT2.
+  secondaryInterrupt_ = INT_COMPLETE; // INT2
+  secondaryData_ = {0x02, 0x00, 0x20, 0x00, 0x53, 0x43, 0x45, uint8_t(regionLetter_)};
 }
 
 // Save states

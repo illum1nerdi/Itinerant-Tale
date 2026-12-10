@@ -83,7 +83,15 @@ std::set<uint32_t> sectorsForKey(uint16_t key) {
 }
 
 std::optional<uint16_t> knownKey(const std::string &serial) {
-  (void)serial;
+  // Found by checking the release's own protection code: the key decrypts a
+  // 2 KB sector that must hit a fixed byte sum, and exactly one of the 65,536
+  // keys does (docs/notes/eu-libcrypt.md).
+  if (serial == "SLES-02754") // Vagrant Story (Europe)
+    return 0x1FC1;
+  if (serial == "SLES-02755") // Vagrant Story (France)
+    return 0x5917;
+  if (serial == "SLES-02756") // Vagrant Story (Germany)
+    return 0xE076;
   return std::nullopt;
 }
 

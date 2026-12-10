@@ -20,6 +20,24 @@ extern "C" void ps1_code_epoch_bump(); // dma.cpp
 
 namespace ps1::bios {
 
+namespace {
+// Restores the interrupted context after a callback or IRQ handler, except
+// the COP0 debug registers (BPC $3, BDA $5, JUMPDEST $6, DCIC $7, BDAM $9,
+// BPCM $11): the hardware never restores them, and LibCrypt keeps its state
+// there, updated from CD callbacks inside the IRQ (the PAL discs' check).
+void restoreKeepingDebugRegs(ps1::CPUContext &ctx, const ps1::CPUContext &saved) {
+  uint32_t dbg[6];
+  constexpr int kRegs[6] = {3, 5, 6, 7, 9, 11};
+  for (int i = 0; i < 6; ++i)
+    dbg[i] = ctx.cop0[kRegs[i]];
+  ctx = saved;
+  for (int i = 0; i < 6; ++i)
+    ctx.cop0[kRegs[i]] = dbg[i];
+}
+} // namespace
+
+
+
 using detail::readString;
 
 // Constructor / Destructor
@@ -693,8 +711,8 @@ void Bios::drainPendingCallbacksSlow() {
       cdrom_->clearWaitingForAck();
     }
 
-    // Restore registers
-    static_cast<ps1::CPUContext &>(ctx_) = saved;
+    // Restore registers (COP0 debug registers stay as the callback left them)
+    restoreKeepingDebugRegs(static_cast<ps1::CPUContext &>(ctx_), saved);
 
     // Pump: try to advance the CDROM so the next sector is ready
     //
@@ -1045,7 +1063,7 @@ void Bios::deliverNativeIrq() {
     Bios &b;
     const ps1::CPUContext &saved;
     ~Leave() {
-      static_cast<ps1::CPUContext &>(b.ctx_) = saved;
+      restoreKeepingDebugRegs(static_cast<ps1::CPUContext &>(b.ctx_), saved);
       b.inNativeIrq_ = false;
     }
   } leave{*this, saved};
