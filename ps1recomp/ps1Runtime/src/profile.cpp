@@ -18,7 +18,7 @@ using clk = std::chrono::steady_clock;
 
 constexpr double kBudgetMs = 1000.0 / 60.0;
 const char *const kNames[kStageCount] = {"gpu", "shadow", "swait", "mdec", "snapshot", "idle", "spu",
-                                         "present"};
+                                         "present", "cd"};
 
 struct Window {
   std::vector<double> stage[kStageCount];
@@ -86,7 +86,7 @@ void onVBlank(uint32_t vblank, uint64_t shadowNsTotal, int internalRes) {
   w.lastShadow = shadowNsTotal;
   // Game-thread time that is not a timed stage: the guest CPU (interpreter)
   // plus the small rest (timers, CD, DMA, input, pad).
-  const double guest = std::max(0.0, wall - ms[Gpu] - ms[Mdec] - ms[Snapshot] - ms[Idle]);
+  const double guest = std::max(0.0, wall - ms[Gpu] - ms[Mdec] - ms[Snapshot] - ms[Idle] - ms[Cd]);
   w.wall.push_back(wall);
   w.guest.push_back(guest);
   for (int i = 0; i < kStageCount; ++i)

@@ -23,6 +23,7 @@ enum Stage : int {
   Idle,     // game thread: sleeping for the next VBlank (real-time pacing)
   Spu,      // audio thread (or game thread in lockstep): generateSamples
   Present,  // main thread: renderFrame (compose, upload, draw, swap)
+  Cd,       // game thread: disc image sector reads (VirtualFs::readSector: raw/ECM/CHD decode)
   kStageCount
 };
 

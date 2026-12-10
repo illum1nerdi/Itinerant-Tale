@@ -1,5 +1,6 @@
 #include "runtime/cdrom/virtual_fs.h"
 #include <fmt/core.h>
+#include "runtime/profile.h"
 
 #include <algorithm>
 
@@ -43,6 +44,7 @@ bool VirtualFs::loadDisc(const std::filesystem::path &imagePath) {
 }
 
 std::optional<Sector> VirtualFs::readSector(uint32_t lba) {
+  ps1::prof::Scope prof_(ps1::prof::Cd);
   std::lock_guard<std::recursive_mutex> lock(mutex_);
   if (!image_)
     return std::nullopt;

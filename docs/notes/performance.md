@@ -15,6 +15,7 @@ Each stage is ms **per guest VBlank** as avg/p95/max over the window, then the s
 | `gpu` | game | `executeGP0Command` (rasterising into 1x VRAM, and the N× shadow pass inside it). CPU-to-VRAM pixel writes are not included (they are cheap) |
 | `shadow` | game | part of `gpu`: the N× shadow pass (the GPU's own counter; turning the profile on also turns that counter on) |
 | `mdec` | game | command and slice decode |
+| `cd` | game | `VirtualFs::readSector`: one disc-image sector read (raw file read, CHD hunk decode, ECM rebuild); part of `guest`, which now excludes it |
 | `snapshot` | game | the display-buffer snapshot at VBlank |
 | `idle` | game | sleeping for the next VBlank (real-time pacing only; 0 at max speed) |
 | `spu` | audio callback | `generateSamples` (the game thread in lockstep) |
@@ -202,3 +203,44 @@ Findings:
 - A worker would add risk (a status/IRQ ordering change, save states mid-movie, shutdown) for at most ~0.3 ms per VBlank of game-thread time, and it would only change timing on a handheld if the 1x game thread were near budget there (still to measure).
 
 Decision: step 3 is not needed; MDEC stays inline. Revisit only if the handheld `PS1_PROFILE` shows `mdec` above ~10% of the budget during movies.
+
+## CD reads and image decoding on a worker: BIN not needed, CHD worth a small read-ahead (2026-12-09)
+
+Question (ROADMAP "Performance and multi-core", step 4): is the game-thread cost of disc reads and image decoding large enough to prefetch on a worker?
+
+Method: a new profile stage `cd` times `VirtualFs::readSector`, the single choke point for the CD controller's sector reads (cold OS cache included). Release build, 1x internal res, one game copy, `PS1_PROFILE=1 PS1_PROFILE_SECS=1`, whole 40-60 s runs; per-1 s-window values aggregated as: avg over the run, then the busiest 1 s window (that is the load), and the largest single-VBlank `cd` seen. Images: the USA BIN/CUE (the regress disc) and the Europe BIN/CUE and CHD (`PS1_DISC`; the only CHD on the machine; zlib/LZMA/FLAC hunks by chdman). **ECM was not measured**: no ECM image exists here and there is no encoder; see the ECM note below. Scenes: `warp-snowfly` and `warp-quarry-53-3` fixtures (warp = a zone load; USA disc only, the Europe disc has other RAM addresses so the warp waits time out there), New Game from the title (`boot-to-new-game` input, 40 s, includes the opening load), and the title movie (`smoke.py --full-intro`, Europe disc, 70 s at 1x / 25 s at max). ms per VBlank:
+
+| Image | Scene | Speed | cd avg (whole run) | busiest 1 s window avg / p95 / max | % of 16.67 ms in that window | worst single VBlank |
+|---|---|---|---|---|---|---|
+| BIN (USA) | warp Snowfly | 1x | 0.014 | 0.06 / 0.09 / 0.15 | 0.4% | 2.6 ms (first, cold read) |
+| BIN (USA) | warp Quarry 53:3 | 1x | 0.014 | 0.06 / 0.10 / 0.21 | 0.4% | 1.6 ms |
+| BIN (USA) | New Game | 1x | 0.017 | 0.06 / 0.10 / 0.13 | 0.4% | 0.27 ms |
+| BIN (USA) | warp Snowfly / Quarry / New Game | max | 0.000 | 0.00 / 0.01 / 0.09 | 0% | 1.4 / 1.7 / 0.13 ms |
+| BIN (Europe) | New Game | 1x | 0.081 | 0.29 / 0.54 / 7.2 | 1.7% | 8.0 ms (cold file) |
+| BIN (Europe) | movie | 1x | 0.126 | 0.30 / 1.50 / 6.3 | 1.8% | 6.9 ms |
+| BIN (Europe) | movie | max | 0.003 | 0.02 / 0.02 / 4.2 | 4% | 4.2 ms |
+| CHD (Europe) | New Game | 1x | 0.89 | 3.53 / 6.5 / 9.5 | 21% | 9.5 ms |
+| CHD (Europe) | movie | 1x | 0.74 | 3.92 / 8.4 / 18.9 | 24% | 18.9 ms |
+| CHD (Europe) | New Game | max | 0.005 | 0.71 / 2.2 / 3.3 | 76% of that second's wall (0.94 ms) | 3.5 ms |
+| CHD (Europe) | movie | max | 0.089 | 0.66 / 2.0 / 3.2 | 78% of that second's wall | 3.3 ms |
+
+(The CHD warp rows are not valid: the Europe disc fails the USA-address waits; the CHD New Game and movie rows are.) The warps on BIN cost the same as New Game; a room change reads much less than either.
+
+Findings:
+
+- **BIN/CUE: not needed.** During loads the whole read path is 0.06 ms per VBlank (0.4%), under 0.5 ms in the busiest window, and at max speed it is 0.00-0.02. The worst single VBlanks (1.6-8 ms) are first touches of the file by the OS (a cold cache on the Europe image, the very first sector of a run), not decode. A prefetch thread would only hide the OS read, which the OS read-ahead already does on a warm file.
+- **CHD: the read is a real cost.** `disc_image_chd.cpp` keeps one decoded hunk (`framesPerHunk_` frames) and calls `chd_read` synchronously on the game thread whenever the stream crosses into a new hunk. In load and movie windows this is 21-24% of the frame at 1x (avg 3.5-3.9 ms, p95 6.5-8.4 ms) and the worst single VBlank is 9.5 ms (New Game) to 18.9 ms (movie), which is more than the 16.67 ms budget, so one VBlank is late; in a real-time run that appears as a single longer frame, not a sustained slowdown (the whole-run average is 0.7-0.9 ms, 4-5%). At max speed the busiest second spends 0.7 of its 0.94 ms per VBlank in `cd`: loading from a CHD is roughly 3-4x slower than from a BIN there. That is above the "10% during loads" line in the task, so a worker is justified for CHD, though only as a small read-ahead.
+- **ECM (not measured):** `disc_image_ecm.cpp` rebuilds each sector from the stream (EDC/ECC) behind a one-sector cache, under `ioMu_`, with the index built in the background (open + first read 1.5 ms warm, 1.5 s cold per the disc-format work). Expect a cost between BIN and CHD; measure it when an ECM exists (`ecm`-encoded `Vagrant Story (Europe).bin.ecm` from the user) with the same `cd` bucket before building the worker for it.
+- The movie's `guest` (2.0-2.2 ms) is unchanged by the image format; it is the guest's own CD/XA work, as measured under "MDEC on a worker".
+
+### Smallest worker design (not built)
+
+Sequential read-ahead inside the image class, below `VirtualFs::readSector`; nothing above changes:
+
+1. `ChdDiscImage` gets a second hunk buffer and one worker thread. `locate()` on entering hunk h posts "decode h+1" (only if h+1 is in a stored track, not the one already cached). The worker calls `chd_read` into the spare buffer (libchdr's `chd_file` is not thread-safe, so the worker is the only caller of `chd_read` after open: the game thread asks it for a hunk and waits when its one-hunk window misses, i.e. on a seek).
+2. Determinism: the bytes returned are identical whichever thread decoded them, and guest timing is driven by the CD controller's cycle model, not by host time, so lockstep, regress and save states see no difference. The only host-visible change is when the work happens. Seeks (LBA outside h, h+1) fall back to the synchronous path. `PS1_CD_THREAD=0` keeps the inline path for A/B hash comparison.
+3. Shutdown and save states: join the worker in the image destructor; a save state records only the LBA, so the prefetched hunk is dropped on load.
+4. Expected result: the sequential streams (loads, movies) leave only the game thread's copy from the ready hunk, about the BIN cost (0.06 ms). Needs a `reviewer` pass (threading) and a `[profile] cd` before/after on `cd-newgame-1` and the movie with the CHD.
+5. ECM would reuse the same read-ahead (one thread, next chunk) once measured.
+
+Decision: step 4 is **measured: BIN not needed; CHD needs the read-ahead above (not built; a separate ROADMAP item)**. Runs: `runs/20261209-20*-regress-cd-*`, `runs/*-cd-movie-*`.
