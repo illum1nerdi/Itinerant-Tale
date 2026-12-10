@@ -12,7 +12,7 @@
 // Categories (L1/R1, or Left/Right on the category row at the top):
 //   Video     display mode, scaling, filter, scanline strength,
 //             signal, CRT curvature, phosphor glow, brightness, gamma, dithering, internal resolution,
-//             geometry, aspect ratio, overscan, texture pack
+//             geometry, aspect ratio, overscan, texture packs (a sub-screen)
 //   Motion    Classic Framerate, black frame insertion (mode, 240 Hz ratio,
 //             brightness boost; a photosensitivity line while on)
 //   Audio     volume, sound while fast forwarding, stereo / mono (the game's
@@ -29,6 +29,7 @@
 
 #include "runtime/gpu/gpu.h"
 #include "runtime/gpu/screen_filter.h"
+#include "runtime/gpu/texture_pack_list.h"
 #include "runtime/ui/first_boot.h"
 #include "runtime/ui/menu.h"
 
@@ -56,7 +57,7 @@ struct PortSettings {
   int internalRes = 1; // 1..4; applied live
   int aspectRatio = 0; // a gpu::AspectRatio; takes effect on the next start
   bool cutscene43 = true; // 4:3 cutscenes in widescreen (live)
-  std::string texturePack; // a folder in texture_packs/; "" for none (live)
+  gpu::texrep::PackList texturePacks; // the packs, in priority order, and which are on (live)
   bool classicFramerate = false; // 30 fps output (live)
   int bfi = 0;       // a gpu::BfiMode (live)
   int bfiLit240 = 1; // Full frame at 240 Hz: 1 (1+3) or 2 (2+2)
@@ -104,8 +105,6 @@ struct SettingsContext {
   int activeInternalRes = 1;
   /// The aspect ratio (a gpu::AspectRatio) this run started with.
   int activeAspect = 0;
-  /// The texture packs found (folder names, sorted).
-  std::vector<std::string> texturePacks;
   /// The display the window is on: its refresh (Hz, 0 unknown) and whether
   /// it looked variable (VRR). Black frame insertion needs a whole multiple
   /// of 60 Hz and no VRR.
@@ -167,6 +166,9 @@ public:
   PreviewRequest takePreviewRequest();
   /// True once after "Controls" was chosen: the host shows the Controls screen.
   bool takeControlsRequest();
+  /// True once after "Texture packs..." was chosen: the host shows its screen
+  /// (runtime/ui/texture_packs_menu.h) and hands the list back with reset().
+  bool takeTexturePacksRequest();
   /// Replaces the values (after the First Boot menu ran again).
   void reset(const PortSettings &v) { values_ = v; }
   /// The host's 60 Hz clock (ticks since the menu opened): the Motion
@@ -199,7 +201,7 @@ private:
   SettingsContext ctx_;
   Category category_ = Category::Video;
   int cursor_ = 0;
-  bool finished_ = false, firstBoot_ = false, tone_ = false, controls_ = false;
+  bool finished_ = false, firstBoot_ = false, tone_ = false, controls_ = false, texturePacks_ = false;
   PreviewRequest preview_ = PreviewRequest::None;
 };
 

@@ -15,6 +15,7 @@
 #include <runtime/ui/debug_menu.h>
 #include <runtime/ui/filter_preview.h>
 #include <runtime/ui/settings_menu.h>
+#include <runtime/ui/texture_packs_menu.h>
 #include <runtime/ui/strings.h>
 
 using namespace ps1::ui;
@@ -144,13 +145,25 @@ TEST(MenuText, EveryScreenFitsInEveryLanguage) {
         fb.handle(Action::Confirm);
       }
     }
+    // Texture packs: a long pack name, every row under the cursor.
+    {
+      ps1::gpu::texrep::PackList pl;
+      pl.order = {"test-checker-with-a-longer-name", "b", "c"};
+      pl.on = {"b"};
+      ps1::ui::TexturePacksMenu tp(pl);
+      for (int i = 0; i <= tp.rows(); ++i) {
+        check(tp.view(icons), "texture packs " + std::to_string(i));
+        tp.handle(Action::Down);
+      }
+      tp.handle(Action::NextStill);
+      check(tp.view(icons), "texture packs moved");
+    }
     // Settings: every row of every category, with the long values showing.
     for (int variant = 0; variant < 3; ++variant) {
       PortSettings ps;
       SettingsContext ctx;
       ctx.chestHalf2Saved = variant == 1;
       ctx.displayHz = variant == 2 ? 120.0 : 60.0;
-      ctx.texturePacks = {"test-checker"};
       ps.bfi = variant;
       ps.chestModern = variant == 2;
       SettingsMenu sm(ps, ctx);

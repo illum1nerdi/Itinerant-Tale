@@ -311,7 +311,7 @@ int applyDisplayToml(std::string_view text, FilterSettings &s, std::vector<std::
        : name == "crt_glow"    ? s.crtGlow
                                : s.scanlineStrength)
           .store(static_cast<float>(d), std::memory_order_relaxed);
-    } else if (name == "texture_pack") {
+    } else if (name == "texture_pack" || name == "texture_packs" || name == "texture_pack_order") {
       // A pack folder's name (runtime/gpu/texture_replace.h); main_host
       // reads it.
       if (!v.is_string()) {

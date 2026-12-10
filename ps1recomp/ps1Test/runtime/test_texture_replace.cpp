@@ -474,3 +474,58 @@ TEST_F(TextureReplaceTest, KeyIgnoresTheMaskBit) {
   ASSERT_EQ(masked.size(), 1u);
   EXPECT_EQ(plain[0].substr(0, 16), masked[0].substr(0, 16));
 }
+
+// Two packs replacing the same texture: the one earlier in setPacks wins, in
+// either order; and a higher pack's any-CLUT file beats a lower pack's exact key.
+TEST_F(TextureReplaceTest, PackOrderDecidesWhichWins) {
+  const auto keys = dumpOf([&] {
+    uploadTexture(gpu, 640);
+    quad(gpu, 640, 10, 10);
+  });
+  ASSERT_EQ(keys.size(), 1u);
+  const fs::path a = dir / "packA", b = dir / "packB";
+  fs::create_directories(a);
+  fs::create_directories(b);
+  writeSolid(a / (keys[0] + ".png"), 32, 32, 255, 0, 0); // A: red, exact key
+  writeSolid(b / (keys[0] + ".png"), 32, 32, 0, 0, 255); // B: blue, exact key
+  auto &c = texrep::controller();
+  auto centre = [&](const std::vector<std::string> &packs) {
+    c.setPacks(packs);
+    GPU g;
+    g.reset();
+    drawArea(g, 0, 0, 320, 240);
+    g.setInternalRes(2);
+    uploadTexture(g, 640);
+    quad(g, 640, 10, 10);
+    std::vector<uint8_t> rgb;
+    uint32_t w = 0, h = 0;
+    EXPECT_TRUE(g.composeHiResDisplay(rgb, w, h));
+    return at(rgb, w, 25, 25);
+  };
+  using Rgb = std::array<uint8_t, 3>;
+  EXPECT_EQ(centre({a.string(), b.string()}), (Rgb{255, 0, 0}));
+  EXPECT_EQ(centre({b.string(), a.string()}), (Rgb{0, 0, 255}));
+  EXPECT_EQ(centre({b.string()}), (Rgb{0, 0, 255}));
+  const Rgb plain = centre({});
+  EXPECT_NE(plain, (Rgb{255, 0, 0}));
+  EXPECT_NE(plain, (Rgb{0, 0, 255}));
+
+  // B's any-CLUT file replaces A's exact one when B is higher, and the other
+  // way round.
+  fs::remove(b / (keys[0] + ".png"));
+  writeSolid(b / (keys[0].substr(0, 16) + ".png"), 32, 32, 0, 0, 255);
+  EXPECT_EQ(centre({b.string(), a.string()}), (Rgb{0, 0, 255}));
+  EXPECT_EQ(centre({a.string(), b.string()}), (Rgb{255, 0, 0}));
+  auto ix = texrep::Controller::indexPacks({b.string(), a.string()});
+  ASSERT_TRUE(ix);
+  EXPECT_EQ(ix->files.size(), 0u);
+  EXPECT_EQ(ix->anyClut.size(), 1u);
+  ix = texrep::Controller::indexPacks({a.string(), b.string()});
+  ASSERT_TRUE(ix);
+  EXPECT_EQ(ix->files.size(), 1u);
+  EXPECT_EQ(ix->anyClut.size(), 0u);
+  EXPECT_EQ(texrep::Controller::indexPacks({(dir / "missing").string()}), nullptr);
+  c.setPacks({a.string(), b.string()});
+  EXPECT_EQ(c.packs().size(), 2u);
+  EXPECT_EQ(c.pack(), a.string());
+}

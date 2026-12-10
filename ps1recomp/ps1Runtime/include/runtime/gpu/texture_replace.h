@@ -125,6 +125,13 @@ public:
   /// "" or "none": no pack. A name is looked up in the pack roots; a path
   /// to a folder is used as it is.
   void setPack(const std::string &name);
+  /// Several packs, highest priority first: where two packs replace the same
+  /// texture (a `<tex>` in either form), the earlier one wins it whole; a
+  /// model or room it has also beats a later pack's. Live, like setPack.
+  void setPacks(const std::vector<std::string> &names);
+  /// The packs in force, highest priority first (empty: none).
+  std::vector<std::string> packs() const;
+  /// The first of packs() ("" if none).
   std::string pack() const;
   /// Pack folders found in the pack roots (names, sorted).
   static std::vector<std::string> listPacks();
@@ -196,6 +203,12 @@ public:
   bool hasModels() const { return index_ && (!index_->models.empty() || !index_->rooms.empty()); }
   /// Indexes a pack folder (or a pack name in the pack roots); null if not found.
   static std::unique_ptr<Index> indexPack(const std::string &name);
+  /// Indexes several packs, highest priority first, into one; null if none
+  /// was found.
+  static std::unique_ptr<Index> indexPacks(const std::vector<std::string> &names);
+  /// Adds `hi` over `lo`: every texture `hi` has replaces `lo`'s entries for
+  /// it (exact and any-CLUT); models and rooms are replaced by key.
+  static void mergeIndex(Index &lo, Index &&hi);
 
 private:
   const modelrep::Model *loadIndexed(uint64_t tex, const std::string &path);
@@ -208,7 +221,8 @@ private:
   std::atomic<bool> async_{true};
   std::atomic<uint64_t> packNs_{0};
   mutable std::mutex mu_; // pack_, dumpDir_
-  std::string pack_, dumpDir_ = "game_assets/texture_dump";
+  std::vector<std::string> packs_;
+  std::string dumpDir_ = "game_assets/texture_dump";
   // Game thread only.
   uint64_t packGen_ = 0;                // bumps on every reindex
   std::unique_ptr<Index> index_;        // null: none, or still indexing

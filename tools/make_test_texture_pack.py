@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Generate the original test texture pack (assets/texture_packs/test-checker/).
+"""Generate the original test texture packs (assets/texture_packs/test-checker/
+and test-checker-b/).
 
     python -I tools/make_test_texture_pack.py
 
@@ -8,6 +9,11 @@ printed across it in a hand-made 3x5 pixel font, at 3x the texel size of the
 texture it replaces. Nothing here comes from the game: the only game-derived
 facts are the keys (hashes) and the texture sizes, which say *which* texture
 to replace (runtime/gpu/texture_replace.h; docs/notes/texture-replacement.md).
+
+test-checker-b replaces the same textures with the hues rotated (red becomes
+blue-ish, ...), so two packs enabled together show which one wins: the pack
+order setting (Settings > Video > Texture packs, ROADMAP "Texture and model
+replacement") is checked against it (configs/regress.toml).
 
 Also writes this script's block in assets/MANIFEST.toml.
 """
@@ -26,6 +32,7 @@ PACK = ROOT / "assets" / "texture_packs" / "test-checker"
 MANIFEST = ROOT / "assets" / "MANIFEST.toml"
 BEGIN = "# BEGIN tools/make_test_texture_pack.py (generated; do not edit by hand)"
 END = "# END tools/make_test_texture_pack.py"
+PACK_B = ROOT / "assets" / "texture_packs" / "test-checker-b"
 SCALE = 3
 
 # key (file stem), texture size in texels, hue (RGB of the light squares),
@@ -129,15 +136,18 @@ def write_manifest(files: list[tuple[str, str]]) -> None:
 def main(argv=None) -> int:
     argparse.ArgumentParser(description=__doc__,
                             formatter_class=argparse.RawDescriptionHelpFormatter).parse_args(argv)
-    PACK.mkdir(parents=True, exist_ok=True)
     files = []
-    for key, tw, th, hue, what in TEXTURES:
-        w, h, img = draw(key, tw, th, hue)
-        (PACK / f"{key}.png").write_bytes(png(w, h, img))
-        files.append((f"texture_packs/test-checker/{key}.png",
-                      f"Test texture pack: checkerboard with its key printed, {SCALE}x of {tw}x{th} "
-                      f"texels; replaces {what}"))
-        print(f"wrote {key}.png ({w}x{h})")
+    for pack, name, rot in ((PACK, "test-checker", lambda h: h),
+                            (PACK_B, "test-checker-b", lambda h: (h[2], h[0], h[1]))):
+        pack.mkdir(parents=True, exist_ok=True)
+        for key, tw, th, hue, what in TEXTURES:
+            w, h, img = draw(key, tw, th, rot(hue))
+            (pack / f"{key}.png").write_bytes(png(w, h, img))
+            files.append((f"texture_packs/{name}/{key}.png",
+                          f"Test texture pack{' (second, rotated hues)' if rot(hue) != hue else ''}: "
+                          f"checkerboard with its key printed, {SCALE}x of {tw}x{th} "
+                          f"texels; replaces {what}"))
+            print(f"wrote {name}/{key}.png ({w}x{h})")
     write_manifest(files)
     return 0
 

@@ -81,6 +81,7 @@
 #endif
 #include <runtime/ui/debug_menu.h>
 #include <runtime/ui/controls_menu.h>
+#include <runtime/ui/texture_packs_menu.h>
 #include <runtime/ui/settings_menu.h>
 #include <runtime/ui/filter_preview.h>
 #include <runtime/gpu/screen_filter.h>
@@ -3010,7 +3011,10 @@ static ps1::ui::PortSettings currentPortSettings() {
   s.internalRes = fs.internalRes.load(std::memory_order_relaxed);
   s.aspectRatio = fs.aspectRatio.load(std::memory_order_relaxed);
   s.cutscene43 = fs.cutscene43.load(std::memory_order_relaxed);
-  s.texturePack = ps1::gpu::texrep::controller().pack();
+  s.texturePacks = ps1::gpu::texrep::makePackList(
+      g_settings.getString("display", "texture_pack_order", ""),
+      ps1::gpu::texrep::joinPacks(ps1::gpu::texrep::controller().packs()), "",
+      ps1::gpu::texrep::Controller::listPacks(), true);
   s.classicFramerate = fs.classicFramerate.load(std::memory_order_relaxed);
   s.bfi = fs.bfi.load(std::memory_order_relaxed);
   s.bfiLit240 = fs.bfiLit240.load(std::memory_order_relaxed);
@@ -3178,11 +3182,16 @@ static void applyPortSettings(const ps1::ui::PortSettings &s, const ps1::ui::Por
     fs.cutscene43.store(s.cutscene43, std::memory_order_relaxed);
     put("display", "cutscenes_4_3", std::string(s.cutscene43 ? "on" : "off"));
   }
-  if (s.texturePack != was.texturePack) {
-    // Live: the game thread loads the pack's index before its next draw.
-    ps1::gpu::texrep::controller().setPack(s.texturePack);
-    put("display", "texture_pack", s.texturePack.empty() ? std::string("none") : s.texturePack);
-    fmt::print("[texpack] texture pack: {}\n", s.texturePack.empty() ? "none" : s.texturePack);
+  if (s.texturePacks != was.texturePacks) {
+    // Live: the game thread loads the packs' merged index before its next
+    // draw; textures decode on workers as they are met.
+    const auto active = s.texturePacks.active();
+    ps1::gpu::texrep::controller().setPacks(active);
+    put("display", "texture_packs", ps1::gpu::texrep::joinPacks(active));
+    put("display", "texture_pack_order", ps1::gpu::texrep::joinPacks(s.texturePacks.order));
+    g_settings.erase("display", "texture_pack"); // the old single-pack key, migrated
+    fmt::print("[texpack] texture packs: {}\n",
+               active.empty() ? std::string("none") : ps1::gpu::texrep::joinPacks(active));
   }
   if (s.classicFramerate != was.classicFramerate) {
     fs.classicFramerate.store(s.classicFramerate, std::memory_order_relaxed);
@@ -3539,6 +3548,42 @@ static bool runControlsMenu(ps1::gpu::Presenter &renderer,
   return done;
 }
 
+// The Texture packs screen (runtime/ui/texture_packs_menu.h), opened from
+// Settings > Video: each change applies at once (the controller's packs, the
+// order and the enabled set in settings.toml) through applyPortSettings, and
+// `applied` is updated. False when the window was closed. PS1_TEXPACKS_SCRIPT
+// drives it for captures (runHostMenu's steps; l2 / r2 move a pack), shots in
+// PS1_TEXPACKS_SHOTS.
+static bool runTexturePacksMenu(ps1::gpu::Presenter &renderer,
+                                std::vector<SDL_GameController *> &gamepads,
+                                const ps1::gpu::texrep::PackList &list,
+                                ps1::ui::PortSettings &applied) {
+  fmt::print("[texpack] Texture packs screen opened\n");
+  const bool scripted = std::getenv("PS1_TEXPACKS_SCRIPT") && *std::getenv("PS1_TEXPACKS_SCRIPT");
+  ps1::ui::TexturePacksMenu tm(list);
+  HostMenu menu;
+  menu.tag = "texpacks";
+  menu.scriptEnv = "PS1_TEXPACKS_SCRIPT";
+  menu.shotsEnv = "PS1_TEXPACKS_SHOTS";
+  menu.shotPrefix = "texpacks";
+  menu.handle = [&](ps1::ui::Action a) { tm.handle(a); };
+  menu.finished = [&] { return tm.finished(); };
+  menu.confirmModern = [] { return g_bindings.confirmSwap; };
+  menu.apply = [&](bool) {
+    if (!tm.takeChanged())
+      return;
+    ps1::ui::PortSettings v = applied;
+    v.texturePacks = tm.list();
+    applyPortSettings(v, applied, !scripted);
+    applied = v;
+  };
+  menu.view = [&](const ps1::ui::FirstBootIcons &icons, const ps1::ui::IconAtlas &,
+                  const std::string &) { return tm.view(icons); };
+  const bool done = runHostMenu(renderer, gamepads, menu) && tm.finished();
+  fmt::print("[texpack] Texture packs screen closed{}\n", done ? "" : " (window closed)");
+  return done;
+}
+
 // The display as the window shows it (1x), kept by the game thread when the
 // COMMAND menu starts opening (vs_menubar.cpp's open handler): the last
 // picture without the menu, for the in-game live preview's background.
@@ -3718,7 +3763,6 @@ static bool runSettingsMenu(ps1::gpu::Presenter &renderer,
   ctx.chestHalf2Saved = chestHalf2Saved();
   ctx.activeInternalRes = g_gpu ? g_gpu->wantedInternalRes() : 1;
   ctx.activeAspect = static_cast<int>(ps1::gpu::widescreen());
-  ctx.texturePacks = ps1::gpu::texrep::Controller::listPacks();
   ctx.gameFlags = vs_title_game_flags(nullptr, nullptr);
   {
     const auto &ps = ps1::gpu::pacingShared();
@@ -3773,6 +3817,13 @@ static bool runSettingsMenu(ps1::gpu::Presenter &renderer,
       }
       sm.reset(result);
       applied = result;
+    }
+    if (sm.takeTexturePacksRequest()) {
+      if (!runTexturePacksMenu(renderer, gamepads, sm.values().texturePacks, applied)) {
+        closed = true; // the window was closed
+        return;
+      }
+      sm.reset(applied);
     }
     if (sm.takeControlsRequest()) {
       if (!runControlsMenu(renderer, gamepads)) {
@@ -4446,12 +4497,23 @@ int main(int argc, char *argv[]) {
       tex.setDumpDir(e);
     if (const char *e = std::getenv("PS1_TEXTURE_DUMP"); e && *e && std::strcmp(e, "0") != 0)
       tex.setDump(true);
-    std::string pack = g_settings.getString("display", "texture_pack", "");
+    // settings.toml texture_packs (enabled, in priority order); the old
+    // single texture_pack migrates to "enabled and first". The env var takes
+    // one pack or several ("a|b", first wins) in place of the file.
+    const bool haveNew = g_settings.has("display", "texture_packs") ||
+                         g_settings.has("display", "texture_pack_order");
+    std::vector<std::string> packs = ps1::gpu::texrep::makePackList(
+                                         g_settings.getString("display", "texture_pack_order", ""),
+                                         g_settings.getString("display", "texture_packs", ""),
+                                         g_settings.getString("display", "texture_pack", ""),
+                                         ps1::gpu::texrep::Controller::listPacks(), haveNew)
+                                         .active();
     if (const char *e = std::getenv("PS1_TEXTURE_PACK"))
-      pack = e;
-    tex.setPack(pack);
-    if (!tex.pack().empty())
-      fmt::print(stderr, "[texpack] texture pack: {}\n", tex.pack());
+      packs = ps1::gpu::texrep::splitPacks(e);
+    tex.setPacks(packs);
+    if (!tex.packs().empty())
+      fmt::print(stderr, "[texpack] texture packs: {}\n",
+                 ps1::gpu::texrep::joinPacks(tex.packs()));
   }
   ps1::spu::SPU spu;
   ps1::DMA dma;
