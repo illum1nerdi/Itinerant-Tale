@@ -1015,7 +1015,12 @@ private:
   // data, and each vertex (VRAM position) with it.
   bool primPrecise_ = false;
   uint32_t vblanks_ = 0; // onVBlank calls (diagnostics)
-  uint32_t pictureSeq_ = 0; // draw-environment / display-area changes: one per picture the game draws
+  uint32_t pictureSeq_ = 0;     // display-start changes (GP1 05): one per picture the game draws
+  uint32_t pictureSeqVblank_ = 0; // the VBlank of the last one
+  void bumpPicture() {
+    ++pictureSeq_;
+    pictureSeqVblank_ = vblanks_;
+  }
   uint32_t wideLines3D_ = 0, wideLines2D_ = 0; // wide-pass line segments by class
   // Snow wrap: matching rectangles (flat, translucent, <= 2x2) drawn into each
   // wide slot this frame / in its previous frame; the wrap needs a snowfall's worth.

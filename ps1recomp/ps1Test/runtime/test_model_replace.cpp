@@ -787,7 +787,8 @@ TEST_F(ModelReplaceTest, DrawsOnlyTheRoomGroupsTheGameSubmitted) {
 // A group the game submitted in each of the last two pictures is drawn at
 // the first room polygon of this one, so a late polygon of it does not paint
 // over a primitive (a character) the game drew meanwhile. A picture is the
-// game's draw environment (it comes every 2 to 4 VBlanks); a picture whose
+// game's display flip (GP1 05; one every 2 to 4 VBlanks; a draw-area change
+// inside a picture is not one); a picture whose
 // lists run past a VBlank is the same picture. A group first seen late does
 // paint (one picture of latency).
 TEST_F(ModelReplaceTest, RoomGroupsSeenInTheLastTwoPicturesDrawFirst) {
@@ -850,16 +851,21 @@ TEST_F(ModelReplaceTest, RoomGroupsSeenInTheLastTwoPicturesDrawFirst) {
       for (int i = 0; i < n; ++i)
         gp.onVBlank();
     };
-    drawArea(gp, 0, 0, 320, 240); // picture 1 (each picture's draw environment differs)
+    drawArea(gp, 0, 0, 320, 240);
+    auto flip = [&](int k) { gp.writeGP1(0x05000000u | (static_cast<uint32_t>(k * 16) << 10)); };
+    flip(1); // picture 1
     submitQuad(gp);
     submitTri(gp);
     vblanks(c.gap);
-    drawArea(gp, 1, 0, 319, 240); // picture 2
+    flip(2); // picture 2
+    drawArea(gp, 1, 0, 319, 240); // (a draw-area change inside a picture is not a new one)
+    submitQuad(gp);
+    drawArea(gp, 0, 0, 320, 240);
     submitQuad(gp);
     if (c.triInP2)
       submitTri(gp);
     vblanks(c.gap);
-    drawArea(gp, 0, 0, 320, 240); // picture 3
+    flip(3); // picture 3
     submitQuad(gp);
     if (c.straddle) {
       vblanks(1);
@@ -867,6 +873,7 @@ TEST_F(ModelReplaceTest, RoomGroupsSeenInTheLastTwoPicturesDrawFirst) {
     }
     character(gp);
     submitTri(gp);
+    gp.writeGP1(0x05000000u); // (show the drawing area again)
     std::vector<uint8_t> rgb;
     uint32_t w = 0, h = 0;
     EXPECT_TRUE(gp.composeHiResDisplay(rgb, w, h));
@@ -877,8 +884,71 @@ TEST_F(ModelReplaceTest, RoomGroupsSeenInTheLastTwoPicturesDrawFirst) {
   EXPECT_TRUE(green(run({2, true, false})));  // carried: the character stays
   EXPECT_TRUE(green(run({4, true, false})));  // 4 VBlanks between pictures (15 fps)
   EXPECT_TRUE(green(run({2, true, true})));   // a straddling picture: no redraw mid-picture
-  EXPECT_TRUE(red(run({6, true, false})));    // too long a gap: nothing carried
+  EXPECT_TRUE(red(run({12, true, false})));   // too long a gap: nothing carried
   EXPECT_TRUE(red(run({2, false, false})));   // seen in one picture only: not carried
+  EXPECT_TRUE(green(run({9, true, false})));  // a slowdown (up to 10 VBlanks) still carries
+}
+
+// A game that never flips the display (one buffer) still keeps its room: each
+// VBlank is a picture once the display start has been still for a few. The
+// green primitive is drawn before the quad each VBlank: the room must draw
+// again over it (a room drawn once would leave the green).
+TEST_F(ModelReplaceTest, RoomKeepsDrawingWithoutDisplayFlips) {
+  const std::vector<uint8_t> g = roomSection2();
+  std::copy(g.begin(), g.end(), ram.begin() + 0x2000);
+  modelrep::Room r;
+  ASSERT_TRUE(modelrep::parseRoom(g.data(), g.size(), r));
+  char name[32];
+  std::snprintf(name, sizeof name, "room_%016llx", static_cast<unsigned long long>(r.key));
+  const int16_t quad[4][3] = {{-16, -16, 0}, {16, -16, 0}, {-16, 16, 0}, {16, 16, 0}};
+  const uint32_t tp = static_cast<uint32_t>((2u << 7) | (640 / 64)) << 16;
+  for (int grouped = 0; grouped < 2; ++grouped) {
+    texrep::controller().setPack("");
+    std::error_code ec;
+    fs::remove_all(dir / "pack", ec);
+    fs::create_directories(dir / "pack" / "models");
+    if (grouped)
+      writeGroupedRoom(dir / "pack" / "models", name);
+    else
+      writeModel(dir / "pack" / "models", name); // one red square at the origin, no groups
+    texrep::controller().setPack((dir / "pack").string());
+    GPU gp;
+    gp.reset();
+    drawArea(gp, 0, 0, 320, 240);
+    gp.setInternalRes(2);
+    upload(gp, 640, 0, 16, 16, weaponTexture());
+    modelrep::gtecap::clear();
+    gteState(1000);
+    for (int i = 0; i < 12; ++i) {
+      gp.onVBlank();
+      gp.onVBlank();
+      gp.writeGP0(0x2000FF00); // a green square over the room's square
+      gp.writeGP0(xy(140, 100));
+      gp.writeGP0(xy(180, 100));
+      gp.writeGP0(xy(140, 140));
+      gp.writeGP0(0x2000FF00);
+      gp.writeGP0(xy(180, 100));
+      gp.writeGP0(xy(180, 140));
+      gp.writeGP0(xy(140, 140));
+      for (const auto &c : quad)
+        modelrep::gtecap::record(xy(160 + c[0], 120 + c[1]), cop2c, c[0], c[1], c[2], 1, 1);
+      gp.writeGP0(0x2D808080);
+      gp.writeGP0(xy(144, 104));
+      gp.writeGP0(0u << 16 | 0);
+      gp.writeGP0(xy(176, 104));
+      gp.writeGP0(tp | 15);
+      gp.writeGP0(xy(144, 136));
+      gp.writeGP0(15u << 8 | 0);
+      gp.writeGP0(xy(176, 136));
+      gp.writeGP0(15u << 8 | 15);
+    }
+    std::vector<uint8_t> rgb;
+    uint32_t w = 0, h = 0;
+    ASSERT_TRUE(gp.composeHiResDisplay(rgb, w, h));
+    const auto c = at(rgb, w, 320, 240);
+    EXPECT_GE(c[0], 240) << "grouped " << grouped; // the room's red, over the green
+    EXPECT_EQ(c[1], 0) << "grouped " << grouped;
+  }
 }
 
 // The primitives the game draws after the replacement room are tested

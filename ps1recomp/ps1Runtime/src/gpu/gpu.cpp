@@ -1298,7 +1298,12 @@ bool GPU::roomPoly(const HiResTri &in) {
   // A new picture: the game's draw environment or display area changed since
   // the last polygon placed (a picture whose lists run past a VBlank is the
   // same picture).
-  const bool newFrame = rb.drawn == ~0u || rb.pic != pictureSeq_;
+  // The game's own flip (GP1 05) marks pictures; a draw-area change does
+  // not (the minimap and off-screen renders set one inside a picture). If
+  // the display start has not changed for a while (a game with one buffer),
+  // each VBlank is a picture.
+  const bool noFlips = vblanks_ - pictureSeqVblank_ > 4;
+  const bool newFrame = rb.drawn == ~0u || rb.pic != pictureSeq_ || (noFlips && rb.drawn != vblanks_);
   if (!newFrame) {
     const auto &a = first.snap, &b = rb.cam;
     if (!std::equal(a.r, a.r + 9, b.r) || !std::equal(a.tr, a.tr + 3, b.tr) || a.h != b.h ||
@@ -1309,8 +1314,8 @@ bool GPU::roomPoly(const HiResTri &in) {
   // The groups to carry into a new picture: seen in each of the last two
   // pictures (a wall the game just hid does not flash for one more picture),
   // if the last polygon placed was lately (the game draws a picture every
-  // 2 to 4 VBlanks).
-  const bool recent = rb.drawn != ~0u && vblanks_ - rb.lastPlaced <= 4;
+  // 2 to 4 VBlanks; 10 lets a slowdown carry on).
+  const bool recent = rb.drawn != ~0u && vblanks_ - rb.lastPlaced <= 10;
   std::vector<uint8_t> prev;
   if (newFrame && recent) {
     prev.assign(std::min(rb.curSeen.size(), rb.seen1.size()), 0);
@@ -1407,7 +1412,7 @@ bool GPU::roomPoly(const HiResTri &in) {
       b.vblank = ~0u;
     if (log && model->hasGroups) {
       static int n = 0;
-      if (n++ < 40)
+      if (n++ < 2000)
         fmt::print(stderr, "[modelrep] vblank {} picture {}: carrying {} groups\n", vblanks_,
                    pictureSeq_, std::count(prev.begin(), prev.end(), uint8_t{1}));
     }
@@ -3661,7 +3666,7 @@ void GPU::writeGP1(uint32_t val) {
   case 0x05: { // Start of Display Area (in VRAM)
     const uint32_t oldX = displayVRAMXStart_, oldY = displayVRAMYStart_;
     if (displayVRAMXStart_ != (val & 0x3FF) || displayVRAMYStart_ != ((val >> 10) & 0x1FF))
-      ++pictureSeq_; // (a flip: the game finished a picture)
+      bumpPicture(); // (a flip: the game finished a picture)
     displayVRAMXStart_ = val & 0x3FF;
     displayVRAMYStart_ = (val >> 10) & 0x1FF;
     displayAreaSet_ = true;
@@ -4092,8 +4097,6 @@ void GPU::executeGP0Command() {
     executeTextureWindow();
     break;
   case 0xE3: // Set Drawing Area top left
-    if (drawAreaX1_ != static_cast<int>(cmd & 0x3FF) || drawAreaY1_ != static_cast<int>((cmd >> 10) & 0x3FF))
-      ++pictureSeq_; // (a new draw environment: the game's next picture)
     drawAreaX1_ = cmd & 0x3FF;
     drawAreaY1_ = (cmd >> 10) & 0x3FF;
     curSlot_ = -2;
