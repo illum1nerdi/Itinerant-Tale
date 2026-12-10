@@ -13,7 +13,8 @@ per group `triangles u32, quads u32` and its polygons (32 bytes, quads 40):
   +12  colour 0 (rgb) +15 GP0 command (0x34/0x3C family, Gouraud textured)
   +16  colour 1 (rgb) +19 U0   +20 colour 2 (rgb) +23 V0
   +24  U1 V1, +26 CLUT word, +28 U2 V2, +30 texture page word
-  quads: +32 vertex 4 - vertex 1 (3 x s8, units of 8), +35 U3, +36 colour 3 (rgb), +39 V3
+        (UV pairs by vertex: vertex 0 = +24, vertex 1 = +28, vertex 2 = +19/+23)
+  quads: +32 vertex 4 - vertex 1 (3 x s8, units of 8), +35 U3, +36 colour 3 (rgb), +39 V3 (vertex 3's UV)
 
 The offsets' unit of 8 was measured: it makes neighbouring polygons share
 vertices (Wine Cellar: 1298 distinct corners of 3900 against 2700-3100 at any
@@ -106,7 +107,14 @@ class Mpd:
                 q.v = [v1] + [tuple(a + 8 * b for a, b in zip(v1, o)) for o in offs]
                 cs = (12, 16, 20, 36) if quad else (12, 16, 20)
                 q.col = [tuple(d[p + c:p + c + 3]) for c in cs]
-                q.uv = [(d[p + 19], d[p + 23]), (d[p + 24], d[p + 25]), (d[p + 28], d[p + 29])]
+                # The UV bytes are the GPU packet's words in file order, and the
+                # packet's first UV word is at +24: vertex k takes pair k+1 mod 3
+                # (the file's first pair, +19/+23, belongs to vertex 2). A quad's
+                # fourth pair is vertex 3's. Measured on the Wine Cellar and
+                # MAP010: edge-length ratios UV/space agree within a polygon only
+                # for this pairing (log-ratio spread 0.10-0.13, against 0.61-0.73
+                # for the file order).
+                q.uv = [(d[p + 24], d[p + 25]), (d[p + 28], d[p + 29]), (d[p + 19], d[p + 23])]
                 if quad:
                     q.uv.append((d[p + 35], d[p + 39]))
                 q.cmd = d[p + 15]
