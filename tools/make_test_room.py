@@ -62,8 +62,16 @@ def box(tris, x0, x1, y0, y1, z0, z1, col):
     quad(tris, [c(x1, y0, z0), c(x1, y0, z1), c(x1, y1, z0), c(x1, y1, z1)], col)
 
 
+# MPD group ids of the original room (tools/mpd_model.py): the floor, the
+# pillar-height props and a group the game hides from this view; the runtime
+# draws a group only when the game submitted one of the original's polygons.
+G_FLOOR, G_PROPS, G_HIDDEN = 31, 23, 20
+
+
 def room():
+    """{group id: triangles}"""
     tris = []
+    groups = {G_FLOOR: tris, G_PROPS: [], G_HIDDEN: []}
     nx, nz = max((X1 - X0) // TILE, 1), max((Z1 - Z0) // TILE, 1)
     for i in range(nx):
         for k in range(nz):
@@ -73,62 +81,65 @@ def room():
                  YELLOW if (i + k) % 2 == 0 else CYAN)
     wall, t = 150, 48  # a low wall (game Y is down: it rises to FLOOR_Y - wall)
     top = FLOOR_Y - wall
-    box(tris, X0 - t, X1 + t, top, FLOOR_Y, Z0 - t, Z0, MAGENTA)
-    box(tris, X0 - t, X1 + t, top, FLOOR_Y, Z1, Z1 + t, MAGENTA)
-    box(tris, X0 - t, X0, top, FLOOR_Y, Z0, Z1, MAGENTA)
-    box(tris, X1, X1 + t, top, FLOOR_Y, Z0, Z1, MAGENTA)
+    hid = groups[G_HIDDEN]
+    box(hid, X0 - t, X1 + t, top, FLOOR_Y, Z0 - t, Z0, MAGENTA)
+    box(hid, X0 - t, X1 + t, top, FLOOR_Y, Z1, Z1 + t, MAGENTA)
+    box(hid, X0 - t, X0, top, FLOOR_Y, Z0, Z1, MAGENTA)
+    box(hid, X1, X1 + t, top, FLOOR_Y, Z0, Z1, MAGENTA)
+    box(hid, X0 - t, X1 + t, -780, -760, Z0 - t, Z1 + t, MAGENTA)  # a ceiling
     for fx in (0.25, 0.5, 0.75):
         for fz in (0.3, 0.7):
             cx, cz = int(X0 + fx * (X1 - X0)), int(Z0 + fz * (Z1 - Z0))
-            box(tris, cx - 40, cx + 40, FLOOR_Y - 420, FLOOR_Y, cz - 40, cz + 40, GREY)
-    return tris
+            box(groups[G_PROPS], cx - 40, cx + 40, FLOOR_Y - 420, FLOOR_Y, cz - 40, cz + 40, GREY)
+    return groups
 
 
-def gltf(tris):
-    """glTF space: 0.01 x (X, -Y, -Z) of the game's."""
-    pos, nrm, uvs, col = [], [], [], []
-    for i in range(0, len(tris), 3):
-        g = [(p[0] * 0.01, -p[1] * 0.01, -p[2] * 0.01) for p, _, _ in tris[i:i + 3]]
-        e1 = [g[1][k] - g[0][k] for k in range(3)]
-        e2 = [g[2][k] - g[0][k] for k in range(3)]
-        n = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]]
-        ln = sum(c * c for c in n) ** 0.5 or 1.0
-        for (_, uv, c), p in zip(tris[i:i + 3], g):
-            pos.append(p)
-            nrm.append([c2 / ln for c2 in n])
-            uvs.append(uv)
-            col.append(c + (1.0,))
-    cnt = len(pos)
-    blob = (struct.pack(f"<{3 * cnt}f", *[c for p in pos for c in p])
-            + struct.pack(f"<{3 * cnt}f", *[c for p in nrm for c in p])
-            + struct.pack(f"<{2 * cnt}f", *[c for p in uvs for c in p])
-            + struct.pack(f"<{4 * cnt}f", *[c for p in col for c in p]))
+def gltf(groups):
+    """glTF space: 0.01 x (X, -Y, -Z) of the game's. A node "group<N>" per
+    group (the runtime draws a group when the game drew one of the original's)."""
+    blob = bytearray()
+    views, accessors, meshes, nodes = [], [], [], []
+    for gid, tris in sorted(groups.items()):
+        pos, nrm, uvs, col = [], [], [], []
+        for i in range(0, len(tris), 3):
+            g = [(p[0] * 0.01, -p[1] * 0.01, -p[2] * 0.01) for p, _, _ in tris[i:i + 3]]
+            e1 = [g[1][k] - g[0][k] for k in range(3)]
+            e2 = [g[2][k] - g[0][k] for k in range(3)]
+            n = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]]
+            ln = sum(c * c for c in n) ** 0.5 or 1.0
+            for (_, uv, c), p in zip(tris[i:i + 3], g):
+                pos.append(p)
+                nrm.append([c2 / ln for c2 in n])
+                uvs.append(uv)
+                col.append(c + (1.0,))
+        cnt = len(pos)
+        first = len(accessors)
+        for data, typ, n in ((pos, "VEC3", 3), (nrm, "VEC3", 3), (uvs, "VEC2", 2), (col, "VEC4", 4)):
+            raw = struct.pack(f"<{n * cnt}f", *[c for p in data for c in p])
+            views.append({"buffer": 0, "byteOffset": len(blob), "byteLength": len(raw), "target": 34962})
+            blob.extend(raw)
+            a = {"bufferView": len(views) - 1, "componentType": 5126, "count": cnt, "type": typ}
+            if data is pos:
+                a["min"] = [min(p[k] for p in pos) for k in range(3)]
+                a["max"] = [max(p[k] for p in pos) for k in range(3)]
+            accessors.append(a)
+        meshes.append({"name": f"test_room_group{gid}", "primitives": [{
+            "attributes": {"POSITION": first, "NORMAL": first + 1, "TEXCOORD_0": first + 2, "COLOR_0": first + 3},
+            "material": 0, "mode": 4}]})
+        nodes.append({"name": f"group{gid}", "mesh": len(meshes) - 1})
     g = {
         "asset": {"version": "2.0", "generator": "Itinerant-Tale tools/make_test_room.py"},
-        "scene": 0, "scenes": [{"nodes": [0]}],
-        "nodes": [{"name": "test_room", "mesh": 0}],
-        "meshes": [{"name": "test_room", "primitives": [{
-            "attributes": {"POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 2, "COLOR_0": 3},
-            "material": 0, "mode": 4}]}],
+        "scene": 0, "scenes": [{"nodes": list(range(len(nodes)))}],
+        "nodes": nodes,
+        "meshes": meshes,
         "materials": [{"name": "test_room", "doubleSided": True, "pbrMetallicRoughness": {
             "baseColorTexture": {"index": 0}, "metallicFactor": 0.0, "roughnessFactor": 1.0}}],
         "textures": [{"source": 0, "sampler": 0}],
         "samplers": [{"magFilter": 9728, "minFilter": 9728, "wrapS": 10497, "wrapT": 10497}],
         "images": [{"uri": TEX}],
-        "buffers": [{"uri": "data:application/octet-stream;base64," + base64.b64encode(blob).decode(),
+        "buffers": [{"uri": "data:application/octet-stream;base64," + base64.b64encode(bytes(blob)).decode(),
                      "byteLength": len(blob)}],
-        "bufferViews": [
-            {"buffer": 0, "byteOffset": 0, "byteLength": 12 * cnt, "target": 34962},
-            {"buffer": 0, "byteOffset": 12 * cnt, "byteLength": 12 * cnt, "target": 34962},
-            {"buffer": 0, "byteOffset": 24 * cnt, "byteLength": 8 * cnt, "target": 34962},
-            {"buffer": 0, "byteOffset": 32 * cnt, "byteLength": 16 * cnt, "target": 34962}],
-        "accessors": [
-            {"bufferView": 0, "componentType": 5126, "count": cnt, "type": "VEC3",
-             "min": [min(p[k] for p in pos) for k in range(3)],
-             "max": [max(p[k] for p in pos) for k in range(3)]},
-            {"bufferView": 1, "componentType": 5126, "count": cnt, "type": "VEC3"},
-            {"bufferView": 2, "componentType": 5126, "count": cnt, "type": "VEC2"},
-            {"bufferView": 3, "componentType": 5126, "count": cnt, "type": "VEC4"}],
+        "bufferViews": views, "accessors": accessors,
         "extras": {"vagrant_story": {"kind": "room", "content_key": KEY}},
     }
     return g
@@ -168,8 +179,9 @@ def main(argv=None) -> int:
     argparse.ArgumentParser(description=__doc__,
                             formatter_class=argparse.RawDescriptionHelpFormatter).parse_args(argv)
     PACK.mkdir(parents=True, exist_ok=True)
-    tris = room()
-    g = gltf(tris)
+    groups = room()
+    tris = [t for ts in groups.values() for t in ts]
+    g = gltf(groups)
     (PACK / f"room_{KEY}.gltf").write_text(json.dumps(g, indent=1) + "\n", encoding="utf-8", newline="\n")
     w, h, img = tp.draw(KEY, 64, 64, (255, 255, 255))
     (PACK / TEX).write_bytes(tp.png(w, h, img))

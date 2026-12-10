@@ -203,6 +203,9 @@ void GPU::setInternalRes(int scale) {
   hrRetag_ = false;
   roomZ_.clear(); // regions made at the old scale
   roomBind_.drawn = ~0u;
+  roomBind_.curSeen.clear();
+  roomBind_.seen1.clear();
+  roomBind_.groupDrawn.clear();
   roomBind_.cam = {};
   if (scale == 1)
     shadowStop();
@@ -1260,11 +1263,20 @@ bool GPU::roomPoly(const HiResTri &in) {
   const modelrep::Model *model = texrep::controller().findRoom(rb.room->key);
   if (!model)
     return false; // still loading: the original draws
+  if (model->hasGroups && rb.warnedKey != rb.room->key) {
+    rb.warnedKey = rb.room->key;
+    int bad = 0;
+    for (const modelrep::Mesh &me : model->meshes)
+      bad += me.group >= static_cast<int>(rb.room->groups);
+    if (bad)
+      fmt::print(stderr, "[modelrep] room {:016x}: {} mesh(es) name a group the room does not have ({} groups)\n",
+                 rb.room->key, bad, rb.room->groups);
+  }
   // A polygon of the room: at least two corners were projected lately, all
   // with one GTE state, and every one is a vertex of the room (not (0,0,0),
   // which any model has). Once the room is drawn this frame, the polygon's
   // state must be the camera's: a character's or prop's is another matrix.
-  modelrep::gtecap::Hit first;
+  modelrep::gtecap::Hit first, hits[3];
   int found = 0;
   for (int i = 0; i < 3; ++i) {
     const uint32_t word =
@@ -1275,23 +1287,92 @@ bool GPU::roomPoly(const HiResTri &in) {
       continue;
     if (!(h.v[0] || h.v[1] || h.v[2]) || !rb.room->verts.count(modelrep::packVec(h.v)))
       return false;
-    if (!found++)
+    if (!found)
       first = h;
     else if (h.snap.id != first.snap.id)
       return false;
+    hits[found++] = h;
   }
   if (found < 2)
     return false;
-  if (rb.drawn == vblanks_) {
+  // A new picture: the game's draw environment or display area changed since
+  // the last polygon placed (a picture whose lists run past a VBlank is the
+  // same picture).
+  // The game's own flip (GP1 05) marks pictures; a draw-area change does
+  // not (the minimap and off-screen renders set one inside a picture). If
+  // the display start has not changed for a while (a game with one buffer),
+  // each VBlank is a picture.
+  const bool noFlips = vblanks_ - pictureSeqVblank_ > 4;
+  const bool newFrame = rb.drawn == ~0u || rb.pic != pictureSeq_ || (noFlips && rb.drawn != vblanks_);
+  if (!newFrame) {
     const auto &a = first.snap, &b = rb.cam;
     if (!std::equal(a.r, a.r + 9, b.r) || !std::equal(a.tr, a.tr + 3, b.tr) || a.h != b.h ||
         a.ofx != b.ofx || a.ofy != b.ofy)
       return false;
   }
   rb.lastHit = vblanks_;
-  if (rb.drawn != vblanks_) {
-    rb.drawn = vblanks_;
-    rb.cam = first.snap;
+  // The groups to carry into a new picture: seen in each of the last two
+  // pictures (a wall the game just hid does not flash for one more picture),
+  // if the last polygon placed was lately (the game draws a picture every
+  // 2 to 4 VBlanks; 10 lets a slowdown carry on).
+  const bool recent = rb.drawn != ~0u && vblanks_ - rb.lastPlaced <= 10;
+  std::vector<uint8_t> prev;
+  if (newFrame && recent) {
+    prev.assign(std::min(rb.curSeen.size(), rb.seen1.size()), 0);
+    for (size_t g = 0; g < prev.size(); ++g)
+      prev[g] = rb.curSeen[g] && rb.seen1[g];
+  }
+  // The groups this polygon belongs to (grouped packs): by its corner
+  // triple, else by its edges; an ambiguous match (an edge shared by groups
+  // the game may have culled) counts only for a group already known this
+  // frame, and otherwise the original polygon draws.
+  std::vector<uint16_t> &mine = rb.scratch;
+  mine.clear();
+  if (model->hasGroups) {
+    const size_t ng = rb.room->groups;
+    auto known = [&](uint16_t g) {
+      if (g >= ng)
+        return false;
+      if (newFrame)
+        return g < prev.size() && prev[g];
+      return rb.groupDrawn[g] || rb.curSeen[g];
+    };
+    uint64_t cs[3];
+    int nc = 0;
+    for (int i = 0; i < found; ++i)
+      cs[nc++] = modelrep::packVec(hits[i].v);
+    std::vector<uint16_t> tmp;
+    if (nc == 3) {
+      rb.room->groupsFor(cs, 3, mine);
+      if (mine.empty()) { // the triple missed: try the edges
+        for (int a = 0; a < 3; ++a) {
+          const uint64_t e[2] = {cs[a], cs[(a + 1) % 3]};
+          rb.room->groupsFor(e, 2, tmp);
+          if (tmp.size() == 1)
+            mine.push_back(tmp[0]);
+          else
+            for (uint16_t g : tmp)
+              if (known(g))
+                mine.push_back(g);
+        }
+      }
+    } else {
+      rb.room->groupsFor(cs, 2, tmp);
+      if (tmp.size() == 1)
+        mine = tmp;
+      else
+        for (uint16_t g : tmp)
+          if (known(g))
+            mine.push_back(g);
+    }
+    std::sort(mine.begin(), mine.end());
+    mine.erase(std::unique(mine.begin(), mine.end()), mine.end());
+    mine.erase(std::remove_if(mine.begin(), mine.end(), [&](uint16_t g) { return g >= ng; }),
+               mine.end());
+    if (mine.empty())
+      return false; // not a polygon we can place: the original draws
+  }
+  auto makeInst = [&] {
     // One instance, the camera: game space -> camera is R v + TR.
     ModelInst inst;
     inst.key = rb.room->key;
@@ -1299,17 +1380,87 @@ bool GPU::roomPoly(const HiResTri &in) {
     inst.bones.resize(1);
     ModelInst::Bone &mb = inst.bones[0];
     for (int k = 0; k < 9; ++k)
-      mb.r[k] = first.snap.r[k] / 4096.0;
+      mb.r[k] = rb.cam.r[k] / 4096.0;
     for (int k = 0; k < 3; ++k)
-      mb.t[k] = first.snap.tr[k];
+      mb.t[k] = rb.cam.tr[k];
     mb.ok = true;
-    mb.snap = first.snap.id;
-    drawModel(*model, inst, first.snap, {128, 128, 128}, -1);
+    mb.snap = rb.cam.id;
+    return inst;
+  };
+  auto drawGroup = [&](int g) { // -1: the meshes that have no group
+    ModelInst inst = makeInst();
+    inst.group = g;
+    drawModel(*model, inst, rb.cam, {128, 128, 128}, -1);
     ++modelInst_;
     if (log && modelInst_ <= 40)
-      fmt::print(stderr, "[modelrep] vblank {} room {:016x} drawn (H {} OFX {:.1f} OFY {:.1f})\n",
-                 vblanks_, rb.room->key, first.snap.h, first.snap.ofx / 65536.0,
-                 first.snap.ofy / 65536.0);
+      fmt::print(stderr, "[modelrep] vblank {} room {:016x} drawn group {}\n", vblanks_,
+                 rb.room->key, g);
+  };
+  if (newFrame) {
+    // The groups submitted last frame are drawn now, at the first polygon:
+    // a group first seen late in the frame would paint over what the game
+    // drew before it. (A group new this frame draws when it shows up: one
+    // frame of latency.)
+    rb.seen1 = recent ? rb.curSeen : std::vector<uint8_t>();
+    rb.drawn = vblanks_;
+    rb.pic = pictureSeq_;
+    rb.cam = first.snap;
+    rb.groupDrawn.assign(rb.room->groups, 0);
+    rb.curSeen.assign(rb.room->groups, 0);
+    rb.ungroupedDrawn = false;
+    for (auto &b : roomZ_) // (a new picture: a fresh depth buffer)
+      b.vblank = ~0u;
+    if (log && model->hasGroups) {
+      static int n = 0;
+      if (n++ < 2000)
+        fmt::print(stderr, "[modelrep] vblank {} picture {}: carrying {} groups\n", vblanks_,
+                   pictureSeq_, std::count(prev.begin(), prev.end(), uint8_t{1}));
+    }
+    if (model->hasGroups) {
+      for (size_t g = 0; g < prev.size() && g < rb.groupDrawn.size(); ++g)
+        if (prev[g]) {
+          if (!rb.ungroupedDrawn) {
+            rb.ungroupedDrawn = true;
+            drawGroup(-1);
+          }
+          rb.groupDrawn[g] = 1;
+          drawGroup(static_cast<int>(g));
+        }
+    }
+  }
+  if (!newFrame && rb.drawn != vblanks_) {
+    // The same picture, past a VBlank: its depth buffers go on.
+    for (auto &b : roomZ_)
+      if (b.key == rb.room->key && b.vblank == rb.drawn)
+        b.vblank = vblanks_;
+    rb.drawn = vblanks_;
+  }
+  rb.lastPlaced = vblanks_;
+  if (!model->hasGroups) {
+    // No group info in the pack: the whole room at its first polygon.
+    if (!rb.ungroupedDrawn) {
+      rb.ungroupedDrawn = true;
+      ModelInst inst = makeInst();
+      drawModel(*model, inst, rb.cam, {128, 128, 128}, -1);
+      ++modelInst_;
+      if (log && modelInst_ <= 40)
+        fmt::print(stderr, "[modelrep] vblank {} room {:016x} drawn (whole)\n", vblanks_,
+                   rb.room->key);
+    }
+  } else {
+    // Only the groups the game submitted a polygon of (it hides the rest per
+    // tile and view); meshes without a group go with the first group drawn.
+    for (uint16_t gi : mine) {
+      rb.curSeen[gi] = 1;
+      if (rb.groupDrawn[gi])
+        continue;
+      if (!rb.ungroupedDrawn) {
+        rb.ungroupedDrawn = true;
+        drawGroup(-1);
+      }
+      rb.groupDrawn[gi] = 1;
+      drawGroup(gi);
+    }
   }
   return suppressModelPoly(in);
 }
@@ -1775,6 +1926,8 @@ void GPU::rasterModel(const modelrep::Model &m, const ModelInst &inst,
   double bx0 = 1e18, by0 = 1e18, bx1 = -1e18, by1 = -1e18;
   for (size_t mi = 0; mi < m.meshes.size(); ++mi) {
     const modelrep::Mesh &me = m.meshes[mi];
+    if (inst.group != -2 && me.group != inst.group)
+      continue; // (a room group not drawn now)
     const size_t nv = me.pos.size() / 3;
     std::vector<PV> &pv = pvs[mi];
     pv.resize(nv);
@@ -1883,8 +2036,13 @@ void GPU::rasterModel(const modelrep::Model &m, const ModelInst &inst,
   std::vector<float> zLocal;
   float *zb;
   if (shared) { // the game's later primitives test against it (shadowTriangle)
-    shared->reset(t.pix, zx0, zy0, zw, zh, vblanks_);
-    shared->key = roomBind_.room ? roomBind_.room->key : 0;
+    // (One room drawn in groups through the VBlank keeps its buffer.)
+    const uint64_t rk = roomBind_.room ? roomBind_.room->key : 0;
+    if (!(inst.group != -2 && shared->vblank == vblanks_ && shared->key == rk &&
+          shared->target == t.pix && shared->x0 == zx0 && shared->y0 == zy0 && shared->w == zw &&
+          shared->h == zh))
+      shared->reset(t.pix, zx0, zy0, zw, zh, vblanks_);
+    shared->key = rk;
     zb = shared->z.data();
   } else {
     zLocal.assign(static_cast<size_t>(zw) * zh, 0.0f);
@@ -1900,6 +2058,8 @@ void GPU::rasterModel(const modelrep::Model &m, const ModelInst &inst,
   const uint16_t maskSet = maskSet_;
   for (size_t mi = 0; mi < m.meshes.size(); ++mi) {
     const modelrep::Mesh &me = m.meshes[mi];
+    if (inst.group != -2 && me.group != inst.group)
+      continue;
     const std::vector<PV> &pv = pvs[mi];
     const texrep::RgbaImage *img =
         me.image >= 0 && me.image < static_cast<int>(m.images.size()) ? &m.images[me.image] : nullptr;
@@ -3505,6 +3665,8 @@ void GPU::writeGP1(uint32_t val) {
     break;
   case 0x05: { // Start of Display Area (in VRAM)
     const uint32_t oldX = displayVRAMXStart_, oldY = displayVRAMYStart_;
+    if (displayVRAMXStart_ != (val & 0x3FF) || displayVRAMYStart_ != ((val >> 10) & 0x1FF))
+      bumpPicture(); // (a flip: the game finished a picture)
     displayVRAMXStart_ = val & 0x3FF;
     displayVRAMYStart_ = (val >> 10) & 0x1FF;
     displayAreaSet_ = true;

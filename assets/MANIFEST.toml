@@ -435,7 +435,7 @@ origin = "original"
 author = "Itinerant-Tale project (procedural, tools/make_test_room.py)"
 license = "GPL-3.0-or-later"
 created = 2026-12-08
-description = "Test room pack: a procedural room (yellow and cyan floor tiles, a low magenta wall, pillars), glTF 2.0, 500 triangles; replaces the Wine Cellar's Entrance to Darkness (MAP009.MPD)"
+description = "Test room pack: a procedural room (yellow and cyan floor tiles, a low magenta wall, pillars), glTF 2.0, 510 triangles; replaces the Wine Cellar's Entrance to Darkness (MAP009.MPD)"
 
 [[asset]]
 path = "texture_packs/test-room/models/test_room.png"

@@ -167,16 +167,21 @@ def page_pictures(vram, pages):
     return out
 
 
+def _tris(q):
+    return [(0, 2, 1)] if not q.quad else [(0, 2, 1), (1, 2, 3)]
+
+
 def gltf_of(m: Mpd, key: str, pics: dict):
-    """(gltf dict, bin bytes, {png name: (w, h, rgba)}): one mesh, a primitive
-    per (texture page, CLUT) with a material of its picture, unshared
-    vertices (POSITION, NORMAL, TEXCOORD_0, COLOR_0)."""
-    prims_of = {}
-    for q in m.polys():
-        tris = [(0, 2, 1)] if not q.quad else [(0, 2, 1), (1, 2, 3)]
-        prims_of.setdefault((q.tpage, q.clut), []).extend((q, t) for t in tris)
+    """(gltf dict, bin bytes, {png name: (w, h, rgba)}): a node "group<N>" per
+    non-empty group (the game hides geometry per group, section 0x11; the
+    runtime draws a group only when one of its polygons was submitted), each
+    with a mesh with a primitive per (texture page, CLUT); a material per
+    (page, CLUT) shared by all; unshared vertices (POSITION, NORMAL,
+    TEXCOORD_0, COLOR_0)."""
     blob = bytearray()
-    accessors, views, prims, mats, images = [], [], [], [], {}
+    accessors, views, mats, images = [], [], [], {}
+    mat_of = {}
+    nodes, meshes = [], []
 
     def add(data: bytes, comp, count, typ, mn=None, mx=None):
         while len(blob) % 4:
@@ -189,61 +194,73 @@ def gltf_of(m: Mpd, key: str, pics: dict):
         accessors.append(a)
         return len(accessors) - 1
 
-    for (tpage, clut), items in sorted(prims_of.items()):
-        pic = pics.get((tpage, clut))
-        if pic:
-            name, px, py, pw, ph, depth, rgba = pic
-            ppw = 4 if depth == 0 else 2
-            tw, th = pw * ppw, ph
-            u_org, v_org = (tpage & 15) * 64 * ppw - px * ppw, ((tpage >> 4) & 1) * 256 - py
-            images[name] = (tw, th, rgba)
-        pos, uvs, nrm, col = [], [], [], []
-        for q, t in items:
-            g = [(q.v[k][0] * SCALE, -q.v[k][1] * SCALE, -q.v[k][2] * SCALE) for k in t]
-            a = [g[1][i] - g[0][i] for i in range(3)]
-            b = [g[2][i] - g[0][i] for i in range(3)]
-            n = (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
-            ln = sum(c * c for c in n) ** 0.5 or 1.0
-            for k, p in zip(t, g):
-                pos.append(p)
-                nrm.append(tuple(c / ln for c in n))
-                u, v = q.uv[k]
+    for gi, (_, gpolys) in enumerate(m.groups):
+        prims_of = {}
+        for q in gpolys:
+            prims_of.setdefault((q.tpage, q.clut), []).extend((q, t) for t in _tris(q))
+        prims = []
+        for (tpage, clut), items in sorted(prims_of.items()):
+            pic = pics.get((tpage, clut))
+            if pic:
+                name, px, py, pw, ph, depth, rgba = pic
+                ppw = 4 if depth == 0 else 2
+                tw, th = pw * ppw, ph
+                u_org, v_org = (tpage & 15) * 64 * ppw - px * ppw, ((tpage >> 4) & 1) * 256 - py
+                images[name] = (tw, th, rgba)
+            pos, uvs, nrm, col = [], [], [], []
+            for q, t in items:
+                g = [(q.v[k][0] * SCALE, -q.v[k][1] * SCALE, -q.v[k][2] * SCALE) for k in t]
+                a = [g[1][i] - g[0][i] for i in range(3)]
+                b = [g[2][i] - g[0][i] for i in range(3)]
+                n = (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+                ln = sum(c * c for c in n) ** 0.5 or 1.0
+                for k, p in zip(t, g):
+                    pos.append(p)
+                    nrm.append(tuple(c / ln for c in n))
+                    u, v = q.uv[k]
+                    if pic:
+                        uvs.append(((u + u_org) / tw, (v + v_org) / th))
+                    else:
+                        uvs.append((u / 256.0, v / 256.0))
+                    col.append(tuple(min(c / 128.0, 1.0) for c in q.col[k]) + (1.0,))
+            cnt = len(pos)
+            mn = [min(p[i] for p in pos) for i in range(3)]
+            mx = [max(p[i] for p in pos) for i in range(3)]
+            attrs = {
+                "POSITION": add(struct.pack(f"<{3 * cnt}f", *[c for p in pos for c in p]), 5126, cnt, "VEC3", mn, mx),
+                "NORMAL": add(struct.pack(f"<{3 * cnt}f", *[c for p in nrm for c in p]), 5126, cnt, "VEC3"),
+                "TEXCOORD_0": add(struct.pack(f"<{2 * cnt}f", *[c for p in uvs for c in p]), 5126, cnt, "VEC2"),
+                "COLOR_0": add(struct.pack(f"<{4 * cnt}f", *[c for p in col for c in p]), 5126, cnt, "VEC4"),
+            }
+            if (tpage, clut) not in mat_of:
+                mat = {"name": f"page{tpage:04x}_clut{clut:04x}", "doubleSided": True,
+                       "pbrMetallicRoughness": {"metallicFactor": 0.0, "roughnessFactor": 1.0},
+                       "alphaMode": "MASK", "alphaCutoff": 0.5,
+                       "extras": {"tpage": tpage, "clut": clut, "texture": pic[0] if pic else None}}
                 if pic:
-                    uvs.append(((u + u_org) / tw, (v + v_org) / th))
-                else:
-                    uvs.append((u / 256.0, v / 256.0))
-                col.append(tuple(min(c / 128.0, 1.0) for c in q.col[k]) + (1.0,))
-        cnt = len(pos)
-        mn = [min(p[i] for p in pos) for i in range(3)]
-        mx = [max(p[i] for p in pos) for i in range(3)]
-        attrs = {
-            "POSITION": add(struct.pack(f"<{3 * cnt}f", *[c for p in pos for c in p]), 5126, cnt, "VEC3", mn, mx),
-            "NORMAL": add(struct.pack(f"<{3 * cnt}f", *[c for p in nrm for c in p]), 5126, cnt, "VEC3"),
-            "TEXCOORD_0": add(struct.pack(f"<{2 * cnt}f", *[c for p in uvs for c in p]), 5126, cnt, "VEC2"),
-            "COLOR_0": add(struct.pack(f"<{4 * cnt}f", *[c for p in col for c in p]), 5126, cnt, "VEC4"),
-        }
-        mat = {"name": f"page{tpage:04x}_clut{clut:04x}", "doubleSided": True,
-               "pbrMetallicRoughness": {"metallicFactor": 0.0, "roughnessFactor": 1.0},
-               "alphaMode": "MASK", "alphaCutoff": 0.5,
-               "extras": {"tpage": tpage, "clut": clut, "texture": pic[0] if pic else None}}
-        if pic:
-            mat["pbrMetallicRoughness"]["baseColorTexture"] = {"index": list(images).index(pic[0])}
-        mats.append(mat)
-        prims.append({"attributes": attrs, "material": len(mats) - 1, "mode": 4})
+                    mat["pbrMetallicRoughness"]["baseColorTexture"] = {"index": list(images).index(pic[0])}
+                mats.append(mat)
+                mat_of[(tpage, clut)] = len(mats) - 1
+            prims.append({"attributes": attrs, "material": mat_of[(tpage, clut)], "mode": 4})
+        if not prims:
+            continue
+        meshes.append({"name": f"{key}_group{gi}", "primitives": prims})
+        nodes.append({"name": f"group{gi}", "mesh": len(meshes) - 1})
     names = list(images)
     g = {
         "asset": {"version": "2.0", "generator": "Itinerant-Tale tools/dump_models.py"},
-        "scene": 0, "scenes": [{"nodes": [0]}],
-        "nodes": [{"name": f"room_{key}", "mesh": 0,
-                   "extras": {"group_headers": [h.hex() for h, _ in m.groups],
-                              "group_polygons": [len(ps) for _, ps in m.groups]}}],
-        "meshes": [{"name": key, "primitives": prims}],
+        "scene": 0, "scenes": [{"name": f"room_{key}", "nodes": list(range(len(nodes)))}],
+        "nodes": nodes,
+        "meshes": meshes,
         "materials": mats,
         "buffers": [{"uri": f"{key}.bin", "byteLength": len(blob)}],
         "bufferViews": views, "accessors": accessors,
         "extras": {"vagrant_story": {"kind": "room", "content_key": key, "units_per_metre": round(1 / SCALE),
                                      "axes": "glTF (x,y,z) = 0.01 * game (X,-Y,-Z)",
-                                     "offsets": "vertices 2..4 are s8 offsets in units of 8 from vertex 1"}},
+                                     "offsets": "vertices 2..4 are s8 offsets in units of 8 from vertex 1",
+                                     "groups": "node group<N> = the MPD geometry group N (the game hides geometry per group)",
+                                     "group_headers": [h.hex() for h, _ in m.groups],
+                                     "group_polygons": [len(ps) for _, ps in m.groups]}},
     }
     if names:
         g["textures"] = [{"source": i, "sampler": 0} for i in range(len(names))]
@@ -254,48 +271,58 @@ def gltf_of(m: Mpd, key: str, pics: dict):
 
 def reload_check(g: dict, blob: bytes, m: Mpd, pics: dict) -> str:
     """Reads the glTF back as a loader would and rebuilds every polygon's
-    corners, colours and (texel) UVs; '' if all equal the source's, else why not."""
-    src = {}
-    for q in m.polys():
-        tris = [(0, 2, 1)] if not q.quad else [(0, 2, 1), (1, 2, 3)]
-        src.setdefault((q.tpage, q.clut), []).extend(
-            [(q.v[k], q.col[k], q.uv[k]) for k in t] for t in tris)
+    corners, colours and (texel) UVs, per group node; '' if all equal the
+    source's, else why not."""
     mats = g["materials"]
     got_n = 0
-    for prim in g["meshes"][0]["primitives"]:
-        ex = mats[prim["material"]]["extras"]
-        key = (ex["tpage"], ex["clut"])
+    want_n = 0
+    seen = set()
+    for node in g["nodes"]:
+        gi = int(node["name"][5:])
+        seen.add(gi)
+        src = {}
+        for q in m.groups[gi][1]:
+            src.setdefault((q.tpage, q.clut), []).extend(
+                [(q.v[k], q.col[k], q.uv[k]) for k in t] for t in _tris(q))
+        want_n += sum(len(v) for v in src.values())
+        prims = g["meshes"][node["mesh"]]["primitives"]
+        if len(prims) != len(src):
+            return f"group {gi}: primitive count"
+        for prim in prims:
+            ex = mats[prim["material"]]["extras"]
+            key = (ex["tpage"], ex["clut"])
 
-        def read(attr, n):
-            a = g["accessors"][prim["attributes"][attr]]
-            v = g["bufferViews"][a["bufferView"]]
-            return np.frombuffer(blob, "<f4", a["count"] * n, v["byteOffset"]).reshape(-1, n)
+            def read(attr, n):
+                a = g["accessors"][prim["attributes"][attr]]
+                v = g["bufferViews"][a["bufferView"]]
+                return np.frombuffer(blob, "<f4", a["count"] * n, v["byteOffset"]).reshape(-1, n)
 
-        pos, uv, col = read("POSITION", 3), read("TEXCOORD_0", 2), read("COLOR_0", 4)
-        tris = src[key]
-        if len(pos) != 3 * len(tris):
-            return f"page {key}: {len(pos) // 3} triangles != {len(tris)}"
-        pic = pics.get(key)
-        for i, tri in enumerate(tris):
-            for j, (v, c, (u, vv)) in enumerate(tri):
-                k = 3 * i + j
-                p = (round(pos[k][0] / SCALE), round(-pos[k][1] / SCALE), round(-pos[k][2] / SCALE))
-                if p != tuple(v):
-                    return f"page {key}: corner {p} != {v}"
-                if tuple(min(round(x * 128.0), 128) for x in col[k][:3]) != tuple(min(x, 128) for x in c):
-                    return f"page {key}: colour differs"
-                if pic:
-                    _, px, py, pw, ph, depth, _ = pic
-                    ppw = 4 if depth == 0 else 2
-                    tu = round(uv[k][0] * pw * ppw) - ((key[0] & 15) * 64 * ppw - px * ppw)
-                    tv = round(uv[k][1] * ph) - (((key[0] >> 4) & 1) * 256 - py)
-                else:
-                    tu, tv = round(uv[k][0] * 256), round(uv[k][1] * 256)
-                if (tu, tv) != (u, vv):
-                    return f"page {key}: uv {(tu, tv)} != {(u, vv)}"
-        got_n += len(tris)
-    want = sum(len(v) for v in src.values())
-    return "" if got_n == want and len(g["meshes"][0]["primitives"]) == len(src) else "primitive count"
+            pos, uv, col = read("POSITION", 3), read("TEXCOORD_0", 2), read("COLOR_0", 4)
+            tris = src[key]
+            if len(pos) != 3 * len(tris):
+                return f"group {gi} page {key}: {len(pos) // 3} triangles != {len(tris)}"
+            pic = pics.get(key)
+            for i, tri in enumerate(tris):
+                for j, (v, c, (u, vv)) in enumerate(tri):
+                    k = 3 * i + j
+                    p = (round(pos[k][0] / SCALE), round(-pos[k][1] / SCALE), round(-pos[k][2] / SCALE))
+                    if p != tuple(v):
+                        return f"group {gi} page {key}: corner {p} != {v}"
+                    if tuple(min(round(x * 128.0), 128) for x in col[k][:3]) != tuple(min(x, 128) for x in c):
+                        return f"group {gi} page {key}: colour differs"
+                    if pic:
+                        _, px, py, pw, ph, depth, _ = pic
+                        ppw = 4 if depth == 0 else 2
+                        tu = round(uv[k][0] * pw * ppw) - ((key[0] & 15) * 64 * ppw - px * ppw)
+                        tv = round(uv[k][1] * ph) - (((key[0] >> 4) & 1) * 256 - py)
+                    else:
+                        tu, tv = round(uv[k][0] * 256), round(uv[k][1] * 256)
+                    if (tu, tv) != (u, vv):
+                        return f"group {gi} page {key}: uv {(tu, tv)} != {(u, vv)}"
+            got_n += len(tris)
+    if any(ps and gi not in seen for gi, (_, ps) in enumerate(m.groups)):
+        return "a group is missing"
+    return "" if got_n == want_n else "triangle count"
 
 
 def floor_faces_up(m: Mpd) -> float:
