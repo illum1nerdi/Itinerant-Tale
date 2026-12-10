@@ -1,5 +1,6 @@
 // Model replacement (runtime/gpu/model_replace.h,
 // docs/notes/model-replacement.md).
+#include <cmath>
 #include "runtime/emuptr.h"
 #include "runtime/gpu/gpu.h"
 #include "runtime/gpu/model_replace.h"
@@ -782,6 +783,116 @@ TEST_F(ModelReplaceTest, DrawsOnlyTheRoomGroupsTheGameSubmitted) {
     EXPECT_EQ(isRed(at(rgb, w, 320, 240)), mode != 1) << "mode " << mode;
     EXPECT_EQ(isRed(at(rgb, w, 520, 240)), mode != 0) << "mode " << mode;
   }
+}
+
+// A moving group: the game writes the transform it draws a group with (a libgte
+// MATRIX: 3 x 3 s16 at +32 of the 64-byte header, translation 3 x s32 at +52)
+// into the room's header in RAM; group 0 is the camera's, group 1 turns about
+// the optical axis. The replacement follows the header, the original polygon
+// of the group is left out, and a header the GTE state does not match is not
+// trusted (the group is not drawn: the original polygon is).
+TEST_F(ModelReplaceTest, MovingRoomGroupFollowsItsHeaderMatrix) {
+  const std::vector<uint8_t> g = roomSection2();
+  modelrep::Room r;
+  ASSERT_TRUE(modelrep::parseRoom(g.data(), g.size(), r));
+  char name[32];
+  std::snprintf(name, sizeof name, "room_%016llx", static_cast<unsigned long long>(r.key));
+  writeGroupedRoom(dir / "pack" / "models", name);
+  texrep::controller().setPack((dir / "pack").string());
+  const int16_t quad[4][3] = {{-16, -16, 0}, {16, -16, 0}, {-16, 16, 0}, {16, 16, 0}};
+  const int16_t tri[3][3] = {{100, 0, 0}, {132, 0, 0}, {100, 32, 0}};
+  const uint32_t tp = static_cast<uint32_t>((2u << 7) | (640 / 64)) << 16;
+  const double kPi = 3.14159265358979;
+  auto cs = [&](double deg, int &c, int &sn) {
+    c = static_cast<int>(std::lround(4096 * std::cos(deg * kPi / 180)));
+    sn = static_cast<int>(std::lround(4096 * std::sin(deg * kPi / 180)));
+  };
+  // The GTE: R = a turn of `deg` about Z (4.12), TR = (0, 0, 1000).
+  auto setGte = [&](double deg) {
+    int c, sn;
+    cs(deg, c, sn);
+    gteState(1000);
+    cop2c[0] = static_cast<uint16_t>(c) | static_cast<uint32_t>(static_cast<uint16_t>(-sn)) << 16;
+    cop2c[1] = static_cast<uint32_t>(static_cast<uint16_t>(sn)) << 16;
+    cop2c[2] = static_cast<uint16_t>(c);
+  };
+  // A group's matrix in the header in RAM.
+  auto header = [&](int group, double deg) {
+    int c, sn;
+    cs(deg, c, sn);
+    const int m[9] = {c, -sn, 0, sn, c, 0, 0, 0, 4096};
+    const size_t h = 0x2000 + 4 + 64 * static_cast<size_t>(group);
+    for (int k = 0; k < 9; ++k)
+      put16(ram, h + 32 + 2 * k, m[k]);
+    put32(ram, h + 60, 1000); // TR z
+  };
+  auto red = [](std::array<uint8_t, 3> c) { return c[0] >= 240 && c[1] == 0; };
+  // The game draws group 0 with the camera and group 1 turned by `deg`; the
+  // header of group 1 says `hdrDeg`.
+  auto frame = [&](GPU &gp, double deg, double hdrDeg) {
+    std::copy(g.begin(), g.end(), ram.begin() + 0x2000);
+    header(0, 0);
+    header(1, hdrDeg);
+    gp.reset();
+    drawArea(gp, 0, 0, 320, 240);
+    gp.setInternalRes(2);
+    upload(gp, 640, 0, 16, 16, weaponTexture());
+    modelrep::gtecap::clear();
+    setGte(0);
+    for (const auto &c : quad)
+      modelrep::gtecap::record(xy(160 + c[0], 120 + c[1]), cop2c, c[0], c[1], c[2], 1, 1);
+    gp.writeGP0(0x2D808080);
+    gp.writeGP0(xy(144, 104));
+    gp.writeGP0(0u << 16 | 0);
+    gp.writeGP0(xy(176, 104));
+    gp.writeGP0(tp | 15);
+    gp.writeGP0(xy(144, 136));
+    gp.writeGP0(15u << 8 | 0);
+    gp.writeGP0(xy(176, 136));
+    gp.writeGP0(15u << 8 | 15);
+    // group 1's triangle: where its corners land under the turn
+    setGte(deg);
+    int px[3], py[3];
+    for (int i = 0; i < 3; ++i) {
+      const double a = deg * kPi / 180;
+      px[i] = 160 + static_cast<int>(std::lround(std::cos(a) * tri[i][0] - std::sin(a) * tri[i][1]));
+      py[i] = 120 + static_cast<int>(std::lround(std::sin(a) * tri[i][0] + std::cos(a) * tri[i][1]));
+      modelrep::gtecap::record(xy(px[i], py[i]), cop2c, tri[i][0], tri[i][1], tri[i][2], 1, 1);
+    }
+    gp.writeGP0(0x25808080);
+    gp.writeGP0(xy(px[0], py[0]));
+    gp.writeGP0(0u << 16 | 0);
+    gp.writeGP0(xy(px[1], py[1]));
+    gp.writeGP0(tp | 15);
+    gp.writeGP0(xy(px[2], py[2]));
+    gp.writeGP0(15u << 8 | 0);
+  };
+  // Is the replacement's red at this screen position (the display is 2x)?
+  auto redAt = [&](double deg, double hdrDeg, double sx, double sy) {
+    GPU gp;
+    frame(gp, deg, hdrDeg);
+    std::vector<uint8_t> rgb;
+    uint32_t w = 0, h = 0;
+    EXPECT_TRUE(gp.composeHiResDisplay(rgb, w, h));
+    return red(at(rgb, w, static_cast<uint32_t>(sx * 2), static_cast<uint32_t>(sy * 2)));
+  };
+  // At rest (header = camera): group 1's square is at (260, 120).
+  EXPECT_TRUE(redAt(0, 0, 160, 120));
+  EXPECT_TRUE(redAt(0, 0, 260, 120));
+  EXPECT_FALSE(redAt(0, 0, 160, 220));
+  // Turned a quarter: its square is at (160, 220), not at rest; group 0 stays.
+  EXPECT_TRUE(redAt(90, 90, 160, 120));
+  EXPECT_TRUE(redAt(90, 90, 160, 220));
+  EXPECT_FALSE(redAt(90, 90, 260, 120));
+  // Half a turn: (60, 120).
+  EXPECT_TRUE(redAt(180, 180, 60, 120));
+  EXPECT_FALSE(redAt(180, 180, 260, 120));
+  EXPECT_FALSE(redAt(180, 180, 160, 220));
+  // A header that does not say what the GTE did (stale): not trusted, the
+  // group is not drawn (the original polygon is).
+  EXPECT_TRUE(redAt(90, 45, 160, 120));
+  EXPECT_FALSE(redAt(90, 45, 160, 220));
+  EXPECT_FALSE(redAt(90, 45, 260, 120));
 }
 
 // A group the game submitted in each of the last two pictures is drawn at

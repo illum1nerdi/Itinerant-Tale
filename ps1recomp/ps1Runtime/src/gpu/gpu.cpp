@@ -205,6 +205,8 @@ void GPU::setInternalRes(int scale) {
   roomBind_.drawn = ~0u;
   roomBind_.curSeen.clear();
   roomBind_.seen1.clear();
+  roomBind_.curOwn.clear();
+  roomBind_.own1.clear();
   roomBind_.groupDrawn.clear();
   roomBind_.cam = {};
   if (scale == 1)
@@ -1304,13 +1306,16 @@ bool GPU::roomPoly(const HiResTri &in) {
   // each VBlank is a picture.
   const bool noFlips = vblanks_ - pictureSeqVblank_ > 4;
   const bool newFrame = rb.drawn == ~0u || rb.pic != pictureSeq_ || (noFlips && rb.drawn != vblanks_);
-  if (!newFrame) {
-    const auto &a = first.snap, &b = rb.cam;
-    if (!std::equal(a.r, a.r + 9, b.r) || !std::equal(a.tr, a.tr + 3, b.tr) || a.h != b.h ||
-        a.ofx != b.ofx || a.ofy != b.ofy)
-      return false;
-  }
-  rb.lastHit = vblanks_;
+  // Another state than the camera's is a prop's or a character's, unless it
+  // is a moving group's own (checked below, once the group is known).
+  const bool camSame = newFrame || (std::equal(first.snap.r, first.snap.r + 9, rb.cam.r) &&
+                                    std::equal(first.snap.tr, first.snap.tr + 3, rb.cam.tr) &&
+                                    first.snap.h == rb.cam.h && first.snap.ofx == rb.cam.ofx &&
+                                    first.snap.ofy == rb.cam.ofy);
+  if (!camSame && !model->hasGroups)
+    return false;
+  if (camSame)
+    rb.lastHit = vblanks_;
   // The groups to carry into a new picture: seen in each of the last two
   // pictures (a wall the game just hid does not flash for one more picture),
   // if the last polygon placed was lately (the game draws a picture every
@@ -1372,7 +1377,38 @@ bool GPU::roomPoly(const HiResTri &in) {
     if (mine.empty())
       return false; // not a polygon we can place: the original draws
   }
-  auto makeInst = [&] {
+  // Moving groups: the game writes the transform it draws a group with into
+  // the group's header in RAM (a libgte MATRIX), the camera's for a group
+  // that does not move. A polygon whose GTE state is not the camera's but is
+  // its group's header (a door, a lift) is drawn with that transform, so the
+  // replacement follows it. Only once a polygon's state has matched a header
+  // (the game writes them in this room), and not for semi-transparent-only
+  // groups (glows, which the replacement would draw opaque).
+  bool own = false;
+  if (model->hasGroups) {
+    const bool single = mine.size() == 1;
+    const bool glow = single && mine[0] < rb.room->glow.size() && rb.room->glow[mine[0]];
+    int16_t hr[9];
+    int32_t ht[3];
+    if (single && modelrep::roomGroupState(ram + rb.room->addr, rb.room->groups, mine[0], hr, ht) &&
+        std::equal(hr, hr + 9, first.snap.r) && std::equal(ht, ht + 3, first.snap.tr))
+      own = !camSame;
+    if (!camSame) {
+      if (!own || glow || first.snap.h != rb.cam.h || first.snap.ofx != rb.cam.ofx ||
+          first.snap.ofy != rb.cam.ofy)
+        return false;
+    } else if (newFrame) {
+      // The first polygon of a picture sets the camera: not a glow with its
+      // own rotation, nor a group that moved in the last picture (the
+      // original draws that polygon; the next polygon starts the picture).
+      if (rb.cam.id != 0 && glow && !std::equal(first.snap.r, first.snap.r + 9, rb.cam.r))
+        return false;
+      if (recent && single && mine[0] < rb.curOwn.size() && rb.curOwn[mine[0]])
+        return false;
+    }
+    rb.lastHit = vblanks_;
+  }
+  auto makeInst = [&](const modelrep::gtecap::Snap &st) {
     // One instance, the camera: game space -> camera is R v + TR.
     ModelInst inst;
     inst.key = rb.room->key;
@@ -1380,15 +1416,15 @@ bool GPU::roomPoly(const HiResTri &in) {
     inst.bones.resize(1);
     ModelInst::Bone &mb = inst.bones[0];
     for (int k = 0; k < 9; ++k)
-      mb.r[k] = rb.cam.r[k] / 4096.0;
+      mb.r[k] = st.r[k] / 4096.0;
     for (int k = 0; k < 3; ++k)
-      mb.t[k] = rb.cam.tr[k];
+      mb.t[k] = st.tr[k];
     mb.ok = true;
-    mb.snap = rb.cam.id;
+    mb.snap = st.id;
     return inst;
   };
-  auto drawGroup = [&](int g) { // -1: the meshes that have no group
-    ModelInst inst = makeInst();
+  auto drawGroup = [&](int g, const modelrep::gtecap::Snap *st = nullptr) { // -1: the meshes that have no group
+    ModelInst inst = makeInst(st ? *st : rb.cam);
     inst.group = g;
     drawModel(*model, inst, rb.cam, {128, 128, 128}, -1);
     ++modelInst_;
@@ -1402,11 +1438,13 @@ bool GPU::roomPoly(const HiResTri &in) {
     // drew before it. (A group new this frame draws when it shows up: one
     // frame of latency.)
     rb.seen1 = recent ? rb.curSeen : std::vector<uint8_t>();
+    rb.own1 = recent ? rb.curOwn : std::vector<uint8_t>();
     rb.drawn = vblanks_;
     rb.pic = pictureSeq_;
     rb.cam = first.snap;
     rb.groupDrawn.assign(rb.room->groups, 0);
     rb.curSeen.assign(rb.room->groups, 0);
+    rb.curOwn.assign(rb.room->groups, 0);
     rb.ungroupedDrawn = false;
     for (auto &b : roomZ_) // (a new picture: a fresh depth buffer)
       b.vblank = ~0u;
@@ -1418,7 +1456,9 @@ bool GPU::roomPoly(const HiResTri &in) {
     }
     if (model->hasGroups) {
       for (size_t g = 0; g < prev.size() && g < rb.groupDrawn.size(); ++g)
-        if (prev[g]) {
+        // (A group that moved in the last picture is not carried: its pose
+        // is only known from its own polygon.)
+        if (prev[g] && !(g < rb.own1.size() && rb.own1[g])) {
           if (!rb.ungroupedDrawn) {
             rb.ungroupedDrawn = true;
             drawGroup(-1);
@@ -1440,7 +1480,7 @@ bool GPU::roomPoly(const HiResTri &in) {
     // No group info in the pack: the whole room at its first polygon.
     if (!rb.ungroupedDrawn) {
       rb.ungroupedDrawn = true;
-      ModelInst inst = makeInst();
+      ModelInst inst = makeInst(rb.cam);
       drawModel(*model, inst, rb.cam, {128, 128, 128}, -1);
       ++modelInst_;
       if (log && modelInst_ <= 40)
@@ -1452,6 +1492,8 @@ bool GPU::roomPoly(const HiResTri &in) {
     // tile and view); meshes without a group go with the first group drawn.
     for (uint16_t gi : mine) {
       rb.curSeen[gi] = 1;
+      if (own)
+        rb.curOwn[gi] = 1;
       if (rb.groupDrawn[gi])
         continue;
       if (!rb.ungroupedDrawn) {
@@ -1459,7 +1501,13 @@ bool GPU::roomPoly(const HiResTri &in) {
         drawGroup(-1);
       }
       rb.groupDrawn[gi] = 1;
-      drawGroup(gi);
+      drawGroup(gi, own ? &first.snap : nullptr);
+      if (own && log) {
+        static int n = 0;
+        if (n++ < 200)
+          fmt::print(stderr, "[modelrep] vblank {} room {:016x} group {} moves (its header is its GTE state)\n",
+                     vblanks_, rb.room->key, gi);
+      }
     }
   }
   return suppressModelPoly(in);

@@ -864,6 +864,8 @@ private:
     std::vector<uint8_t> groupDrawn;      // per group: drawn this VBlank (hasGroups packs)
     std::vector<uint8_t> curSeen;         // per group: a polygon submitted in this picture
     std::vector<uint8_t> seen1;           // ... in the picture before
+    std::vector<uint8_t> curOwn;          // per group: submitted with its own transform (a moving part) in this picture
+    std::vector<uint8_t> own1;            // ... in the picture before (not carried: it moves)
     uint32_t pic = ~0u;                   // pictureSeq_ of the picture being drawn
     uint32_t lastPlaced = 0;              // the VBlank of the last polygon placed
     uint64_t warnedKey = 0;               // the room whose pack group ids were checked
@@ -950,6 +952,8 @@ private:
     roomBind_.drawn = ~0u;
     roomBind_.curSeen.clear(); // (no carried groups after a load, unbind, change or reset)
     roomBind_.seen1.clear();
+    roomBind_.curOwn.clear();
+    roomBind_.own1.clear();
     roomBind_.groupDrawn.clear();
     roomBind_.cam = {};
     roomBind_.scan = {}; // a partial RAM scan restarts (a state load or reset changed RAM)

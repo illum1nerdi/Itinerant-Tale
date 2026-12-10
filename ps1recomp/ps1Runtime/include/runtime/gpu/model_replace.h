@@ -136,6 +136,9 @@ struct Room {
   /// of three corners (a quad: any three of its four), or an edge (two
   /// corners). Filled by parseRoom(withGroups).
   std::unordered_map<uint64_t, std::vector<uint16_t>> groupOf;
+  /// Per group (parseRoom(withGroups)): every polygon is semi-transparent (GPU
+  /// command bit 1: glows, light shafts), which the replacement does not blend.
+  std::vector<uint8_t> glow;
   static uint64_t cornerKey(uint64_t a, uint64_t b, uint64_t c);
   static uint64_t edgeKey(uint64_t a, uint64_t b);
   /// The groups with a polygon that has all of `n` (2 or 3) corners.
@@ -144,6 +147,26 @@ struct Room {
 /// Parses a geometry section at `g` (at most `len` bytes readable); false if
 /// it is not one (its polygons must parse, each with the GPU command byte at +15).
 bool parseRoom(const uint8_t *g, size_t len, Room &out, bool withGroups = false);
+/// A group's live matrix: the game writes the transform it draws the group
+/// with into the group's 64-byte header every picture, a libgte MATRIX at
+/// +32 (3 x 3 s16, 4.12, row-major; 2 pad bytes; translation 3 x s32 at +52).
+/// For a room that does not move it is the camera's GTE state; a door or lift
+/// has its own. `g` is the section in RAM; false if the group does not exist
+/// or the rotation is all zero (a header the game has not written).
+inline bool roomGroupState(const uint8_t *g, uint32_t groups, uint32_t gi, int16_t r[9], int32_t tr[3]) {
+  if (gi >= groups)
+    return false;
+  const uint8_t *h = g + 4 + 64 * static_cast<size_t>(gi);
+  bool any = false;
+  for (int k = 0; k < 9; ++k) {
+    r[k] = static_cast<int16_t>(h[32 + 2 * k] | h[33 + 2 * k] << 8);
+    any = any || r[k];
+  }
+  for (int k = 0; k < 3; ++k)
+    tr[k] = static_cast<int32_t>(static_cast<uint32_t>(h[52 + 4 * k]) | static_cast<uint32_t>(h[53 + 4 * k]) << 8 |
+                                 static_cast<uint32_t>(h[54 + 4 * k]) << 16 | static_cast<uint32_t>(h[55 + 4 * k]) << 24);
+  return any;
+}
 /// Packs an input vector as Room::verts holds it.
 inline uint64_t packVec(const int16_t *v) {
   return static_cast<uint64_t>(static_cast<uint16_t>(v[0])) |
