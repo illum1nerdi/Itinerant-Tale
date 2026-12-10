@@ -61,6 +61,34 @@ class DoubleSided(unittest.TestCase):
         self.assertTrue(all(mt["doubleSided"] for mt in g["materials"]))
 
 
+class SemiTransparent(unittest.TestCase):
+    """Command bit 1 makes a polygon semi-transparent, with the GPU mode from
+    the texture page's ABR bits (5-6): its material carries extras ps1_blend;
+    an opaque polygon's carries none."""
+
+    def test_material_carries_the_blend_mode(self):
+        polys = []
+        for cmd, page in ((0x34, 0x0008), (0x36, 0x0008), (0x36, 0x0028), (0x36, 0x0048), (0x36, 0x0068)):
+            b = bytearray(poly(False, [(1, 2)] * 3))
+            b[15] = cmd
+            struct.pack_into("<H", b, 30, page)
+            polys.append(bytes(b))
+        m = mpd_model.Mpd(mpd(polys, 5, 0))
+        g, blob, _ = mpd_model.gltf_of(m, "k", {})
+        self.assertEqual(mpd_model.reload_check(g, blob, m, {}), "")
+        prims = g["meshes"][0]["primitives"]
+        self.assertEqual(len(prims), 5)
+        modes = sorted((g["materials"][p["material"]]["extras"].get("ps1_blend", -1)) for p in prims)
+        self.assertEqual(modes, [-1, 0, 1, 2, 3])
+
+    def test_same_page_opaque_and_semi_are_split(self):
+        a, b = bytearray(poly(False, [(1, 2)] * 3)), bytearray(poly(False, [(1, 2)] * 3))
+        b[15] = 0x36
+        m = mpd_model.Mpd(mpd([bytes(a), bytes(b)], 2, 0))
+        g, _, _ = mpd_model.gltf_of(m, "k", {})
+        self.assertEqual(len(g["materials"]), 2)
+
+
 class UvPairing(unittest.TestCase):
     def test_triangle_vertex_k_takes_pair_k_plus_1(self):
         pairs = [(10, 11), (20, 21), (30, 31)]

@@ -185,6 +185,14 @@ def double_sided(q) -> bool:
     return bool(q.cmd & 1)
 
 
+def semi_blend(q):
+    """None for an opaque polygon; else the GPU's semi-transparency mode (0 B/2+F/2,
+    1 B+F, 2 B-F, 3 B+F/4): the texture page's ABR bits (5-6), for a polygon whose
+    command byte has bit 1 (semi-transparent) set. Texels with the STP bit
+    (alpha 128 in the dumped pictures) are blended, the others drawn opaque."""
+    return (q.tpage >> 5) & 3 if q.cmd & 2 else None
+
+
 def _tris(q):
     return [(0, 2, 1)] if not q.quad else [(0, 2, 1), (1, 2, 3)]
 
@@ -215,9 +223,9 @@ def gltf_of(m: Mpd, key: str, pics: dict):
     for gi, (_, gpolys) in enumerate(m.groups):
         prims_of = {}
         for q in gpolys:
-            prims_of.setdefault((q.tpage, q.clut, double_sided(q)), []).extend((q, t) for t in _tris(q))
+            prims_of.setdefault((q.tpage, q.clut, double_sided(q), semi_blend(q)), []).extend((q, t) for t in _tris(q))
         prims = []
-        for (tpage, clut, ds), items in sorted(prims_of.items()):
+        for (tpage, clut, ds, sb), items in sorted(prims_of.items(), key=lambda kv: (kv[0][0], kv[0][1], kv[0][2], -1 if kv[0][3] is None else kv[0][3])):
             pic = pics.get((tpage, clut))
             if pic:
                 name, px, py, pw, ph, depth, rgba = pic
@@ -250,16 +258,19 @@ def gltf_of(m: Mpd, key: str, pics: dict):
                 "TEXCOORD_0": add(struct.pack(f"<{2 * cnt}f", *[c for p in uvs for c in p]), 5126, cnt, "VEC2"),
                 "COLOR_0": add(struct.pack(f"<{4 * cnt}f", *[c for p in col for c in p]), 5126, cnt, "VEC4"),
             }
-            if (tpage, clut, ds) not in mat_of:
-                mat = {"name": f"page{tpage:04x}_clut{clut:04x}" + ("_ds" if ds else ""), "doubleSided": ds,
+            if (tpage, clut, ds, sb) not in mat_of:
+                mat = {"name": f"page{tpage:04x}_clut{clut:04x}" + ("_ds" if ds else "") + ("" if sb is None else "_semi"),
+                       "doubleSided": ds,
                        "pbrMetallicRoughness": {"metallicFactor": 0.0, "roughnessFactor": 1.0},
                        "alphaMode": "MASK", "alphaCutoff": 0.5,
                        "extras": {"tpage": tpage, "clut": clut, "texture": pic[0] if pic else None}}
+                if sb is not None:
+                    mat["extras"]["ps1_blend"] = sb  # semi-transparent, GPU mode 0..3 (docs/texture-packs.md)
                 if pic:
                     mat["pbrMetallicRoughness"]["baseColorTexture"] = {"index": list(images).index(pic[0])}
                 mats.append(mat)
-                mat_of[(tpage, clut, ds)] = len(mats) - 1
-            prims.append({"attributes": attrs, "material": mat_of[(tpage, clut, ds)], "mode": 4})
+                mat_of[(tpage, clut, ds, sb)] = len(mats) - 1
+            prims.append({"attributes": attrs, "material": mat_of[(tpage, clut, ds, sb)], "mode": 4})
         if not prims:
             continue
         meshes.append({"name": f"{key}_group{gi}", "primitives": prims})
@@ -300,7 +311,7 @@ def reload_check(g: dict, blob: bytes, m: Mpd, pics: dict) -> str:
         seen.add(gi)
         src = {}
         for q in m.groups[gi][1]:
-            src.setdefault((q.tpage, q.clut, double_sided(q)), []).extend(
+            src.setdefault((q.tpage, q.clut, double_sided(q), semi_blend(q)), []).extend(
                 [(q.v[k], q.col[k], q.uv[k]) for k in t] for t in _tris(q))
         want_n += sum(len(v) for v in src.values())
         prims = g["meshes"][node["mesh"]]["primitives"]
@@ -308,7 +319,7 @@ def reload_check(g: dict, blob: bytes, m: Mpd, pics: dict) -> str:
             return f"group {gi}: primitive count"
         for prim in prims:
             ex = mats[prim["material"]]["extras"]
-            key = (ex["tpage"], ex["clut"], mats[prim["material"]]["doubleSided"])
+            key = (ex["tpage"], ex["clut"], mats[prim["material"]]["doubleSided"], ex.get("ps1_blend"))
 
             def read(attr, n):
                 a = g["accessors"][prim["attributes"][attr]]

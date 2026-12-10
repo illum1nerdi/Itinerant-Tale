@@ -888,6 +888,7 @@ private:
     };
     bool vcol = false;       // a room: the mesh's vertex colours, no view shading
     int group = -2;          // a room: draw only the meshes of this group (-2: all)
+    int phase = 0;           // a room: 1 only its opaque meshes, 2 only its blended ones, 0 both
     std::vector<Bone> bones; // per game bone
     int anchor = 0;          // the bone rigid meshes follow
   };
