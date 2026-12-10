@@ -1286,8 +1286,12 @@ bool GPU::roomPoly(const HiResTri &in) {
     modelrep::gtecap::Hit h;
     if (!modelrep::gtecap::lookup(word, h))
       continue;
+    // (A word that something else projected to the same pixel after the
+    // room's corner -- a character, a prop -- is not this corner: skip it
+    // and go on with the others. Refusing the polygon left the game's own
+    // to draw over the replacement, in front of foliage it is behind.)
     if (!(h.v[0] || h.v[1] || h.v[2]) || !rb.room->verts.count(modelrep::packVec(h.v)))
-      return false;
+      continue;
     if (!found)
       first = h;
     else if (h.snap.id != first.snap.id)
