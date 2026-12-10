@@ -123,7 +123,7 @@ std::vector<Item> SettingsMenu::items() const {
 #endif
         Item::Scaling,    Item::Filter, Item::Scanlines,  Item::Signal,
         Item::Curvature,  Item::Glow, Item::Brightness, Item::Gamma, Item::Dither,
-        Item::InternalRes, Item::Geometry, Item::TextureFilter, Item::Aspect, Item::Cutscene43, Item::Overscan, Item::DualScreen, Item::TexturePack};
+        Item::InternalRes, Item::Downsample, Item::Geometry, Item::TextureFilter, Item::Aspect, Item::Cutscene43, Item::Overscan, Item::DualScreen, Item::TexturePack};
     return v;
   }
   case Category::Motion: {
@@ -284,6 +284,10 @@ Row SettingsMenu::row(Item it) const {
          tr("settings.value.internal_res", {{"value", v.internalRes}, {"note", std::string()}}));
     break;
   }
+  case Item::Downsample:
+    r.enabled = v.internalRes > 1; // nothing to average at 1x
+    onOff("settings.label.downsample", !v.downsample, "common.off", "common.on");
+    break;
   case Item::Aspect: {
     const int i = indexOf(kAspects, v.aspectRatio);
     list("settings.label.aspect", i, 4,
@@ -484,6 +488,7 @@ void SettingsMenu::change(Item it, int d) {
   case Item::TextureFilter: v.textureFilter = right; break;
   case Item::Geometry: v.geometryClean = !right; break;
   case Item::InternalRes: v.internalRes = step(kInternalRes, v.internalRes, d); break;
+  case Item::Downsample: v.downsample = right; break;
   case Item::Aspect: v.aspectRatio = step(kAspects, v.aspectRatio, d); break;
   case Item::Cutscene43: v.cutscene43 = !right; break;
   case Item::TexturePack: break; // an Action row: Confirm opens the screen
@@ -610,6 +615,7 @@ std::string SettingsMenu::help(Item it) const {
   case Item::TextureFilter: return tr("settings.help.texture_filter");
   case Item::Geometry: return tr("settings.help.geometry");
   case Item::InternalRes: return tr("settings.help.internal_res");
+  case Item::Downsample: return tr("settings.help.downsample");
   case Item::Aspect: return tr("settings.help.aspect");
   case Item::Cutscene43: return tr("settings.help.cutscene43");
   case Item::TexturePack: return tr("settings.help.texture_packs");

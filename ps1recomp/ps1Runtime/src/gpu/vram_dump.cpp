@@ -1,6 +1,8 @@
 #include <runtime/gpu/vram_dump.h>
 #include <runtime/gpu/osd.h>
+#include <runtime/gpu/screen_filter.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <fmt/format.h>
 #include <runtime/metrics.h>
@@ -132,6 +134,12 @@ void composePresentSnapshot(const GPU &gpu, std::vector<Color16> &vram, DisplayS
     scale = hi->n;
     w = hi->w * hi->n;
     h = hi->h * hi->n;
+    if (scale > 1 && filterSettings().downsample.load(std::memory_order_relaxed)) {
+      downsampleRgb(rgb, w, h, scale);
+      w = hi->w;
+      h = hi->h;
+      scale = 1;
+    }
     return;
   }
   if (!rgb.empty()) {
@@ -139,6 +147,33 @@ void composePresentSnapshot(const GPU &gpu, std::vector<Color16> &vram, DisplayS
     return;
   }
   composeDisplay(ds, vram.data(), rgb, w, h);
+}
+
+void downsampleRgb(std::vector<uint8_t> &rgb, uint32_t w, uint32_t h, uint32_t n) {
+  if (n <= 1 || w % n || h % n || rgb.size() < static_cast<size_t>(w) * h * 3)
+    return;
+  const uint32_t ow = w / n, oh = h / n, half = n * n / 2;
+  // Row by row, in place: output row y only reads input rows y*n.., which
+  // are at or after it, and is written before any later row is read.
+  std::vector<uint32_t> acc(static_cast<size_t>(ow) * 3);
+  for (uint32_t oy = 0; oy < oh; ++oy) {
+    std::fill(acc.begin(), acc.end(), 0u);
+    for (uint32_t dy = 0; dy < n; ++dy) {
+      const uint8_t *in = rgb.data() + static_cast<size_t>(oy * n + dy) * w * 3;
+      for (uint32_t ox = 0; ox < ow; ++ox) {
+        uint32_t *a = &acc[static_cast<size_t>(ox) * 3];
+        for (uint32_t dx = 0; dx < n; ++dx, in += 3) {
+          a[0] += in[0];
+          a[1] += in[1];
+          a[2] += in[2];
+        }
+      }
+    }
+    uint8_t *out = rgb.data() + static_cast<size_t>(oy) * ow * 3;
+    for (size_t i = 0; i < acc.size(); ++i)
+      out[i] = static_cast<uint8_t>((acc[i] + half) / (n * n));
+  }
+  rgb.resize(static_cast<size_t>(ow) * oh * 3);
 }
 
 bool writeDisplayPpm(const GPU &gpu, const char *path) {
