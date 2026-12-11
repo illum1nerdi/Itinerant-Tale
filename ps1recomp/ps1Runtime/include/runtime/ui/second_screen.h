@@ -55,7 +55,7 @@ struct MapRoom {
   std::string name;
   std::vector<std::array<int16_t, 3>> verts;
   std::vector<std::array<uint8_t, 3>> tris;
-  std::vector<std::array<uint8_t, 4>> quads; // drawn as 0-1-3 and 0-3-2
+  std::vector<std::array<uint8_t, 4>> quads; // corners in order round the edge
   std::vector<std::array<uint8_t, 2>> lines;
 };
 
@@ -81,7 +81,7 @@ struct WeaponInfo {
   int category = 0;     // blade category: 1 dagger .. 9 crossbow
   int damageType = 0;   // 1 blunt, 2 edged, 3 piercing
   int risk = 0;         // RISK per attack
-  int dp = 0, dpMax = 0, pp = 0, ppMax = 0;
+  int dp = 0, dpMax = 0, pp = 0, ppMax = 0; // DP as shown (the RAM value / 100)
   int str = 0, intel = 0, agl = 0;
   std::array<int, 6> classes{};    // human, beast, undead, phantom, dragon, evil
   std::array<int, 7> affinities{}; // physical, air, fire, earth, water, light, dark

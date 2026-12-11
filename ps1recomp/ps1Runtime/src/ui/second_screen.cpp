@@ -298,8 +298,10 @@ void drawMapPage(Canvas &c, const SecondScreenState &s, const AreaMap *map) {
     for (const auto &t : r.tris)
       fillTri(c, p[t[0]], p[t[1]], p[t[2]], fillCol, 256, mx, my, mw, mh);
     for (const auto &q : r.quads) {
-      fillTri(c, p[q[0]], p[q[1]], p[q[3]], fillCol, 256, mx, my, mw, mh);
-      fillTri(c, p[q[0]], p[q[3]], p[q[2]], fillCol, 256, mx, my, mw, mh);
+      // The corners go round the edge: the game draws them as a POLY_G4 in
+      // the order 0, 1, 3, 2 (its zigzag), so the halves are 0-1-2 and 0-2-3.
+      fillTri(c, p[q[0]], p[q[1]], p[q[2]], fillCol, 256, mx, my, mw, mh);
+      fillTri(c, p[q[0]], p[q[2]], p[q[3]], fillCol, 256, mx, my, mw, mh);
     }
     const Rgb edge = current ? Rgb{170, 255, 200} : Rgb{110, 170, 255};
     for (const auto &l : r.lines)

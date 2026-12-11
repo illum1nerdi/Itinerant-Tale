@@ -74,7 +74,9 @@ ui::WeaponInfo readWeapon(const Memory &mem, uint32_t w) {
   out.damageType = mem.read8(w + 0x10E);
   out.risk = mem.read8(w + 0x10A);
   out.pp = mem.read16(w + 0x110), out.ppMax = mem.read16(w + 0x112);
-  out.dp = mem.read16(w + 0x114), out.dpMax = mem.read16(w + 0x116);
+  // DP is kept in hundredths (Fandango: 12600 for the 126 the game shows);
+  // a sliver of DP left still reads 1.
+  out.dp = (mem.read16(w + 0x114) + 99) / 100, out.dpMax = mem.read16(w + 0x116) / 100;
   out.str = s16(mem, w + 0x118), out.intel = s16(mem, w + 0x11C), out.agl = s16(mem, w + 0x120);
   for (int i = 0; i < 6; ++i)
     out.classes[i] = s16(mem, w + 0x128 + 2 * i);
@@ -327,9 +329,10 @@ void SecondScreen::update(const Memory &mem, uint64_t nowMs) {
     std::ofstream(dump, std::ios::binary)
         .write(reinterpret_cast<const char *>(png.data()), static_cast<std::streamsize>(png.size()));
     fmt::print("[second-screen] t={} ms page {} in_game {} zone {} map {} scene {} hp {}/{} "
-               "weapon '{}'\n",
+               "weapon '{}' category {} damage {}\n",
                nowMs, page_ == ui::SecondScreenPage::Map ? "map" : "weapon", s.inGame, s.zone,
-               s.map, map ? map->scene : -1, s.hp, s.hpMax, s.weapon.name);
+               s.map, map ? map->scene : -1, s.hp, s.hpMax, s.weapon.name, s.weapon.category,
+               s.weapon.damageType);
   }
 #if defined(__ANDROID__)
   platform::secondScreenShow(canvas_.rgb.data(), canvas_.w, canvas_.h);

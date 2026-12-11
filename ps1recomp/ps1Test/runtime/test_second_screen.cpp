@@ -8,6 +8,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstdlib>
 #include <fstream>
 #include <string>
@@ -37,8 +38,8 @@ std::vector<uint8_t> boxRoom(int x0, int z0, int x1, int z1, int y = 0) {
     put16(d, 0);
   }
   put32(d, 0); // triangles
-  put32(d, 1); // quads: 0-1-3 and 0-3-2
-  d.insert(d.end(), {0, 1, 2, 3});
+  put32(d, 1); // one quad, corners round the edge (as the ARM files store them)
+  d.insert(d.end(), {0, 1, 3, 2});
   put32(d, 4); // lines
   for (auto [a, b] : {std::pair{0, 1}, {1, 3}, {3, 2}, {2, 0}})
     d.insert(d.end(), {static_cast<uint8_t>(a), static_cast<uint8_t>(b), 0, 0});
@@ -146,6 +147,7 @@ TEST(SecondScreen, ParsesArmRooms) {
   EXPECT_EQ(map.rooms[1].verts[3][0], 30);
   EXPECT_EQ(map.rooms[1].verts[3][2], 8);
   EXPECT_EQ(map.rooms[0].name, "Ab");
+  EXPECT_EQ(map.rooms[1].quads[0], (std::array<uint8_t, 4>{0, 1, 3, 2}));
 }
 
 TEST(SecondScreen, RejectsBadArm) {
@@ -158,7 +160,7 @@ TEST(SecondScreen, RejectsBadArm) {
   // A vertex index past the room's vertices is dropped, not read.
   auto bad = makeArm({{1, 1, 0, 0, 10, 10}});
   const size_t quad = 4 + 12 + 4 + 4 * 8 + 4 + 4;
-  bad[quad] = 9;
+  bad[quad + 2] = 9;
   ASSERT_TRUE(parseArmScene(bad, 1, map));
   EXPECT_TRUE(map.rooms[0].quads.empty());
 }
@@ -227,4 +229,30 @@ TEST(SecondScreen, NotInGame) {
   drawSecondScreen(c, s, nullptr, SecondScreenPage::Map);
   drawSecondScreen(c, s, nullptr, SecondScreenPage::Weapon);
   maybeShoot(c, "second_screen_idle");
+}
+
+// A quad room is filled all over (a wrong split leaves a triangle unfilled).
+TEST(SecondScreen, QuadRoomHasNoHole) {
+  AreaMap map;
+  ASSERT_TRUE(parseArmScene(makeArm({{1, 1, 0, 0, 40, 30}}), 1, map));
+  SecondScreenState s;
+  s.inGame = true;
+  s.hpMax = 1;
+  s.zone = 1, s.map = 1;
+  Canvas c;
+  drawSecondScreen(c, s, &map, SecondScreenPage::Map);
+  // Every pixel strictly inside the outline is the current room's fill.
+  int x0 = c.w, x1 = -1, y0 = c.h, y1 = -1;
+  for (int y = 80; y < c.h; ++y)
+    for (int x = 0; x < c.w; ++x) {
+      const Rgb p = c.at(x, y);
+      if (p.r == 170 && p.g == 255 && p.b == 200)
+        x0 = std::min(x0, x), x1 = std::max(x1, x), y0 = std::min(y0, y), y1 = std::max(y1, y);
+    }
+  ASSERT_LT(x0, x1);
+  for (int y = y0 + 2; y < y1 - 1; ++y)
+    for (int x = x0 + 2; x < x1 - 1; ++x) {
+      const Rgb p = c.at(x, y);
+      ASSERT_TRUE(p.r == 40 && p.g == 168 && p.b == 112) << x << "," << y;
+    }
 }
