@@ -1,4 +1,5 @@
 #include "runtime/gpu/presenter_vulkan.h"
+#include "runtime/gpu/hr_replay_vk.h"
 #include "runtime/gpu/vram_dump.h"
 #include "runtime/gpu/host_screen.h"
 #include "runtime/gpu/widescreen.h"
@@ -62,6 +63,7 @@ namespace ps1::gpu {
   X(vkCmdPipelineBarrier)                                                                          \
   X(vkCmdCopyBufferToImage)                                                                        \
   X(vkCmdBlitImage)                                                                                \
+  X(vkCmdCopyImage)                                                                                \
   X(vkCmdClearColorImage)                                                                          \
   X(vkCreateFence)                                                                                 \
   X(vkDestroyFence)                                                                                \
@@ -1061,6 +1063,23 @@ bool PresenterVulkan::init(const std::string &windowTitle) {
                    VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
                        VK_IMAGE_USAGE_SAMPLED_BIT))
     return fail("source image");
+  // The high-res pass's GPU replay (PS1_GPU_REPLAY). Not fatal: without it
+  // the high-res pass stays on the CPU.
+  {
+    HrReplayVk::Device hd;
+    hd.getDeviceProcAddr = v.vkGetDeviceProcAddr;
+    hd.device = v.device;
+    hd.queue = v.queue;
+    hd.queueFamily = v.queueFamily;
+    hd.memProps = v.memProps;
+    hd.maxImageDim = v.props.limits.maxImageDimension2D;
+    hrReplay_ = new HrReplayVk;
+    if (!hrReplay_->init(hd)) {
+      delete hrReplay_;
+      hrReplay_ = nullptr;
+    }
+    gpu_.setGpuReplayAvailable(hrReplay_ != nullptr);
+  }
   // Not fatal: without it the filters fall back to the default blit path.
   if (!initFilterResources(v))
     fmt::print(stderr, "[Vulkan] screen-filter resources failed; filters unavailable\n");
@@ -1324,18 +1343,29 @@ void PresenterVulkan::fillStaging(const std::vector<uint8_t> &rgb, uint32_t w, u
 
 // staging -> source image, left ready for the blits (TRANSFER_SRC) or for
 // the filter shader (SHADER_READ_ONLY).
-void PresenterVulkan::recordUpload(uint32_t w, uint32_t h, bool forShader) {
+void PresenterVulkan::recordUpload(uint32_t w, uint32_t h, bool forShader, bool fromReplay) {
   VulkanState &v = *vk_;
   constexpr VkPipelineStageFlags T = VK_PIPELINE_STAGE_TRANSFER_BIT;
   constexpr VkImageLayout DST = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
   constexpr VkAccessFlags W = VK_ACCESS_TRANSFER_WRITE_BIT;
   barrier(v, v.src, VK_IMAGE_LAYOUT_UNDEFINED, DST, 0, W, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, T);
-  VkBufferImageCopy copy{};
-  copy.bufferRowLength = w;
-  copy.bufferImageHeight = h;
-  copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-  copy.imageExtent = {w, h, 1};
-  v.vkCmdCopyBufferToImage(v.cmd, v.staging, v.src, DST, 1, &copy);
+  if (fromReplay && hrReplay_) {
+    // The replay's submit (earlier on this queue) left its picture in
+    // TRANSFER_SRC_OPTIMAL behind a barrier for transfers.
+    VkImageCopy ic{};
+    ic.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    ic.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    ic.extent = {w, h, 1};
+    v.vkCmdCopyImage(v.cmd, hrReplay_->composedImage(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                     v.src, DST, 1, &ic);
+  } else {
+    VkBufferImageCopy copy{};
+    copy.bufferRowLength = w;
+    copy.bufferImageHeight = h;
+    copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    copy.imageExtent = {w, h, 1};
+    v.vkCmdCopyBufferToImage(v.cmd, v.staging, v.src, DST, 1, &copy);
+  }
   if (forShader)
     barrier(v, v.src, DST, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, W,
             VK_ACCESS_SHADER_READ_BIT, T, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
@@ -1575,6 +1605,47 @@ static void recordFilter(VulkanState &v, VkFramebuffer fb, VkExtent2D ext,
   v.vkCmdEndRenderPass(v.cmd);
 }
 
+void PresenterVulkan::composeSnapshot(std::vector<uint8_t> &rgb, DisplayState &ds, uint32_t &w,
+                                      uint32_t &h, uint32_t &scale, bool needRgb,
+                                      bool &gpuOnly) {
+  gpuOnly = false;
+  std::shared_ptr<const HiResFrame> hi;
+  gpu_.copyDisplaySnapshot(snapVram_, ds, rgb, hi);
+  scale = 1;
+  const bool replayed = hi && hi->gpu;
+  if (hrReplay_) {
+    // GPU replay: what the game thread recorded up to this snapshot (or all
+    // of it, when this picture isn't a replayed one), so the stream never
+    // waits. A host menu hides the picture: then only the stream is drained.
+    const bool show = replayed && !hostScreen().active();
+    const bool shot = show && gpu_.wantGpuReplayShots();
+    const bool read = needRgb || shot;
+    if (hrReplay_->run(gpu_.gpuReplayQueue(), replayed ? hi->gpuSeq : ~uint64_t{0},
+                       show ? hi.get() : nullptr, read ? &rgb : nullptr)) {
+      scale = hi->n;
+      w = hi->w * hi->n;
+      h = hi->h * hi->n;
+      gpuOnly = !read;
+      if (shot)
+        gpu_.putGpuReplayShot(std::vector<uint8_t>(rgb), w, h);
+      return;
+    }
+  }
+  if (hi) {
+    // (A replayed frame that could not be composed shows its 1x words.)
+    composeHiResFrame(*hi, rgb);
+    scale = hi->n;
+    w = hi->w * hi->n;
+    h = hi->h * hi->n;
+    return;
+  }
+  if (!rgb.empty()) {
+    displaySize(ds, w, h);
+    return;
+  }
+  composeDisplay(ds, snapVram_.data(), rgb, w, h);
+}
+
 bool PresenterVulkan::capture(const std::vector<FilterParams> &filters, uint32_t outW,
                               uint32_t outH, std::vector<std::vector<uint8_t>> &images) {
   images.assign(filters.size(), {});
@@ -1590,7 +1661,12 @@ bool PresenterVulkan::capture(const std::vector<FilterParams> &filters, uint32_t
   uint32_t w = 0, h = 0;
   DisplayState ds;
   uint32_t scale = 1;
-  composePresentSnapshot(gpu_, snapVram_, ds, capRgb_, w, h, scale);
+  bool gpuOnly = false;
+  composeSnapshot(capRgb_, ds, w, h, scale, true, gpuOnly);
+  // The GPU replay's composed image now holds this picture: a held picture
+  // on show from it is composed again at the next refresh.
+  if (picGpu_)
+    havePic_ = false;
   // A host menu (host_screen.h) replaces the game's picture.
   const bool hostPic = hostScreen().copy(capRgb_, w, h);
   if (hostPic)
@@ -1913,16 +1989,26 @@ void PresenterVulkan::renderFrame() {
     fresh = true;
     if (paced_ && havePic_) { // the beam simulation's previous picture
       std::swap(prevRgb_, rgb_);
-      prevW_ = picW_;
+      prevW_ = picGpu_ ? 0 : picW_; // (none when it never left the GPU)
       prevH_ = picH_;
     }
-    composePresentSnapshot(gpu_, snapVram_, ds, rgb_, w, h, scale);
+    // A picture composed by the GPU replay stays on the GPU unless the CPU
+    // paints on it (the OSD) or the beam simulation stacks it.
+    const bool ff = osd().fastForward.load(std::memory_order_relaxed);
+    const OsdBanner banner = osd().banner();
+    const bool needRgb = ff || banner != OsdBanner::None || osd().hintShown() ||
+                         osd().noticeShown() || (paced_ && plan.beam);
+    bool gpuOnly = false;
+    composeSnapshot(rgb_, ds, w, h, scale, needRgb, gpuOnly);
     // A host menu (host_screen.h) replaces the game's picture.
     hostPic = hostScreen().copy(rgb_, w, h);
-    if (hostPic)
+    if (hostPic) {
       scale = 1;
-    drawOsd(rgb_, w, h, osd().fastForward.load(std::memory_order_relaxed),
-            osd().banner());
+      gpuOnly = false;
+    }
+    picGpu_ = gpuOnly;
+    if (!picGpu_)
+      drawOsd(rgb_, w, h, ff, banner);
     picW_ = w;
     picH_ = h;
     picScale_ = scale;
@@ -1985,14 +2071,15 @@ void PresenterVulkan::renderFrame() {
     black = true;
   }
   if (!black) {
-    fillStaging(rgb_, w, h);
+    if (!picGpu_)
+      fillStaging(rgb_, w, h);
     if (shaded && paced_ && plan.beam) {
       beam.phase = static_cast<float>(plan.beamPhase);
       beam.frames = static_cast<float>(plan.beamFrames);
       beam.gain = std::min(1.0f, 0.7f * plan.gain);
       // The previous 60 Hz period's picture, stacked below this one, when
       // it differs and fits.
-      if (!plan.beamPrevSame && prevW_ == w && prevH_ == h && 2 * h <= v.srcH &&
+      if (!picGpu_ && !plan.beamPrevSame && prevW_ == w && prevH_ == h && 2 * h <= v.srcH &&
           prevRgb_.size() >= static_cast<size_t>(w) * h * 3) {
         uint8_t *dst = v.stagingPtr + static_cast<size_t>(w) * h * 4;
         for (uint32_t i = 0, n = w * h; i < n; ++i) {
@@ -2056,7 +2143,7 @@ void PresenterVulkan::renderFrame() {
     barrier(v, swapImg, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
             VK_ACCESS_TRANSFER_WRITE_BIT, 0, T, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT);
   } else {
-    recordUpload(w, rows, shaded);
+    recordUpload(w, rows, shaded, picGpu_);
     if (glowLive) {
       if (glowWrite) {
         const int c = v.histCur;
@@ -2145,6 +2232,11 @@ void PresenterVulkan::destroy() {
   if (vk_) {
     VulkanState &v = *vk_;
     if (v.device) {
+      if (hrReplay_) {
+        gpu_.setGpuReplayAvailable(false);
+        delete hrReplay_; // (waits for its last submit)
+        hrReplay_ = nullptr;
+      }
       v.vkDeviceWaitIdle(v.device);
       destroySwapchain();
       destroyCapture(v);

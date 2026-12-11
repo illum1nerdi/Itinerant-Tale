@@ -17,14 +17,23 @@
 // [--polys P] [--seed S] [--shots DIR]. Exit status 0 when every frame is within
 // the tolerance (--max-diff-pct, default 0.5% of samples differing).
 #include "runtime/gpu/gpu.h"
+#if defined(PS1_HR_TEST_VK)
+// The Vulkan replayer instead (hr_replay_vk.h), on the first Vulkan device
+// (Mesa's lavapipe is enough), loaded with dlopen.
+#include "runtime/gpu/hr_replay_vk.h"
+#include "runtime/gpu/presenter_vulkan.h"
+#include <dlfcn.h>
+#else
 #include "runtime/gpu/hr_replay_gl.h"
 
 #if !defined(PS1_GLES)
 extern "C" void glGetTexImage(GLenum, GLint, GLenum, GLenum, void *);
 #endif
 #include <EGL/egl.h>
-#include <chrono>
 #include <EGL/eglext.h>
+#endif
+#include <chrono>
+#include <memory>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -36,6 +45,78 @@ using ps1::gpu::GPU;
 
 namespace {
 
+#if defined(PS1_HR_TEST_VK)
+bool makeVulkan(ps1::gpu::HrReplayVk::Device &d) {
+  void *lib = dlopen("libvulkan.so.1", RTLD_NOW);
+  if (!lib) {
+    std::fprintf(stderr, "no libvulkan.so.1\n");
+    return false;
+  }
+  auto gipa = reinterpret_cast<PFN_vkGetInstanceProcAddr>(dlsym(lib, "vkGetInstanceProcAddr"));
+  auto createInstance =
+      reinterpret_cast<PFN_vkCreateInstance>(gipa(VK_NULL_HANDLE, "vkCreateInstance"));
+  VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
+  app.apiVersion = VK_API_VERSION_1_0;
+  VkInstanceCreateInfo ici{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
+  ici.pApplicationInfo = &app;
+  const char *layer = "VK_LAYER_KHRONOS_validation";
+  if (std::getenv("HR_VK_VALIDATION")) {
+    ici.enabledLayerCount = 1;
+    ici.ppEnabledLayerNames = &layer;
+  }
+  VkInstance inst = VK_NULL_HANDLE;
+  if (createInstance(&ici, nullptr, &inst) != VK_SUCCESS) {
+    std::fprintf(stderr, "vkCreateInstance failed\n");
+    return false;
+  }
+#define GET(fn) auto fn = reinterpret_cast<PFN_##fn>(gipa(inst, #fn))
+  GET(vkEnumeratePhysicalDevices);
+  GET(vkGetPhysicalDeviceProperties);
+  GET(vkGetPhysicalDeviceMemoryProperties);
+  GET(vkGetPhysicalDeviceQueueFamilyProperties);
+  GET(vkCreateDevice);
+  GET(vkGetDeviceProcAddr);
+#undef GET
+  uint32_t n = 1;
+  VkPhysicalDevice phys = VK_NULL_HANDLE;
+  vkEnumeratePhysicalDevices(inst, &n, &phys);
+  if (!phys) {
+    std::fprintf(stderr, "no Vulkan device\n");
+    return false;
+  }
+  VkPhysicalDeviceProperties props;
+  vkGetPhysicalDeviceProperties(phys, &props);
+  std::printf("Vulkan: %s\n", props.deviceName);
+  uint32_t nq = 0;
+  vkGetPhysicalDeviceQueueFamilyProperties(phys, &nq, nullptr);
+  std::vector<VkQueueFamilyProperties> qf(nq);
+  vkGetPhysicalDeviceQueueFamilyProperties(phys, &nq, qf.data());
+  uint32_t fam = 0;
+  while (fam < nq && !(qf[fam].queueFlags & VK_QUEUE_GRAPHICS_BIT))
+    ++fam;
+  const float prio = 1.0f;
+  VkDeviceQueueCreateInfo qci{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
+  qci.queueFamilyIndex = fam;
+  qci.queueCount = 1;
+  qci.pQueuePriorities = &prio;
+  VkDeviceCreateInfo dci{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
+  dci.queueCreateInfoCount = 1;
+  dci.pQueueCreateInfos = &qci;
+  VkDevice dev = VK_NULL_HANDLE;
+  if (vkCreateDevice(phys, &dci, nullptr, &dev) != VK_SUCCESS) {
+    std::fprintf(stderr, "vkCreateDevice failed\n");
+    return false;
+  }
+  auto getQueue = reinterpret_cast<PFN_vkGetDeviceQueue>(vkGetDeviceProcAddr(dev, "vkGetDeviceQueue"));
+  d.getDeviceProcAddr = vkGetDeviceProcAddr;
+  d.device = dev;
+  getQueue(dev, fam, 0, &d.queue);
+  d.queueFamily = fam;
+  vkGetPhysicalDeviceMemoryProperties(phys, &d.memProps);
+  d.maxImageDim = props.limits.maxImageDimension2D;
+  return true;
+}
+#else
 bool makeContext() {
   auto getPlatformDisplay =
       reinterpret_cast<PFNEGLGETPLATFORMDISPLAYEXTPROC>(eglGetProcAddress("eglGetPlatformDisplayEXT"));
@@ -73,6 +154,7 @@ bool makeContext() {
               reinterpret_cast<const char *>(glGetString(GL_RENDERER)));
   return true;
 }
+#endif
 
 struct Rng {
   std::mt19937 m;
@@ -99,6 +181,7 @@ int main(int argc, char **argv) {
   std::string kinds = "fgtusFU"; // flat, Gouraud, textured, Gouraud-textured, sprite, fill, upload
   int forceSemi = -1, forceTex = -1, size = 0, trace = -1, skip = -1;
   bool tracing = false, mute = false;
+  int present = 0; // Vulkan: 1 through the presenter, read back; 2 kept on the GPU (no compare)
   uint32_t lastE2 = 0;
   for (int i = 1; i < argc; ++i) {
     const std::string a = argv[i];
@@ -114,12 +197,21 @@ int main(int argc, char **argv) {
     else if (a == "--depth") forceTex = std::atoi(next());
     else if (a == "--skip") skip = std::atoi(next()); // leave polygon #k out
     else if (a == "--trace") trace = std::atoi(next()); // print polygon #k's words
+    else if (a == "--present") present = std::atoi(next()); // (needs a display: xvfb-run)
     else if (a == "--size") size = std::atoi(next()); // polygons within this many pixels of a point
   }
+#if defined(PS1_HR_TEST_VK)
+  ps1::gpu::HrReplayVk::Device dev;
+  if (!present && !makeVulkan(dev))
+    return 2;
+  ps1::gpu::HrReplayVk replay;
+  if (!present && !replay.init(dev)) {
+#else
   if (!makeContext())
     return 2;
   ps1::gpu::HrReplayGL replay;
   if (!replay.init()) {
+#endif
     std::fprintf(stderr, "replay init failed\n");
     return 2;
   }
@@ -131,6 +223,17 @@ int main(int argc, char **argv) {
   gpu.setInternalRes(n);
   gpu.setGpuReplayAvailable(true);
   gpu.setGpuReplay(true);
+#if defined(PS1_HR_TEST_VK)
+  std::unique_ptr<ps1::gpu::PresenterVulkan> pres;
+  if (present) {
+    pres = std::make_unique<ps1::gpu::PresenterVulkan>(gpu);
+    if (!pres->init("hr_gpu_test")) {
+      std::fprintf(stderr, "Vulkan presenter: %s\n", pres->failure().c_str());
+      return 2;
+    }
+    gpu.setGpuReplayShots(present == 1); // the presenter reads its picture back
+  }
+#endif
   GPU *both[3] = {&cpu, &gpu, &base};
   // The game thread's time per GPU: the CPU pass vs recording for the GPU.
   double ns[3] = {0, 0, 0};
@@ -290,6 +393,24 @@ int main(int argc, char **argv) {
       std::fprintf(stderr, "frame %d: no GPU-replay frame\n", f);
       return 2;
     }
+#if defined(PS1_HR_TEST_VK)
+    std::vector<uint8_t> got;
+    if (present) {
+      pres->renderFrame();
+      if (present == 2) {
+        std::printf("frame %d: presented (kept on the GPU)\n", f);
+        continue;
+      }
+      uint32_t gw = 0, gh = 0;
+      if (!gpu.copyHiResSnapshot(got, gw, gh) || gw != w || gh != h) {
+        std::fprintf(stderr, "frame %d: no presented picture (%ux%u)\n", f, gw, gh);
+        return 2;
+      }
+    } else if (!replay.run(gpu.gpuReplayQueue(), hi->gpuSeq, hi.get(), &got)) {
+      std::fprintf(stderr, "frame %d: compose failed\n", f);
+      return 2;
+    }
+#else
     replay.drain(gpu.gpuReplayQueue(), hi->gpuSeq);
 #if !defined(PS1_GLES)
     if (std::getenv("HR_CHECK_VRAM")) { // the GPU's VRAM copy against VRAM, where it was sent
@@ -318,6 +439,7 @@ int main(int argc, char **argv) {
     for (size_t i = 0; i < static_cast<size_t>(w) * h; ++i)
       for (int c = 0; c < 3; ++c)
         got[i * 3 + c] = rgba[i * 4 + c];
+#endif
     size_t diff = 0, big = 0;
     int maxd = 0;
     std::vector<uint8_t> dmap(got.size(), 0);

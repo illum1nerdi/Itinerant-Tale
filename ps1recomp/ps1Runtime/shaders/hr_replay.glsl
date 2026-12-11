@@ -184,14 +184,14 @@ bool hrShade(highp usampler2D vram, vec2 frag, ivec4 p01, ivec2 p2, uvec2 uv, uv
   uint tex = attr.x, mode = attr.y, win = attr.z, box = attr.w;
   bool textured = (mode & 1u) != 0u, gouraud = (mode & 2u) != 0u, raw = (mode & 4u) != 0u;
   bool blend = (mode & 8u) != 0u, dither = (mode & 16u) != 0u, hrd = (mode & 32u) != 0u;
-  bool persp = (mode & 64u) != 0u, filt = (mode & 128u) != 0u, precise = (mode & 512u) != 0u;
+  bool persp = (mode & 64u) != 0u, filt = (mode & 128u) != 0u, isPrecise = (mode & 512u) != 0u;
   int bm = int((mode >> 12) & 3u);
   ivec2 s = ivec2(frag);
   ivec2 d = hrd ? s : s / n;
   // The edge functions at the sample, in the CPU raster's units (1/S sample).
-  int S = precise ? 16 : 1;
+  int S = isPrecise ? 16 : 1;
   ivec2 a = p01.xy, b = p01.zw, cc = p2;
-  if (!precise) {
+  if (!isPrecise) {
     a /= 16;
     b /= 16;
     cc /= 16;

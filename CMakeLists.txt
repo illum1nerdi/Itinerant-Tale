@@ -66,4 +66,11 @@ if(PS1_HR_GPU_TEST)
     target_compile_definitions(hr_gpu_test_gles PRIVATE PS1_GLES=1)
     target_link_libraries(hr_gpu_test_gles PRIVATE ${PS1_GLES_LIB})
     target_link_libraries(hr_gpu_test_gl PRIVATE OpenGL::GL)
+    # The Vulkan replayer (no EGL: a headless device, libvulkan via dlopen).
+    add_executable(hr_gpu_test_vk tools/hr_gpu_test.cpp)
+    target_compile_definitions(hr_gpu_test_vk PRIVATE PS1_HR_TEST_VK=1)
+    target_include_directories(hr_gpu_test_vk PRIVATE
+        ps1recomp/third_party/Vulkan-Headers/include)
+    target_link_libraries(hr_gpu_test_vk PRIVATE ps1Runtime_lib ${CMAKE_DL_LIBS})
+    target_compile_features(hr_gpu_test_vk PRIVATE cxx_std_20)
 endif()

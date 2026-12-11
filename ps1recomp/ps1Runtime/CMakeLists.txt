@@ -113,6 +113,7 @@ add_library(ps1Runtime_lib STATIC
     src/gpu/gpu.cpp
     src/gpu/hr_gpu.cpp
     src/gpu/hr_replay_gl.cpp
+    src/gpu/hr_replay_vk.cpp
     src/gpu/renderer_opengl.cpp
     src/gpu/presenter.cpp
     src/gpu/presenter_vulkan.cpp
@@ -291,25 +292,35 @@ if(PS1_GLSLANG)
     set(PS1_SPV_DIR ${PS1_SHADER_OUT}/spv)
     file(MAKE_DIRECTORY ${PS1_SPV_DIR})
     set(PS1_SPV_HEADERS)
-    foreach(stage vert frag)
-        set(out ${PS1_SPV_DIR}/present_${stage}.spv.h)
-        if(stage STREQUAL "vert")
-            set(var kPresentVertSpv)
-        else()
-            set(var kPresentFragSpv)
-        endif()
+    # name.stage -> name_stage.spv.h, array k<Name><Stage>Spv (present.vert:
+    # kPresentVertSpv; hr_replay.frag: kHrReplayFragSpv).
+    set(PS1_SPV_SHADERS present.vert present.frag hr_replay.vert hr_replay.frag
+                        hr_mat.vert hr_mat.frag hr_comp.vert hr_comp.frag)
+    foreach(shader ${PS1_SPV_SHADERS})
+        string(REPLACE "." "_" base ${shader})
+        set(out ${PS1_SPV_DIR}/${base}.spv.h)
+        string(REPLACE "_" ";" parts ${base})
+        set(var k)
+        foreach(part ${parts})
+            string(SUBSTRING ${part} 0 1 first)
+            string(TOUPPER ${first} first)
+            string(SUBSTRING ${part} 1 -1 rest)
+            string(APPEND var ${first}${rest})
+        endforeach()
+        string(APPEND var Spv)
         # Falls back to the pre-built header only if glslangValidator cannot
         # run (or is too old); shader errors fail the build.
         add_custom_command(
             OUTPUT ${out}
             COMMAND ${CMAKE_COMMAND} -DGLSLANG=${PS1_GLSLANG}
-                    -DSRC=${PS1_SHADER_DIR}/present.${stage} -DOUT=${out} -DVAR=${var}
+                    -DSRC=${PS1_SHADER_DIR}/${shader} -DOUT=${out} -DVAR=${var}
                     -DINCLUDE_DIR=${PS1_SHADER_DIR}
-                    -DFALLBACK=${PS1_SHADER_DIR}/spv/present_${stage}.spv.h
+                    -DFALLBACK=${PS1_SHADER_DIR}/spv/${base}.spv.h
                     -P ${PS1_SHADER_DIR}/compile_spirv.cmake
-            DEPENDS ${PS1_SHADER_DIR}/present.${stage} ${PS1_SHADER_DIR}/screen_filters.glsl
+            DEPENDS ${PS1_SHADER_DIR}/${shader} ${PS1_SHADER_DIR}/screen_filters.glsl
+                    ${PS1_SHADER_DIR}/hr_replay.glsl ${PS1_SHADER_DIR}/hr_push.glsl
                     ${PS1_SHADER_DIR}/compile_spirv.cmake
-            COMMENT "SPIR-V: present.${stage}"
+            COMMENT "SPIR-V: ${shader}"
             VERBATIM)
         list(APPEND PS1_SPV_HEADERS ${out})
     endforeach()
