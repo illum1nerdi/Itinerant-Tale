@@ -3,6 +3,7 @@
 
   python -I tools/package_release.py windows [--version V] [--installer] [--no-build]
   python -I tools/package_release.py android [--version V] [--no-build]
+  python -I tools/package_release.py linux [--version V] [--appimage] [--no-build]
 
 Everything goes under dist/ (ignored by git). Both packages are
 interpreter-only: no generated/recompiled_out.cpp is linked, the Windows exe
@@ -15,6 +16,10 @@ Windows: dist/ItinerantTale-<V>-windows.zip (portable), and with --installer
 dist/ItinerantTale-<V>-setup.exe (Inno Setup, installer/itinerant_tale.iss).
 Android: dist/ItinerantTale-<V>-android.apk, signed with the debug key unless
 IT_KEYSTORE is set (docs/releasing.md).
+Linux: dist/ItinerantTale-<V>-linux-x86_64.tar.gz (portable folder, play.sh),
+and with --appimage dist/ItinerantTale-<V>-x86_64.AppImage (docs/linux.md).
+SDL2 is built from source (the Android copy, tools/android.py fetch) and
+shipped beside the executable.
 """
 from __future__ import annotations
 
@@ -22,8 +27,11 @@ import argparse
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
+import tarfile
+import urllib.request
 import zipfile
 from pathlib import Path
 
@@ -166,6 +174,104 @@ def windows(args) -> Path:
     return zpath
 
 
+# --- Linux -------------------------------------------------------------------
+
+LINUX = REPO / "installer" / "linux"
+SDL_SRC = REPO / "android" / "third_party" / "SDL2"  # tools/android.py fetch
+APPIMAGETOOL_URL = ("https://github.com/AppImage/appimagetool/releases/download/"
+                    "continuous/appimagetool-x86_64.AppImage")
+GAME_DATA_SUFFIXES = (".bin", ".iso", ".cue", ".img", ".chd", ".prg", ".mcd", ".mcr")
+
+
+def no_game_data(stage: Path) -> None:
+    bad = [p for p in stage.rglob("*") if p.suffix.lower() in GAME_DATA_SUFFIXES
+           or p.name == "recompiled_out.cpp" or p.name == "SLUS_010.40"]
+    if bad:
+        sys.exit(f"game data in the package: {bad}")
+
+
+def appimagetool() -> Path:
+    if found := shutil.which("appimagetool"):
+        return Path(found)
+    tool = REPO / "build" / "tools" / "appimagetool-x86_64.AppImage"
+    if not tool.exists():
+        tool.parent.mkdir(parents=True, exist_ok=True)
+        print(f"downloading {APPIMAGETOOL_URL}")
+        urllib.request.urlretrieve(APPIMAGETOOL_URL, tool)
+        tool.chmod(tool.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    return tool
+
+
+def linux(args) -> Path:
+    if not sys.platform.startswith("linux"):
+        sys.exit("the Linux package is built on Linux (or in CI)")
+    v = version(args.version)
+    build = REPO / "build" / "linux-release"
+    if not args.no_build:
+        run([sys.executable, "-I", REPO / "tools" / "android.py", "fetch"])
+        run(["cmake", "-S", REPO, "-B", build, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
+             f"-DIT_SDL2_SOURCE_DIR={SDL_SRC}"])
+        run(["cmake", "--build", build, "-j", str(os.cpu_count() or 4), "--target", "ps1Runtime"])
+    exe = build / "ps1recomp" / "ps1Runtime" / "ItinerantTale"
+    sdl = build / "SDL2" / "libSDL2-2.0.so.0"
+    for f in (exe, sdl):
+        if not f.exists():
+            sys.exit(f"{f} not found (configure with -DIT_SDL2_SOURCE_DIR)")
+    check_no_game_code(exe)
+
+    DIST.mkdir(exist_ok=True)
+    name = f"ItinerantTale-{v}-linux-x86_64"
+    stage = DIST / name
+    if stage.exists():
+        shutil.rmtree(stage)
+    stage.mkdir()
+    shutil.copy2(exe, stage / "ItinerantTale")
+    shutil.copy2(sdl.resolve(), stage / "libSDL2-2.0.so.0")  # the real file, not the link
+    run(["strip", "--strip-unneeded", stage / "ItinerantTale", stage / "libSDL2-2.0.so.0"])
+    copy_tree(REPO / "configs", stage / "configs", lambda p: p.name in SKIP_CONFIGS)
+    (stage / "generated").mkdir()
+    shutil.copy2(REPO / "generated" / "vagrant_story_recomp.toml", stage / "generated")
+    copy_tree(REPO / "assets", stage / "assets")
+    (stage / "DISC").mkdir()
+    shutil.copy2(REPO / "DISC" / "disc image goes here.txt", stage / "DISC")
+    lic = stage / "LICENSES"
+    lic.mkdir()
+    shutil.copy2(REPO / "LICENSE", lic / "LICENSE.txt")
+    shutil.copy2(REPO / "THIRD_PARTY.md", lic / "THIRD_PARTY.md")
+    shutil.copy2(REPO / "ps1recomp" / "LICENSE", lic / "ps1-recomp-LICENSE.txt")
+    shutil.copy2(SDL_SRC / "LICENSE.txt", lic / "SDL2-LICENSE.txt")
+    shutil.copy2(LINUX / "README.txt", stage / "README.txt")
+    shutil.copy2(LINUX / "play.sh", stage / "play.sh")
+    for f in (stage / "ItinerantTale", stage / "play.sh"):
+        f.chmod(0o755)
+    no_game_data(stage)
+
+    tpath = DIST / f"{name}.tar.gz"
+    with tarfile.open(tpath, "w:gz", compresslevel=9) as t:
+        t.add(stage, arcname=name)
+    check_no_game_code(stage / "ItinerantTale")  # what ships, stripped
+    print(f"{tpath} ({tpath.stat().st_size / 1e6:.1f} MB)")
+
+    if args.appimage:
+        appdir = DIST / f"ItinerantTale-{v}.AppDir"
+        if appdir.exists():
+            shutil.rmtree(appdir)
+        shutil.copytree(stage, appdir / "opt" / "itinerant-tale", symlinks=True)
+        shutil.copy2(LINUX / "AppRun", appdir / "AppRun")
+        (appdir / "AppRun").chmod(0o755)
+        shutil.copy2(LINUX / "itinerant-tale.desktop", appdir / "itinerant-tale.desktop")
+        shutil.copy2(REPO / "assets" / "app_icon" / "icon_256.png", appdir / "itinerant-tale.png")
+        icons = appdir / "usr" / "share" / "icons" / "hicolor" / "256x256" / "apps"
+        icons.mkdir(parents=True)
+        shutil.copy2(REPO / "assets" / "app_icon" / "icon_256.png", icons / "itinerant-tale.png")
+        out = DIST / f"ItinerantTale-{v}-x86_64.AppImage"
+        # Extract-and-run: CI runners and containers have no FUSE.
+        env = dict(os.environ, ARCH="x86_64", APPIMAGE_EXTRACT_AND_RUN="1")
+        run([appimagetool(), "--no-appstream", appdir, out], env=env)
+        print(f"{out} ({out.stat().st_size / 1e6:.1f} MB)")
+    return tpath
+
+
 # --- Android -----------------------------------------------------------------
 
 def android(args) -> Path:
@@ -197,11 +303,13 @@ def main() -> None:
     w = sub.add_parser("windows")
     w.add_argument("--installer", action="store_true", help="also build the Inno Setup installer")
     a = sub.add_parser("android")
-    for p in (w, a):
+    lx = sub.add_parser("linux")
+    lx.add_argument("--appimage", action="store_true", help="also build the AppImage")
+    for p in (w, a, lx):
         p.add_argument("--version", help="default: git describe")
         p.add_argument("--no-build", action="store_true", help="package the existing build")
     args = ap.parse_args()
-    (windows if args.target == "windows" else android)(args)
+    {"windows": windows, "android": android, "linux": linux}[args.target](args)
 
 
 if __name__ == "__main__":

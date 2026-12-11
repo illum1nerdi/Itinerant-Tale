@@ -8,7 +8,11 @@
 #include "runtime/ps1_runtime_macros.h"
 #define SDL_MAIN_HANDLED // we own main(); no SDL2main shim needed
 #include <SDL2/SDL.h>
+#if defined(_WIN32)
+// Only Windows reads the native window handle. On Linux this header pulls in
+// Xlib, whose macros (None, Bool, Status, ...) break the port's enums.
 #include <SDL2/SDL_syswm.h>
+#endif
 #include "ui/app_icon_64.h"
 #include <array>
 #include <atomic>
