@@ -18,6 +18,11 @@
 "vs.battle_exec_return" = { kind = "code", module = "BATTLE", us = 0x80079924 }
 "vs.menu_state"         = { kind = "data", module = "BATTLE", us = 0x800F51C0 }
 "vs.control_mode"       = { kind = "data", module = "BATTLE", us = 0x800F196C }
+# Test scripts' RAM markers (configs/regress.toml), translated on other
+# releases by ps1::release::scriptAddr
+"vs.submenu_cursor"     = { kind = "data", module = "BATTLE", us = 0x800F4E70 }
+"vs.zone_id"            = { kind = "data", module = "BATTLE", us = 0x800F1880 }
+"vs.arts_learned"       = { kind = "data", module = "BOOT", us = 0x80060040 }
 # vs_title.cpp (Settings from the title screen)
 "vs.title_wheel_return" = { kind = "code", module = "TITLE", us = 0x800716E4 }
 # configs/vagrant_story.toml [load_turbo]

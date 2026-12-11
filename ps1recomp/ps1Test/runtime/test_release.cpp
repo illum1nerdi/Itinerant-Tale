@@ -64,6 +64,21 @@ TEST_F(ReleaseTest, TableAddressesAndHooks) {
   EXPECT_FALSE(ps1::release::hookAllowed("vs_chest_menu"));
 }
 
+TEST_F(ReleaseTest, ScriptMarkersFollowTheRelease) {
+  EXPECT_EQ(ps1::release::scriptAddr(0x800F51C0), 0x800F51C0u); // base: unchanged
+  std::string err;
+  ps1::release::select("SLES-02754", "does-not-exist", err);
+  ASSERT_TRUE(ps1::release::loadTable("SLES-02754", kTable, err)) << err;
+  const char *unported = nullptr;
+  EXPECT_EQ(ps1::release::scriptAddr(0x800F51C0, &unported), 0x800F51B8u);
+  EXPECT_EQ(unported, nullptr);
+  EXPECT_EQ(ps1::release::scriptAddr(0x80000000, &unported), 0x80000000u); // no marker
+  EXPECT_EQ(unported, nullptr);
+  // vs.control_mode isn't in kTable: left as is, and named
+  EXPECT_EQ(ps1::release::scriptAddr(0x800F196C, &unported), 0x800F196Cu);
+  EXPECT_STREQ(unported, "vs.control_mode");
+}
+
 TEST_F(ReleaseTest, TableForAnotherSerialIsRefused) {
   std::string err;
   ps1::release::select("SLES-02755", "does-not-exist", err);

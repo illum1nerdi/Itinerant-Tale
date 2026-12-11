@@ -15,6 +15,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace ps1::release {
 
@@ -50,6 +51,14 @@ bool isBase();
 /// `usAddr` on the base release, the ported one otherwise, 0 when it didn't
 /// port (the caller's feature must then stay off).
 uint32_t addr(const char *name, uint32_t usAddr);
+
+/// A test input script's RAM marker (runtime/input/input_script.h): the USA
+/// addresses scripts wait on (vs.menu_state, vs.control_mode,
+/// vs.submenu_cursor, vs.zone_id, vs.arts_learned) moved to this release's,
+/// so one script drives every release. Any other address, and every address
+/// on the base release, is returned as is; a marker this release didn't port
+/// is too, and its name goes in `unported`.
+uint32_t scriptAddr(uint32_t usAddr, const char **unported = nullptr);
 
 /// Whether the entry hook `name` may run: always on the base release; on
 /// another only when its table ported it ([[entry_hooks]]).

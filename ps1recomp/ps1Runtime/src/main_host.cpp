@@ -5798,6 +5798,23 @@ int main(int argc, char *argv[]) {
         scriptText.pop_back();
     }
     inputScript = ps1::input::InputScript::parse(scriptText, &errors);
+    // The scripts' RAM markers are USA addresses: other releases get theirs
+    // (the steps' text, and so the log, stays as written).
+    if (!ps1::release::isBase()) {
+      bool moved = false;
+      inputScript.remapAddresses([&](uint32_t a) {
+        const char *unported = nullptr;
+        const uint32_t r = ps1::release::scriptAddr(a, &unported);
+        if (unported)
+          fmt::print(stderr, "[script] {} isn't ported to this release: left at 0x{:08X}\n",
+                     unported, a);
+        moved |= r != a;
+        return r;
+      });
+      if (moved)
+        fmt::print(stderr, "[script] RAM markers moved to {}'s addresses\n",
+                   ps1::release::current().serial);
+    }
     for (const auto &e : errors)
       fmt::print(stderr, "[script] ignored {}\n", e);
     for (const auto &st : inputScript.steps())

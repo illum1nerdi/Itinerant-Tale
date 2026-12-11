@@ -129,6 +129,30 @@ uint32_t addr(const char *name, uint32_t usAddr) {
   return it == g_addrs.end() ? 0u : it->second;
 }
 
+uint32_t scriptAddr(uint32_t usAddr, const char **unported) {
+  struct Marker {
+    const char *name;
+    uint32_t us;
+  };
+  static constexpr Marker kMarkers[] = {
+      {"vs.menu_state", 0x800F51C0},     {"vs.control_mode", 0x800F196C},
+      {"vs.submenu_cursor", 0x800F4E70}, {"vs.zone_id", 0x800F1880},
+      {"vs.arts_learned", 0x80060040},
+  };
+  if (unported)
+    *unported = nullptr;
+  if (g_info.base)
+    return usAddr;
+  for (const auto &m : kMarkers)
+    if (m.us == usAddr) {
+      if (const uint32_t a = addr(m.name, m.us))
+        return a;
+      if (unported)
+        *unported = m.name;
+    }
+  return usAddr;
+}
+
 bool hookAllowed(const std::string &name) { return g_info.base || g_hooks.count(name) != 0; }
 
 const char *languageOf(const std::string &serial) {

@@ -23,10 +23,13 @@ ported_from = "SLUS-01040"
 "load_turbo.state_byte" = "0x80056288"  # 28/28 refs
 "load_turbo.tick_u16" = "0x8002F874"  # 3/3 refs
 "timing.gpu_env_addr" = "0x8003376C"  # 3/3 refs
+"vs.arts_learned" = "0x800605B8"  # 3/3 refs in TITLE
 "vs.battle_exec_return" = "0x8007991C"  # unique w16
 "vs.control_mode" = "0x800F192C"  # 29/29 refs
 "vs.menu_state" = "0x800F5180"  # 5/5 refs
+"vs.submenu_cursor" = "0x800F4E30"  # 5/5 refs
 "vs.title_wheel_return" = "0x800716E4"  # unique w16
+"vs.zone_id" = "0x800F1840"  # 30/30 refs
 
 [overlay_dispatch]
 verify_resident = true
@@ -807,3 +810,5 @@ binary_path = "../extracted/SLES-02755/MENU/MENUF.PRG"
 "vs_forest_map_spread" = "0x801060E0: USA-only hook"
 "vs_text_box" = "0x800C6BF0: USA-only hook"
 "vs_text_menu_item" = "0x800C8E5C: USA-only hook"
+"vs_menubar" = "0x800C930C: USA-only hook"
+"vs_menubar_cursor" = "0x800CCD40: USA-only hook"

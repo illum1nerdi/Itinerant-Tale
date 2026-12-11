@@ -453,13 +453,10 @@ VerifyReport verifyDisc(DiscImage &disc, const DumpDb &db, const VerifyOptions &
 
   if (r.verdict == Verdict::Good) {
     if (r.match->libcrypt)
-      r.details.push_back(fmt::format(
-          "this PAL disc is LibCrypt-protected; LibCrypt (.sbi files and "
-          "subchannel data) isn't supported yet, so the game may hang or "
-          "misbehave where it checks the protection{}",
-          disc.hasSubchannel() || opt.sidecarSubchannel
-              ? " (the subchannel data found with the image isn't used yet)"
-              : ""));
+      r.details.push_back(
+          "this PAL disc is LibCrypt-protected; the drive answers the "
+          "protection check from an .sbi file beside the image or the "
+          "release's known key (see [libcrypt] below)");
     return r;
   }
 
