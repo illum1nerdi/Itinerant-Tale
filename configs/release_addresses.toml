@@ -59,8 +59,17 @@ data = { BOOT = [0x80060020, 0x8006169D, 0x8005E1D0, 0x8005E238, 0x8005DFDC], BA
 # subMenuRowX: the byte after subMenuPage; its neighbours moved +0x74 here.
 "MAINMENU:0x801023DF" = 0x80102453
 
+[groups.forest_map]
+# vs_forestmap.cpp (Snowfly Forest exit labels).
+# renderText (BATTLE:0x800C6828) is ported by [groups.chest].
+# Struct bases and a nearby referenced member stand in for members the code
+# never names (zoneContext +0x20/+0x34/+0x58, vs_main_settings fields).
+data = { BATTLE = [0x800F1880, 0x800F18A8, 0x800F18B0, 0x800F18E0, 0x800F196C, 0x800F1A48, 0x800F51C0, 0x800EB7B4, 0x80060020, 0x80060028], MENU5 = [0x80108D94] }
+
 [hooks]
 # Entry hooks whose C++ bodies use no USA address except through the names
 # above. Every other hook in configs/entry_hooks.txt is USA-only: it is never
 # written to another release's metadata and psyq_entry_hook refuses it there.
-portable = ["libpad_PadInitDirect", "vs_pad_read", "vs_title_menu", "vs_chest_menu", "vs_chest_debug", "vs_chest_transfer", "vs_chest_total", "vs_chest_package", "vs_chest_rows", "vs_list_page"]
+portable = ["libpad_PadInitDirect", "vs_pad_read", "vs_title_menu", "vs_chest_menu", "vs_chest_debug", "vs_chest_transfer", "vs_chest_total", "vs_chest_package", "vs_chest_rows", "vs_list_page",
+            "vs_forest_map_scene", "vs_forest_map_labels", "vs_forest_minimap",
+            "vs_forest_map_spread"]
