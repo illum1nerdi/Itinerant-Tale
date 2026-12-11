@@ -452,6 +452,56 @@ state_mismatch = "STATO {slot} DI UN'ALTRA VERSIONE"
 state_waiting = "SALVO LO STATO {slot}..."
 state_confirm = "PREMI ANCORA PER CARICARE {slot}"
 
+[second_screen]
+hp = "PV"
+mp = "PM"
+risk = "RISCHIO"
+tab_map = "Mappa"
+tab_weapon = "Arma"
+not_in_game = "Non ancora in gioco"
+no_map = "Nessuna mappa per questo luogo"
+no_weapon = "Nessuna arma equipaggiata"
+weapon_risk = "RISCHIO {value}"
+kind = "{category}, {type}"
+dp = "DP {cur}/{max}"
+pp = "PP {cur}/{max}"
+stats = "FOR {str}   INT {int}   AGI {agl}"
+class = "Classe"
+affinity = "Affinità"
+
+[second_screen.category]
+dagger = "Pugnale"
+sword = "Spada"
+great_sword = "Spadone"
+axe_mace = "Ascia / Mazza"
+great_axe = "Grande ascia"
+staff = "Bastone"
+heavy_mace = "Mazza pesante"
+polearm = "Arma in asta"
+crossbow = "Balestra"
+
+[second_screen.damage]
+blunt = "Contundente"
+edged = "Tagliente"
+piercing = "Perforante"
+
+[second_screen.classes]
+human = "Umano"
+beast = "Bestia"
+undead = "Non morto"
+phantom = "Fantasma"
+dragon = "Drago"
+evil = "Demone"
+
+[second_screen.affinities]
+physical = "Fisica"
+air = "Aria"
+fire = "Fuoco"
+earth = "Terra"
+water = "Acqua"
+light = "Luce"
+dark = "Oscurità"
+
 # --- Title screen -----------------------------------------------------------
 [title]
 settings_hint = "Impostazioni"

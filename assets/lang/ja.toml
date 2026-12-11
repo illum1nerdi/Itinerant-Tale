@@ -454,6 +454,56 @@ state_mismatch = "STATE {slot} IS FROM ANOTHER BUILD"
 state_waiting = "SAVING STATE {slot}..."
 state_confirm = "PRESS AGAIN TO LOAD SLOT {slot}"
 
+[second_screen]
+hp = "HP"
+mp = "MP"
+risk = "RISK"
+tab_map = "マップ"
+tab_weapon = "武器"
+not_in_game = "まだゲーム中ではありません"
+no_map = "この場所の地図はありません"
+no_weapon = "武器を装備していません"
+weapon_risk = "RISK {value}"
+kind = "{category}・{type}"
+dp = "DP {cur}/{max}"
+pp = "PP {cur}/{max}"
+stats = "STR {str}   INT {int}   AGL {agl}"
+class = "クラス"
+affinity = "属性"
+
+[second_screen.category]
+dagger = "短剣"
+sword = "剣"
+great_sword = "大剣"
+axe_mace = "斧・メイス"
+great_axe = "大斧"
+staff = "杖"
+heavy_mace = "重メイス"
+polearm = "長柄"
+crossbow = "弩"
+
+[second_screen.damage]
+blunt = "打"
+edged = "斬"
+piercing = "突"
+
+[second_screen.classes]
+human = "人間"
+beast = "獣"
+undead = "不死"
+phantom = "幻体"
+dragon = "竜"
+evil = "魔"
+
+[second_screen.affinities]
+physical = "物理"
+air = "風"
+fire = "火"
+earth = "地"
+water = "水"
+light = "光"
+dark = "闇"
+
 # --- Title screen -----------------------------------------------------------
 [title]
 settings_hint = "設定"

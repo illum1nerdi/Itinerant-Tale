@@ -452,6 +452,56 @@ state_mismatch = "ETAT {slot} D'UNE AUTRE VERSION"
 state_waiting = "SAUVEGARDE DE L'ETAT {slot}..."
 state_confirm = "REAPPUYEZ POUR CHARGER {slot}"
 
+[second_screen]
+hp = "PV"
+mp = "PM"
+risk = "RISQUE"
+tab_map = "Carte"
+tab_weapon = "Arme"
+not_in_game = "Pas encore en jeu"
+no_map = "Pas de carte pour ce lieu"
+no_weapon = "Aucune arme équipée"
+weapon_risk = "RISQUE {value}"
+kind = "{category}, {type}"
+dp = "DP {cur}/{max}"
+pp = "PP {cur}/{max}"
+stats = "FOR {str}   INT {int}   AGI {agl}"
+class = "Classe"
+affinity = "Affinité"
+
+[second_screen.category]
+dagger = "Dague"
+sword = "Épée"
+great_sword = "Grande épée"
+axe_mace = "Hache / Masse"
+great_axe = "Grande hache"
+staff = "Bâton"
+heavy_mace = "Masse lourde"
+polearm = "Arme d'hast"
+crossbow = "Arbalète"
+
+[second_screen.damage]
+blunt = "Contondant"
+edged = "Tranchant"
+piercing = "Perforant"
+
+[second_screen.classes]
+human = "Humain"
+beast = "Bête"
+undead = "Mort-vivant"
+phantom = "Fantôme"
+dragon = "Dragon"
+evil = "Démon"
+
+[second_screen.affinities]
+physical = "Physique"
+air = "Air"
+fire = "Feu"
+earth = "Terre"
+water = "Eau"
+light = "Lumière"
+dark = "Ténèbres"
+
 # --- Title screen -----------------------------------------------------------
 [title]
 settings_hint = "Réglages"

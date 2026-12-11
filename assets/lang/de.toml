@@ -452,6 +452,56 @@ state_mismatch = "STAND {slot} AUS ANDERER VERSION"
 state_waiting = "SPEICHERE STAND {slot}..."
 state_confirm = "ERNEUT DRUECKEN: PLATZ {slot} LADEN"
 
+[second_screen]
+hp = "LP"
+mp = "MP"
+risk = "RISIKO"
+tab_map = "Karte"
+tab_weapon = "Waffe"
+not_in_game = "Noch nicht im Spiel"
+no_map = "Keine Karte für diesen Ort"
+no_weapon = "Keine Waffe ausgerüstet"
+weapon_risk = "RISIKO {value}"
+kind = "{category}, {type}"
+dp = "DP {cur}/{max}"
+pp = "PP {cur}/{max}"
+stats = "STR {str}   INT {int}   GES {agl}"
+class = "Klasse"
+affinity = "Affinität"
+
+[second_screen.category]
+dagger = "Dolch"
+sword = "Schwert"
+great_sword = "Großschwert"
+axe_mace = "Axt / Keule"
+great_axe = "Großaxt"
+staff = "Stab"
+heavy_mace = "Schwere Keule"
+polearm = "Stangenwaffe"
+crossbow = "Armbrust"
+
+[second_screen.damage]
+blunt = "Stumpf"
+edged = "Schneidend"
+piercing = "Stechend"
+
+[second_screen.classes]
+human = "Mensch"
+beast = "Bestie"
+undead = "Untot"
+phantom = "Phantom"
+dragon = "Drache"
+evil = "Böse"
+
+[second_screen.affinities]
+physical = "Physisch"
+air = "Luft"
+fire = "Feuer"
+earth = "Erde"
+water = "Wasser"
+light = "Licht"
+dark = "Dunkel"
+
 # --- Title screen -----------------------------------------------------------
 [title]
 settings_hint = "Einstellungen"
