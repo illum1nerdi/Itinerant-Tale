@@ -16,6 +16,12 @@ ported_from = "SLUS-01040"
 "BATTLE:0x80060020" = "0x80060018"  # forest_map, 12/12 refs
 "BATTLE:0x80060028" = "0x80060020"  # forest_map, 2/2 refs
 "BATTLE:0x800743E0" = "0x80074BCC"  # chest, unique w8
+"BATTLE:0x8007BE20" = "0x8007C5C8"  # debug_effects, unique w16
+"BATTLE:0x8007C4E0" = "0x8007CC88"  # warp, unique w16
+"BATTLE:0x8007C5C0" = "0x8007CD68"  # warp, unique w16
+"BATTLE:0x8008B8F8" = "0x8008C048"  # warp, unique w16
+"BATTLE:0x800A0ABC" = "0x800A120C"  # warp, unique w16
+"BATTLE:0x800BEC14" = "0x800BF364"  # debug_actions, unique w16
 "BATTLE:0x800C02D8" = "0x800C0A24"  # chest, unique w8
 "BATTLE:0x800C02E0" = "0x800C0A2C"  # chest, unique w8
 "BATTLE:0x800C02F8" = "0x800C0A44"  # chest, unique w8
@@ -24,23 +30,37 @@ ported_from = "SLUS-01040"
 "BATTLE:0x800C8E48" = "0x800C968C"  # chest, unique w8
 "BATTLE:0x800C8E5C" = "0x800C96A0"  # chest, unique w8
 "BATTLE:0x800CCC1C" = "0x800CD450"  # chest, unique w8
+"BATTLE:0x800CEF74" = "0x800CF7A8"  # debug_effects, unique w16
+"BATTLE:0x800CF1A8" = "0x800CF9DC"  # debug_effects, unique w16
 "BATTLE:0x800EB7B4" = "0x800EBF78"  # forest_map, 1/1 refs
-"BATTLE:0x800F1880" = "0x800F1E60"  # forest_map, 30/30 refs
+"BATTLE:0x800EBDA8" = "0x800EC3E8"  # debug_actions, 1/1 refs
+"BATTLE:0x800EBDAC" = "0x800EC3EC"  # debug_actions, 1/1 refs
+"BATTLE:0x800EBDBC" = "0x800EC3FC"  # debug_actions, 1/1 refs
+"BATTLE:0x800EBDCC" = "0x800EC40C"  # debug_actions, 1/1 refs
+"BATTLE:0x800F1880" = "0x800F1E60"  # warp, 30/30 refs
 "BATTLE:0x800F18A8" = "0x800F1E88"  # forest_map, 1/1 refs
 "BATTLE:0x800F18B0" = "0x800F1E90"  # forest_map, 2/2 refs
 "BATTLE:0x800F18E0" = "0x800F1EC0"  # forest_map, 1/1 refs
 "BATTLE:0x800F1910" = "0x800F2EF8"  # chest, 11/11 refs
+"BATTLE:0x800F1928" = "0x800F2F10"  # debug_actions, 48/48 refs
 "BATTLE:0x800F196C" = "0x800F2F54"  # forest_map, 28/28 refs
 "BATTLE:0x800F1A48" = "0x800F3030"  # forest_map, 16/16 refs
 "BATTLE:0x800F4EA0" = "0x800F6488"  # chest, 4/4 refs
 "BATTLE:0x800F4EE8" = "0x800F64D0"  # chest, 1/1 refs
 "BATTLE:0x800F51C0" = "0x800F67A8"  # forest_map, 5/5 refs
+"BATTLE:0x800F521C" = "0x800F6804"  # debug_effects, 4/4 refs
+"BATTLE:0x800F5224" = "0x800F680C"  # debug_effects, 6/6 refs
+"BATTLE:0x800F5228" = "0x800F6810"  # debug_effects, 7/7 refs
+"BATTLE:0x800F531C" = "0x800F6904"  # debug_effects, 6/6 refs
 "BOOT:0x80043E3C" = "0x80043E3C"  # chest, unique w8
+"BOOT:0x8004B9DC" = "0x8004B9DC"  # debug_actions, 1/1 refs
 "BOOT:0x8005DFDC" = "0x8005DFD4"  # savelist, 5/5 refs in TITLE
 "BOOT:0x8005E1D0" = "0x8005E1C8"  # savelist, 3/3 refs
 "BOOT:0x8005E238" = "0x8005E230"  # chest, 2/2 refs
 "BOOT:0x80060020" = "0x80060018"  # chest, 1/1 refs
+"BOOT:0x80060168" = "0x80060160"  # debug_actions, 2/2 refs in TITLE
 "BOOT:0x8006169D" = "0x80061695"  # chest, 1/1 refs in TITLE
+"BOOT:0x800619D8" = "0x800619D0"  # debug_actions, 2/2 refs in TITLE
 "MAINMENU:0x800FA8E0" = "0x800FA8E0"  # chest, unique w12
 "MAINMENU:0x800FBD80" = "0x800FBD7C"  # chest, unique w8
 "MAINMENU:0x800FFA88" = "0x800FFA84"  # chest, unique w8
@@ -373,6 +393,11 @@ address = "0x8002895C"  # USA 0x8002895C, unique w32
 [[entry_hooks]]
 name = "libpad_PadInitDirect"
 address = "0x8002DCC4"  # USA 0x8002DCC4, unique w8
+
+[[entry_hooks]]
+name = "debug_effect_tick"
+address = "0x800CF894"  # USA 0x800CF060, unique w8
+module = "BATTLE"
 
 [[entry_hooks]]
 name = "vs_chest_menu"
@@ -968,7 +993,6 @@ binary_path = "../extracted/SLPS-02377/MENU/MENUF.PRG"
 
 # Left out: the feature using each stays off on this release.
 [unported]
-"debug_effect_tick" = "0x800CF060: USA-only hook"
 "vs_manual_sprite" = "0x80103E6C: USA-only hook"
 "vs_open_menu" = "0x800CACD0: USA-only hook"
 "vs_title_wheel_vsync" = "0x8001F6C4: USA-only hook"

@@ -13,6 +13,7 @@
 #include "runtime/memory.h"
 #include "runtime/psyq/psyq_registry.h"
 #include "runtime/psyq/psyq_state.h"
+#include "runtime/release.h"
 
 #include <fmt/format.h>
 
@@ -302,6 +303,25 @@ void hook_effect_tick(recomp_context *ctx) {
   EffectQueue &q = g_effects;
   if (q.pos >= q.ids.size() && !q.running)
     return;
+  // Addresses per release ([groups.debug_effects]); off where one didn't port.
+  namespace rel = ps1::release;
+  static const uint32_t aState = rel::at("BATTLE", 0x800F531C), aMask = rel::at("BATTLE", 0x800F521C),
+                        aCount = rel::at("BATTLE", 0x800F5224), aDone = rel::at("BATTLE", 0x800F5228),
+                        fnTrigger = rel::at("BATTLE", 0x800CEF74),
+                        fnCancel = rel::at("BATTLE", 0x800CF1A8),
+                        fnStart = rel::at("BATTLE", 0x8007BE20);
+  static const bool ok = aState && aMask && aCount && aDone && fnTrigger && fnCancel && fnStart;
+  if (!ok) {
+    static bool said = false;
+    if (!said) {
+      said = true;
+      fmt::print("[effects] some addresses did not port to {}: PS1_DEBUG_EFFECTS is off on this "
+                 "release\n", rel::current().serial);
+    }
+    q.pos = q.ids.size();
+    q.running = false;
+    return;
+  }
   const uint32_t now = psyq_state().vsyncCounter.load(std::memory_order_relaxed);
   const uint8_t *ram = ctx->mem->ramPtr();
   auto rd = [ram](uint32_t a) {
@@ -309,17 +329,17 @@ void hook_effect_tick(recomp_context *ctx) {
     std::memcpy(&v, ram + (a & 0x1FFFFF), 4);
     return v;
   };
-  const int32_t state = rd(0x800F531C);
+  const int32_t state = rd(aState);
   if (q.running) {
     const uint32_t id = q.ids[q.pos - 1];
     // isEffectStageReady (0x800CEEBC): loaded, and a stage left to trigger.
-    const int32_t mask = rd(0x800F521C);
-    if (static_cast<uint32_t>(state - 4) < 2 && rd(0x800F5224) > rd(0x800F5228) && mask != 0) {
+    const int32_t mask = rd(aMask);
+    if (static_cast<uint32_t>(state - 4) < 2 && rd(aCount) > rd(aDone) && mask != 0) {
       int stage = 0;
       while (!(static_cast<uint32_t>(mask) & (1u << stage)))
         ++stage;
       fmt::print("[effects] vsync={} effect {} stage {}\n", now, id, stage);
-      callGuest(ctx, 0x800CEF74, stage, 0);
+      callGuest(ctx, fnTrigger, stage, 0);
       ++q.stages;
       return;
     }
@@ -331,7 +351,7 @@ void hook_effect_tick(recomp_context *ctx) {
       fmt::print("[effects] vsync={} effect {} STUCK (state {}, stage mask 0x{:X}); "
                  "cancelEffects\n",
                  now, id, state, static_cast<uint32_t>(mask));
-      callGuest(ctx, 0x800CF1A8, 0, 0); // cancelEffects, as script opcode A5
+      callGuest(ctx, fnCancel, 0, 0); // cancelEffects, as script opcode A5
       q.running = false;
     }
     return;
@@ -345,7 +365,7 @@ void hook_effect_tick(recomp_context *ctx) {
   q.running = true;
   q.stages = 0;
   fmt::print("[effects] vsync={} startEffect({}, 0)\n", now, id);
-  callGuest(ctx, 0x8007BE20, id, 0);
+  callGuest(ctx, fnStart, id, 0);
 }
 
 } // namespace
