@@ -32,7 +32,11 @@
 // The selection lives in the item itself (item 10's `selected` byte, zeroed
 // whenever the game rebuilds the list), so there is no host state to lose on a
 // save state load.
-// Only the base release (USA); elsewhere there's no bar.
+// Other releases: the addresses come from configs/release_addresses.toml
+// ([groups.menubar] and the ones it shares with [groups.chest]); if any didn't
+// port, one log line and the bar stays off. The label is in the disc's
+// language (REGLAGES with its accent, EINSTELLUNGEN, and the two kanji for
+// "settings" from the JP code table).
 
 #include "runtime/cpu_context.h"
 #include "runtime/psyq/psyq_registry.h"
@@ -44,25 +48,66 @@
 #include <fmt/format.h>
 
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace {
 
 using namespace ps1::psyq::guest;
 
-constexpr uint32_t kFnUpdate = 0x800C930C;       // func_800C930C: the COMMAND list
-constexpr uint32_t kFnUpdateEnd = kFnUpdate + 0x600;
-constexpr uint32_t kFnSelectSfx = 0x800C02F0;    // vs_battle_playMenuSelectSfx
-constexpr uint32_t kFnChangeSfx = 0x800C02F8;    // vs_battle_playMenuChangeSfx
-constexpr uint32_t kSettings = 0x80060020;       // vs_main_settings; menuFlags at +2
-constexpr uint32_t kMenuItems = 0x800EB9C0;      // vs_battle_menuItems (pointer)
-constexpr uint32_t kRowSteps = 0x800EBBC8;       // vs_battle_rowAnimationSteps (signed char)
-constexpr uint32_t kSelection = 0x800F4E70;      // vs_battle_submenuStates[0]
-constexpr uint32_t kAnim = 0x800F4CC0;           // D_800F4CC0: < 0 while the rows slide in
-constexpr uint32_t kButtonRepeat = 0x8005DFDC;   // vs_main_buttonRepeat
-constexpr uint32_t kButtonsPressed = 0x8005E1D0; // vs_main_buttonsPressed.all
+// This release's addresses (USA's, ported by tools/port_release.py); 0 where
+// they didn't port. Resolved at each hook entry (cheap lookups).
+struct Addrs {
+  uint32_t fnUpdate = 0;      // func_800C930C: the COMMAND list
+  uint32_t fnSelectSfx = 0;   // vs_battle_playMenuSelectSfx
+  uint32_t fnChangeSfx = 0;   // vs_battle_playMenuChangeSfx
+  uint32_t settings = 0;      // vs_main_settings; menuFlags at +2
+  uint32_t menuItems = 0;     // vs_battle_menuItems (pointer)
+  uint32_t rowSteps = 0;      // vs_battle_rowAnimationSteps (unsigned bytes)
+  uint32_t selection = 0;     // vs_battle_submenuStates[0]
+  uint32_t anim = 0;          // D_800F4CC0: < 0 while the rows slide in
+  uint32_t buttonRepeat = 0;  // vs_main_buttonRepeat
+  uint32_t buttonsPressed = 0; // vs_main_buttonsPressed.all
+  uint32_t menuLoading = 0;   // vs_battle_menuState.loading
+  bool ok = false;
+};
+Addrs A;
+constexpr uint32_t kFnUpdateSize = 0x600;
 
-constexpr uint32_t kMenuLoading = 0x800F51C3;    // vs_battle_menuState.loading
+void resolve() {
+  using ps1::release::at;
+  Addrs a;
+  a.fnUpdate = at("BATTLE", 0x800C930C);
+  a.fnSelectSfx = at("BATTLE", 0x800C02F0);
+  a.fnChangeSfx = at("BATTLE", 0x800C02F8);
+  a.settings = at("BOOT", 0x80060020);
+  a.menuItems = at("BATTLE", 0x800EB9C0);
+  a.rowSteps = at("BATTLE", 0x800EBBC8);
+  a.selection = at("BATTLE", 0x800F4E70);
+  a.anim = at("BATTLE", 0x800F4CC0);
+  a.buttonRepeat = at("BOOT", 0x8005DFDC);
+  a.buttonsPressed = at("BOOT", 0x8005E1D0);
+  const uint32_t state = at("BATTLE", 0x800F51C0); // menu_state; `loading` is +3
+  a.menuLoading = state ? state + 3 : 0;
+  a.ok = a.fnUpdate && a.fnSelectSfx && a.fnChangeSfx && a.settings && a.menuItems &&
+         a.rowSteps && a.selection && a.anim && a.buttonRepeat && a.buttonsPressed &&
+         a.menuLoading;
+  A = a;
+}
+
+// True when the bar may run here: the base release, or every address ported.
+bool enabled() {
+  resolve();
+  if (A.ok)
+    return true;
+  static bool said = false;
+  if (!said && !ps1::release::isBase()) {
+    said = true;
+    fmt::print("[menubar] Settings row off: its addresses didn't port to this release\n");
+  }
+  return false;
+}
+
 constexpr uint32_t kItemSize = 64;
 enum ItemField { kState = 0, kBgWidth = 2, kAnimStep = 3, kSelected = 6, kUnselectable = 7,
                  kX = 20, kY = 22, kText = 28 };
@@ -89,8 +134,8 @@ int rowsOn(uint16_t flags) {
 // Done here rather than by a guest call because this runs while MAINMENU may
 // still be loading under the interpreter's feet.
 void placeBar(recomp_context *ctx, uint32_t item, int rows, int step) {
-  static const std::vector<uint8_t> label = vs_menubar_label(); // packs load before the game runs
-  const int x = 194 + rd8(ctx, kRowSteps + step); // the steps are unsigned bytes
+  static const std::vector<uint8_t> label = vs_menubar_label(ps1::release::current().language.c_str()); // packs load before the game runs
+  const int x = 194 + rd8(ctx, A.rowSteps + step); // the steps are unsigned bytes
   wr8(ctx, item + kState, 1);
   wr8(ctx, item + 1, 126);
   wr8(ctx, item + kBgWidth, 0);
@@ -105,14 +150,14 @@ void placeBar(recomp_context *ctx, uint32_t item, int rows, int step) {
 bool menuLoading(recomp_context *ctx) {
   // vs_battle_menuState.loading: MAINMENU is still being read. The game then
   // renders only items 0-9, so the bar isn't on screen yet.
-  return rd8(ctx, kMenuLoading) != 0;
+  return rd8(ctx, A.menuLoading) != 0;
 }
 
 bool itemsValid(uint32_t base) { return base >= 0x80000000u && base < 0x80200000u; }
 
 // The COMMAND list's per-frame update (mode 0), before the game's own.
 void hook_menubar(recomp_context *ctx) {
-  if (!ps1::release::isBase())
+  if (!enabled())
     return;
   // Mode 2 is the opening from the field / battle (the game's menu-open call,
   // BATTLE 5BF94.c ~3165, right after it sets menuFlags); mode 1 is MAINMENU
@@ -122,15 +167,15 @@ void hook_menubar(recomp_context *ctx) {
     g_openHandler();
   if (ctx->r[4] != 0)
     return;
-  const uint32_t base = rd32(ctx, kMenuItems);
+  const uint32_t base = rd32(ctx, A.menuItems);
   if (!itemsValid(base))
     return;
-  const uint16_t flags = rd16(ctx, kSettings + 2);
+  const uint16_t flags = rd16(ctx, A.settings + 2);
   const int rows = rowsOn(flags);
   if (!rows)
     return;
   const uint32_t bar = itemAddr(base, kBarItem);
-  const int anim = static_cast<int32_t>(rd32(ctx, kAnim));
+  const int anim = static_cast<int32_t>(rd32(ctx, A.anim));
 
   if (anim < 0) {
     // Sliding in. The list was just rebuilt (all items zero): start the bar's
@@ -155,8 +200,8 @@ void hook_menubar(recomp_context *ctx) {
   BarIn in;
   in.flags = flags;
   in.onBar = rd8(ctx, bar + kSelected) != 0;
-  in.sel = rd8(ctx, kSelection);
-  const uint32_t pressed = rd32(ctx, kButtonsPressed), repeat = rd32(ctx, kButtonRepeat);
+  in.sel = rd8(ctx, A.selection);
+  const uint32_t pressed = rd32(ctx, A.buttonsPressed), repeat = rd32(ctx, A.buttonRepeat);
   in.up = (repeat & kUp) != 0;
   in.down = (repeat & kDown) != 0;
   in.confirm = (pressed & kCircle) != 0;
@@ -164,13 +209,13 @@ void hook_menubar(recomp_context *ctx) {
   const BarStep out = vs_menubar_step(in);
 
   if (out.takeDirections)
-    wr32(ctx, kButtonRepeat, repeat & ~(kUp | kDown));
+    wr32(ctx, A.buttonRepeat, repeat & ~(kUp | kDown));
   if (out.takeConfirm)
-    wr32(ctx, kButtonsPressed, pressed & ~kCircle);
+    wr32(ctx, A.buttonsPressed, pressed & ~kCircle);
   if (out.change)
-    callGuest(ctx, kFnChangeSfx);
+    callGuest(ctx, A.fnChangeSfx);
   if (out.select)
-    callGuest(ctx, kFnSelectSfx);
+    callGuest(ctx, A.fnSelectSfx);
   if (out.onBar != in.onBar)
     fmt::print("[menubar] Settings bar {}\n", out.onBar ? "selected" : "left");
   wr8(ctx, bar + kSelected, (out.onBar && !in.cancel) ? 1 : 0); // closing: not lit
@@ -183,9 +228,9 @@ void hook_menubar(recomp_context *ctx) {
         park = s;
         break;
       }
-    wr8(ctx, kSelection, static_cast<uint8_t>(park));
+    wr8(ctx, A.selection, static_cast<uint8_t>(park));
   } else if (out.sel != in.sel) {
-    wr8(ctx, kSelection, static_cast<uint8_t>(out.sel));
+    wr8(ctx, A.selection, static_cast<uint8_t>(out.sel));
   }
   if (out.open) {
     fmt::print("[menubar] Settings opened from the COMMAND menu\n");
@@ -200,16 +245,16 @@ void hook_menubar(recomp_context *ctx) {
 // is selected isn't lit.
 void hook_cursor(recomp_context *ctx) {
   const uint32_t ra = ctx->r[31];
-  if (ra < kFnUpdate || ra >= kFnUpdateEnd || !ps1::release::isBase())
+  if (!enabled() || ra < A.fnUpdate || ra >= A.fnUpdate + kFnUpdateSize)
     return;
-  const uint32_t base = rd32(ctx, kMenuItems);
+  const uint32_t base = rd32(ctx, A.menuItems);
   if (!itemsValid(base))
     return;
   const uint32_t bar = itemAddr(base, kBarItem);
   if (rd8(ctx, bar + kSelected) == 0)
     return;
-  const int rows = rowsOn(rd16(ctx, kSettings + 2));
-  const int sel = rd8(ctx, kSelection);
+  const int rows = rowsOn(rd16(ctx, A.settings + 2));
+  const int sel = rd8(ctx, A.selection);
   if (sel < kBarItem)
     wr8(ctx, itemAddr(base, sel) + kSelected, 0);
   psyq_entry_hook_set_arg(1, static_cast<uint32_t>(rows));
@@ -262,18 +307,33 @@ BarStep vs_menubar_step(const BarIn &in) {
   return out;
 }
 
-std::vector<uint8_t> vs_menubar_label() {
+std::vector<uint8_t> vs_menubar_label(const char *language) {
+  const std::string lang = language ? language : "en";
   std::vector<uint8_t> v;
-  vs_text::encode("SETTINGS", 0, v); // capitals, as every COMMAND label
-  std::vector<uint8_t> tr;
-  if (vs_text_translate(v.data(), v.size(), tr) && !tr.empty()) {
-    if (tr.size() > 30)
-      tr.resize(30);
-    v = std::move(tr);
+  if (lang == "ja") {
+    // The JP disc's menu text is 16-bit codes (little-endian halfwords, ended
+    // by 0xFFFF): the two kanji of "settings" are 0x59F and 0x2CA in
+    // configs/jp_text_codes.txt.
+    return {0x9F, 0x05, 0xCA, 0x02, 0xFF, 0xFF};
+  }
+  const char *word = lang == "fr" ? "R\xC3\x89GLAGES" : lang == "de" ? "EINSTELLUNGEN" : "SETTINGS";
+  if (!vs_text::encode(word, 0, v)) { // an accent the table lacks: the plain word
+    v.clear();
+    vs_text::encode(lang == "fr" ? "REGLAGES" : "SETTINGS", 0, v);
+  }
+  if (lang == "en") { // a translation pack's word, when it has one
+    std::vector<uint8_t> tr;
+    if (vs_text_translate(v.data(), v.size(), tr) && !tr.empty()) {
+      if (tr.size() > 30)
+        tr.resize(30);
+      v = std::move(tr);
+    }
   }
   v.push_back(0xFF); // vs_char_terminator
   return v;
 }
+
+std::vector<uint8_t> vs_menubar_label() { return vs_menubar_label("en"); }
 
 void psyq_register_menubar() {
   psyq_register_entry_hook("vs_menubar", &hook_menubar);

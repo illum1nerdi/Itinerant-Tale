@@ -154,6 +154,8 @@ BarStep vs_menubar_step(const BarIn &in);
 /// The bar's label as the game's text codes plus the 0xFF terminator: "SETTINGS"
 /// or the active text pack's translation of it (cut to 30 bytes).
 std::vector<uint8_t> vs_menubar_label();
+/// The label in a disc's language ("en", "fr", "de", "ja").
+std::vector<uint8_t> vs_menubar_label(const char *language);
 /// Vagrant Story title screen (src/psyq/vs_title.cpp): the Settings menu.
 void psyq_register_title_settings();
 /// TITLE's main menu wheel is up and waiting for input (drawn within the last
