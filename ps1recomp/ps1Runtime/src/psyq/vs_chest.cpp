@@ -1016,8 +1016,7 @@ void hook_chest_total(recomp_context *ctx) {
 // The hook on packageGameSaveData (MENU7 0x801037E8): every save, from any
 // menu. The settings still name the current save; the new one gets B.
 void hook_chest_package(recomp_context *ctx) {
-  if (release::isBase())
-    vs_forest_on_save(ctx); // the forest map's record goes with the save too
+  vs_forest_on_save(ctx); // the forest map's record goes with the save too (off where it didn't port)
   if (!chestReady())
     return;
   g_ram = ram(ctx);
@@ -1128,9 +1127,9 @@ void hook_chest_debug(recomp_context *ctx) {
   if (release::isBase()) {
     vs_warp_frame(ctx);   // PS1_WARP (vs_warp.cpp)
     vs_actions_frame(ctx); // PS1_DEBUG_ACTIONS (vs_actions.cpp)
-    vs_forest_frame(ctx); // the Snowfly Forest map's record (vs_forestmap.cpp)
     vs_widescreen_frame(ctx); // 4:3 cutscenes (vs_widescreen.cpp)
   }
+  vs_forest_frame(ctx); // the Snowfly Forest map's record (vs_forestmap.cpp; checks its own addresses)
   if (!chestReady())
     return;
   const uint32_t now = psyq_state().vsyncCounter.load(std::memory_order_relaxed);

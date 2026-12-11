@@ -70,8 +70,16 @@ MENU7 = [0x8010AE40, 0x8010AE50, 0x8010B0A0, 0x8010AAEB, 0x8010AB00, 0x8010AAE4,
 TITLE = [0x800DEB08, 0x800DEB18, 0x800DED68, 0x800DC923, 0x800DC8E0, 0x800DC91C, 0x800DC91E, 0x800DC91F, 0x800DC8D8, 0x800DC8DA, 0x800DC8DB]
 BOOT = [0x8005E1D0, 0x8005DFDC]
 
+[groups.forest_map]
+# vs_forestmap.cpp (Snowfly Forest exit labels).
+# renderText (BATTLE:0x800C6828) is ported by [groups.chest].
+# Struct bases and a nearby referenced member stand in for members the code
+# never names (zoneContext +0x20/+0x34/+0x58, vs_main_settings fields).
+data = { BATTLE = [0x800F1880, 0x800F18A8, 0x800F18B0, 0x800F18E0, 0x800F196C, 0x800F1A48, 0x800F51C0, 0x800EB7B4, 0x80060020, 0x80060028], MENU5 = [0x80108D94] }
+
 [hooks]
 # Entry hooks whose C++ bodies use no USA address except through the names
 # above. Every other hook in configs/entry_hooks.txt is USA-only: it is never
 # written to another release's metadata and psyq_entry_hook refuses it there.
-portable = ["libpad_PadInitDirect", "vs_pad_read", "vs_title_menu", "vs_chest_menu", "vs_chest_debug", "vs_chest_transfer", "vs_chest_total", "vs_chest_package", "vs_chest_rows", "vs_list_page", "vs_savelist_save_m7", "vs_savelist_save_ti", "vs_savelist_load_m7", "vs_savelist_load_ti", "vs_savelist_sfiles_m7", "vs_savelist_sfiles_ti", "vs_savelist_lfiles_m7", "vs_savelist_lfiles_ti", "vs_savelist_int_m7", "vs_savelist_int_ti", "vs_savelist_exists_ti"]
+portable = ["libpad_PadInitDirect", "vs_pad_read", "vs_title_menu", "vs_chest_menu", "vs_chest_debug", "vs_chest_transfer", "vs_chest_total", "vs_chest_package", "vs_chest_rows", "vs_list_page", "vs_savelist_save_m7", "vs_savelist_save_ti", "vs_savelist_load_m7", "vs_savelist_load_ti", "vs_savelist_sfiles_m7", "vs_savelist_sfiles_ti", "vs_savelist_lfiles_m7", "vs_savelist_lfiles_ti", "vs_savelist_int_m7", "vs_savelist_int_ti", "vs_savelist_exists_ti", "vs_forest_map_scene", "vs_forest_map_labels", "vs_forest_minimap",
+            "vs_forest_map_spread"]
