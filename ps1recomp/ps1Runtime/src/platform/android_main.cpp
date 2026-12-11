@@ -13,6 +13,7 @@
 #include <condition_variable>
 #include <cstdio>
 #include <mutex>
+#include <vector>
 #include <thread>
 
 // main_host.cpp's main(): SDL_MAIN_HANDLED keeps its name.
@@ -88,6 +89,19 @@ Java_io_github_itineranttale_TouchControls_nativeTouchButtons(JNIEnv *, jclass, 
   g_touchPressed.fetch_or(now & ~before, std::memory_order_acq_rel);
 }
 
+// SecondScreen.java: a tap on the second screen's picture (0..1 of it).
+static std::mutex g_tapMutex;
+static bool g_tapPending = false;
+static float g_tapX = 0, g_tapY = 0;
+
+extern "C" JNIEXPORT void JNICALL
+Java_io_github_itineranttale_SecondScreen_nativeTap(JNIEnv *, jclass, jfloat x, jfloat y) {
+  std::lock_guard<std::mutex> lock(g_tapMutex);
+  g_tapPending = true;
+  g_tapX = x;
+  g_tapY = y;
+}
+
 extern "C" JNIEXPORT void JNICALL
 Java_io_github_itineranttale_ItinerantActivity_nativeDiscPicked(JNIEnv *env, jclass,
                                                                 jstring path) {
@@ -156,6 +170,118 @@ void setTouchControls(bool enabled, int opacityPercent, int pictureAspectX100) {
   }
   env->DeleteLocalRef(cls);
   env->DeleteLocalRef(activity);
+}
+
+
+namespace {
+// Calls a static method of SecondScreen.java; clears a Java exception.
+jclass secondScreenClass(JNIEnv *env) {
+  // FindClass from a native thread only sees the system class loader: go
+  // through the activity's class loader instead.
+  static jclass cls = nullptr;
+  if (cls)
+    return cls;
+  auto activity = static_cast<jobject>(SDL_AndroidGetActivity());
+  if (!activity)
+    return nullptr;
+  jclass actCls = env->GetObjectClass(activity);
+  jmethodID getLoader = env->GetMethodID(actCls, "getClassLoader", "()Ljava/lang/ClassLoader;");
+  jobject loader = getLoader ? env->CallObjectMethod(activity, getLoader) : nullptr;
+  if (loader) {
+    jclass loaderCls = env->FindClass("java/lang/ClassLoader");
+    jmethodID load =
+        env->GetMethodID(loaderCls, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;");
+    jstring name = env->NewStringUTF("io.github.itineranttale.SecondScreen");
+    auto local = static_cast<jclass>(env->CallObjectMethod(loader, load, name));
+    if (env->ExceptionCheck()) {
+      env->ExceptionDescribe();
+      env->ExceptionClear();
+      local = nullptr;
+    }
+    if (local) {
+      cls = static_cast<jclass>(env->NewGlobalRef(local));
+      env->DeleteLocalRef(local);
+    }
+    env->DeleteLocalRef(name);
+    env->DeleteLocalRef(loaderCls);
+    env->DeleteLocalRef(loader);
+  }
+  env->DeleteLocalRef(actCls);
+  env->DeleteLocalRef(activity);
+  return cls;
+}
+void clearException(JNIEnv *env) {
+  if (env->ExceptionCheck()) {
+    env->ExceptionDescribe();
+    env->ExceptionClear();
+  }
+}
+} // namespace
+
+bool secondScreenDisplay(int &w, int &h) {
+  auto *env = static_cast<JNIEnv *>(SDL_AndroidGetJNIEnv());
+  jclass cls = env ? secondScreenClass(env) : nullptr;
+  if (!cls)
+    return false;
+  static jmethodID m = env->GetStaticMethodID(cls, "displaySize", "()J");
+  if (!m)
+    return false;
+  const jlong v = env->CallStaticLongMethod(cls, m);
+  clearException(env);
+  if (v <= 0)
+    return false;
+  w = static_cast<int>(v >> 32);
+  h = static_cast<int>(v & 0xFFFFFFFF);
+  return w > 0 && h > 0;
+}
+
+void secondScreenShow(const uint8_t *rgb, int w, int h) {
+  auto *env = static_cast<JNIEnv *>(SDL_AndroidGetJNIEnv());
+  jclass cls = env ? secondScreenClass(env) : nullptr;
+  if (!cls || w <= 0 || h <= 0)
+    return;
+  static jmethodID m = env->GetStaticMethodID(cls, "show", "([III)V");
+  if (!m)
+    return;
+  static jintArray buf = nullptr;
+  static int bufLen = 0;
+  const int n = w * h;
+  if (n != bufLen) {
+    if (buf)
+      env->DeleteGlobalRef(buf);
+    jintArray local = env->NewIntArray(n);
+    buf = static_cast<jintArray>(env->NewGlobalRef(local));
+    env->DeleteLocalRef(local);
+    bufLen = n;
+  }
+  static std::vector<jint> argb;
+  argb.resize(n);
+  for (int i = 0; i < n; ++i)
+    argb[i] = static_cast<jint>(0xFF000000u | uint32_t(rgb[3 * i]) << 16 |
+                                uint32_t(rgb[3 * i + 1]) << 8 | rgb[3 * i + 2]);
+  env->SetIntArrayRegion(buf, 0, n, argb.data());
+  env->CallStaticVoidMethod(cls, m, buf, static_cast<jint>(w), static_cast<jint>(h));
+  clearException(env);
+}
+
+void secondScreenHide() {
+  auto *env = static_cast<JNIEnv *>(SDL_AndroidGetJNIEnv());
+  jclass cls = env ? secondScreenClass(env) : nullptr;
+  if (!cls)
+    return;
+  if (jmethodID m = env->GetStaticMethodID(cls, "hide", "()V"))
+    env->CallStaticVoidMethod(cls, m);
+  clearException(env);
+}
+
+bool secondScreenTakeTap(float &x, float &y) {
+  std::lock_guard<std::mutex> lock(g_tapMutex);
+  if (!g_tapPending)
+    return false;
+  g_tapPending = false;
+  x = g_tapX;
+  y = g_tapY;
+  return true;
 }
 
 } // namespace ps1::platform

@@ -14,6 +14,7 @@
 #include <SDL2/SDL_syswm.h>
 #endif
 #include "ui/app_icon_64.h"
+#include "second_screen_host.h"
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -1310,6 +1311,29 @@ static void printControllerBindings() {
 
 // The presenter's window (Vulkan or OpenGL; there may be no GL context).
 static SDL_Window *g_hostWindow = nullptr;
+// The second screen (dual-screen handhelds; on PC a second window):
+// second_screen_host.h.
+static ps1::host::SecondScreen g_secondScreen;
+// settings.toml [display] dual_screen, then PS1_DUAL_SCREEN. Default: on
+// Android, a second display is used when there is one; on PC it is off (the
+// debug flag PS1_DUAL_SCREEN=window shows it as a window).
+static ps1::ui::DualScreenMode configuredDualScreen() {
+#if defined(__ANDROID__)
+  auto mode = ps1::ui::DualScreenMode::Auto;
+#else
+  auto mode = ps1::ui::DualScreenMode::Off;
+#endif
+  const std::string saved = g_settings.getString("display", "dual_screen", "");
+  if (!saved.empty() && !ps1::ui::parseDualScreenMode(saved, mode))
+    fmt::print(stderr, "[second-screen] settings.toml dual_screen: expected off, auto or window, "
+                       "got '{}'\n", saved);
+  if (const char *e = std::getenv("PS1_DUAL_SCREEN"); e && *e) {
+    if (!ps1::ui::parseDualScreenMode(e, mode))
+      fmt::print(stderr, "[second-screen] PS1_DUAL_SCREEN: expected off, auto or window, got "
+                         "'{}'\n", e);
+  }
+  return mode;
+}
 
 // Full screen (borderless, desktop-sized, on the window's display) or
 // windowed (the PS1_WINDOW_SCALE size set at start-up, which SDL restores on
@@ -3032,6 +3056,7 @@ static ps1::ui::PortSettings currentPortSettings() {
   s.crtCurvature = fs.crtCurvature.load(std::memory_order_relaxed);
   s.crtGlow = fs.crtGlow.load(std::memory_order_relaxed);
   s.overscan = fs.overscan.load(std::memory_order_relaxed);
+  s.dualScreen = static_cast<int>(g_secondScreen.mode());
   s.brightness = fs.brightness.load(std::memory_order_relaxed);
   s.gamma = fs.gamma.load(std::memory_order_relaxed);
   s.dithering = fs.currentDitherStyle();
@@ -3160,6 +3185,11 @@ static void applyPortSettings(const ps1::ui::PortSettings &s, const ps1::ui::Por
   if (s.overscan != was.overscan) {
     fs.overscan.store(s.overscan, std::memory_order_relaxed);
     put("display", "overscan", std::string(s.overscan ? "on" : "off"));
+  }
+  if (s.dualScreen != was.dualScreen) {
+    const auto m = static_cast<ps1::ui::DualScreenMode>(s.dualScreen);
+    g_secondScreen.setMode(m, g_hostWindow);
+    put("display", "dual_screen", std::string(ps1::ui::dualScreenModeName(m)));
   }
   if (s.brightness != was.brightness) {
     fs.brightness.store(s.brightness, std::memory_order_relaxed);
@@ -4915,6 +4945,7 @@ int main(int argc, char *argv[]) {
   }
   ps1::gpu::Presenter &renderer = *presenter;
   g_hostWindow = renderer.window();
+  g_secondScreen.setMode(configuredDualScreen(), g_hostWindow);
 
   // Window size: `PS1_WINDOW_SCALE` times the presenters' 800x600 (default
   // 2 = 1600x1200, user request: 800x600 was too small to play in),
@@ -6690,6 +6721,7 @@ int main(int argc, char *argv[]) {
         ps1::debug::setCurrentVblank(newCount);
         if (auto *states = ps1::debug::stateRing())
           states->push(sampleGameState(memory, newCount));
+        g_secondScreen.gameTick(&fs);
         if (auto *ins = ps1::debug::inputRing())
           ins->push(newCount, input.buttonState(0), input.analogPacked(0));
         // PS1_PGXP_AB=<n> (A/B captures, debug): Geometry is Clean for n
@@ -7681,6 +7713,13 @@ int main(int argc, char *argv[]) {
       SDL_WaitEventTimeout(nullptr, 1);
     while (SDL_PollEvent(&event)) {
       const uint64_t eventMs = SDL_GetTicks64();
+      if (g_secondScreen.handleEvent(event))
+        continue; // the second window's own (a tab click, its close button)
+      // With the second window open, closing the game's window sends no
+      // SDL_QUIT (another window is still open): quit here.
+      if (event.type == SDL_WINDOWEVENT && event.window.event == SDL_WINDOWEVENT_CLOSE &&
+          g_hostWindow && event.window.windowID == SDL_GetWindowID(g_hostWindow))
+        running = false;
       switch (event.type) {
       case SDL_MOUSEMOTION:
         notePromptChange(
@@ -8100,6 +8139,7 @@ int main(int argc, char *argv[]) {
       ps1::prof::Scope prof_(ps1::prof::Present);
       renderer.renderFrame();
     }
+    g_secondScreen.update(memory, SDL_GetTicks64());
     paced.afterRender(renderer, vblankNow);
     if (presentTiming) {
       static double sum = 0, worst = 0;
@@ -8449,6 +8489,7 @@ int main(int argc, char *argv[]) {
   }
   for (SDL_GameController *pad : gamepads)
     SDL_GameControllerClose(pad);
+  g_secondScreen.shutdown();
   renderer.destroy();
   SDL_Quit();
   ps1::gpu::texrep::controller().flush(10000); // queued texture dumps

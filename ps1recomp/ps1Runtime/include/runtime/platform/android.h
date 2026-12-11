@@ -88,6 +88,21 @@ uint32_t touchButtons();
 /// so the buttons stay in the side bars.
 void setTouchControls(bool enabled, int opacityPercent, int pictureAspectX100);
 
+// The second screen (runtime/ui/second_screen.h) on a second display
+// (android/.../SecondScreen.java: a Presentation on the dual-screen
+// handheld's bottom screen, found with DisplayManager; follows hot-plug).
+// The size in pixels of the display it would use; false when there is none.
+bool secondScreenDisplay(int &w, int &h);
+// Shows an RGB888 picture there, scaled to fit (nearest neighbour), opening
+// the Presentation first if needed. Main thread; cheap enough to call at
+// 30 Hz for a 320-wide picture.
+void secondScreenShow(const uint8_t *rgb, int w, int h);
+// Closes the Presentation (the setting was turned off).
+void secondScreenHide();
+// A tap on the second screen since the last call, in the picture's own
+// 0..1 coordinates; false when there was none.
+bool secondScreenTakeTap(float &x, float &y);
+
 } // namespace ps1::platform
 
 #endif // __ANDROID__

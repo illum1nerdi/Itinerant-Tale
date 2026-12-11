@@ -1844,3 +1844,34 @@ TEST(FirstBoot, RowsFitBesideTheStills) {
     }
   }
 }
+
+// Second screen (runtime/ui/second_screen.h): a Video row after Overscan;
+// on PC Off / Second display / Window, stepping and stopping at the ends.
+TEST(SettingsMenu, SecondScreenRow) {
+  PortSettings s;
+  SettingsMenu m(s, SettingsContext{});
+  const auto its = m.items();
+  const auto at = [&](Item it) {
+    return static_cast<int>(std::find(its.begin(), its.end(), it) - its.begin());
+  };
+  ASSERT_LT(at(Item::DualScreen), static_cast<int>(its.size()));
+  EXPECT_EQ(at(Item::DualScreen), at(Item::Overscan) + 1);
+  EXPECT_EQ(m.values().dualScreen, 0);
+  while (m.items()[m.cursor()] != Item::DualScreen)
+    m.handle(Action::Down);
+  EXPECT_EQ(m.view(FirstBootIcons{}).rows[m.cursor()].value, "Off");
+  m.handle(Action::Right);
+  EXPECT_EQ(m.values().dualScreen, 1);
+#if !defined(__ANDROID__)
+  EXPECT_EQ(m.view(FirstBootIcons{}).rows[m.cursor()].value, "Second display");
+  m.handle(Action::Right);
+  m.handle(Action::Right);
+  EXPECT_EQ(m.values().dualScreen, 2);
+  EXPECT_EQ(m.view(FirstBootIcons{}).rows[m.cursor()].value, "Window");
+  m.handle(Action::Left);
+  EXPECT_EQ(m.values().dualScreen, 1);
+#endif
+  m.handle(Action::Left);
+  m.handle(Action::Left);
+  EXPECT_EQ(m.values().dualScreen, 0);
+}
