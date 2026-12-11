@@ -163,7 +163,7 @@ Identity settingsIdentity(recomp_context *ctx) {
 // --- ChestStore: the card side. ---------------------------------------------
 struct SaveRef {
   int slot = 0; // card 0/1 (with the 50-slot list: card file 0..9)
-  int file = 0; // 1..5 ("BASLUS-01040VAG<file>")
+  int file = 0; // 1..5 ("<prefix>VAG<file>")
 };
 
 // The card file name's prefix, as the release's own game writes it: region
@@ -180,9 +180,9 @@ std::string savePrefix() {
 
 std::string saveName(int file) { return fmt::format("{}VAG{}", savePrefix(), file); }
 
-// The 50-slot save list (vs_savelist.cpp) exists on the base release only;
-// elsewhere the game's own two card slots are all there is.
-bool listOn() { return release::isBase() && savelist::on(); }
+// The 50-slot save list (vs_savelist.cpp): on when the flag is on and the
+// release ported its addresses; otherwise the game's own two card slots.
+bool listOn() { return savelist::active(); }
 
 input::MemoryCard *card(recomp_context *ctx, int slot) {
   input::InputController *in = ctx->mem->input();

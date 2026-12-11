@@ -30,8 +30,8 @@ ported_from = "SLUS-01040"
 "BATTLE:0x800F4EE8" = "0x800F64D0"  # chest, 1/1 refs
 "BATTLE:0x800F51C0" = "0x800F67A8"  # chest, 5/5 refs
 "BOOT:0x80043E3C" = "0x80043E3C"  # chest, unique w8
-"BOOT:0x8005DFDC" = "0x8005DFD4"  # chest, 5/5 refs in TITLE
-"BOOT:0x8005E1D0" = "0x8005E1C8"  # chest, 3/3 refs
+"BOOT:0x8005DFDC" = "0x8005DFD4"  # savelist, 5/5 refs in TITLE
+"BOOT:0x8005E1D0" = "0x8005E1C8"  # savelist, 3/3 refs
 "BOOT:0x8005E238" = "0x8005E230"  # chest, 2/2 refs
 "BOOT:0x80060020" = "0x80060018"  # chest, 1/1 refs
 "BOOT:0x8006169D" = "0x80061695"  # chest, 1/1 refs in TITLE
@@ -53,16 +53,43 @@ ported_from = "SLUS-01040"
 "MAINMENU:0x801023E0" = "0x80102454"  # chest, 6/6 refs
 "MAINMENU:0x8010245C" = "0x801024CC"  # chest, 5/5 refs in MENU7
 "MAINMENU:0x80102578" = "0x801025E8"  # chest, 2/2 refs in MENU7
+"MENU7:0x80103134" = "0x80103134"  # savelist, unique w16
 "MENU7:0x801037E8" = "0x801037E8"  # chest, manual
 "MENU7:0x801043C4" = "0x8010440C"  # chest, unique w8
+"MENU7:0x80106E70" = "0x80106EF8"  # savelist, unique w16
+"MENU7:0x80107E98" = "0x80107F20"  # savelist, unique w16
 "MENU7:0x8010A9D8" = "0x8010A476"  # chest, 1/1 refs
+"MENU7:0x8010AAE4" = "0x8010A568"  # savelist, 15/15 refs
+"MENU7:0x8010AAE6" = "0x8010A56A"  # savelist, 11/11 refs
+"MENU7:0x8010AAE7" = "0x8010A56B"  # savelist, 10/10 refs
+"MENU7:0x8010AAEB" = "0x8010A56F"  # savelist, 16/16 refs
+"MENU7:0x8010AAF8" = "0x8010A57C"  # savelist, 7/7 refs
+"MENU7:0x8010AAFA" = "0x8010A57E"  # savelist, 7/7 refs
+"MENU7:0x8010AAFB" = "0x8010A57F"  # savelist, 6/6 refs
+"MENU7:0x8010AB00" = "0x8010A584"  # savelist, 10/10 refs
 "MENU7:0x8010ADF0" = "0x8010A874"  # chest, 20/20 refs
-"MENU7:0x8010AE40" = "0x8010A8C4"  # chest, 18/18 refs
+"MENU7:0x8010AE40" = "0x8010A8C4"  # savelist, 18/18 refs
+"MENU7:0x8010AE50" = "0x8010A8D4"  # savelist, 25/25 refs
+"MENU7:0x8010B0A0" = "0x8010AB24"  # savelist, 16/16 refs
 "MENUD:0x801037D8" = "0x801037D8"  # chest, unique w8
 "MENUD:0x80109A68" = "0x80109914"  # chest, 20/20 refs
 "MENUD:0x80109A69" = "0x80109915"  # chest, 4/4 refs
 "MENUD:0x80109A70" = "0x8010991C"  # chest, 2/2 refs
 "MENUD:0x80109A7A" = "0x80109926"  # chest, 12/12 refs
+"TITLE:0x800691D4" = "0x800699D4"  # savelist, unique w16
+"TITLE:0x8006C778" = "0x8006CFF8"  # savelist, unique w16
+"TITLE:0x8006DC14" = "0x8006E494"  # savelist, unique w16
+"TITLE:0x800DC8D8" = "0x800DB238"  # savelist, 7/7 refs
+"TITLE:0x800DC8DA" = "0x800DB23A"  # savelist, 7/7 refs
+"TITLE:0x800DC8DB" = "0x800DB23B"  # savelist, 5/5 refs
+"TITLE:0x800DC8E0" = "0x800DB240"  # savelist, 10/10 refs
+"TITLE:0x800DC91C" = "0x800DB27C"  # savelist, 15/15 refs
+"TITLE:0x800DC91E" = "0x800DB27E"  # savelist, 11/11 refs
+"TITLE:0x800DC91F" = "0x800DB27F"  # savelist, 9/9 refs
+"TITLE:0x800DC923" = "0x800DB283"  # savelist, 16/16 refs
+"TITLE:0x800DEB08" = "0x800DD468"  # savelist, 18/18 refs
+"TITLE:0x800DEB18" = "0x800DD478"  # savelist, 27/27 refs
+"TITLE:0x800DED68" = "0x800DD6C8"  # savelist, 18/18 refs
 "input.first_person_flag" = "0x800F1E4C"  # 6/6 refs
 "load_turbo.busy_word" = "0x80050458"  # 4/4 refs
 "load_turbo.gate_word" = "0x800F3030"  # 16/16 refs
@@ -353,6 +380,61 @@ module = "BATTLE"
 [[entry_hooks]]
 name = "vs_pad_read"
 address = "0x80043940"  # USA 0x80043940, unique w8
+
+[[entry_hooks]]
+name = "vs_savelist_save_m7"
+address = "0x801072F0"  # USA 0x80107268, unique w8
+module = "MENU7"
+
+[[entry_hooks]]
+name = "vs_savelist_save_ti"
+address = "0x8006E88C"  # USA 0x8006E00C, unique w8
+module = "TITLE"
+
+[[entry_hooks]]
+name = "vs_savelist_load_m7"
+address = "0x80108264"  # USA 0x801081DC, unique w8
+module = "MENU7"
+
+[[entry_hooks]]
+name = "vs_savelist_load_ti"
+address = "0x8006D33C"  # USA 0x8006CABC, unique w8
+module = "TITLE"
+
+[[entry_hooks]]
+name = "vs_savelist_sfiles_m7"
+address = "0x801065DC"  # USA 0x80106554, unique w8
+module = "MENU7"
+
+[[entry_hooks]]
+name = "vs_savelist_sfiles_ti"
+address = "0x8006DB78"  # USA 0x8006D2F8, unique w8
+module = "TITLE"
+
+[[entry_hooks]]
+name = "vs_savelist_lfiles_m7"
+address = "0x80107904"  # USA 0x8010787C, unique w8
+module = "MENU7"
+
+[[entry_hooks]]
+name = "vs_savelist_lfiles_ti"
+address = "0x8006C9DC"  # USA 0x8006C15C, unique w8
+module = "TITLE"
+
+[[entry_hooks]]
+name = "vs_savelist_int_m7"
+address = "0x801047F0"  # USA 0x801047A8, unique w8
+module = "MENU7"
+
+[[entry_hooks]]
+name = "vs_savelist_int_ti"
+address = "0x8006B0A0"  # USA 0x8006A860, unique w8
+module = "TITLE"
+
+[[entry_hooks]]
+name = "vs_savelist_exists_ti"
+address = "0x8006F208"  # USA 0x8006E988, unique w8
+module = "TITLE"
 
 [[entry_hooks]]
 name = "vs_chest_transfer"
@@ -860,18 +942,7 @@ binary_path = "../extracted/SLPS-02377/MENU/MENUF.PRG"
 # Left out: the feature using each stays off on this release.
 [unported]
 "debug_effect_tick" = "0x800CF060: USA-only hook"
-"vs_savelist_save_m7" = "0x80107268: USA-only hook"
-"vs_savelist_save_ti" = "0x8006E00C: USA-only hook"
-"vs_savelist_load_m7" = "0x801081DC: USA-only hook"
-"vs_savelist_load_ti" = "0x8006CABC: USA-only hook"
-"vs_savelist_sfiles_m7" = "0x80106554: USA-only hook"
-"vs_savelist_sfiles_ti" = "0x8006D2F8: USA-only hook"
-"vs_savelist_lfiles_m7" = "0x8010787C: USA-only hook"
-"vs_savelist_lfiles_ti" = "0x8006C15C: USA-only hook"
-"vs_savelist_int_m7" = "0x801047A8: USA-only hook"
-"vs_savelist_int_ti" = "0x8006A860: USA-only hook"
 "vs_manual_sprite" = "0x80103E6C: USA-only hook"
-"vs_savelist_exists_ti" = "0x8006E988: USA-only hook"
 "vs_open_menu" = "0x800CACD0: USA-only hook"
 "vs_title_wheel_vsync" = "0x8001F6C4: USA-only hook"
 "vs_forest_map_scene" = "0x801046B0: USA-only hook"
