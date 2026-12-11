@@ -5521,6 +5521,10 @@ int main(int argc, char *argv[]) {
   const std::string shotDir =
       std::getenv("PS1_SHOT_DIR") ? std::getenv("PS1_SHOT_DIR") : "/tmp/shots";
   uint32_t lastShotBucket = 0xFFFFFFFFu;
+  // GPU replay of the high-res pass: its pictures are composed on the GPU,
+  // so the presenter reads them back for the hires_* shots.
+  if (shotEvery)
+    gpu.setGpuReplayShots(true);
 
   uint32_t censusFrom = 0, censusTo = 0;
   bool censusStarted = false, censusWritten = false;

@@ -111,6 +111,8 @@ add_library(ps1Runtime_lib STATIC
     src/bios/file_io.cpp
     src/bios/card_fs.cpp
     src/gpu/gpu.cpp
+    src/gpu/hr_gpu.cpp
+    src/gpu/hr_replay_gl.cpp
     src/gpu/renderer_opengl.cpp
     src/gpu/presenter.cpp
     src/gpu/presenter_vulkan.cpp
@@ -271,6 +273,18 @@ file(WRITE ${PS1_SHADER_OUT}/screen_filters_glsl.h.tmp
      "static const char kScreenFiltersGlsl[] = R\"glsl(\n${PS1_FILTER_GLSL})glsl\";\n")
 configure_file(${PS1_SHADER_OUT}/screen_filters_glsl.h.tmp
                ${PS1_SHADER_OUT}/screen_filters_glsl.h COPYONLY)
+
+# The high-res pass's GPU replay (include/runtime/gpu/hr_gpu.h): its shared
+# GLSL, embedded for OpenGL the same way.
+file(READ ${PS1_SHADER_DIR}/hr_replay.glsl PS1_HR_REPLAY_GLSL)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+             ${PS1_SHADER_DIR}/hr_replay.glsl)
+file(WRITE ${PS1_SHADER_OUT}/hr_replay_glsl.h.tmp
+     "// Generated from shaders/hr_replay.glsl by CMake. Do not edit.\n"
+     "#pragma once\n"
+     "static const char kHrReplayGlsl[] = R\"glsl(\n${PS1_HR_REPLAY_GLSL})glsl\";\n")
+configure_file(${PS1_SHADER_OUT}/hr_replay_glsl.h.tmp
+               ${PS1_SHADER_OUT}/hr_replay_glsl.h COPYONLY)
 
 find_program(PS1_GLSLANG NAMES glslangValidator glslang)
 if(PS1_GLSLANG)

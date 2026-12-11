@@ -264,6 +264,12 @@ bool RendererOpenGL::createResources() {
   setupGeometry();
   setupTexture();
 
+  // The high-res pass's GPU replay: offered when it can run here. It never
+  // stops the presenter from working (the CPU pass stays otherwise).
+  hrReplayOk_ = hrReplay_.init();
+  gpu_.setGpuReplayAvailable(hrReplayOk_);
+  if (!hrReplayOk_)
+    fmt::print(stderr, "[RendererGL] GPU replay of the high-res pass unavailable\n");
   return true;
 }
 
@@ -393,6 +399,10 @@ RendererOpenGL::Source RendererOpenGL::uploadSnapshot() {
   // hi: the internal-resolution frame, if this snapshot has one.
   std::shared_ptr<const HiResFrame> hi;
   gpu_.copyDisplaySnapshot(snapVram_, ds, rgbBuf_, hi);
+  // GPU replay: what the game thread recorded up to this snapshot (or all of
+  // it, when this picture isn't a replayed one), so the stream never waits.
+  if (hrReplayOk_)
+    hrReplay_.drain(gpu_.gpuReplayQueue(), hi && hi->gpu ? hi->gpuSeq : ~uint64_t{0});
   glBindTexture(GL_TEXTURE_2D, vramTexture_);
 #if defined(PS1_GLES)
   // GLES has no 1-5-5-5 REV type: reorder each pixel (PS1: A BBBBB GGGGG
@@ -447,20 +457,47 @@ RendererOpenGL::Source RendererOpenGL::uploadSnapshot() {
   // The internal-resolution picture: composed here (the presenter's
   // thread), with the OSD painted at its scale; the layout and the filters
   // still go by the logical size.
+  if (!hostPic && hi && hi->gpu) {
+    // GPU replay: composed on the GPU. The OSD (painted on the CPU) and the
+    // shot path need it read back; otherwise it never leaves the GPU.
+    if (const GLuint tex = hrReplayOk_ ? hrReplay_.compose(*hi) : 0) {
+      const uint32_t cw = hi->w * hi->n, ch = hi->h * hi->n;
+      const bool osdOn =
+          ff || banner != OsdBanner::None || osd().hintShown() || osd().noticeShown();
+      const bool shot = gpu_.wantGpuReplayShots();
+      src = {tex, 0.0f, 0.0f, static_cast<int>(hi->w), static_cast<int>(hi->h), false,
+             static_cast<int>(hi->n), static_cast<int>(GPU::kHiResMaxW),
+             static_cast<int>(GPU::kHiResMaxH)};
+      if (osdOn || shot) {
+        hrRead_.resize(static_cast<size_t>(cw) * ch * 4);
+        glBindFramebuffer(GL_FRAMEBUFFER, hrReplay_.composedFbo());
+        glPixelStorei(GL_PACK_ALIGNMENT, 1);
+        glReadPixels(0, 0, cw, ch, GL_RGBA, GL_UNSIGNED_BYTE, hrRead_.data());
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        rgbBuf_.resize(static_cast<size_t>(cw) * ch * 3);
+        for (size_t i = 0, e = static_cast<size_t>(cw) * ch; i < e; ++i)
+          for (int c = 0; c < 3; ++c)
+            rgbBuf_[i * 3 + c] = hrRead_[i * 4 + c];
+        if (shot)
+          gpu_.putGpuReplayShot(std::vector<uint8_t>(rgbBuf_), cw, ch);
+        if (osdOn) {
+          drawOsd(rgbBuf_, cw, ch, ff, banner);
+          ensureHiTexture();
+          glBindTexture(GL_TEXTURE_2D, hiTexture_);
+          glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+          glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, cw, ch, GL_RGB, GL_UNSIGNED_BYTE, rgbBuf_.data());
+          src.tex = hiTexture_;
+        }
+      }
+      return src;
+    }
+    // (No replayed picture: composeHiResFrame below shows the 1x words.)
+  }
   if (!hostPic && hi) {
     composeHiResFrame(*hi, rgbBuf_);
     const uint32_t cw = hi->w * hi->n, ch = hi->h * hi->n;
     drawOsd(rgbBuf_, cw, ch, ff, banner);
-    if (!hiTexture_) {
-      glGenTextures(1, &hiTexture_);
-      glBindTexture(GL_TEXTURE_2D, hiTexture_);
-      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-      glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB8, GPU::kHiResMaxW, GPU::kHiResMaxH, 0, GL_RGB,
-                   GL_UNSIGNED_BYTE, nullptr);
-    }
+    ensureHiTexture();
     glBindTexture(GL_TEXTURE_2D, hiTexture_);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, cw, ch, GL_RGB, GL_UNSIGNED_BYTE, rgbBuf_.data());
@@ -494,6 +531,19 @@ RendererOpenGL::Source RendererOpenGL::uploadSnapshot() {
     src.y = 0.0f;
   }
   return src;
+}
+
+void RendererOpenGL::ensureHiTexture() {
+  if (hiTexture_)
+    return;
+  glGenTextures(1, &hiTexture_);
+  glBindTexture(GL_TEXTURE_2D, hiTexture_);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB8, GPU::kHiResMaxW, GPU::kHiResMaxH, 0, GL_RGB,
+               GL_UNSIGNED_BYTE, nullptr);
 }
 
 // The glow pass's target (made on first use; false if it can't be).
@@ -774,6 +824,10 @@ void RendererOpenGL::renderFrame() {
     // (The old names belonged to the lost context: forget, don't delete.)
     vao_ = vbo_ = ebo_ = shaderProgram_ = vramTexture_ = 0;
     rgbTexture_ = sigTex_ = sigFbo_ = hiTexture_ = 0;
+    // The replay's target went with the context: the game thread starts
+    // its high-res picture over.
+    hrReplay_ = HrReplayGL{};
+    gpu_.gpuReplayQueue().requestRestart();
     if (!createResources())
       return; // tried again next frame (glContext_ still differs)
     fmt::print("[RendererGL] GL context replaced: made its resources again\n");
@@ -1019,6 +1073,10 @@ void RendererOpenGL::destroy() {
 #if defined(PS1_GLES)
   SDL_DelEventWatch(&RendererOpenGL::onAppEvent, this);
 #endif
+  gpu_.setGpuReplayAvailable(false);
+  if (glContext_)
+    hrReplay_.destroy();
+  hrReplayOk_ = false;
   if (vao_) {
     glDeleteVertexArrays(1, &vao_);
     vao_ = 0;
