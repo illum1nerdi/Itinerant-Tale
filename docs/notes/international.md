@@ -347,6 +347,20 @@ Items 1–6 need no new discs and can start now.
   hand off contact sheets; `tools/make_jp_font_map.py` draws them) names each
   glyph. With a JP disc the port's menus draw kana and kanji from the disc's
   font (`runtime/ui/jp_disc_font.h`), the bundled M+ font for the rest.
-- **Not yet:** 50 Hz PAL timing, a save and reload on each non-US disc, and the
-  US-only extras (chest, save list, forest map, warp, debug tools) on the
-  other releases.
+- **PAL 50 Hz (2026-12-10):** Settings > Motion > PAL 50 Hz, only with a PAL
+  disc, off by default (60 Hz). What PAL60 changes: `docs/notes/pal-timing.md`.
+- **Save and reload (2026-12-10):** `tools/regress.py --disc IMAGE` runs the
+  checkpoints on another disc, with its own fixtures under
+  `game_assets/test_fixtures/<image>/`. The scripts' USA RAM markers (menu
+  state, control mode, submenu cursor, zone, arts) move to the release's
+  addresses at run time (`ps1::release::scriptAddr`). save-overwrite,
+  save-overwrite-reload and save-slot2 pass on EU, FR, DE and JP. JP save files
+  are named `BISLPSP02377VAG1..5`.
+- **LibCrypt check timing:** the check asks GetlocP at each sector's INT1 and
+  never fetches the data; the drive's overrun hold made that ~8 s (host time).
+  A GetlocP while the sector waits now ends the hold: ~0.3 s.
+- **Feature address groups:** `[groups.<feature>]` in
+  `configs/release_addresses.toml` ports a feature's USA addresses in bulk;
+  the runtime reads them with `ps1::release::at(module, usa)`.
+- **Not yet:** the US-only extras (chest, save list, forest map, warp, debug
+  tools) on the other releases (in progress), and the PAL60 timer patches.
