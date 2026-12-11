@@ -27,6 +27,7 @@
 #include "runtime/debug/vs_items.h"
 #include "runtime/memory.h"
 #include "runtime/psyq/psyq_registry.h"
+#include "runtime/release.h"
 #include "runtime/state_io.h"
 #include "runtime/psyq/psyq_state.h"
 #include "runtime/psyq/vs_guest.h"
@@ -46,37 +47,69 @@ namespace {
 using namespace guest;
 namespace vs = ps1::debug::vs;
 
-// --- Game addresses (USA). -------------------------------------------------
-constexpr uint32_t kControlMode = 0x800F196C; // D_800F196C: 1 = Ashley free to move
-constexpr uint32_t kTransition = 0x800F1A48;  // vs_battle_screenTransitionStep
-constexpr uint32_t kMenuState = 0x800F51C0;   // vs_battle_menuState.currentMenu
-constexpr uint32_t kZndCdFile = 0x800F18A0;   // zoneContext.zndCdFile (loading)
-constexpr uint32_t kMpdCdFile = 0x800F18D8;   // zoneContext.mpdCdFile (loading)
-constexpr uint32_t kActors = 0x800F1928;      // vs_battle_actors[0] (Ashley)
-constexpr uint32_t kInventory = 0x80060168;   // vs_main_inventory (0xF00)
-constexpr uint32_t kIndices = 0x800619D8;     // vs_main_inventoryIndices (0xB0)
-constexpr uint32_t kArtsStatus = 0x80060040;  // vs_main_artsStatus
-constexpr uint32_t kActions = 0x8004B9DC;     // vs_main_actions[256], 0x34 each
-constexpr uint32_t kActionSize = 0x34;
-constexpr uint32_t kSpellCounts = 0x800EBDA8; // BATTLE spellClassCounts[4]
-constexpr uint32_t kSpellIds = 0x800EBDAC;    // BATTLE spellIds[4] (u8 *)
-constexpr uint32_t kChainIds = 0x800EBDBC;    // BATTLE vs_battle_chainAbilityOffsets[14]
-constexpr uint32_t kDefenseIds = 0x800EBDCC;  // BATTLE vs_battle_defenseAbilityOffsets[14]
-constexpr uint32_t fnSetStateFlag = 0x800BEC14; // vs_battle_setStateFlag(flag, value)
+// --- Game addresses: USA values, looked up per release ([groups.debug_actions]
+// in configs/release_addresses.toml). A release where any did not port keeps
+// the actions off (never a USA address on another disc).
+struct Addrs {
+  uint32_t controlMode, transition, menuState, zndCdFile, mpdCdFile;
+  uint32_t actors;       // vs_battle_actors[0] (Ashley)
+  uint32_t inventory;    // vs_main_inventory (0xF00)
+  uint32_t indices;      // vs_main_inventoryIndices (0xB0)
+  uint32_t artsStatus;   // vs_main_artsStatus
+  uint32_t actions;      // vs_main_actions[256], 0x34 each
+  uint32_t spellCounts;  // BATTLE spellClassCounts[4]
+  uint32_t spellIds;     // BATTLE spellIds[4] (u8 *)
+  uint32_t chainIds;     // BATTLE vs_battle_chainAbilityOffsets[14]
+  uint32_t defenseIds;   // BATTLE vs_battle_defenseAbilityOffsets[14]
+  uint32_t fnSetStateFlag; // vs_battle_setStateFlag(flag, value)
+  bool ok = false;
+};
+const Addrs &addrs() {
+  static const Addrs a = [] {
+    namespace rel = ps1::release;
+    Addrs x{};
+    x.controlMode = rel::addr("vs.control_mode", 0x800F196C);
+    x.transition = rel::addr("load_turbo.gate_word", 0x800F1A48);
+    x.menuState = rel::addr("vs.menu_state", 0x800F51C0);
+    const uint32_t zone = rel::at("BATTLE", 0x800F1880); // zoneContext; fields at fixed offsets
+    x.zndCdFile = zone ? zone + 0x20 : 0;
+    x.mpdCdFile = zone ? zone + 0x58 : 0;
+    x.actors = rel::at("BATTLE", 0x800F1928);
+    x.inventory = rel::at("BOOT", 0x80060168);
+    x.indices = rel::at("BOOT", 0x800619D8);
+    x.artsStatus = rel::addr("vs.arts_learned", 0x80060040);
+    x.actions = rel::at("BOOT", 0x8004B9DC);
+    x.spellCounts = rel::at("BATTLE", 0x800EBDA8);
+    x.spellIds = rel::at("BATTLE", 0x800EBDAC);
+    x.chainIds = rel::at("BATTLE", 0x800EBDBC);
+    x.defenseIds = rel::at("BATTLE", 0x800EBDCC);
+    x.fnSetStateFlag = rel::at("BATTLE", 0x800BEC14);
+    x.ok = x.controlMode && x.transition && x.menuState && x.zndCdFile && x.mpdCdFile &&
+           x.actors && x.inventory && x.indices && x.artsStatus && x.actions && x.spellCounts &&
+           x.spellIds && x.chainIds && x.defenseIds && x.fnSetStateFlag;
+    if (!x.ok)
+      fmt::print("[actions] some addresses did not port to {}: debug actions are off on this "
+                 "release\n", rel::current().serial);
+    return x;
+  }();
+  return a;
+}
 constexpr int kFirstArt = 184, kArtCount = 40;  // actions 184..223: 10 weapon types x 4
 constexpr int kAbilityCount = 22;               // battleAbilitiesUnlocked's maximum
 constexpr int kSettleFrames = 30;
 
+constexpr uint32_t kActionSize = 0x34;
+
 // vs_Action: type is byte 2 bits 1-3 (1 spell, 2 ability, 3 Break Art);
 // `unlocked` is byte 13 bit 7.
 int actionType(recomp_context *ctx, int id) {
-  return (rd8(ctx, kActions + id * kActionSize + 2) >> 1) & 7;
+  return (rd8(ctx, addrs().actions + id * kActionSize + 2) >> 1) & 7;
 }
 bool learned(recomp_context *ctx, int id) {
-  return rd8(ctx, kActions + id * kActionSize + 13) & 0x80;
+  return rd8(ctx, addrs().actions + id * kActionSize + 13) & 0x80;
 }
 void learn(recomp_context *ctx, int id) {
-  const uint32_t a = kActions + id * kActionSize + 13;
+  const uint32_t a = addrs().actions + id * kActionSize + 13;
   wr8(ctx, a, rd8(ctx, a) | 0x80);
 }
 
@@ -90,8 +123,8 @@ int g_idle = 0;
 std::optional<vs::ItemCatalog> g_catalog;
 
 bool fieldIdle(recomp_context *ctx) {
-  return rd32(ctx, kControlMode) == 1 && rd8(ctx, kMenuState) == 0x3F &&
-         rd8(ctx, kTransition) == 0 && rd32(ctx, kZndCdFile) == 0 && rd32(ctx, kMpdCdFile) == 0;
+  return rd32(ctx, addrs().controlMode) == 1 && rd8(ctx, addrs().menuState) == 0x3F &&
+         rd8(ctx, addrs().transition) == 0 && rd32(ctx, addrs().zndCdFile) == 0 && rd32(ctx, addrs().mpdCdFile) == 0;
 }
 
 // The equipment of every enemy in every zone file, read once.
@@ -152,24 +185,24 @@ bool inventoryLooksRight(const uint8_t *inv) {
 void fillInventory(recomp_context *ctx, uint32_t now) {
   std::vector<uint8_t> inv(vs::kInventorySize), idx(vs::kIndicesSize);
   for (size_t i = 0; i < inv.size(); ++i)
-    inv[i] = rd8(ctx, kInventory + static_cast<uint32_t>(i));
+    inv[i] = rd8(ctx, addrs().inventory + static_cast<uint32_t>(i));
   for (size_t i = 0; i < idx.size(); ++i)
-    idx[i] = rd8(ctx, kIndices + static_cast<uint32_t>(i));
+    idx[i] = rd8(ctx, addrs().indices + static_cast<uint32_t>(i));
   if (!inventoryLooksRight(inv.data())) {
     fmt::print("[actions] vsync={} fill-inventory: the bag at 0x{:08X} doesn't look like "
                "vs_main_inventory; nothing written\n",
-               now, kInventory);
+               now, addrs().inventory);
     return;
   }
   const vs::FillReport rep = vs::fillInventory(inv.data(), idx.data(), catalog(ctx));
   for (size_t i = 0; i < inv.size(); ++i)
-    wr8(ctx, kInventory + static_cast<uint32_t>(i), inv[i]);
+    wr8(ctx, addrs().inventory + static_cast<uint32_t>(i), inv[i]);
   for (size_t i = 0; i < idx.size(); ++i)
-    wr8(ctx, kIndices + static_cast<uint32_t>(i), idx[i]);
+    wr8(ctx, addrs().indices + static_cast<uint32_t>(i), idx[i]);
   // The loot screen's setKeyFlag: a key or sigil taken sets state flag
   // id + 438 (doors test it).
   for (int id : rep.newKeyItems)
-    callGuest(ctx, fnSetStateFlag, static_cast<uint32_t>(id + 438), 1);
+    callGuest(ctx, addrs().fnSetStateFlag, static_cast<uint32_t>(id + 438), 1);
   static const char *kNames[] = {"weapons", "blades", "grips", "shields", "armor", "gems", "misc"};
   std::string counts, skipped, notes;
   for (int c = 0; c < vs::CategoryCount; ++c) {
@@ -201,22 +234,22 @@ std::string learnedSummary(recomp_context *ctx, const std::vector<int> &spells,
 // abilities the menus list.
 void actionLists(recomp_context *ctx, std::vector<int> &spells, std::vector<int> &abilities) {
   for (int c = 0; c < 4; ++c) {
-    const int n = rd8(ctx, kSpellCounts + c);
-    const uint32_t p = rd32(ctx, kSpellIds + 4 * c);
+    const int n = rd8(ctx, addrs().spellCounts + c);
+    const uint32_t p = rd32(ctx, addrs().spellIds + 4 * c);
     if (!isRam(p) || n > 32)
       continue;
     for (int i = 0; i < n; ++i)
       if (const int id = rd8(ctx, p + i); id && actionType(ctx, id) == 1)
         spells.push_back(id);
   }
-  for (uint32_t t : {kChainIds, kDefenseIds})
+  for (uint32_t t : {addrs().chainIds, addrs().defenseIds})
     for (int i = 0; i < 14; ++i)
       if (const int id = rd8(ctx, t + i); id && actionType(ctx, id) == 2)
         abilities.push_back(id);
 }
 
 void maxLevel(recomp_context *ctx, uint32_t now) {
-  const uint32_t actor = rd32(ctx, kActors);
+  const uint32_t actor = rd32(ctx, addrs().actors);
   const uint32_t stats = isRam(actor) ? rd32(ctx, actor + 0x3C) : 0;
   if (!isRam(stats)) {
     fmt::print("[actions] vsync={} max-level: Ashley's stats aren't loaded\n", now);
@@ -228,7 +261,7 @@ void maxLevel(recomp_context *ctx, uint32_t now) {
     if (actionType(ctx, kFirstArt + i) != 3) {
       fmt::print("[actions] vsync={} max-level: action {} at 0x{:08X} isn't a Break Art; "
                  "nothing written\n",
-                 now, kFirstArt + i, kActions + (kFirstArt + i) * kActionSize);
+                 now, kFirstArt + i, addrs().actions + (kFirstArt + i) * kActionSize);
       return;
     }
   // vs_ActorStats: currentHP +0x18, maxHP +0x1A, currentMP +0x1C, maxMP
@@ -241,8 +274,8 @@ void maxLevel(recomp_context *ctx, uint32_t now) {
   // arts), kills.battleAbilitiesUnlocked (+0x20, 22 = every one). With
   // both at their maximum the game offers no more unlocks.
   for (int c = 0; c < 10; ++c)
-    wr8(ctx, kArtsStatus + c, 4);
-  wr16(ctx, kArtsStatus + 0x20, kAbilityCount);
+    wr8(ctx, addrs().artsStatus + c, 4);
+  wr16(ctx, addrs().artsStatus + 0x20, kAbilityCount);
   std::vector<int> spells, abilities;
   actionLists(ctx, spells, abilities);
   for (int i = 0; i < kArtCount; ++i)
@@ -258,10 +291,10 @@ void maxLevel(recomp_context *ctx, uint32_t now) {
 void report(recomp_context *ctx, uint32_t now) {
   std::vector<uint8_t> inv(vs::kInventorySize);
   for (size_t i = 0; i < inv.size(); ++i)
-    inv[i] = rd8(ctx, kInventory + static_cast<uint32_t>(i));
+    inv[i] = rd8(ctx, addrs().inventory + static_cast<uint32_t>(i));
   std::vector<int> spells, abilities;
   actionLists(ctx, spells, abilities);
-  const uint32_t actor = rd32(ctx, kActors);
+  const uint32_t actor = rd32(ctx, addrs().actors);
   const uint32_t stats = isRam(actor) ? rd32(ctx, actor + 0x3C) : 0;
   std::string st = "stats not loaded";
   if (isRam(stats))
@@ -306,6 +339,10 @@ void vs_actions_frame(recomp_context *ctx) {
   }
   if (g_queue.empty() || !recomp_flag("debug"))
     return;
+  if (!addrs().ok) { // not ported to this release
+    g_queue.clear();
+    return;
+  }
   if (!fieldIdle(ctx)) {
     g_idle = 0;
     return;

@@ -1124,10 +1124,11 @@ void hook_chest_menu(recomp_context *ctx) {
 // PS1_DEBUG_CHEST=<vsync>: once the field is idle (no menu, no load) after
 // that VBlank, open a chest where Ashley stands (what a save point's chest does). Test aid.
 void hook_chest_debug(recomp_context *ctx) {
-  // These features hold USA addresses only: not on another release.
+  // Warp and actions look their addresses up per release (and stay off where one
+  // didn't port); the rest hold USA addresses only: not on another release.
+  vs_warp_frame(ctx);    // PS1_WARP (vs_warp.cpp)
+  vs_actions_frame(ctx); // PS1_DEBUG_ACTIONS (vs_actions.cpp)
   if (release::isBase()) {
-    vs_warp_frame(ctx);   // PS1_WARP (vs_warp.cpp)
-    vs_actions_frame(ctx); // PS1_DEBUG_ACTIONS (vs_actions.cpp)
     vs_forest_frame(ctx); // the Snowfly Forest map's record (vs_forestmap.cpp)
     vs_widescreen_frame(ctx); // 4:3 cutscenes (vs_widescreen.cpp)
   }

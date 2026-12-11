@@ -59,8 +59,22 @@ data = { BOOT = [0x80060020, 0x8006169D, 0x8005E1D0, 0x8005E238, 0x8005DFDC], BA
 # subMenuRowX: the byte after subMenuPage; its neighbours moved +0x74 here.
 "MAINMENU:0x801023DF" = 0x80102453
 
+[groups.warp]
+code = { BATTLE = [0x8007C4E0, 0x8007C5C0, 0x800A0ABC, 0x8008B8F8] }
+# zoneContext's other fields (zndCdFile +0x20, mapId +0x34, mpdCdFile +0x58) have no
+# lui/lo reference of their own: the runtime adds the offsets to zndId's address.
+data = { BATTLE = [0x800F1880] }
+
+[groups.debug_actions]
+code = { BATTLE = [0x800BEC14] }
+data = { BATTLE = [0x800F1928, 0x800EBDA8, 0x800EBDAC, 0x800EBDBC, 0x800EBDCC], BOOT = [0x80060168, 0x800619D8, 0x8004B9DC] }
+
+[groups.debug_effects]
+code = { BATTLE = [0x800CEF74, 0x800CF1A8, 0x8007BE20] }
+data = { BATTLE = [0x800F531C, 0x800F521C, 0x800F5224, 0x800F5228] }
+
 [hooks]
 # Entry hooks whose C++ bodies use no USA address except through the names
 # above. Every other hook in configs/entry_hooks.txt is USA-only: it is never
 # written to another release's metadata and psyq_entry_hook refuses it there.
-portable = ["libpad_PadInitDirect", "vs_pad_read", "vs_title_menu", "vs_chest_menu", "vs_chest_debug", "vs_chest_transfer", "vs_chest_total", "vs_chest_package", "vs_chest_rows", "vs_list_page"]
+portable = ["libpad_PadInitDirect", "vs_pad_read", "vs_title_menu", "vs_chest_menu", "vs_chest_debug", "vs_chest_transfer", "vs_chest_total", "vs_chest_package", "vs_chest_rows", "vs_list_page", "debug_effect_tick"]
