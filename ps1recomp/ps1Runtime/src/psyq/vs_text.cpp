@@ -23,18 +23,26 @@
 //     vs_battle_printf for each name argument, so names are swapped by the
 //     same hook. A translated template must keep the original's codes.
 //
-//   * MAINMENU vs_mainmenu_setInformationMessage(msg) 0x800FFBC8: the menus'
+//   * MAINMENU vs_mainmenu_setInformationMessage(msg) 0x800FFC04: the menus'
 //     information line (help for the highlighted row, save-screen prompts).
 //     It copies 96 bytes of `msg` behind a two-byte prefix in its own buffer
 //     and passes that buffer to setTextBox(7, ...), so the key never reaches
 //     the box hook. This hook only notes the message's key; the box hook that
 //     follows in the same call builds "prefix + translation" in host memory
 //     (any length, cached per key and prefix) and passes that instead.
+//     The scroll lists (MAINMENU builder 0x801005E0, per-frame driver
+//     0x80100A5C; config, equip, manual and other submenus) copy each row's
+//     description into a 128-byte row record (0xF8 0x00 header at +0x20, up
+//     to 92 bytes of text at +0x22) and pass +0x20 here every frame, so the
+//     key is also tried after that header, which the rebuilt line keeps.
 //
 // Coverage (PS1_TEXT_COVERAGE=<file>): every pack string swapped during the
-// run is recorded with the hook that swapped it, and the file is written at
-// exit: one "<hook> <id>" line per string seen, then the ids never seen. A
-// test pack that changes every string (tools/make_test_text_pack.py --all)
+// run is recorded with the hook that swapped it. Each first sighting is
+// appended to the file at once ("<hook> <id>", flushed), because test runs end
+// by killing the process; a clean exit rewrites it sorted, with a header and
+// the ids never seen. A value that names a folder (or ends in a slash) gets
+// one text-coverage-<pid>.txt per process, so parallel runs don't collide;
+// tools/text_coverage.py merges such files against the pack. A test pack that changes every string (tools/make_test_text_pack.py --all)
 // plus this file shows which text paths and screens a pack does not reach.
 //
 // Length changes: a translated string lives in host memory the game sees as
@@ -82,6 +90,14 @@
 #include <unordered_map>
 #include <vector>
 
+#ifdef _WIN32
+#include <process.h>
+#define VS_TEXT_GETPID _getpid
+#else
+#include <unistd.h>
+#define VS_TEXT_GETPID getpid
+#endif
+
 namespace {
 
 namespace fs = std::filesystem;
@@ -94,6 +110,7 @@ constexpr uint32_t kTextBoxes = 0x800F4FE0;        // vs_battle_textBoxes[8], 0x
 constexpr uint32_t kTextBoxSize = 0x30;
 constexpr uint32_t kBoxCharsPerLine = 0x20, kBoxLineCount = 0x21;
 constexpr uint32_t kCharacterWidths = 0x800EB810;  // vs_battle_characterWidths
+constexpr uint8_t kRowDescHeader = 0xF8; // scroll-list row description: F8 00, then the text
 
 struct Pack {
   bool loaded = false;
@@ -108,22 +125,49 @@ struct Pack {
   };
   std::unordered_map<uint64_t, Src> src;                   // key -> translation
   std::map<std::pair<uint64_t, int>, uint32_t> wrapped;    // (key, box chars) -> address
-  std::map<std::pair<uint64_t, uint32_t>, uint32_t> prefixed; // (key, 2-byte prefix) -> address
+  std::map<std::pair<uint64_t, uint64_t>, uint32_t> prefixed; // (key, packed prefix) -> address
   uint64_t pendingInfo = 0; // set by the info-line hook for the box hook that follows
+  uint32_t pendingInfoSkip = 0; // header bytes in front of that message's text
   uint32_t wrapCount = 0, overflowWarned = 0;
   // Coverage (only filled when PS1_TEXT_COVERAGE is set).
   std::string coverageFile;
   std::unordered_map<uint64_t, std::string> idOf; // key -> first entry id
 };
 
-enum class Via { Box, MenuItem, Printf, Info, Count };
-constexpr const char *kViaName[] = {"box", "menu", "printf", "info"};
+enum class Via { Box, MenuItem, Printf, Info, Card, Count };
+constexpr const char *kViaName[] = {"box", "menu", "printf", "info", "card"};
 
 std::mutex g_coverageMutex;
 std::map<uint64_t, uint32_t> g_seen; // key -> bit mask of Via
+std::FILE *g_coverageLog = nullptr;  // first sightings, appended as they happen
 
 Pack g_pack;
 std::atomic<uint32_t> g_swaps{0};
+
+// PS1_TEXT_COVERAGE's file: a folder (existing, or named with a trailing
+// slash) gets one file per process.
+std::string coveragePath(const std::string &spec) {
+  std::error_code ec;
+  const char last = spec.empty() ? 0 : spec.back();
+  if (last != '/' && last != '\\' && !fs::is_directory(spec, ec))
+    return spec;
+  fs::create_directories(spec, ec);
+  return (fs::path(spec) / fmt::format("text-coverage-{}.txt", VS_TEXT_GETPID())).string();
+}
+
+// Start (or, with an empty spec, stop) recording. The caller holds the mutex.
+void openCoverage(const std::string &spec) {
+  if (g_coverageLog) {
+    std::fclose(g_coverageLog);
+    g_coverageLog = nullptr;
+  }
+  g_pack.coverageFile = spec.empty() ? std::string() : coveragePath(spec);
+  if (g_pack.coverageFile.empty())
+    return;
+  g_coverageLog = std::fopen(g_pack.coverageFile.c_str(), "wb");
+  if (!g_coverageLog)
+    fmt::print(stderr, "[text] coverage: can't write {}\n", g_pack.coverageFile);
+}
 
 fs::path findPack(const std::string &spec) {
   std::error_code ec;
@@ -241,6 +285,10 @@ void writeCoverage() {
   if (g_pack.coverageFile.empty())
     return;
   std::lock_guard<std::mutex> lock(g_coverageMutex);
+  if (g_coverageLog) {
+    std::fclose(g_coverageLog);
+    g_coverageLog = nullptr;
+  }
   std::ofstream out(g_pack.coverageFile, std::ios::binary);
   if (!out) {
     fmt::print(stderr, "[text] coverage: can't write {}\n", g_pack.coverageFile);
@@ -277,7 +325,18 @@ void recordSeen(uint64_t key, Via via) {
   if (g_pack.coverageFile.empty())
     return;
   std::lock_guard<std::mutex> lock(g_coverageMutex);
-  g_seen[key] |= 1u << static_cast<int>(via);
+  uint32_t &mask = g_seen[key];
+  const uint32_t bit = 1u << static_cast<int>(via);
+  if (mask & bit)
+    return;
+  mask |= bit;
+  if (g_coverageLog) {
+    const auto id = g_pack.idOf.find(key);
+    const std::string name =
+        id != g_pack.idOf.end() ? id->second : fmt::format("key:{:016x}", key);
+    std::fprintf(g_coverageLog, "%s %s\n", kViaName[static_cast<int>(via)], name.c_str());
+    std::fflush(g_coverageLog);
+  }
 }
 
 // The translated copy of the string at `addr`, or 0.
@@ -383,14 +442,20 @@ void hook_text_box(recomp_context *ctx) {
   if (const uint64_t info = g_pack.pendingInfo) {
     g_pack.pendingInfo = 0;
     if (ctx->r[4] == 7 && ctx->r[5] != 0) {
+      // The buffer's own two bytes, then the header the message carried.
       const uint32_t buf = ctx->r[5];
-      const uint32_t prefix = ctx->mem->read8(buf) | (ctx->mem->read8(buf + 1) << 8);
+      const uint32_t n = 2 + g_pack.pendingInfoSkip;
+      std::vector<uint8_t> out;
+      uint64_t prefix = n;
+      for (uint32_t i = 0; i < n; ++i) {
+        out.push_back(ctx->mem->read8(buf + i));
+        prefix |= static_cast<uint64_t>(out.back()) << (8 * (i + 1));
+      }
       const auto cached = g_pack.prefixed.find({info, prefix});
       uint32_t addr = cached != g_pack.prefixed.end() ? cached->second : 0;
       if (!addr) {
         const auto src = g_pack.src.find(info);
         if (src != g_pack.src.end()) {
-          std::vector<uint8_t> out{static_cast<uint8_t>(prefix), static_cast<uint8_t>(prefix >> 8)};
           out.insert(out.end(), src->second.bytes.begin(), src->second.bytes.end());
           addr = appendRegion(out);
           if (addr)
@@ -421,10 +486,19 @@ void hook_menu_item(recomp_context *ctx) {
 }
 
 // vs_mainmenu_setInformationMessage(char *msg): note the key for the
-// setTextBox(7, buffer) call the function makes next (see the top).
+// setTextBox(7, buffer) call the function makes next (see the top). The
+// scroll lists' per-frame driver (MAINMENU 0x80100A5C) passes a row record's
+// description field, which starts with a 0xF8 0x00 header before the text.
 void hook_info(recomp_context *ctx) {
   uint64_t key = 0;
-  g_pack.pendingInfo = lookup(ctx, ctx->r[4], Via::Info, &key) ? key : 0;
+  const uint32_t msg = ctx->r[4];
+  g_pack.pendingInfoSkip = 0;
+  g_pack.pendingInfo = lookup(ctx, msg, Via::Info, &key) ? key : 0;
+  if (!g_pack.pendingInfo && msg && ctx->mem->read8(msg) == kRowDescHeader &&
+      ctx->mem->read8(msg + 1) == 0 && lookup(ctx, msg + 2, Via::Info, &key)) {
+    g_pack.pendingInfo = key;
+    g_pack.pendingInfoSkip = 2;
+  }
 }
 
 // vs_battle_printf(char *dest, char *src): a1 is the template (or, from the
@@ -453,6 +527,40 @@ void hook_printf(recomp_context *ctx) {
     return;
   }
   psyq_entry_hook_set_arg(1, t);
+}
+
+// The memory-card screens (rood-reverse src/MENU/memcard.h, built into both
+// MENU7.PRG and TITLE.PRG): printString(text, x, y, clut) draws from the
+// pointer every frame (messages such as "Game saved.", slot labels), so a0 is
+// swapped; initFileMenuElement(id, xy, wh, text) copies the text into a
+// 32-byte field of a 52-byte element, so a3 is swapped only when the
+// translation fits with its terminator (31 bytes).
+constexpr size_t kFileMenuText = 31;
+
+void hook_card_print(recomp_context *ctx) {
+  if (const uint32_t t = lookup(ctx, ctx->r[4], Via::Card))
+    psyq_entry_hook_set_arg(0, t);
+}
+
+void hook_card_element(recomp_context *ctx) {
+  uint64_t key = 0;
+  const uint32_t t = lookup(ctx, ctx->r[7], Via::Card, &key);
+  if (!t)
+    return;
+  const auto src = g_pack.src.find(key);
+  if (src != g_pack.src.end() && src->second.bytes.size() > kFileMenuText) {
+    static std::set<uint64_t> warned;
+    if (warned.insert(key).second && warned.size() <= 10) {
+      const auto id = g_pack.idOf.find(key);
+      fmt::print(stderr,
+                 "[text] {}: kept in the original: a memory-card menu label holds at most {} "
+                 "bytes ({})\n",
+                 id != g_pack.idOf.end() ? id->second : fmt::format("{:016x}", key), kFileMenuText,
+                 src->second.bytes.size());
+    }
+    return;
+  }
+  psyq_entry_hook_set_arg(3, t);
 }
 
 } // namespace
@@ -490,23 +598,30 @@ void vs_text_install_test_pack(
 void vs_text_set_coverage(const char *file) {
   std::lock_guard<std::mutex> lock(g_coverageMutex);
   g_seen.clear();
-  g_pack.coverageFile = file ? file : "";
   g_pack.idOf.clear();
   for (const auto &[key, addr] : g_pack.where)
     g_pack.idOf.emplace(key, fmt::format("key:{:016x}", key));
+  openCoverage(file ? file : "");
 }
+
+std::string vs_text_coverage_file() { return g_pack.coverageFile; }
 
 void vs_text_write_coverage() { writeCoverage(); }
 
 void psyq_register_text() {
   loadPack();
   if (const char *cov = std::getenv("PS1_TEXT_COVERAGE"); cov && *cov && g_pack.loaded) {
-    g_pack.coverageFile = cov;
+    {
+      std::lock_guard<std::mutex> lock(g_coverageMutex);
+      openCoverage(cov);
+    }
     std::atexit(writeCoverage);
-    fmt::print("[text] coverage: recording to {}\n", cov);
+    fmt::print("[text] coverage: recording to {}\n", g_pack.coverageFile);
   }
   psyq_register_arg_hook("vs_text_box", &hook_text_box);
   psyq_register_arg_hook("vs_text_printf", &hook_printf);
   psyq_register_entry_hook("vs_text_info", &hook_info);
   psyq_register_entry_hook("vs_text_menu_item", &hook_menu_item);
+  psyq_register_arg_hook("vs_text_card_print", &hook_card_print);
+  psyq_register_arg_hook("vs_text_card_element", &hook_card_element);
 }

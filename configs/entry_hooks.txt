@@ -61,7 +61,12 @@ MENU5:0x801060E0  vs_forest_map_spread  # scaleRoomVertices(scene, factor)
 BATTLE:0x800C6BF0  vs_text_box        # vs_battle_setTextBox(boxId, str): dialogue balloons
 BATTLE:0x800C8E5C  vs_text_menu_item  # vs_battle_setMenuItem(row, x, y, w, bgw, text): menu rows
 BATTLE:0x800C685C  vs_text_printf     # vs_battle_printf(dest, src): templates and their {str:N} names
-MAINMENU:0x800FFBC8  vs_text_info     # vs_mainmenu_setInformationMessage(msg): the menus' info line
+MAINMENU:0x800FFC04  vs_text_info     # vs_mainmenu_setInformationMessage(msg): the menus' info line
+# The memory-card screens (memcard.h, static in MENU7 and TITLE): messages and slot labels.
+MENU7:0x801052D0  vs_text_card_print    # printString(text, x, y, clut)
+MENU7:0x80104DB8  vs_text_card_element  # initFileMenuElement(id, xy, wh, text): 32-byte label
+TITLE:0x8006B364  vs_text_card_print    # printString(text, x, y, clut)
+TITLE:0x8006AE70  vs_text_card_element  # initFileMenuElement(id, xy, wh, text): 32-byte label
 # The in-game COMMAND menu's Settings bar (vs_menubar.cpp): func_800C930C is the list's
 # per-frame update (the bar is an eleventh row, item 10); vs_battle_drawCursor puts the
 # cursor on it.

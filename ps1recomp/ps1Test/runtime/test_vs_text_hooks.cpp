@@ -104,6 +104,51 @@ TEST_F(VsTextHooks, InformationLineKeepsTheGamesPrefix) {
   EXPECT_EQ(ctx.r[5], first);
 }
 
+// The scroll lists pass a row record's description field: F8 00, then the text.
+TEST_F(VsTextHooks, InformationLineFromAListRowKeepsItsHeader) {
+  const auto orig = enc("Select options."), tr = enc("Choisir les options de la carte.");
+  vs_text_install_test_pack({{orig, tr}});
+  std::vector<uint8_t> row{0xF8, 0x00};
+  row.insert(row.end(), orig.begin(), orig.end());
+  put(0x80010000, row);
+  ctx.r[4] = 0x80010000;
+  psyq_entry_hook("vs_text_info", &ctx);
+  std::vector<uint8_t> buf{0xFA, 0x03};
+  buf.insert(buf.end(), row.begin(), row.end());
+  put(0x80030000, buf);
+  ctx.r[4] = 7;
+  ctx.r[5] = 0x80030000;
+  psyq_entry_hook("vs_text_box", &ctx);
+  std::vector<uint8_t> want{0xFA, 0x03, 0xF8, 0x00};
+  want.insert(want.end(), tr.begin(), tr.end());
+  EXPECT_EQ(at(ctx.r[5]), want);
+}
+
+TEST_F(VsTextHooks, MemoryCardMessageIsSwapped) {
+  const auto orig = enc("Game saved."), tr = enc("Partie sauvegardée, tout va bien.");
+  vs_text_install_test_pack({{orig, tr}});
+  put(0x80010000, orig);
+  ctx.r[4] = 0x80010000; // printString(text, x, y, clut): drawn from the pointer
+  ctx.r[5] = 16;
+  psyq_entry_hook("vs_text_card_print", &ctx);
+  EXPECT_EQ(at(ctx.r[4]), tr);
+  EXPECT_EQ(ctx.r[5], 16u);
+}
+
+TEST_F(VsTextHooks, MemoryCardLabelMustFitItsField) {
+  const auto shortOrig = enc("LOAD"), longOrig = enc("SAVE");
+  vs_text_install_test_pack({{shortOrig, enc("CHARGER")},
+                             {longOrig, enc("Sauvegarder sur la carte memoire")}});
+  put(0x80010000, shortOrig);
+  put(0x80010100, longOrig);
+  ctx.r[7] = 0x80010000; // initFileMenuElement(id, xy, wh, text): copies 32 bytes
+  psyq_entry_hook("vs_text_card_element", &ctx);
+  EXPECT_EQ(at(ctx.r[7]), enc("CHARGER"));
+  ctx.r[7] = 0x80010100;
+  psyq_entry_hook("vs_text_card_element", &ctx);
+  EXPECT_EQ(ctx.r[7], 0x80010100u); // 33 bytes would overrun the element
+}
+
 TEST_F(VsTextHooks, InformationNoteIsUsedOnce) {
   const auto orig = enc("Equip a weapon."), tr = enc("Arme.");
   vs_text_install_test_pack({{orig, tr}});
@@ -137,6 +182,48 @@ TEST_F(VsTextHooks, CoverageListsSeenAndUnseen) {
   EXPECT_NE(body.find("1 seen, 1 not seen"), std::string::npos) << body;
   EXPECT_NE(body.find("box key:"), std::string::npos) << body;
   EXPECT_NE(body.find("- key:"), std::string::npos) << body;
+  vs_text_set_coverage(nullptr);
+  std::remove(file.c_str());
+}
+
+std::string slurp(const std::string &file) {
+  std::ifstream in(file, std::ios::binary);
+  std::stringstream ss;
+  ss << in.rdbuf();
+  return ss.str();
+}
+
+// Test runs end by killing the game, so each first sighting is on disk at once.
+TEST_F(VsTextHooks, CoverageAppendsEachFirstSightingAtOnce) {
+  const auto a = enc("Alpha");
+  vs_text_install_test_pack({{a, enc("Alfa")}, {enc("Bravo"), enc("Bravissimo")}});
+  const std::string file = ::testing::TempDir() + "vs_text_coverage_live.txt";
+  vs_text_set_coverage(file.c_str());
+  put(0x80010000, a);
+  ctx.r[4] = 0;
+  ctx.r[5] = 0x80010000;
+  psyq_entry_hook("vs_text_box", &ctx);
+  ctx.r[5] = 0x80010000;
+  psyq_entry_hook("vs_text_box", &ctx); // seen again: no second line
+  ctx.r[5] = 0x80010000;
+  psyq_entry_hook("vs_text_printf", &ctx); // another hook: a line of its own
+  const std::string body = slurp(file); // no write_coverage: as after a kill
+  EXPECT_EQ(body.rfind("box key:", 0), 0u) << body;
+  EXPECT_EQ(body.find("box key:", 1), std::string::npos) << body;
+  EXPECT_NE(body.find("\nprintf key:"), std::string::npos) << body;
+  vs_text_set_coverage(nullptr);
+  std::remove(file.c_str());
+}
+
+// A folder gets one file per process, so parallel runs keep their own.
+TEST_F(VsTextHooks, CoverageFolderGetsAFilePerProcess) {
+  vs_text_install_test_pack({{enc("Alpha"), enc("Alfa")}});
+  const std::string dir = ::testing::TempDir() + "vs_text_cov_dir/";
+  vs_text_set_coverage(dir.c_str());
+  const std::string file = vs_text_coverage_file();
+  EXPECT_EQ(file.rfind(::testing::TempDir(), 0), 0u) << file;
+  EXPECT_NE(file.find("text-coverage-"), std::string::npos) << file;
+  EXPECT_TRUE(std::ifstream(file).good()) << file;
   vs_text_set_coverage(nullptr);
   std::remove(file.c_str());
 }

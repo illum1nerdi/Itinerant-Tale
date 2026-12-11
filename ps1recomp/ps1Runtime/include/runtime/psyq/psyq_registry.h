@@ -127,6 +127,8 @@ void vs_text_install_test_pack(
 // installed pack (tests; ids are "key:<fnv>"), and write the file now.
 void vs_text_set_coverage(const char *file);
 void vs_text_write_coverage();
+// The file being recorded to (a folder spec resolves to a per-process file).
+std::string vs_text_coverage_file();
 /// Vagrant Story in-game COMMAND menu: the "Settings" bar (src/psyq/vs_menubar.cpp).
 void psyq_register_menubar();
 /// Called on the game thread when the bar is chosen; returns once the Settings
