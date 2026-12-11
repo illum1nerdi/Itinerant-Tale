@@ -7,6 +7,7 @@
 #include <runtime/settings.h>
 #include <runtime/ui/menu.h>
 #include <runtime/ui/settings_menu.h>
+#include <runtime/ui/strings.h>
 #include <runtime/ui/texture_packs_menu.h>
 
 #include <algorithm>
@@ -159,6 +160,31 @@ TEST(TexturePacksMenu, BackLeavesAndNoPacksStillHasBack) {
   EXPECT_FALSE(m.view({}).footnote.empty());
   m.handle(Action::Back);
   EXPECT_TRUE(m.finished());
+}
+
+// Every state of the screen fits its window, in every language.
+TEST(TexturePacksMenu, EveryStateFitsInEveryLanguage) {
+  for (const std::string &code : ps1::ui::strings::languages()) {
+    ASSERT_TRUE(ps1::ui::strings::setLanguage(code));
+    auto fits = [&code](const TexturePacksMenu &m, const char *what) {
+      for (const auto &p : ps1::ui::layoutProblems(m.view({})))
+        ADD_FAILURE() << code << " " << what << ": " << p;
+    };
+    TexturePacksMenu none(list({}, {}));
+    fits(none, "no packs");
+    TexturePacksMenu m(list({"hd-characters-and-weapons", "test-checker", "test-checker-b"},
+                            {"test-checker"}));
+    fits(m, "browse");
+    m.handle(Action::NextStill);
+    fits(m, "moved");
+    m.handle(Action::PrevStill);
+    m.handle(Action::PrevStill);
+    fits(m, "already first");
+    for (int i = 0; i < 3; ++i)
+      m.handle(Action::Down);
+    fits(m, "back row");
+  }
+  ps1::ui::strings::setLanguage("en");
 }
 
 TEST(TexturePacksMenu, SettingsRowOpensTheScreen) {

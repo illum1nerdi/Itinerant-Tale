@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Itinerant Tale
+Comment=Native port of Vagrant Story (needs your own disc image)
+Exec=ItinerantTale
+Icon=itinerant-tale
+Categories=Game;RolePlaying;
+Terminal=false

@@ -1,0 +1,35 @@
+#!/bin/sh
+# Itinerant Tale AppImage entry point.
+#
+# The AppImage is mounted read-only at a new path on every launch, but the
+# game reads configs/ and writes its saves, settings and the art it builds
+# from your disc relative to the working folder. So it runs in a writable
+# data folder that links back to the read-only files in the image:
+#
+#   ${ITINERANT_TALE_HOME:-${XDG_DATA_HOME:-~/.local/share}/ItinerantTale}/
+#     DISC/          put your disc image here (or pick it in Game files)
+#     memcards/      saves
+#     game_assets/   built from YOUR disc on first run
+#     settings.toml, controls.toml, bug_reports/, last_played.log
+#     configs/ assets/ generated/  -> links into this AppImage (refreshed
+#                                     every launch)
+HERE="$(dirname "$(readlink -f "$0")")"
+APP="$HERE/opt/itinerant-tale"
+DATA="${ITINERANT_TALE_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/ItinerantTale}"
+
+mkdir -p "$DATA/DISC" || { echo "Itinerant Tale: can't create $DATA" >&2; exit 1; }
+for d in configs assets generated; do
+  if [ -L "$DATA/$d" ] || [ ! -e "$DATA/$d" ]; then
+    ln -sfn "$APP/$d" "$DATA/$d"
+  fi
+done
+[ -e "$DATA/DISC/disc image goes here.txt" ] ||
+  cp "$APP/DISC/disc image goes here.txt" "$DATA/DISC/" 2>/dev/null
+[ -e "$DATA/README.txt" ] || cp "$APP/README.txt" "$DATA/" 2>/dev/null
+
+cd "$DATA" || exit 1
+# DISC/ and the controls file live in the data folder, not beside the
+# executable (which is inside the read-only image).
+export PS1_INSTALL_ROOT="$DATA"
+export PS1_CONTROLS="${PS1_CONTROLS:-$DATA/controls.toml}"
+exec "$APP/ItinerantTale" --config configs/vagrant_story.toml "$@"

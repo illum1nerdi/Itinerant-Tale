@@ -14,6 +14,21 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
 endif()
 
+# Linux release builds (tools/package_release.py linux, docs/linux.md) build
+# SDL2 from source and ship it beside the executable: SDL then dlopens X11,
+# Wayland, PipeWire/PulseAudio/ALSA and udev at run time, so the package's only
+# hard dependencies are glibc and libGL. A plain build uses the system SDL2.
+set(IT_SDL2_SOURCE_DIR "" CACHE PATH "Build this SDL2 source tree and ship it (Linux release builds)")
+if(IT_SDL2_SOURCE_DIR)
+    set(SDL_SHARED ON CACHE BOOL "" FORCE)
+    set(SDL_STATIC OFF CACHE BOOL "" FORCE)
+    set(SDL_TEST OFF CACHE BOOL "" FORCE)
+    add_subdirectory("${IT_SDL2_SOURCE_DIR}" SDL2 EXCLUDE_FROM_ALL)
+endif()
+
+# `ctest` from the build root runs the unit tests (ps1recomp/ps1Test).
+enable_testing()
+
 # Vagrant Story never uses GOOL (Crash Bandicoot's scripting engine).
 set(PS1RECOMP_GOOL OFF CACHE BOOL "" FORCE)
 option(PS1RECOMP_BUILD_TESTS "Build ps1-recomp tests" OFF)
@@ -24,4 +39,10 @@ set_target_properties(ps1Runtime PROPERTIES OUTPUT_NAME "ItinerantTale")
 if(MINGW)
     # Ship a self-contained exe (no libstdc++/libgcc DLL dependencies).
     target_link_options(ps1Runtime PRIVATE -static-libgcc -static-libstdc++)
+elseif(UNIX AND NOT ANDROID AND NOT APPLE)
+    # Linux: no libstdc++ version requirement on the player's system (Steam
+    # Deck, older distros), and the shipped libSDL2 is found beside the exe.
+    target_link_options(ps1Runtime PRIVATE -static-libgcc -static-libstdc++)
+    set_target_properties(ps1Runtime PROPERTIES
+        BUILD_RPATH "$ORIGIN" INSTALL_RPATH "$ORIGIN")
 endif()

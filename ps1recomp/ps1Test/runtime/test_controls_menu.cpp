@@ -11,6 +11,7 @@
 #include <runtime/ui/controls_menu.h>
 #include <runtime/ui/menu.h>
 #include <runtime/ui/settings_menu.h>
+#include <runtime/ui/strings.h>
 
 #include <string>
 #include <vector>
@@ -680,11 +681,14 @@ TEST(ControlsScreen, BackLeavesFromTheListButNotFromACapture) {
   EXPECT_TRUE(b.finished());
 }
 
+// In every language: the translations' labels, prompts and status lines too.
 TEST(ControlsScreen, EveryStateFitsTheWindow) {
-  auto fits = [](const ControlsMenu &m, const char *what) {
+  for (const std::string &code : ps1::ui::strings::languages()) {
+  ASSERT_TRUE(ps1::ui::strings::setLanguage(code));
+  auto fits = [&code](const ControlsMenu &m, const char *what) {
     const auto v = m.view({});
     for (const auto &p : ps1::ui::layoutProblems(v))
-      ADD_FAILURE() << what << ": " << p;
+      ADD_FAILURE() << code << " " << what << ": " << p;
   };
   auto m = menu(true);
   fits(m, "browse");
@@ -708,6 +712,8 @@ TEST(ControlsScreen, EveryStateFitsTheWindow) {
   goTo(k, ControlsMenu::kRowReset);
   k.handle(Action::Confirm);
   fits(k, "reset asks");
+  }
+  ps1::ui::strings::setLanguage("en");
 }
 
 TEST(ControlsScreen, ReachableFromSettingsControllerPage) {

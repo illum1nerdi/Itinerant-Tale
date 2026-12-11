@@ -35,6 +35,16 @@ TEST_F(StringsTest, PluralsPickOneOrOther) {
   EXPECT_EQ(trn("chest.kept", 5), "5 ITEMS KEPT IN THE MODERN HALF");
 }
 
+// French counts zero as singular ("0 objet"); the others use the plural.
+TEST_F(StringsTest, FrenchZeroTakesTheSingular) {
+  ASSERT_TRUE(strings::setLanguage("fr"));
+  EXPECT_EQ(trn("chest.kept", 0), trn("chest.kept", 1).replace(0, 1, "0"));
+  EXPECT_NE(trn("chest.kept", 2), trn("chest.kept", 1).replace(0, 1, "2"));
+  ASSERT_TRUE(strings::setLanguage("de"));
+  EXPECT_NE(trn("chest.kept", 0), trn("chest.kept", 1).replace(0, 1, "0"));
+  strings::setLanguage("en");
+}
+
 TEST_F(StringsTest, MissingIdFallsBackToTheIdItself) {
   EXPECT_FALSE(strings::has("no.such.id"));
   EXPECT_EQ(tr("no.such.id"), "no.such.id");

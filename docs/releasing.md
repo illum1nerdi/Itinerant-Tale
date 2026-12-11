@@ -1,7 +1,8 @@
 # Releasing
 
-Public releases are two files attached to a GitHub Release: a Windows package
-(portable zip, and an Inno Setup installer) and an Android APK. Both run the
+Public releases are files attached to a GitHub Release: a Windows package
+(portable zip, and an Inno Setup installer), an Android APK, and a Linux
+package (portable tar.gz, and an AppImage; docs/linux.md). All run the
 game through the **cached interpreter** from the player's own disc image. No
 game code and no game data is inside either (the user's decision, ROADMAP
 "Public releases").
@@ -86,10 +87,24 @@ keystore outside the repository and set `IT_KEYSTORE` (path),
 in the environment before running the script. Once users have installed a
 build, keep using the same key: Android refuses updates signed with another.
 
+## Linux
+
+```
+python -I tools/package_release.py linux --version 0.1.0 --appimage
+```
+
+Linux only (WSL works). Fetches SDL2's source (`tools/android.py fetch`),
+builds `build/linux-release` with it (`-DIT_SDL2_SOURCE_DIR`), checks the
+executable, and writes `dist/ItinerantTale-<V>-linux-x86_64.tar.gz` (a
+portable folder with `play.sh`) and, with `--appimage`,
+`dist/ItinerantTale-<V>-x86_64.AppImage` (appimagetool is downloaded into
+`build/tools/` if it is not on `PATH`). Build releases on the oldest glibc you
+want to support: CI uses Ubuntu 22.04 (glibc 2.35).
+
 ## CI (`.github/workflows/release.yml`)
 
 Manual (`workflow_dispatch` with a version) or a `v*` tag push. It runs the
-game-data guard, builds both packages on GitHub runners with no disc and no
+game-data guard, builds all three packages on GitHub runners with no disc and no
 recompiled code (the byte scan skips itself, the symbol scan runs), and
 creates a **draft** release with the files attached. A person reviews it and
 presses Publish. Optional secrets for a real Android key: `IT_KEYSTORE_B64`
@@ -98,7 +113,7 @@ presses Publish. Optional secrets for a real Android key: `IT_KEYSTORE_B64`
 ## Release checklist
 
 1. `python -I tools/regress.py --cpu interp` passes; the guard passes.
-2. Run `package_release.py` for both targets locally; run the local byte scan
+2. Run `package_release.py` for each target locally; run the local byte scan
    (it runs inside the script when `extracted/` exists).
 3. Boot the unzipped Windows package against your disc and look at a
    screenshot.

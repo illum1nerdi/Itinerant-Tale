@@ -101,6 +101,14 @@ created = 2026-12-07
 description = "English string table for the port's own text (menus, prompts, banners); embedded into the exe"
 
 [[asset]]
+path = "lang/ja.toml"
+origin = "original"
+author = "Itinerant-Tale project (machine translation by Claude, pending native review)"
+license = "GPL-3.0-or-later"
+created = 2026-12-10
+description = "Japanese string table for the port's own text; own wording, no game text copied"
+
+[[asset]]
 path = "lang/fr.toml"
 origin = "original"
 author = "Itinerant-Tale project (machine translation by Claude, pending native review)"
