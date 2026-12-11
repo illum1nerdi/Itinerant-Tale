@@ -59,6 +59,18 @@ The second limit is why the GPU-side replay comes later (increment 4). Its desig
 - **Coherence:** the tag test moves into a "1x-dirty" mask texture that the CPU uploads per frame, made from the plot paths that drop blocks.
 - The CPU keeps rasterizing 1x for the truth. That is cheap at 320×224, and this port is already CPU-bound only in places.
 
+### As built (increment 4, in progress, 2026-12-11)
+
+`PS1_GPU_REPLAY=1` (default off) moves the N× pass to the presenter's GPU. 1x VRAM stays on the CPU exactly as before; only the display-only high-res copy moves. Code: `include/runtime/gpu/hr_gpu.h`, `src/gpu/hr_gpu.cpp` (recording), `shaders/hr_replay.glsl` (shared shader code), `src/gpu/hr_replay_gl.cpp` (OpenGL 3.3 / GLES 3.0 replayer).
+
+- **Tags stay on the CPU.** `grTriangle` runs the same setup and edge rule as `rasterShadow`, but only marks which 1x pixels the polygon covers (the tag pass, no colour work). Blocks it has to start from the 1x word are recorded as "block fills" (index, word).
+- **Recording:** one 72-byte record per triangle (1/16-sample corners, UV, colours, tpage/CLUT, window, mode, 1/z). Texture and CLUT areas are sent as 16×16 VRAM tiles, only when dirty (`plot()` and `forgetHiRes()` mark tiles). Records go into segments; a segment's block fills are done before its triangles, and a new segment starts when a block that needs a fill was already drawn in the current one. The queue is sealed at each VBlank snapshot, and the presenter drains it up to that frame.
+- **Replay:** each triangle is one instance of 6 vertices (the triangle grown by a sample, or its bounding box for slivers). The fragment shader recomputes the CPU's integer edge functions, so coverage, UV and Gouraud colour match the CPU pass exactly. Blend modes 0, 1 and 3 use (ONE, SRC_ALPHA) with a per-texel alpha; mode 2 uses reverse subtract (two passes when textured). Display compose is a shader too: a 1x pixel shows the N× samples when its tag matches the VRAM word, else the 1x word.
+- **Falls back to the CPU pass** when a texture pack or texture dump, model pack, tag overlay, PGXP probe or true colour is on, at 1x, and for the widescreen wide pass.
+- **Known differences:** stacked semi-transparent layers can differ by one 5-bit step (the GPU target keeps 8 bits between blends). The mask-check bit is not tested on the GPU (counted in the `[hr-gpu]` log line every 600 VBlanks).
+- **Tested headless** (`-DPS1_HR_GPU_TEST=ON`, `tools/hr_gpu_test.cpp`, Mesa EGL): random GP0 streams at 2x/3x/4x on GL and GLES, 54 runs with 0 differing samples without semi-transparency. Game-thread time at 4x, 3000 polygons: 1x alone 8-10 ms, CPU pass 54-85 ms, GPU recording 15-18 ms (cloud container, not a game measurement).
+- **Not done yet:** the Vulkan replayer (until then use `PS1_PRESENTER=opengl`), in-game checks on the regress shots, and timing on real hardware.
+
 ### Why not a full HW renderer with VRAM sync
 
 DuckStation-style "the GPU owns VRAM" needs readback downsampling and dirty-rectangle tracking for texture pages written by the CPU or by render-to-texture. It also needs bit-exact mask, dither and blend in shaders. And every framebuffer-feedback effect becomes a sync point. All of that risk sits on game logic that currently works (45/45 regress). The hybrid gets the same picture for 3D with none of the risk. A later option, only if profiling demands it: move the 1x truth to the GPU as well. Nothing in the hybrid blocks that.
