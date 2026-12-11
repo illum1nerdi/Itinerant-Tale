@@ -1,5 +1,7 @@
 # Building Itinerant-Tale
 
+Linux (and Steam Deck) builds and packages are in [linux.md](linux.md).
+
 ## Building (Windows)
 
 **Requirements**
