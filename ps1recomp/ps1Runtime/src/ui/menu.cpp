@@ -9,8 +9,16 @@
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <memory>
+#include <mutex>
+#include <sstream>
 
 #include <toml.hpp>
+
+// The bundled Japanese glyphs (third_party/fonts/mplus/mplus_j10r.txt,
+// embedded by CMakeLists.txt).
+extern const unsigned char kEmbeddedCjkFont[];
+extern const unsigned long kEmbeddedCjkFontSize;
 
 namespace ps1::ui {
 
@@ -206,6 +214,9 @@ struct GlyphData {
   std::array<std::string, kGlyphH> rows;
   std::string above;
   int width = 0;
+  /// A Japanese glyph: its 11 rows, drawn from one row above the cap line
+  /// (in place of `above` and `rows`).
+  std::vector<std::string> tall;
 };
 
 void setPx(std::string &row, int x) {
@@ -313,6 +324,52 @@ GlyphData compose(const Glyph &base, char mark) {
   return g;
 }
 
+// --- Japanese glyphs: the bundled M+ font, or the disc's own ---------------
+
+struct CjkSet {
+  std::string source;
+  std::map<char32_t, GlyphData> glyphs;
+};
+
+GlyphData toGlyphData(const CjkGlyph &k) {
+  GlyphData g;
+  g.tall.resize(kCjkH);
+  for (int r = 0; r < kCjkH; ++r)
+    for (int x = 0; x < kCjkW; ++x)
+      if (k.rows[r] & (1u << (kCjkW - 1 - x)))
+        setPx(g.tall[r], x);
+  g.width = kCjkW - 1; // the cell's last column is its gap (a few glyphs use it: lines that join)
+  return g;
+}
+
+std::mutex g_cjkMu;
+std::shared_ptr<const CjkSet> g_cjk;               // the set in use
+std::vector<std::shared_ptr<const CjkSet>> g_cjkOld; // kept: pointers into them may be held
+
+std::shared_ptr<const CjkSet> makeSet(const std::map<char32_t, CjkGlyph> &from, std::string source) {
+  auto s = std::make_shared<CjkSet>();
+  s->source = std::move(source);
+  for (const auto &[cp, k] : from)
+    s->glyphs.emplace(cp, toGlyphData(k));
+  return s;
+}
+
+std::shared_ptr<const CjkSet> cjkSet() {
+  std::lock_guard<std::mutex> lock(g_cjkMu);
+  if (!g_cjk) {
+    const std::string_view text(reinterpret_cast<const char *>(kEmbeddedCjkFont),
+                                static_cast<size_t>(kEmbeddedCjkFontSize));
+    g_cjk = makeSet(parseCjkTable(text), "bundled");
+  }
+  return g_cjk;
+}
+
+const GlyphData *cjkGlyph(char32_t cp) {
+  const auto set = cjkSet(); // kept alive by g_cjk / g_cjkOld
+  const auto it = set->glyphs.find(cp);
+  return it == set->glyphs.end() ? nullptr : &it->second;
+}
+
 const GlyphData *glyph(char32_t cp) {
   static const std::map<char32_t, GlyphData> table = [] {
     std::map<char32_t, GlyphData> t;
@@ -337,7 +394,9 @@ const GlyphData *glyph(char32_t cp) {
     return t;
   }();
   const auto it = table.find(cp);
-  return it == table.end() ? nullptr : &it->second;
+  if (it != table.end())
+    return &it->second;
+  return cp >= 0x80 ? cjkGlyph(cp) : nullptr;
 }
 
 } // namespace
@@ -376,6 +435,11 @@ int drawText(Canvas &c, int x, int y, std::string_view text, Rgb color) {
             c.put(pen + gx, y + gy, gy < 2 ? light : gy >= 5 ? dark : color);
         }
       };
+      if (!g->tall.empty()) { // a kana or kanji: one row higher, two lower
+        for (int r = 0; r < static_cast<int>(g->tall.size()); ++r)
+          plot(g->tall[r], r - 1);
+        continue;
+      }
       plot(g->above, -1);
       for (int gy = 0; gy < kGlyphH; ++gy)
         plot(g->rows[gy], gy);
@@ -385,6 +449,74 @@ int drawText(Canvas &c, int x, int y, std::string_view text, Rgb color) {
   return pen > x ? pen - x - 1 : 0;
 }
 
+namespace {
+// Japanese, for line breaking: kana, kanji, CJK punctuation, full-width forms.
+bool isCjk(char32_t cp) {
+  return (cp >= 0x2E80 && cp <= 0x9FFF) || (cp >= 0xF900 && cp <= 0xFAFF) ||
+         (cp >= 0xFF00 && cp <= 0xFFEF);
+}
+// Never at the start of a line (kinsoku): closing marks, small kana, the
+// long-vowel mark, and the Latin closers when they follow Japanese.
+bool noLineStart(char32_t cp) {
+  static const std::u32string k =
+      U"、。，．・：；？！）〕］｝〉》」』】ー～…‥ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ゛゜)]}.,!?:;%";
+  return k.find(cp) != std::u32string::npos;
+}
+// Never at the end of a line: opening brackets.
+bool noLineEnd(char32_t cp) {
+  static const std::u32string k = U"（〔［｛〈《「『【(\[{";
+  return k.find(cp) != std::u32string::npos;
+}
+void appendUtf8(std::string &out, char32_t cp) {
+  if (cp < 0x80) {
+    out += static_cast<char>(cp);
+  } else if (cp < 0x800) {
+    out += static_cast<char>(0xC0 | (cp >> 6));
+    out += static_cast<char>(0x80 | (cp & 0x3F));
+  } else if (cp < 0x10000) {
+    out += static_cast<char>(0xE0 | (cp >> 12));
+    out += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
+    out += static_cast<char>(0x80 | (cp & 0x3F));
+  } else {
+    out += static_cast<char>(0xF0 | (cp >> 18));
+    out += static_cast<char>(0x80 | ((cp >> 12) & 0x3F));
+    out += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
+    out += static_cast<char>(0x80 | (cp & 0x3F));
+  }
+}
+// A paragraph as the units a line may break between: words (between spaces)
+// and, in Japanese, single characters with their kinsoku neighbours glued on.
+// `space`: a space separates the unit from the one before.
+struct Unit {
+  std::string text;
+  bool space = false;
+};
+std::vector<Unit> breakUnits(std::string_view para) {
+  std::vector<Unit> units;
+  bool pendingSpace = false, lastCjk = false, glueNext = false;
+  for (size_t i = 0; i < para.size();) {
+    const char32_t cp = nextCodePoint(para, i);
+    if (cp == U' ') {
+      pendingSpace = true;
+      glueNext = false;
+      continue;
+    }
+    const bool cjk = isCjk(cp);
+    // Starts a new unit unless it continues a word, follows an opening
+    // bracket, or may not start a line.
+    const bool join = !units.empty() && !pendingSpace &&
+                      (glueNext || (!cjk && !lastCjk) || noLineStart(cp));
+    if (!join)
+      units.push_back({std::string(), pendingSpace && !units.empty()});
+    appendUtf8(units.back().text, cp);
+    pendingSpace = false;
+    lastCjk = cjk;
+    glueNext = noLineEnd(cp);
+  }
+  return units;
+}
+} // namespace
+
 std::vector<std::string> wrapText(std::string_view text, int maxW) {
   std::vector<std::string> lines;
   size_t start = 0;
@@ -393,20 +525,14 @@ std::vector<std::string> wrapText(std::string_view text, int maxW) {
     const std::string_view para =
         text.substr(start, nl == std::string_view::npos ? std::string_view::npos : nl - start);
     std::string line;
-    size_t i = 0;
-    while (i < para.size()) {
-      size_t j = para.find(' ', i);
-      if (j == std::string_view::npos)
-        j = para.size();
-      const std::string word(para.substr(i, j - i));
-      const std::string tryLine = line.empty() ? word : line + " " + word;
+    for (const Unit &u : breakUnits(para)) {
+      const std::string tryLine = line.empty() ? u.text : line + (u.space ? " " : "") + u.text;
       if (!line.empty() && textWidth(tryLine) > maxW) {
         lines.push_back(line);
-        line = word;
+        line = u.text;
       } else {
         line = tryLine;
       }
-      i = j + 1;
     }
     lines.push_back(line);
     if (nl == std::string_view::npos)
@@ -415,6 +541,50 @@ std::vector<std::string> wrapText(std::string_view text, int maxW) {
   }
   return lines;
 }
+
+std::map<char32_t, CjkGlyph> parseCjkTable(std::string_view text) {
+  std::map<char32_t, CjkGlyph> out;
+  size_t pos = 0;
+  while (pos < text.size()) {
+    size_t eol = text.find('\n', pos);
+    if (eol == std::string_view::npos)
+      eol = text.size();
+    const std::string line(text.substr(pos, eol - pos));
+    pos = eol + 1;
+    if (line.empty() || line[0] == '#')
+      continue;
+    std::istringstream in(line);
+    std::string cpHex;
+    in >> cpHex;
+    CjkGlyph g;
+    int n = 0;
+    std::string rowHex;
+    while (n < kCjkH && in >> rowHex)
+      g.rows[n++] = static_cast<uint16_t>(std::stoul(rowHex, nullptr, 16));
+    if (n == kCjkH && !cpHex.empty())
+      out[static_cast<char32_t>(std::stoul(cpHex, nullptr, 16))] = g;
+  }
+  return out;
+}
+
+void setCjkGlyphs(std::map<char32_t, CjkGlyph> glyphs, std::string source) {
+  std::shared_ptr<const CjkSet> next;
+  if (glyphs.empty()) {
+    const std::string_view text(reinterpret_cast<const char *>(kEmbeddedCjkFont),
+                                static_cast<size_t>(kEmbeddedCjkFontSize));
+    next = makeSet(parseCjkTable(text), "bundled");
+  } else {
+    next = makeSet(glyphs, std::move(source));
+  }
+  std::lock_guard<std::mutex> lock(g_cjkMu);
+  if (g_cjk)
+    g_cjkOld.push_back(g_cjk);
+  g_cjk = std::move(next);
+}
+
+std::string cjkGlyphSource() { return cjkSet()->source; }
+
+bool hasGlyph(char32_t cp) { return glyph(cp) != nullptr; }
 
 // --- Frames ---------------------------------------------------------------
 

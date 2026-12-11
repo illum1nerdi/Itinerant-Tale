@@ -9,8 +9,10 @@
 // menu itself), saves chosen() when takeSaveRequest() says so, and stops when
 // finished(). No SDL; unit-tested in test_first_boot.cpp.
 //
-// Pages (condensed to four; the rest keep their defaults and stay in
-// Settings): scaling (carrying the welcome line), screen filter (nothing
+// Pages (the rest keep their defaults and stay in Settings): language (a
+// list of the languages the exe carries, beside "Welcome to Itinerant Tale!
+// Please choose a language." fading through each of them; user request
+// 2026-12-10), scaling (carrying the welcome line), screen filter (nothing
 // preselected; the signal picker, and with CRT the curvature picker, sit on
 // the same page), storage chest limits, and brightness/gamma calibration,
 // whose last row starts the game.
@@ -44,6 +46,9 @@ struct FirstBootChoices {
   float brightness = 0.0f;
   float gamma = 1.0f;
   int volumePercent = 50; // 0..100, steps of 10
+  /// The language of the port's own text (a strings::languages() code; the
+  /// one in use when the menu opens). Applied live as the cursor moves.
+  std::string language = "en";
 };
 
 /// Icon names (in the family on show) the pages need.
@@ -68,6 +73,7 @@ struct ControllerInfo {
 class FirstBootMenu {
 public:
   enum class Page {
+    Language, // the first screen: the welcome phrase cycles through every language
     Scaling, // with the welcome line
     Filter,  // + the signal picker, + the curvature picker with CRT
     Chest,
@@ -80,6 +86,13 @@ public:
   /// game was started with. A different pick shows Settings' "(on restart)"
   /// note, as the aspect only changes at the next start. -1: no note.
   void setActiveAspect(int a) { activeAspect_ = a; }
+  /// The host's 60 Hz clock (ticks since the menu opened): the language
+  /// page's welcome phrase fades from one language to the next by it.
+  void setClock(uint32_t ticks60) { clock_ = ticks60; }
+  /// The welcome phrase's language and opacity (0..256) at `ticks60`: each
+  /// language holds kWelcomeTicks, fading in and out over kWelcomeFade.
+  static constexpr uint32_t kWelcomeTicks = 180, kWelcomeFade = 24;
+  static std::pair<std::string, int> welcomeAt(uint32_t ticks60);
 
   void handle(Action a);
 
@@ -123,7 +136,8 @@ private:
   FirstBootChoices chosen_, live_;
   const std::vector<Still> *stills_ = nullptr;
   int still_ = 0;
-  Page page_ = Page::Scaling;
+  Page page_ = Page::Language;
+  uint32_t clock_ = 0;
   int activeAspect_ = -1;
   int cursor_ = 0;
   bool save_ = false, finished_ = false;

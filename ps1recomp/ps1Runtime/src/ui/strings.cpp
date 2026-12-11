@@ -9,6 +9,7 @@
 #include <mutex>
 #include <set>
 #include <sstream>
+#include <utility>
 
 #include <toml.hpp>
 
@@ -37,6 +38,7 @@ struct State {
   std::string langCode = "en";
   std::set<std::string> warned;
   bool loaded = false;
+  std::map<std::string, Table, std::less<>> others; // textIn's parsed translations
 };
 
 State &state() {
@@ -219,6 +221,57 @@ std::vector<std::string> languages() {
   return out;
 }
 
+std::string languageName(std::string_view code) {
+  // Each in its own language, so a player can find theirs whatever is shown.
+  static const std::pair<const char *, const char *> kNames[] = {
+      {"en", "English"},          {"fr", "Fran\xC3\xA7" "ais"}, {"it", "Italiano"},
+      {"de", "Deutsch"},          {"es", "Espa\xC3\xB1ol"},    {"ja", "\xE6\x97\xA5\xE6\x9C\xAC\xE8\xAA\x9E"}};
+  for (const auto &[c, name] : kNames)
+    if (code == c)
+      return name;
+  return std::string(code);
+}
+
+bool machineTranslated(std::string_view code) {
+  for (int i = 0; i < kEmbeddedLangCount; ++i) {
+    if (code != kEmbeddedLangs[i].code)
+      continue;
+    const std::string_view text(reinterpret_cast<const char *>(kEmbeddedLangs[i].data),
+                                static_cast<size_t>(kEmbeddedLangs[i].size));
+    // The flag sits on its own line near the top (tools/check_strings.py).
+    return text.find("\nreview = \"machine\"") != std::string_view::npos ||
+           text.rfind("review = \"machine\"", 0) == 0;
+  }
+  return false;
+}
+
+std::string textIn(std::string_view code, std::string_view id) {
+  {
+    State &s = state();
+    std::lock_guard<std::mutex> lock(s.mu);
+    ensureLoaded(s);
+    if (code != "en") {
+      auto it = s.others.find(code);
+      if (it == s.others.end()) {
+        Table t;
+        for (int i = 0; i < kEmbeddedLangCount; ++i)
+          if (code == kEmbeddedLangs[i].code) {
+            std::string err;
+            parseInto(std::string_view(reinterpret_cast<const char *>(kEmbeddedLangs[i].data),
+                                       static_cast<size_t>(kEmbeddedLangs[i].size)),
+                      t, err);
+          }
+        it = s.others.emplace(std::string(code), std::move(t)).first;
+      }
+      if (const auto f = it->second.find(id); f != it->second.end())
+        return f->second;
+    }
+    if (const auto f = s.table.find(id); f != s.table.end())
+      return f->second;
+  }
+  return std::string(id);
+}
+
 bool has(std::string_view id) {
   State &s = state();
   std::lock_guard<std::mutex> lock(s.mu);
@@ -236,7 +289,9 @@ std::string tr(std::string_view id, std::initializer_list<TrArg> args) {
 }
 
 std::string trn(std::string_view id, long long n, std::initializer_list<TrArg> args) {
-  const std::string key = std::string(id) + (n == 1 ? "_one" : "_other");
+  // CLDR "one": n == 1, and in French also 0 ("0 objet gardé").
+  const bool one = n == 1 || (n == 0 && strings::language() == "fr");
+  const std::string key = std::string(id) + (one ? "_one" : "_other");
   std::string text;
   if (!lookup(key, text))
     return key;

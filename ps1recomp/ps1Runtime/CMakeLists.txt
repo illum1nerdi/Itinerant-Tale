@@ -26,7 +26,7 @@ file(WRITE "${PS1_STRINGS_CPP}.tmp"
 file(COPY_FILE "${PS1_STRINGS_CPP}.tmp" "${PS1_STRINGS_CPP}" ONLY_IF_DIFFERENT)
 
 # The translations (assets/lang/<code>.toml), embedded the same way.
-set(PS1_LANG_CODES fr it de es CACHE STRING "Languages embedded besides English")
+set(PS1_LANG_CODES fr it de es ja CACHE STRING "Languages embedded besides English")
 set(PS1_LANG_CPP "${CMAKE_CURRENT_BINARY_DIR}/strings_lang_embedded.cpp")
 set(PS1_LANG_ARRAYS "")
 set(PS1_LANG_TABLE "")
@@ -57,12 +57,30 @@ ${PS1_LANG_TABLE}  {nullptr, nullptr, 0}};
 ")
 file(COPY_FILE "${PS1_LANG_CPP}.tmp" "${PS1_LANG_CPP}" ONLY_IF_DIFFERENT)
 
+# The bundled Japanese glyphs (third_party/fonts/mplus, M+ BITMAP FONTS, free
+# licence): the menus' kana and kanji when no Japanese disc gives its own.
+set(PS1_CJK_FONT "${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/fonts/mplus/mplus_j10r.txt")
+set(PS1_CJK_CPP "${CMAKE_CURRENT_BINARY_DIR}/cjk_font_embedded.cpp")
+if(EXISTS "${PS1_CJK_FONT}")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${PS1_CJK_FONT}")
+    file(READ "${PS1_CJK_FONT}" PS1_CJK_HEX HEX)
+    string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," PS1_CJK_HEX "${PS1_CJK_HEX}")
+else()
+    message(WARNING "${PS1_CJK_FONT} not found: Japanese text will draw as blanks")
+    set(PS1_CJK_HEX "")
+endif()
+file(WRITE "${PS1_CJK_CPP}.tmp"
+    "extern const unsigned char kEmbeddedCjkFont[] = {${PS1_CJK_HEX}0};\n"
+    "extern const unsigned long kEmbeddedCjkFontSize = sizeof(kEmbeddedCjkFont) - 1;\n")
+file(COPY_FILE "${PS1_CJK_CPP}.tmp" "${PS1_CJK_CPP}" ONLY_IF_DIFFERENT)
+
 # Disc images (every format), ISO 9660 and dump verification.  No SDL, so
 # command-line tools can use it.
 add_library(ps1Disc_lib STATIC
     src/ui/strings.cpp
     ${PS1_STRINGS_CPP}
     ${PS1_LANG_CPP}
+    ${PS1_CJK_CPP}
     src/cdrom/cue_parser.cpp
     src/cdrom/bin_reader.cpp
     src/cdrom/iso9660.cpp

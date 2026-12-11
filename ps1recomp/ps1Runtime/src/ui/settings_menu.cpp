@@ -151,7 +151,7 @@ std::vector<Item> SettingsMenu::items() const {
             Item::TouchControls, Item::TouchOpacity,
 #endif
     };
-  default: return {Item::RunFirstBoot, Item::BackToTitle};
+  default: return {Item::Language, Item::RunFirstBoot, Item::BackToTitle};
   }
 }
 
@@ -422,6 +422,18 @@ Row SettingsMenu::row(Item it) const {
     r.kind = Row::Kind::Action;
     r.label = tr("settings.label.controls");
     break;
+  case Item::Language: {
+    // Automatic first, then every language the exe carries.
+    const std::vector<std::string> codes = strings::languages();
+    int i = 0;
+    for (int k = 0; k < static_cast<int>(codes.size()); ++k)
+      if (codes[k] == v.language)
+        i = k + 1;
+    list("settings.label.language", i, static_cast<int>(codes.size()) + 1,
+         i == 0 ? tr("settings.value.lang_auto", {{"lang", strings::languageName(ctx_.discLanguage)}})
+                : strings::languageName(codes[i - 1]));
+    break;
+  }
   case Item::RunFirstBoot:
     r.kind = Row::Kind::Action;
     r.label = tr("settings.label.first_boot");
@@ -500,6 +512,16 @@ void SettingsMenu::change(Item it, int d) {
   case Item::FastForwardSpeed: v.fastForwardSpeed = step(kFastForwardSpeeds, v.fastForwardSpeed, d); break;
   case Item::TouchControls: v.touchControls = !right; break;
   case Item::TouchOpacity: v.touchOpacity = std::clamp(v.touchOpacity + 10 * d, 10, 100); break;
+  case Item::Language: {
+    const std::vector<std::string> codes = strings::languages();
+    int i = 0;
+    for (int k = 0; k < static_cast<int>(codes.size()); ++k)
+      if (codes[k] == v.language)
+        i = k + 1;
+    i = std::clamp(i + d, 0, static_cast<int>(codes.size()));
+    v.language = i == 0 ? std::string() : codes[i - 1];
+    break;
+  }
   default: break;
   }
 }
@@ -603,6 +625,14 @@ std::string SettingsMenu::help(Item it) const {
 #endif
   case Item::TouchControls: return tr("settings.help.touch");
   case Item::TouchOpacity: return tr("settings.help.touch_opacity");
+  case Item::Language: {
+    // A note while the language on show is an unreviewed machine translation.
+    const std::string shown = values_.language.empty() ? ctx_.discLanguage : values_.language;
+    std::string h = tr("settings.help.language");
+    if (strings::machineTranslated(shown))
+      h += " " + tr("settings.help.lang_machine", {{"lang", strings::languageName(shown)}});
+    return h;
+  }
   case Item::RunFirstBoot: return tr("settings.help.first_boot");
   case Item::BackToTitle: return tr("settings.help.back_to_title");
   case Item::ChestLimits:

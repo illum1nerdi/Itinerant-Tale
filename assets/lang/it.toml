@@ -19,6 +19,9 @@ volume = "Volume"
 [prompt]
 category = "Categoria"
 change = "Cambia"
+preview = "Prova"
+keep = "Tieni"
+cancel = "Annulla"
 select = "Scegli"
 next = "Avanti"
 start = "Inizio"
@@ -32,6 +35,13 @@ rooms = "Stanze"
 run = "Esegui"
 zones = "Zone"
 close = "Chiudi"
+column = "Colonna"
+rebind = "Riassegna"
+
+[preview]
+filter = "Filtro"
+signal = "Segnale"
+curvature = "Curvatura"
 
 [video.display]
 fullscreen = "Schermo intero"
@@ -59,6 +69,10 @@ rf = "RF"
 original = "Originale"
 highres = "Dither ad alta ris."
 
+[video.texfilter]
+off = "No"
+bilinear = "Bilineare"
+
 [video.geometry]
 clean = "Pulita"
 original = "Originale"
@@ -74,6 +88,10 @@ ratio_2_2 = "2 accesi + 2 neri"
 [first_boot]
 title = "PRIMO AVVIO"
 
+[first_boot.language]
+heading = "Lingua"
+welcome = "Benvenuto in Itinerant Tale! Scegli una lingua."
+
 [first_boot.welcome]
 text = "Benvenuto. Qualche scelta prima di iniziare; ognuna si applica subito e tutte si possono cambiare più tardi nelle Impostazioni."
 
@@ -84,7 +102,7 @@ body2 = "Riempi schermo: l'immagine 4:3 grande quanto lo schermo consente. Nessu
 
 [first_boot.filter]
 heading = "Filtro schermo"
-body = "Come deve apparire l'immagine? Passa su ciascun filtro per vederlo su questo schermo, poi scegline uno."
+body = "Come deve apparire l'immagine? Ogni modifica si vede subito su questo schermo."
 
 [first_boot.curvature]
 label = "Curvatura"
@@ -93,7 +111,7 @@ label = "Curvatura"
 heading = "Baule"
 body1 = "Classico: i limiti della PS1 (32 armi, 64 lame, 192 gemme, 256 oggetti, ...)."
 body2 = "Moderno: il doppio dello spazio. La seconda metà è tenuta in un file a parte accanto alla memory card."
-footnote = "* Un salvataggio con un baule Moderno non può essere esportato verso altre versioni del gioco."
+footnote = "* Solo gli oggetti nello spazio extra non possono essere esportati verso altre versioni del gioco."
 modern = "Moderno *"
 
 [first_boot.calibration]
@@ -155,10 +173,13 @@ glow = "Alone del fosforo"
 overscan = "Overscan"
 dither = "Dithering"
 geometry = "Geometria"
+texture_filter = "Filtro texture"
 internal_res = "Risoluzione interna"
 aspect = "Formato immagine"
-cutscene43 = "4:3 cutscenes"
+cutscene43 = "Filmati in 4:3"
+texture_packs = "Pacchetti texture..."
 classic_framerate = "Framerate classico"
+frame_cap = "Limite fotogrammi"
 bfi = "Fotogrammi neri (BFI)"
 bfi_ratio = "Acceso / nero a 240 Hz"
 bfi_boost = "Potenziamento luminosità BFI"
@@ -175,14 +196,28 @@ hold_time = "Durata pressione"
 ff_speed = "Velocità avanzamento"
 touch = "Tasti touch"
 touch_opacity = "Opacità touch"
+language = "Lingua"
 first_boot = "Ripeti il primo avvio"
 back_to_title = "Torna al titolo"
 sound_mode = "Audio"
 vibration = "Vibrazione"
+rumble_strength = "Forza vibrazione"
+prompts_follow = "Icone dei tasti secondo"
+prompt_icons = "Icone dei tasti"
+controls = "Comandi..."
 
 [settings.value]
+lang_auto = "Automatica: {lang}"
 ff_play = "Attivo"
 ff_mute = "Muto"
+prompts_last = "Ultimo dispositivo usato"
+prompts_controller = "Sempre il controller"
+prompts_keyboard = "Sempre la tastiera"
+icons_auto = "Automatiche"
+icons_xbox = "Xbox"
+icons_playstation = "PlayStation"
+icons_nintendo = "Nintendo"
+icons_generic = "Generiche"
 chest_instant = "Immediato"
 chest_classic_hidden = "Classico (metà 2 nascosta)"
 chest_modern = "Moderno *"
@@ -193,6 +228,9 @@ times = "{value}x"
 internal_res = "{value}x{note}"
 aspect = "{value}{note}"
 on_restart = " (al riavvio)"
+cap_display = "Schermo"
+cap_hz = "{value} Hz"
+cap_inactive = "{value} (non con BFI o il framerate classico)"
 bfi_needs_refresh = "No (120 Hz, ora {hz})"
 bfi_needs_refresh_classic = "No (60/120 Hz, ora {hz})"
 bfi_needs_fixed = "No (non con frequenza variabile)"
@@ -213,11 +251,14 @@ overscan = "Sì: nasconde il sottile bordo che la cornice di una TV copriva e in
 brightness = "Applicata per ultima, anche ai filmati. 0 lascia l'immagine com'è."
 gamma = "Sopra 1 schiarisce i mezzitoni, sotto li scurisce."
 dither = "Originale: il dither 4x4 della PS1 alla sua dimensione di pixel. Dither ad alta ris.: lo stesso schema alla risoluzione interna."
+texture_filter = "No: texel nitidi, l'aspetto originale. Bilineare: ammorbidisce le texture 3D con risoluzione interna sopra 1x; i buchi nelle texture restano buchi, menu e testi restano nitidi. Serve una risoluzione interna sopra 1x e la geometria Pulita."
 geometry = "Pulita: il 3D sta fermo e le texture mantengono la prospettiva (con risoluzione interna sopra 1x, o in widescreen). Originale: i vertici ballerini e le texture deformate della PS1."
 internal_res = "Disegna il 3D fino a 4x la risoluzione della PS1: bordi più nitidi, stessa dimensione dell'immagine."
 aspect = "16:9, 16:10 e 21:9 mostrano più scena ai lati; l'interfaccia resta al centro 4:3, e le schermate 2D e i filmati hanno bande nere. Mai deformato. Vale dal prossimo avvio."
-cutscene43 = "On: scripted cutscenes show the original 4:3 picture with black bars, as they were framed. Off: they are widened like the rest of the game, which may show unfinished edges, missing actors or an empty backdrop; if a scene looks broken, turn this back on. Movies always stay 4:3. Only has an effect at 16:9, 16:10 and 21:9. Applies at once."
+cutscene43 = "Sì: i filmati scriptati mostrano l'immagine 4:3 originale con bande nere, come erano inquadrati. No: vengono allargati come il resto del gioco, il che può mostrare bordi incompleti, personaggi mancanti o uno sfondo vuoto; se una scena sembra rotta, rimetti Sì. I filmati video restano sempre in 4:3. Ha effetto solo a 16:9, 16:10 e 21:9. Si applica subito."
+texture_packs = "Scegli quali pacchetti di texture sostitutive sono attivi, e il loro ordine: un pacchetto più in alto nella lista vince quando due sostituiscono la stessa texture. I pacchetti si vedono con risoluzione interna sopra 1x, e sul 3D in widescreen."
 classic_framerate = "Tiene ogni immagine per due aggiornamenti a 60 Hz, i 30 fps originali, menu compresi."
+frame_cap = "Il massimo di immagini mostrate al secondo. Schermo: nessun limite proprio. Il gioco produce al massimo 60 immagini al secondo, quindi conta solo nell'avanzamento rapido. I fotogrammi neri e il framerate classico seguono la frequenza dello schermo e lo ignorano."
 bfi = "Nero tra le immagini per la nitidezza di movimento di un CRT; serve un display a un multiplo di 60 Hz (120 Hz+, o 60 Hz con il framerate classico). La simulazione del raggio fa scorrere una banda luminosa sullo schermo come il raggio di un CRT: meno sfarfallio, serve 120 Hz+."
 bfi_ratio = "A 240 Hz: 1 acceso + 3 neri dà il movimento più nitido, 2 + 2 è più luminoso. Con il framerate classico ogni immagine resta accesa per metà dei suoi aggiornamenti."
 bfi_boost = "Schiarisce gli aggiornamenti accesi per compensare quelli neri. Le zone chiare possono saturare."
@@ -235,13 +276,113 @@ ff_speed = "Quanto va veloce il gioco con l'avanzamento rapido premuto: 2x, 3x, 
 ff_speed_android = "Quanto va veloce il gioco con l'avanzamento rapido premuto: 2x, 3x o 4x."
 touch = "I tasti disegnati sullo schermo. Si nascondono da soli quando è collegato un controller."
 touch_opacity = "Quanto sono pieni i tasti sullo schermo."
+language = "La lingua dei menu e dei messaggi propri del port. Automatica segue il disco: un disco francese, tedesco o giapponese mostra la sua lingua, gli altri l'inglese. Il testo del gioco resta quello del disco. Si applica subito."
+lang_machine = "{lang}: traduzione automatica, non ancora rivista da un madrelingua."
 first_boot = "Mostra di nuovo le pagine di configurazione del primo avvio, dalla prima."
 back_to_title = "Chiude le Impostazioni. Ogni modifica è già salvata."
-
-# --- Debug menu (debug mode only) --------------------------------------------
 sound_mode = "L'impostazione audio del gioco stesso: stereo o mono. Viene salvata con la partita."
 vibration = "L'impostazione di vibrazione del gioco stesso: sì o no. Viene salvata con la partita."
+rumble_strength = "Quanto forte vibra il controller quando il gioco vibra. No spegne il controller; l'impostazione Vibrazione del gioco è separata."
+prompts_follow = "Quali icone il gioco mostra per i suoi tasti. Ultimo dispositivo usato cambia quando premi un tasto o un pulsante (un piccolo movimento del mouse no); le altre due non cambiano mai."
+prompt_icons = "Quale set di tasti mostra un controller. Automatiche usa il tipo del controller, e Xbox quando non si capisce. Cambia anche le icone nei menu propri del port."
+controls = "Scegli quale tasto del controller e quale tasto della tastiera premono ogni tasto PS1."
 
+# --- Texture packs screen (Settings > Video > Texture packs...) ---------------
+[texpacks]
+title = "PACCHETTI TEXTURE"
+
+[texpacks.row]
+back = "Indietro"
+
+[texpacks.help]
+row = "Sinistra/Destra o Conferma: attivo o no. L2/R2: sposta il pacchetto su o giù. I pacchetti più in alto vincono. Le modifiche si applicano subito."
+back = "Torna alle Impostazioni. Le modifiche sono già salvate."
+none = "Nessun pacchetto trovato. Metti le cartelle dei pacchetti in texture_packs/ accanto al gioco."
+
+[texpacks.prompt]
+move = "Ordine"
+toggle = "Sì/No"
+
+[texpacks.status]
+moved = "{pack} ora è il numero {place}."
+at_top = "Già primo."
+at_bottom = "Già ultimo."
+
+# --- Controls screen (Settings > Controller > Controls) -----------------------
+[controls]
+title = "COMANDI"
+none = "Nessuno"
+wait_pad = "Premi il nuovo tasto del controller per {button}. {seconds}s"
+wait_key = "Premi il nuovo tasto per {button}. Esc annulla. {seconds}s"
+
+[controls.col]
+pad = "Controller"
+key = "Tastiera"
+
+[controls.row]
+reset = "Ripristina predefiniti"
+reset_sure = "Premi di nuovo per ripristinare tutto"
+back = "Indietro"
+
+[controls.action]
+up = "Su"
+down = "Giù"
+left = "Sinistra"
+right = "Destra"
+cross = "Azione"
+circle = "Attacco"
+square = "Salto"
+triangle = "Menu"
+l1 = "Ruota a sinistra"
+r1 = "Ruota a destra"
+l2 = "Scorciatoie"
+r2 = "Cammina"
+l3 = "Non usato"
+r3 = "Prima persona"
+start = "Visuale libera"
+select = "Zoom"
+
+[controls.button]
+fast_forward = "Avanzamento rapido"
+
+[controls.help]
+row = "Sinistra/Destra: controller o tastiera. Conferma, poi premi un nuovo comando; uno già in uso viene scambiato."
+fast_forward = "Tieni premuto per far andare il gioco più veloce. Non fa nulla con un menu aperto."
+reset = "Riporta ogni tasto del controller e della tastiera alla disposizione standard."
+back = "Torna alle Impostazioni. Le modifiche sono già salvate."
+
+[controls.prompt]
+cancel = "Esc: annulla"
+clear = "Canc / Quadrato: cancella"
+
+[controls.status]
+rebound = "{button} riassegnato."
+swapped = "{button} e {other} scambiati."
+took_over = "{button} riassegnato. {other} ora non ha comandi."
+unchanged = "{button} usa già quello."
+cancelled = "Annullato."
+timeout = "Nessuna pressione; annullato."
+triggers = "I grilletti fanno sempre da L2 e R2."
+cant_bind = "Quello non si può usare."
+reserved_key = "{key} serve per {use}."
+reserved_pad = "Quel tasto serve per {use}."
+reset_confirm = "Premi di nuovo Conferma per ripristinare tutti i comandi."
+reset_done = "Tutti i comandi sono tornati alla disposizione standard."
+already_default = "È già la disposizione standard."
+cleared = "{button} cancellato."
+already_none = "{button} non ha comandi qui."
+keep_pad = "{button} deve tenere un tasto del controller, altrimenti i menu non si possono usare."
+
+[controls.reserved]
+escape = "chiudere i menu"
+function = "i tasti rapidi del port"
+system = "il sistema"
+map = "la mappa"
+bug_report = "le segnalazioni di bug"
+debug_menu = "il menu di debug"
+clear = "cancellare un comando"
+
+# --- Debug menu (debug mode only) --------------------------------------------
 [debug]
 title = "DEBUG"
 

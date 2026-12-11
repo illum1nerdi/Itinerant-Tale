@@ -63,7 +63,16 @@ std::string FirstBootMenu::chestFootnote() { return tr("first_boot.chest.footnot
 FirstBootMenu::FirstBootMenu(FirstBootChoices initial) : chosen_(initial), live_(initial) {
   chosen_.aspect = std::clamp(chosen_.aspect, 0, 3);
   live_ = chosen_;
-  enterPage(Page::Scaling);
+  enterPage(Page::Language);
+}
+
+std::pair<std::string, int> FirstBootMenu::welcomeAt(uint32_t t) {
+  const std::vector<std::string> codes = strings::languages();
+  const uint32_t n = static_cast<uint32_t>(codes.size());
+  const uint32_t slot = (t / kWelcomeTicks) % n, in = t % kWelcomeTicks;
+  const uint32_t edge = std::min(in, kWelcomeTicks - 1 - in); // ticks from the nearer end
+  const int alpha = edge >= kWelcomeFade ? 256 : static_cast<int>(edge * 256 / kWelcomeFade);
+  return {codes[slot], alpha};
 }
 
 bool FirstBootMenu::takeSaveRequest() {
@@ -87,12 +96,24 @@ int FirstBootMenu::pageNumber() const { return static_cast<int>(page_) + 1; }
 
 int FirstBootMenu::pageCount() const { return static_cast<int>(Page::Calibration) + 1; }
 
+namespace {
+// The language page's rows, in strings::languages() order.
+int languageIndex(const std::string &code) {
+  const auto codes = strings::languages();
+  for (int i = 0; i < static_cast<int>(codes.size()); ++i)
+    if (codes[i] == code)
+      return i;
+  return 0;
+}
+} // namespace
+
 // The cursor starts on the setting in use; on the filter page it starts on
 // nothing until one has been chosen (no default is offered).
 void FirstBootMenu::enterPage(Page p) {
   page_ = p;
   live_ = chosen_;
   switch (p) {
+  case Page::Language: cursor_ = languageIndex(chosen_.language); break;
   case Page::Scaling: cursor_ = 0; break;
   case Page::Filter:
     cursor_ = 0;
@@ -113,12 +134,24 @@ void FirstBootMenu::preview() {
   if (cursor_ < 0)
     return;
   switch (page_) {
+  case Page::Language: { // the text switches as the cursor moves
+    const auto codes = strings::languages();
+    if (cursor_ < static_cast<int>(codes.size()))
+      live_.language = codes[cursor_];
+    break;
+  }
   default: break;
   }
 }
 
 void FirstBootMenu::choose(int row) {
   switch (page_) {
+  case Page::Language: {
+    const auto codes = strings::languages();
+    if (row >= 0 && row < static_cast<int>(codes.size()))
+      chosen_.language = codes[row];
+    break;
+  }
   case Page::Chest: chosen_.chestModern = row == 1; break;
   default: break;
   }
@@ -151,6 +184,15 @@ std::vector<Row> FirstBootMenu::rows() const {
     r.push_back(row);
   };
   switch (page_) {
+  case Page::Language:
+    for (const std::string &code : strings::languages()) {
+      Row row;
+      row.kind = Row::Kind::Choice;
+      row.label = strings::languageName(code); // each in its own language
+      row.marked = code == chosen_.language;
+      r.push_back(row);
+    }
+    break;
   case Page::Scaling:
     picker("settings.label.scaling",
            tr(chosen_.scaling == gpu::Scaling::Integer ? "video.scaling.integer" : "video.scaling.fill"),
@@ -234,7 +276,9 @@ void FirstBootMenu::handle(Action a) {
     const Row::Kind kind = rs[cursor_].kind;
     if (kind == Row::Kind::Choice) {
       choose(cursor_);
-      if (page_ == Page::Chest) { // two choices and nothing else: on to the next page
+      if (page_ == Page::Language) { // the list and nothing else: on to the next page
+        enterPage(Page::Scaling);
+      } else if (page_ == Page::Chest) { // two choices and nothing else: on to the next page
         enterPage(Page::Calibration);
       } else { // its picker and Continue follow on the same page
         live_ = chosen_;
@@ -257,7 +301,7 @@ void FirstBootMenu::handle(Action a) {
     return;
   }
   case Action::Back:
-    if (page_ != Page::Scaling)
+    if (page_ != Page::Language)
       enterPage(static_cast<Page>(static_cast<int>(page_) - 1));
     return;
   case Action::PrevStill:
@@ -295,6 +339,35 @@ View FirstBootMenu::view(const FirstBootIcons &icons, const IconAtlas *atlas,
       drawPreviewScene(c, x, y, w, std::min(h, 84));
   };
   switch (page_) {
+  case Page::Language: {
+    v.heading = tr("first_boot.language.heading");
+    // Beside the list: the welcome phrase, fading from language to language.
+    v.previewW = 172;
+    const auto [code, alpha] = welcomeAt(clock_);
+    const std::string text = strings::textIn(code, "first_boot.language.welcome");
+    v.preview = [text, a = alpha](Canvas &c, int x, int y, int w, int h) {
+      h = std::min(h, 84);
+      drawWindow(c, x, y, w, h);
+      const std::vector<std::string> lines = wrapText(text, w - 16);
+      // Drawn on a copy, then mixed in at the phrase's opacity (its drop
+      // shadow fades with it).
+      Canvas t = c;
+      int ty = y + (h - static_cast<int>(lines.size()) * kLineH) / 2;
+      for (const auto &line : lines) {
+        drawText(t, x + (w - textWidth(line)) / 2, ty, line, kHeadColor);
+        ty += kLineH;
+      }
+      for (int yy = y + 2; yy < y + h - 2; ++yy)
+        for (int xx = x + 2; xx < x + w - 2; ++xx) {
+          const Rgb b = c.at(xx, yy), f = t.at(xx, yy);
+          auto mix = [a](uint8_t p, uint8_t q) {
+            return static_cast<uint8_t>((p * (256 - a) + q * a) >> 8);
+          };
+          c.put(xx, yy, {mix(b.r, f.r), mix(b.g, f.g), mix(b.b, f.b)});
+        }
+    };
+    break;
+  }
   case Page::Scaling: {
     v.heading = tr("first_boot.scaling.heading");
     v.body = {tr("first_boot.welcome.text"), tr("first_boot.scaling.body1"),
@@ -347,7 +420,7 @@ View FirstBootMenu::view(const FirstBootIcons &icons, const IconAtlas *atlas,
                           : select);
   if (still && stills_->size() > 1)
     v.prompts.push_back(Prompt{{icons.stillL, icons.stillR}, still->name});
-  if (page_ != Page::Scaling)
+  if (page_ != Page::Language)
     v.prompts.push_back(back);
   return v;
 }

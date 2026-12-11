@@ -59,6 +59,16 @@ bool setLanguage(std::string_view code);
 std::string language();
 /// The codes setLanguage accepts, "en" first.
 std::vector<std::string> languages();
+/// A language's name in that language ("Français" for "fr"), as the Settings
+/// Language row shows it; the code itself when it is not known.
+std::string languageName(std::string_view code);
+/// True for an embedded translation still marked `review = "machine"` (not yet
+/// checked by a native speaker); false for English and unknown codes.
+bool machineTranslated(std::string_view code);
+/// The text of `id` in language `code`, whatever language is active (the
+/// First Boot language page shows its welcome in each); English where that
+/// language lacks it.
+std::string textIn(std::string_view code, std::string_view id);
 /// Drops merged tables and goes back to the embedded English (tests).
 void reset();
 /// Every id in the table (sorted), for tests and tools.
