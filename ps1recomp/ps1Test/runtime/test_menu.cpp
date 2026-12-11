@@ -1844,3 +1844,20 @@ TEST(FirstBoot, RowsFitBesideTheStills) {
     }
   }
 }
+
+// PAL 50 Hz: a Motion row only while a PAL disc runs, off by default.
+TEST(SettingsMenu, Pal50RowShowsOnlyForPalDiscs) {
+  auto motionItems = [](bool pal) {
+    SettingsContext ctx;
+    ctx.palDisc = pal;
+    SettingsMenu m(PortSettings{}, ctx);
+    for (int i = 0; i < 3; ++i)
+      m.handle(Action::NextPage); // Audio, Gameplay, Motion
+    EXPECT_EQ(m.category(), Cat::Motion);
+    return m.items();
+  };
+  const auto pal = motionItems(true), ntsc = motionItems(false);
+  EXPECT_NE(std::find(pal.begin(), pal.end(), Item::Pal50), pal.end());
+  EXPECT_EQ(std::find(ntsc.begin(), ntsc.end(), Item::Pal50), ntsc.end());
+  EXPECT_FALSE(PortSettings{}.pal50);
+}

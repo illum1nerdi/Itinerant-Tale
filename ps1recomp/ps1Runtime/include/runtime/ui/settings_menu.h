@@ -60,6 +60,7 @@ struct PortSettings {
   bool cutscene43 = true; // 4:3 cutscenes in widescreen (live)
   gpu::texrep::PackList texturePacks; // the packs, in priority order, and which are on (live)
   bool classicFramerate = false; // 30 fps output (live)
+  bool pal50 = false; // a PAL disc runs at 50 Hz, as on a PAL console (live; else 60 Hz)
   int bfi = 0;       // a gpu::BfiMode (live)
   int bfiLit240 = 1; // Full frame at 240 Hz: 1 (1+3) or 2 (2+2)
   int bfiBoost = 0;  // percent: 0, 25, 50
@@ -121,6 +122,8 @@ struct SettingsContext {
   /// The language the disc picks (strings::languages() code): the Language
   /// row's "Automatic" shows its name.
   std::string discLanguage = "en";
+  /// A PAL disc is running: the 50 Hz row shows.
+  bool palDisc = false;
 };
 
 /// What Confirm on a Video row asks the host for: the in-game live preview
@@ -135,7 +138,7 @@ public:
     // Video
     DisplayMode, Scaling, Overscan, Filter, Scanlines, Signal, Curvature, Glow, Brightness,
     Gamma, Dither,
-    InternalRes, Geometry, TextureFilter, Aspect, Cutscene43, TexturePack, ClassicFramerate, FrameCap, Bfi, BfiRatio, BfiBoost,
+    InternalRes, Geometry, TextureFilter, Aspect, Cutscene43, TexturePack, ClassicFramerate, Pal50, FrameCap, Bfi, BfiRatio, BfiBoost,
     BfiWarning, // a line, not a setting: shown while black frame insertion is on
     // Audio
     Volume, FastForwardAudio, SoundMode, // SoundMode: the game's stereo / mono

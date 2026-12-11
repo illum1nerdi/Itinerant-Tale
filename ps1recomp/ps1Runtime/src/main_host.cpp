@@ -1423,6 +1423,19 @@ static constexpr uint32_t CPU_CLOCK = 33868800;              // 33.8688 MHz
 static constexpr uint32_t CYCLES_PER_FRAME = CPU_CLOCK / 60; // ~564480
 static constexpr uint32_t CYCLES_PER_SCANLINE = 3413; // ~3413 cycles per hblank
 static constexpr uint32_t SCANLINES_PER_FRAME = 263;  // NTSC
+// A PAL disc at 50 Hz (Settings > Motion > PAL 50 Hz, [display] pal_50hz; off
+// by default, so PAL discs run at the NTSC 60 Hz). Only ever true on a PAL
+// release. VBlanks, the line clock and the CD's per-frame time follow it.
+static std::atomic<bool> g_pal50{false};
+static bool g_palDisc = false;   // the running release is PAL
+static bool g_pal50Wanted = false; // the setting (shown only for PAL discs)
+static uint32_t cyclesPerFrame() {
+  return g_pal50.load(std::memory_order_relaxed) ? CPU_CLOCK / 50 : CYCLES_PER_FRAME;
+}
+static int64_t frameUs() { return g_pal50.load(std::memory_order_relaxed) ? 20000 : 16667; }
+static uint32_t linesPerFrame() {
+  return g_pal50.load(std::memory_order_relaxed) ? 314u : SCANLINES_PER_FRAME;
+}
 
 // SIGTERM/SIGINT raises this so `tools/smoke_test.py` (and `timeout`) can
 // stop the runtime gracefully -- giving the main loop a chance to dump VRAM
@@ -3043,6 +3056,7 @@ static ps1::ui::PortSettings currentPortSettings() {
       ps1::gpu::texrep::joinPacks(ps1::gpu::texrep::controller().packs()), "",
       ps1::gpu::texrep::Controller::listPacks(), true);
   s.classicFramerate = fs.classicFramerate.load(std::memory_order_relaxed);
+  s.pal50 = g_pal50Wanted;
   s.bfi = fs.bfi.load(std::memory_order_relaxed);
   s.bfiLit240 = fs.bfiLit240.load(std::memory_order_relaxed);
   s.bfiBoost = fs.bfiBoost.load(std::memory_order_relaxed);
@@ -3222,6 +3236,12 @@ static void applyPortSettings(const ps1::ui::PortSettings &s, const ps1::ui::Por
     g_settings.erase("display", "texture_pack"); // the old single-pack key, migrated
     fmt::print("[texpack] texture packs: {}\n",
                active.empty() ? std::string("none") : ps1::gpu::texrep::joinPacks(active));
+  }
+  if (s.pal50 != was.pal50) {
+    g_pal50Wanted = s.pal50;
+    g_pal50.store(g_palDisc && s.pal50, std::memory_order_relaxed);
+    put("display", "pal_50hz", s.pal50);
+    fmt::print("[video] PAL disc runs at {} Hz\n", g_pal50.load() ? 50 : 60);
   }
   if (s.classicFramerate != was.classicFramerate) {
     fs.classicFramerate.store(s.classicFramerate, std::memory_order_relaxed);
@@ -3801,6 +3821,7 @@ static bool runSettingsMenu(ps1::gpu::Presenter &renderer,
   ctx.activeAspect = static_cast<int>(ps1::gpu::widescreen());
   ctx.gameFlags = vs_title_game_flags(nullptr, nullptr);
   ctx.discLanguage = g_discLanguage;
+  ctx.palDisc = g_palDisc;
   {
     const auto &ps = ps1::gpu::pacingShared();
     const int mhz = ps.refreshMilliHz.load(std::memory_order_relaxed);
@@ -5388,6 +5409,15 @@ int main(int argc, char *argv[]) {
     if (!serial.empty())
       fmt::print("[release] {} {} ({}, {}, {}){}\n", serial, rel.id, rel.name, rel.video,
                  rel.language, rel.base ? "" : "; interpreter, ported addresses only");
+    // A PAL disc runs at 60 Hz unless the player chose 50 Hz (PS1_PAL50=0/1
+    // overrides, for tests).
+    g_palDisc = rel.video == "pal";
+    g_pal50Wanted = g_settings.getBool("display", "pal_50hz", false);
+    if (const char *e = std::getenv("PS1_PAL50"); e && *e)
+      g_pal50Wanted = std::strcmp(e, "0") != 0;
+    g_pal50.store(g_palDisc && g_pal50Wanted, std::memory_order_relaxed);
+    if (g_palDisc)
+      fmt::print("[video] PAL disc runs at {} Hz\n", g_pal50.load() ? 50 : 60);
     // The Japanese disc: the menus draw kana and kanji in the disc's own font.
     if (rel.id == "jp")
       ps1::ui::useJpDiscFont(fs);
@@ -5840,7 +5870,7 @@ int main(int argc, char *argv[]) {
   // fast-forwarding (fixed per frame, so a speed change mid-frame can't make
   // the line clock run backwards).
   static std::atomic<int64_t> framePeriodUs{16667};
-  framePeriodUs.store(static_cast<int64_t>(16667 / currentSpeed()));
+  framePeriodUs.store(static_cast<int64_t>(double(frameUs()) / currentSpeed()));
   if (!step) {
     timers.setLineClock(
         [&frameStart] {
@@ -5850,7 +5880,7 @@ int main(int argc, char *argv[]) {
           // Stop one line short so endFrame always ticks the last line (the
           // VBlank edge).
           return static_cast<uint32_t>(
-              std::clamp<int64_t>(us * SCANLINES_PER_FRAME / period, 0, SCANLINES_PER_FRAME - 1));
+              std::clamp<int64_t>(us * linesPerFrame() / period, 0, linesPerFrame() - 1));
         },
         CYCLES_PER_SCANLINE);
   }
@@ -6097,8 +6127,9 @@ int main(int argc, char *argv[]) {
       const auto inFrameUs = duration_cast<microseconds>(steady_clock::now() - frameStart).count();
       const double frac = std::clamp(static_cast<double>(inFrameUs) / static_cast<double>(periodUs),
                                      0.0, 1.0);
-      const uint64_t t = g_hwTicks.load(std::memory_order_relaxed) * CYCLES_PER_FRAME +
-                         static_cast<uint64_t>(frac * CYCLES_PER_FRAME);
+      const uint32_t cpf = cyclesPerFrame();
+      const uint64_t t = g_hwTicks.load(std::memory_order_relaxed) * cpf +
+                         static_cast<uint64_t>(frac * cpf);
       if (!cdStarted || g_stateResyncCd) {
         // A loaded state starts the drive's clock afresh, like the session.
         cdStarted = true;
@@ -6133,7 +6164,7 @@ int main(int argc, char *argv[]) {
       cdromCtrl.setSpeed(speed);
       // Bounded for safety: the VBlank schedule never replays more than six
       // frames at once.
-      cdromCtrl.tick(static_cast<uint32_t>(std::min<uint64_t>(cycles, 8ull * CYCLES_PER_FRAME)),
+      cdromCtrl.tick(static_cast<uint32_t>(std::min<uint64_t>(cycles, 8ull * cyclesPerFrame())),
                      wallCycles);
     };
     if (step) {
@@ -6222,7 +6253,7 @@ int main(int argc, char *argv[]) {
       // Speed and root-counter scale from one reading, so they agree.
       const double frameSpeed = currentSpeed();
       nextRcScale = loadTurboActive() ? g_baseSpeed / frameSpeed : 1.0;
-      const auto period = microseconds(static_cast<int64_t>(16667 / frameSpeed));
+      const auto period = microseconds(static_cast<int64_t>(double(frameUs()) / frameSpeed));
       framePeriodUs.store(period.count(), std::memory_order_relaxed);
       // The frame that ends now, for the rest of its root-counter ticks.
       endStartNs = duration_cast<nanoseconds>(frameStart.time_since_epoch()).count();
@@ -6234,7 +6265,8 @@ int main(int argc, char *argv[]) {
       // own rate (within 0.5% of 60 Hz). Off: the fixed 60 Hz schedule.
       int64_t lockNs = 0;
       if (auto &ps = ps1::gpu::pacingShared();
-          ps.lock.load(std::memory_order_relaxed) && frameSpeed == 1.0) {
+          ps.lock.load(std::memory_order_relaxed) && frameSpeed == 1.0 &&
+          !g_pal50.load(std::memory_order_relaxed)) { // the lock follows 60 Hz periods
         const int64_t slotP = std::clamp<int64_t>(
             ps.slotPeriodNs.load(std::memory_order_relaxed), 16583000, 16750000);
         const int64_t pNs = duration_cast<nanoseconds>(period).count();
@@ -6275,13 +6307,13 @@ int main(int argc, char *argv[]) {
     // Lockstep keeps one deterministic CD tick per VBlank; otherwise the
     // drive gets the guest time since its last slice (see cdSlice above).
     if (step)
-      cdromCtrl.tick(CYCLES_PER_FRAME);
+      cdromCtrl.tick(cyclesPerFrame());
     else
       cdSlice();
 
     // Finish the frame's scanlines (register reads may already have ticked
     // some: see the line clock below) and start the next frame's clock.
-    const uint32_t timerIrqs = timers.endFrame(SCANLINES_PER_FRAME, CYCLES_PER_SCANLINE);
+    const uint32_t timerIrqs = timers.endFrame(linesPerFrame(), CYCLES_PER_SCANLINE);
     if (timerIrqs & ps1::IRQ_TMR0)
       irqCtrl.raiseInterrupt(ps1::IRQ_TMR0);
     if (timerIrqs & ps1::IRQ_TMR1)
