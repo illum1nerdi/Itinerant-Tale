@@ -39,12 +39,28 @@
 
 # [groups.<feature>]: a feature's many USA addresses in bulk, by module:
 #   code = { MENU7 = [0x80106E70, ...] }, data = { MENU7 = [0x8010AE40, ...] }
+#   (func: a function entry, matched from its first words; code: any instruction)
 # Each is ported as "<MODULE>:0x<usa>"; the runtime looks it up with
 # ps1::release::at("<MODULE>", 0x<usa>) (0 when it didn't port: the feature
 # must then stay off on that release).
+
+[groups.chest]
+# vs_chest.cpp and vs_listpage.cpp (the L2/R2 list paging).
+func = { BOOT = [0x80043E3C], BATTLE = [0x800C02D8, 0x800CCC1C, 0x800C8E04, 0x800C8E5C, 0x800C02E0, 0x800C6828, 0x800743E0, 0x800C8E48, 0x800C02F8], MAINMENU = [0x800FBD80, 0x800FFB68, 0x800FFA88, 0x80100814, 0x800FA8E0, 0x800FFC68, 0x80100344, 0x801008F0], MENU7 = [0x801043C4, 0x801037E8], MENUD = [0x801037D8] }
+data = { BOOT = [0x80060020, 0x8006169D, 0x8005E1D0, 0x8005E238, 0x8005DFDC], BATTLE = [0x800F51C0, 0x800F4EA0, 0x800EB7B4, 0x800F4EE8, 0x800F1910, 0x800F196C, 0x800F1A48], MAINMENU = [0x80102578, 0x8010245C, 0x801023D0, 0x801023D4, 0x801022E3, 0x801023D8, 0x801023DD, 0x801023DE, 0x801023DF, 0x801023E0], MENU7 = [0x8010ADF0, 0x8010AE40, 0x8010A9D8], MENUD = [0x80109A7A, 0x80109A70, 0x80109A68, 0x80109A69] }
+
+# Addresses checked by hand where the signature match fails though the code is
+# the same (tools/port_release.py [manual.<serial>]).
+[manual.SLPS-02377]
+# packageGameSaveData: the same function, one more saved register (the prologue
+# and the calls after it agree), at the USA address.
+"vs_chest_package" = 0x801037E8
+"MENU7:0x801037E8" = 0x801037E8
+# subMenuRowX: the byte after subMenuPage; its neighbours moved +0x74 here.
+"MAINMENU:0x801023DF" = 0x80102453
 
 [hooks]
 # Entry hooks whose C++ bodies use no USA address except through the names
 # above. Every other hook in configs/entry_hooks.txt is USA-only: it is never
 # written to another release's metadata and psyq_entry_hook refuses it there.
-portable = ["libpad_PadInitDirect", "vs_pad_read", "vs_title_menu"]
+portable = ["libpad_PadInitDirect", "vs_pad_read", "vs_title_menu", "vs_chest_menu", "vs_chest_debug", "vs_chest_transfer", "vs_chest_total", "vs_chest_package", "vs_chest_rows", "vs_list_page"]

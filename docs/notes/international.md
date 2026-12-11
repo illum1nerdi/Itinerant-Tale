@@ -362,5 +362,14 @@ Items 1–6 need no new discs and can start now.
 - **Feature address groups:** `[groups.<feature>]` in
   `configs/release_addresses.toml` ports a feature's USA addresses in bulk;
   the runtime reads them with `ps1::release::at(module, usa)`.
+- **Storage chest and list paging (2026-12-10):** run on EU, FR, DE and JP (`[groups.chest]`;
+  chest-* checkpoints pass on EU and JP). If any address a chest hook needs does not port,
+  every chest hook does nothing on that release. Card files are `BE<serial>VAG<n>` on
+  PAL discs and `BISLPSP02377VAG<n>` on JP. The 50-slot list and the forest/warp/
+  action/widescreen per-frame hooks stay base-release only. The chest draws its own
+  labels in the small raw (ASCII) font, which looks right on JP; the only game-encoded
+  string it uses is the disc's own "Container" text. `[manual.<serial>]` in
+  release_addresses.toml holds addresses checked by hand (JP packageGameSaveData,
+  which differs from USA only in register allocation).
 - **Not yet:** the US-only extras (chest, save list, forest map, warp, debug
   tools) on the other releases (in progress), and the PAL60 timer patches.

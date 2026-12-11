@@ -43,6 +43,7 @@
 #include "runtime/psyq/psyq_state.h"
 #include "runtime/psyq/vs_guest.h"
 #include "runtime/psyq/vs_savelist.h"
+#include "runtime/release.h"
 #include "runtime/ui/strings.h"
 
 #include <fmt/format.h>
@@ -65,35 +66,35 @@ namespace {
 using namespace guest;
 
 // --- Game addresses (USA). MENU7 lives at 0x80102800. -----------------------
-constexpr uint32_t kSettings = 0x80060020;        // vs_main_settings (0x20 bytes)
-constexpr uint32_t kDoorEntered = 0x8006169D;     // vs_main_stateFlags.doorEntered
-constexpr uint32_t kMenuState = 0x800F51C0;       // vs_battle_menuState.currentMenu
-constexpr uint32_t kMenuReturn = 0x800F51C1;      //   .returnState
-constexpr uint32_t kContainerFlags = 0x800F4EA0;  // 0x400: menu 7 is the container
-constexpr uint32_t kEmptyBackup = 0x80102578;     // vs_mainMenu_containerEmptyBackup
-constexpr uint32_t kInvStorage = 0x8010245C;      // vs_menu_inventoryStorage (ptr)
+uint32_t kSettings = 0x80060020;        // vs_main_settings (0x20 bytes)
+uint32_t kDoorEntered = 0x8006169D;     // vs_main_stateFlags.doorEntered
+uint32_t kMenuState = 0x800F51C0;       // vs_battle_menuState.currentMenu
+uint32_t kMenuReturn = 0x800F51C1;           //   .returnState (kMenuState + 1)
+uint32_t kContainerFlags = 0x800F4EA0;  // 0x400: menu 7 is the container
+uint32_t kEmptyBackup = 0x80102578;     // vs_mainMenu_containerEmptyBackup
+uint32_t kInvStorage = 0x8010245C;      // vs_menu_inventoryStorage (ptr)
 constexpr uint32_t kInvStorageSize = 0x14730;
-constexpr uint32_t kMcImageBuf = 0x8010ADF0;      // MENU7 mcImageBuf (ptr)
-constexpr uint32_t kSaveSlotInfo = 0x8010AE40;    // MENU7 saveSlotInfo (ptr)
-constexpr uint32_t kContainerText = 0x8010A9D8;   // MENU7 "Container" string
+uint32_t kMcImageBuf = 0x8010ADF0;      // MENU7 mcImageBuf (ptr)
+uint32_t kSaveSlotInfo = 0x8010AE40;    // MENU7 saveSlotInfo (ptr)
+uint32_t kContainerText = 0x8010A9D8;   // MENU7 "Container" string
 
-constexpr uint32_t fnPlaySfx10 = 0x800C02D8;
-constexpr uint32_t fnAllocHeapR = 0x80043E3C;
-constexpr uint32_t fnMemzero = 0x800CCC1C;
-constexpr uint32_t fnPopulateBaseStats = 0x800FBD80;
-constexpr uint32_t fnInitInfoTextBox = 0x800C8E04;
-constexpr uint32_t fnInitMemcard = 0x801043C4;
-constexpr uint32_t fnBackgroundFade = 0x800FFB68;
-constexpr uint32_t fnSetMenuCommand = 0x800FFA88;
-constexpr uint32_t fnSetMenuItem = 0x800C8E5C;
-constexpr uint32_t fnPackageGameSaveData = 0x801037E8;
+uint32_t fnPlaySfx10 = 0x800C02D8;
+uint32_t fnAllocHeapR = 0x80043E3C;
+uint32_t fnMemzero = 0x800CCC1C;
+uint32_t fnPopulateBaseStats = 0x800FBD80;
+uint32_t fnInitInfoTextBox = 0x800C8E04;
+uint32_t fnInitMemcard = 0x801043C4;
+uint32_t fnBackgroundFade = 0x800FFB68;
+uint32_t fnSetMenuCommand = 0x800FFA88;
+uint32_t fnSetMenuItem = 0x800C8E5C;
+uint32_t fnPackageGameSaveData = 0x801037E8;
 // Test aid only (PS1_DEBUG_CHEST).
-constexpr uint32_t fnExamine = 0x800743E0;      // BATTLE: open the examined object
-constexpr uint32_t kExamineObject = 0x800F1910; // D_800F1910.unk0
-constexpr uint32_t kBattleMode = 0x800F196C;    // D_800F196C: 1 = free to move, 9 = examining
-constexpr uint32_t kZndCdFile = 0x800F18A0;     // zoneContext.zndCdFile (loading)
-constexpr uint32_t kMpdCdFile = 0x800F18D8;     // zoneContext.mpdCdFile (loading)
-constexpr uint32_t kTransition = 0x800F1A48;    // vs_battle_screenTransitionStep
+uint32_t fnExamine = 0x800743E0;      // BATTLE: open the examined object
+uint32_t kExamineObject = 0x800F1910; // D_800F1910.unk0
+uint32_t kBattleMode = 0x800F196C;    // D_800F196C: 1 = free to move, 9 = examining
+uint32_t kZndCdFile = 0x800F18A0;     // zoneContext.zndCdFile (loading)
+uint32_t kMpdCdFile = 0x800F18D8;     // zoneContext.mpdCdFile (loading)
+uint32_t kTransition = 0x800F1A48;    // vs_battle_screenTransitionStep
 constexpr int kDebugSettleFrames = 30;          // field idle this long before a debug open
 constexpr uint32_t kFakeObject = 0x8000FF00;
 
@@ -165,13 +166,29 @@ struct SaveRef {
   int file = 0; // 1..5 ("BASLUS-01040VAG<file>")
 };
 
-std::string saveName(int file) { return fmt::format("BASLUS-01040VAG{}", file); }
+// The card file name's prefix, as the release's own game writes it: region
+// letter + serial ("BASLUS-01040", "BESLES-02754", ...). The Japanese disc
+// writes "BISLPSP02377".
+std::string savePrefix() {
+  const auto &rel = release::current();
+  if (rel.base)
+    return "BASLUS-01040";
+  if (rel.id == "jp")
+    return "BISLPSP02377";
+  return "BE" + rel.serial;
+}
+
+std::string saveName(int file) { return fmt::format("{}VAG{}", savePrefix(), file); }
+
+// The 50-slot save list (vs_savelist.cpp) exists on the base release only;
+// elsewhere the game's own two card slots are all there is.
+bool listOn() { return release::isBase() && savelist::on(); }
 
 input::MemoryCard *card(recomp_context *ctx, int slot) {
   input::InputController *in = ctx->mem->input();
   if (!in)
     return nullptr;
-  if (savelist::on())
+  if (listOn())
     return savelist::mount(in, slot);
   input::MemoryCard &c = in->getMemoryCard(slot);
   return c.isPresent() ? &c : nullptr;
@@ -234,7 +251,7 @@ bool matches(const std::array<uint8_t, kInfoSize> &info, const Identity &id) {
 // findCurrentSave: card 1, then card 2 (with the 50-slot list: every card file).
 std::optional<SaveRef> findCurrentSave(recomp_context *ctx) {
   const Identity id = settingsIdentity(ctx);
-  for (int slot = 0; slot < (savelist::on() ? savelist::kCards : 2); ++slot) {
+  for (int slot = 0; slot < (listOn() ? savelist::kCards : 2); ++slot) {
     const input::MemoryCard *c = card(ctx, slot);
     if (!c)
       continue;
@@ -350,33 +367,132 @@ std::string describe(const uint8_t *container) {
 // chest screen), so switching back to Modern finds it again.
 constexpr uint32_t kStorageChest = 0xC430;              // vs_InventoryStorage.unkC430
 constexpr uint32_t kChestHalf = kContainerSize + 0x580; // vs_Container: data + indices
-constexpr uint32_t kViewInventory = 0x80109A7A;         // MENUD D_80109A7A: list shows inventory
-constexpr uint32_t kPickerState = 0x80109A70;           // MENUD func_801089BC state (3: idle)
-constexpr uint32_t kButtonsPressed = 0x8005E1D0;        // vs_main_buttonsPressed.all
-constexpr uint32_t kButtonsState = 0x8005E238;          // vs_main_buttonsState
-constexpr uint32_t kButtonRepeat = 0x8005DFDC;          // vs_main_buttonRepeat
+uint32_t kViewInventory = 0x80109A7A;         // MENUD D_80109A7A: list shows inventory
+uint32_t kPickerState = 0x80109A70;           // MENUD func_801089BC state (3: idle)
+uint32_t kButtonsPressed = 0x8005E1D0;        // vs_main_buttonsPressed.all
+uint32_t kButtonsState = 0x8005E238;          // vs_main_buttonsState
+uint32_t kButtonRepeat = 0x8005DFDC;          // vs_main_buttonRepeat
 constexpr uint32_t PADL1 = 1 << 2, PADR1 = 1 << 3;
 // MENUD func_80107490 (a REMOVE/STORE item list) and its statics.
-constexpr uint32_t kListState = 0x80109A68;  // D_80109A68 (2: the list is up, 3: rebuild it)
-constexpr uint32_t kListEmpty = 0x80109A69;  // D_80109A69: the category has no rows
+uint32_t kListState = 0x80109A68;  // D_80109A68 (2: the list is up, 3: rebuild it)
+uint32_t kListEmpty = 0x80109A69;  // D_80109A69: the category has no rows
 constexpr uint32_t kToTransfer = 0xC3B0;     // vs_InventoryStorage.itemsToTransfer[64]
 // MAINMENU's item list (vs_mainMenu_renderItemsList) and its statics.
-constexpr uint32_t kItemsListRow = 0x801023D0; // vs_mainMenu_itemsListRow (17: taking input)
-constexpr uint32_t kItemsText = 0x801023D4;    // itemsText: non-zero while a list is up
-constexpr uint32_t kCursorMemories = 0x800F4EE8; // D_800F4EE8.cursorMemories[id * 2 + {0,1}]
-constexpr uint32_t fnStoreCursor = 0x80100814;   // vs_mainMenu_storeCursor
-constexpr uint32_t fnClearMenuExcept = 0x800FA8E0;
-constexpr uint32_t fnPlayInvalidSfx = 0x800C02E0;
+uint32_t kItemsListRow = 0x801023D0; // vs_mainMenu_itemsListRow (17: taking input)
+uint32_t kItemsText = 0x801023D4;    // itemsText: non-zero while a list is up
+uint32_t kCursorMemories = 0x800F4EE8; // D_800F4EE8.cursorMemories[id * 2 + {0,1}]
+uint32_t fnStoreCursor = 0x80100814;   // vs_mainMenu_storeCursor
+uint32_t fnClearMenuExcept = 0x800FA8E0;
+uint32_t fnPlayInvalidSfx = 0x800C02E0;
 // MAINMENU renderMenuCommand: the "MENU" title at the top right.
-constexpr uint32_t kMenuCommandNext = 0x801022E3; // menuActionNext (2: "MENU")
+uint32_t kMenuCommandNext = 0x801022E3; // menuActionNext (2: "MENU")
 // The chest label goes where "MENU" was: right-aligned to x 312, y 8-18.
 constexpr int kLabelRight = 312, kLabelY = 8;
-constexpr uint32_t fnDefragment = 0x801037D8; // MENUD defragmentContainerItems
-constexpr uint32_t fnRenderText = 0x800C6828; // BATTLE vs_battle_renderTextRaw
-constexpr uint32_t fnRenderButton = 0x800FFC68;           // MAINMENU vs_mainmenu_renderButton
-constexpr uint32_t fnRenderButtonBackground = 0x80100344; // MAINMENU ..._renderButtonBackground
+uint32_t fnDefragment = 0x801037D8; // MENUD defragmentContainerItems
+uint32_t fnRenderText = 0x800C6828; // BATTLE vs_battle_renderTextRaw
+uint32_t fnRenderButton = 0x800FFC68;           // MAINMENU vs_mainmenu_renderButton
+uint32_t fnRenderButtonBackground = 0x80100344; // MAINMENU ..._renderButtonBackground
 constexpr uint32_t kButtonL1 = 4;                         // vs_mainMenu_buttonIDs
-constexpr uint32_t kGlyphWidths = 0x800EB7B4; // BATTLE D_800EB7B4: 4-bit widths from ' '
+uint32_t kGlyphWidths = 0x800EB7B4; // BATTLE D_800EB7B4: 4-bit widths from ' '
+// --- Per-release addresses (docs/notes/international.md). --------------------
+// The variables above hold the USA values. On another release each one is
+// looked up in [groups.chest] of configs/release_addresses.toml (ported to
+// generated/<serial>.toml by tools/port_release.py). If any didn't port,
+// every chest hook does nothing on that release: a USA address is never used
+// on another disc.
+struct Bind {
+  uint32_t *var;
+  const char *module;
+};
+const Bind kCoreBinds[] = {
+    {&kSettings, "BOOT"},
+    {&kDoorEntered, "BOOT"},
+    {&kButtonsPressed, "BOOT"},
+    {&kButtonsState, "BOOT"},
+    {&kButtonRepeat, "BOOT"},
+    {&fnAllocHeapR, "BOOT"},
+    {&kMenuState, "BATTLE"},
+    {&kContainerFlags, "BATTLE"},
+    {&fnPlaySfx10, "BATTLE"},
+    {&fnMemzero, "BATTLE"},
+    {&fnInitInfoTextBox, "BATTLE"},
+    {&fnSetMenuItem, "BATTLE"},
+    {&fnPlayInvalidSfx, "BATTLE"},
+    {&fnRenderText, "BATTLE"},
+    {&kGlyphWidths, "BATTLE"},
+    {&kCursorMemories, "BATTLE"},
+    {&fnPopulateBaseStats, "MAINMENU"},
+    {&fnBackgroundFade, "MAINMENU"},
+    {&fnSetMenuCommand, "MAINMENU"},
+    {&kEmptyBackup, "MAINMENU"},
+    {&kInvStorage, "MAINMENU"},
+    {&kItemsListRow, "MAINMENU"},
+    {&kItemsText, "MAINMENU"},
+    {&kMenuCommandNext, "MAINMENU"},
+    {&fnStoreCursor, "MAINMENU"},
+    {&fnClearMenuExcept, "MAINMENU"},
+    {&fnRenderButton, "MAINMENU"},
+    {&fnRenderButtonBackground, "MAINMENU"},
+    {&fnInitMemcard, "MENU7"},
+    {&fnPackageGameSaveData, "MENU7"},
+    {&kMcImageBuf, "MENU7"},
+    {&kSaveSlotInfo, "MENU7"},
+    {&kContainerText, "MENU7"},
+    {&kViewInventory, "MENUD"},
+    {&kPickerState, "MENUD"},
+    {&kListState, "MENUD"},
+    {&kListEmpty, "MENUD"},
+    {&fnDefragment, "MENUD"},
+};
+const Bind kDebugBinds[] = {
+    {&fnExamine, "BATTLE"},
+    {&kExamineObject, "BATTLE"},
+    {&kBattleMode, "BATTLE"},
+    {&kTransition, "BATTLE"},
+};
+
+template <size_t N> bool bindAll(const Bind (&binds)[N], const char *what) {
+  if (release::isBase())
+    return true;
+  uint32_t out[N];
+  for (size_t i = 0; i < N; ++i) {
+    out[i] = release::at(binds[i].module, *binds[i].var);
+    if (!out[i]) {
+      fmt::print(stderr, "[chest] {} off on {}: {} 0x{:08X} did not port\n", what,
+                 release::current().serial, binds[i].module, *binds[i].var);
+      return false;
+    }
+  }
+  for (size_t i = 0; i < N; ++i)
+    *binds[i].var = out[i];
+  return true;
+}
+
+// Resolved once, at the first hook call (the release is chosen before that).
+bool chestReady() {
+  static const bool ok = [] {
+    const bool r = bindAll(kCoreBinds, "chest");
+    if (r && !release::isBase())
+      kMenuReturn = kMenuState + 1;
+    return r;
+  }();
+  return ok;
+}
+bool debugReady() {
+  static const bool ok = [] {
+    if (!chestReady() || !bindAll(kDebugBinds, "chest debug aid"))
+      return false;
+    // zoneContext starts at vs.zone_id (USA 0x800F1880); the CD file words are in it.
+    const uint32_t zone = release::addr("vs.zone_id", 0x800F1880);
+    if (!zone)
+      return false;
+    kZndCdFile = zone + 0x20;
+    kMpdCdFile = zone + 0x58;
+    return true;
+  }();
+  return ok;
+}
+
 // Chest capacities by item category (weapon, blade, grip, shield, armour, gem,
 // misc: MENUD containerItemCapacities) and their vs_ContainerData section.
 constexpr uint32_t kCaps[7] = {32, 64, 64, 32, 64, 192, 256};
@@ -548,10 +664,10 @@ bool writeSidecar(recomp_context *ctx, const SaveRef &ref, const Identity &id,
 // then, so a crash before the next field frame can't strand it.
 uint8_t *g_ram = nullptr; // guest RAM, for the rename observer
 void onCardRename(const input::MemoryCard &c, const std::string &name) {
-  const std::string prefix = saveName(0).substr(0, 15);
-  if (!g_pending || !g_ram || name.size() != 16 || name.rfind(prefix, 0) != 0)
+  const std::string prefix = savePrefix() + "VAG";
+  if (!g_pending || !g_ram || name.size() != prefix.size() + 1 || name.rfind(prefix, 0) != 0)
     return;
-  const int file = name[15] - '0';
+  const int file = name[prefix.size()] - '0';
   if (file < 1 || file > 5)
     return;
   const uint8_t *settings = g_ram + (kSettings & 0x1FFFFF);
@@ -571,7 +687,7 @@ void onCardRename(const input::MemoryCard &c, const std::string &name) {
 
 // findCurrentSave, leaving the 50-slot list's mounted card file as it was.
 std::optional<SaveRef> findCurrentSaveKeepMount(recomp_context *ctx) {
-  const int mounted = savelist::on() ? savelist::mounted() : -1;
+  const int mounted = listOn() ? savelist::mounted() : -1;
   const auto ref = findCurrentSave(ctx);
   if (mounted >= 0 && ctx->mem->input() && savelist::mounted() != mounted)
     savelist::mount(ctx->mem->input(), mounted);
@@ -796,7 +912,7 @@ void listSwitch(recomp_context *ctx, uint8_t state, uint32_t now) {
 
 // The hook on vs_menuD_exec (MENUD 0x80108C6C), the transfer screen.
 void hook_chest_transfer(recomp_context *ctx) {
-  if (!recomp_flag("instantchest") || !(rd32(ctx, kContainerFlags) & 0x400))
+  if (!chestReady() || !recomp_flag("instantchest") || !(rd32(ctx, kContainerFlags) & 0x400))
     return;
   const uint8_t state = rd8(ctx, ctx->r[4]);
   const uint32_t now = psyq_state().vsyncCounter.load(std::memory_order_relaxed);
@@ -862,7 +978,7 @@ void hook_chest_transfer(recomp_context *ctx) {
 // it restores goes to the last row if the new list is shorter (the game would
 // put it back on the first).
 void hook_chest_rows(recomp_context *ctx) {
-  if (!g_clampRows)
+  if (!g_clampRows || !chestReady())
     return;
   g_clampRows = false;
   const int rows = static_cast<int>(ctx->r[4]);
@@ -882,7 +998,7 @@ void hook_chest_rows(recomp_context *ctx) {
 // draws "count/capacity": with Modern limits the chest's totals count both
 // halves against the doubled limit. Changes the arguments.
 void hook_chest_total(recomp_context *ctx) {
-  if (!g_session || !modern())
+  if (!g_session || !modern() || !chestReady())
     return;
   const uint32_t cap = ctx->r[4], xy = ctx->r[5];
   const int x = static_cast<int16_t>(xy & 0xFFFF), y = static_cast<int16_t>(xy >> 16);
@@ -900,7 +1016,10 @@ void hook_chest_total(recomp_context *ctx) {
 // The hook on packageGameSaveData (MENU7 0x801037E8): every save, from any
 // menu. The settings still name the current save; the new one gets B.
 void hook_chest_package(recomp_context *ctx) {
-  vs_forest_on_save(ctx); // the forest map's record goes with the save too
+  if (release::isBase())
+    vs_forest_on_save(ctx); // the forest map's record goes with the save too
+  if (!chestReady())
+    return;
   g_ram = ram(ctx);
   const Identity cur = settingsIdentity(ctx);
   if (!g_b.known || !sameSave(g_b.id, cur) || cur.slotState < 3)
@@ -913,7 +1032,7 @@ void hook_chest_package(recomp_context *ctx) {
 
 // --- The hook on vs_menu7_saveContainerMenu (MENU7 0x80109778). -----------
 void hook_chest_menu(recomp_context *ctx) {
-  if (!recomp_flag("instantchest") || !(rd32(ctx, kContainerFlags) & 0x400))
+  if (!chestReady() || !recomp_flag("instantchest") || !(rd32(ctx, kContainerFlags) & 0x400))
     return;
   const uint32_t statePtr = ctx->r[4];
   const uint8_t state = rd8(ctx, statePtr);
@@ -1005,10 +1124,15 @@ void hook_chest_menu(recomp_context *ctx) {
 // PS1_DEBUG_CHEST=<vsync>: once the field is idle (no menu, no load) after
 // that VBlank, open a chest where Ashley stands (what a save point's chest does). Test aid.
 void hook_chest_debug(recomp_context *ctx) {
-  vs_warp_frame(ctx);   // PS1_WARP (vs_warp.cpp)
-  vs_actions_frame(ctx); // PS1_DEBUG_ACTIONS (vs_actions.cpp)
-  vs_forest_frame(ctx); // the Snowfly Forest map's record (vs_forestmap.cpp)
-  vs_widescreen_frame(ctx); // 4:3 cutscenes (vs_widescreen.cpp)
+  // These features hold USA addresses only: not on another release.
+  if (release::isBase()) {
+    vs_warp_frame(ctx);   // PS1_WARP (vs_warp.cpp)
+    vs_actions_frame(ctx); // PS1_DEBUG_ACTIONS (vs_actions.cpp)
+    vs_forest_frame(ctx); // the Snowfly Forest map's record (vs_forestmap.cpp)
+    vs_widescreen_frame(ctx); // 4:3 cutscenes (vs_widescreen.cpp)
+  }
+  if (!chestReady())
+    return;
   const uint32_t now = psyq_state().vsyncCounter.load(std::memory_order_relaxed);
   // Also the field's per-frame point for the Modern chest's second half:
   // close the transfer session, and carry B after a save / pick it up after
@@ -1021,7 +1145,7 @@ void hook_chest_debug(recomp_context *ctx) {
       syncHalfB(ctx, false);
     }
   }
-  if (g_debugOpenAt.empty())
+  if (g_debugOpenAt.empty() || !debugReady())
     return;
   // Only once the field is up and idle (as vs_warp.cpp's fieldIdle): Ashley
   // free to move, no menu, no screen transition, no zone/room file loading,
