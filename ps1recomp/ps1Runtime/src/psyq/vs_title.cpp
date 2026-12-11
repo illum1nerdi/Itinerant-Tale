@@ -49,7 +49,8 @@
 // drawAndSyncTitleMenu), and keeps the game's menuItem register ($s2) at the
 // slot the selection means, so Cross/Start on NEW GAME and CONTINUE
 // are the game's own code.
-// Only the base release (USA); elsewhere the hint stays.
+// Other releases: the addresses come from configs/release_addresses.toml
+// ([groups.title]); a part that did not port stays off with one log line.
 
 #include "runtime/cpu_context.h"
 #include "runtime/psyq/psyq_registry.h"
@@ -81,11 +82,57 @@ uint32_t vsyncNow() {
   return ps1::psyq::psyq_state().vsyncCounter.load(std::memory_order_relaxed);
 }
 
-// vs_main_settings (0x80060020): monoSound at +10, vibrationOn at +11; the
-// game's own setMonoSound, vibrationOnEffect and Sound_SetCdMixVolume.
-constexpr uint32_t kMonoSound = 0x8006002A, kVibrationOn = 0x8006002B;
-constexpr uint32_t kFnSetMono = 0x800468BC, kFnVibrationOnEffect = 0x800438C8;
-constexpr uint32_t kFnSetCdMixVolume = 0x80013230;
+// This release's addresses (USA's, ported by tools/port_release.py:
+// configs/release_addresses.toml [groups.title]); a part that didn't port is 0
+// and stays off. Resolved at each hook entry (cheap lookups).
+struct Addrs {
+  // vs_main_settings (0x80060020): monoSound at +10, vibrationOn at +11; the
+  // game's own setMonoSound, vibrationOnEffect and Sound_SetCdMixVolume.
+  uint32_t monoSound = 0, vibrationOn = 0;
+  uint32_t fnSetMono = 0, fnVibrationOnEffect = 0, fnSetCdMixVolume = 0;
+  // The SETTINGS entry: the wheel loop's VSync(-1) return and the two words
+  // around it proving TITLE is resident, the pad word, the slot array, the
+  // sfx and drawAndSync functions, titleData.c's six tables.
+  uint32_t wheelVsyncRa = 0, sigAddrA = 0, sigAddrB = 0, sigWordA = 0, sigWordB = 0;
+  uint32_t buttons = 0, states = 0, fnChangeSfx = 0, fnSelectSfx = 0, fnDrawSync = 0;
+  uint32_t tables[6] = {};
+  bool flagsOk = false; // the sound/vibration flags and their calls are known
+  bool entryOk = false; // the SETTINGS entry's addresses are all known
+};
+Addrs A;
+
+void resolve() {
+  using ps1::release::at;
+  Addrs a;
+  const uint32_t settings = at("BOOT", 0x80060020);
+  a.monoSound = settings ? settings + 10 : 0;
+  a.vibrationOn = settings ? settings + 11 : 0;
+  a.fnSetMono = at("BOOT", 0x800468BC);
+  a.fnVibrationOnEffect = at("BOOT", 0x800438C8);
+  a.fnSetCdMixVolume = at("BOOT", 0x80013230);
+  a.flagsOk = a.monoSound && a.fnSetMono && a.fnVibrationOnEffect && a.fnSetCdMixVolume;
+  a.sigAddrA = ps1::release::addr("vs.title_sig_a", 0x80071514);
+  a.sigAddrB = ps1::release::addr("vs.title_sig_b", 0x8007151C);
+  a.sigWordA = ps1::release::addr("vs.title_sig_a.value", 0x0C007DB1); // jal VSync
+  a.sigWordB = ps1::release::addr("vs.title_sig_b.value", 0x8FC3EA88); // lw v1,-5496(fp)
+  a.wheelVsyncRa = a.sigAddrB;
+  a.buttons = at("BOOT", 0x8005E238); // vs_main_buttonsState
+  a.states = at("TITLE", 0x800EFDF8); // menuItemStates[10], 8 bytes each
+  a.fnChangeSfx = at("TITLE", 0x80068A68);  // playMenuChangeSfx
+  a.fnSelectSfx = at("TITLE", 0x80068A8C);  // playMenuSelectSfx
+  a.fnDrawSync = at("TITLE", 0x80070A58);   // drawAndSyncTitleMenu
+  static const uint32_t usTables[6] = {0x80074B34, 0x80074B5C, 0x80074B84,
+                                       0x80074BAC, 0x80074BD4, 0x80074BFC};
+  bool ok = a.sigAddrA && a.sigAddrB && a.sigWordA && a.sigWordB && a.buttons && a.states &&
+            a.fnChangeSfx && a.fnSelectSfx && a.fnDrawSync;
+  for (int i = 0; i < 6; ++i) {
+    a.tables[i] = at("TITLE", usTables[i]);
+    ok = ok && a.tables[i] != 0;
+  }
+  a.entryOk = ok;
+  A = a;
+}
+
 uint8_t *g_ram = nullptr; // guest RAM, seen at the wheel's hooks
 
 // Runs the host's Settings menu with the game paused, then makes the game
@@ -93,19 +140,20 @@ uint8_t *g_ram = nullptr; // guest RAM, seen at the wheel's hooks
 // speaker mode lives in the SPU's setup: the game's own setMonoSound).
 void runSettings(recomp_context *ctx) {
   using namespace ps1::psyq::guest;
-  // The flags and the guest calls are the USA build's addresses; elsewhere
-  // (this hook is portable) only the pause handler runs.
-  const bool base = ps1::release::isBase();
-  const uint8_t vib = base ? rd8(ctx, kVibrationOn) : 0;
+  // The flags and the guest calls are this release's ported addresses; where
+  // they didn't port only the pause handler runs.
+  resolve();
+  const bool ok = A.flagsOk;
+  const uint8_t vib = ok ? rd8(ctx, A.vibrationOn) : 0;
   if (g_pauseHandler)
     g_pauseHandler();
-  if (!base)
+  if (!ok)
     return;
-  const uint8_t mono = rd8(ctx, kMonoSound), vib2 = rd8(ctx, kVibrationOn);
-  callGuest(ctx, kFnSetMono, mono);
-  callGuest(ctx, kFnSetCdMixVolume, 0x7F);
+  const uint8_t mono = rd8(ctx, A.monoSound), vib2 = rd8(ctx, A.vibrationOn);
+  callGuest(ctx, A.fnSetMono, mono);
+  callGuest(ctx, A.fnSetCdMixVolume, 0x7F);
   if (vib2 != 0 && vib == 0)
-    callGuest(ctx, kFnVibrationOnEffect, 0); // the pad's confirming buzz
+    callGuest(ctx, A.fnVibrationOnEffect, 0); // the pad's confirming buzz
 }
 
 void hook_title_menu(recomp_context *ctx) {
@@ -125,19 +173,7 @@ void hook_title_menu(recomp_context *ctx) {
 
 // ---- the SETTINGS entry ----------------------------------------------------
 
-// TITLE (USA) addresses. The wheel loop's VSync(-1) after the pad read, and
-// the words around it that prove TITLE is the resident code.
-constexpr uint32_t kWheelVsyncRa = 0x8007151C;
-constexpr uint32_t kSigAddrA = 0x80071514, kSigWordA = 0x0C007DB1; // jal VSync
-constexpr uint32_t kSigAddrB = 0x8007151C, kSigWordB = 0x8FC3EA88; // lw v1,-5496(fp)
-constexpr uint32_t kButtons = 0x8005E238;          // vs_main_buttonsState
-constexpr uint32_t kStates = 0x800EFDF8;           // menuItemStates[10], 8 bytes each
-constexpr uint32_t kFnChangeSfx = 0x80068A68;      // playMenuChangeSfx
-constexpr uint32_t kFnSelectSfx = 0x80068A8C;      // playMenuSelectSfx
-constexpr uint32_t kFnDrawSync = 0x80070A58;       // drawAndSyncTitleMenu
-// titleData.c's tables, 10 words each, in this order.
-constexpr uint32_t kTables[6] = {0x80074B34, 0x80074B5C, 0x80074B84,
-                                 0x80074BAC, 0x80074BD4, 0x80074BFC};
+// titleData.c's tables (A.tables), 10 words each, in this order.
 enum Table { kTextUvs, kTextTpages, kOutUvs, kOutTpages, kOutWhs, kOutXys };
 constexpr uint32_t kTextUvs0 = 0x601EE080, kTextUvs8 = 0x621EE080;
 
@@ -178,7 +214,7 @@ bool quietActive(uint32_t quietUntil, uint32_t now) {
 
 int ringAt(int i) { return kRing[((i % kRingN) + kRingN) % kRingN]; }
 
-uint32_t stateAddr(int slot, int field) { return kStates + slot * 8 + field; }
+uint32_t stateAddr(int slot, int field) { return A.states + slot * 8 + field; }
 
 // The game's setMenuItemFadeIn(slot, pos): the slot appears at `pos`.
 void fadeIn(recomp_context *ctx, int slot, uint8_t pos) {
@@ -245,8 +281,8 @@ constexpr uint32_t withClut(uint32_t uv, int slot) {
 // of TITLE, whose data the game restores).
 bool tablesDone(recomp_context *ctx) {
   using namespace ps1::psyq::guest;
-  return rd32(ctx, kTables[kTextUvs] + 2 * 4) == withClut(kTextUvs8, 2) &&
-         rd32(ctx, kTables[kTextUvs] + 3 * 4) == withClut(kTextUvs8, 3);
+  return rd32(ctx, A.tables[kTextUvs] + 2 * 4) == withClut(kTextUvs8, 2) &&
+         rd32(ctx, A.tables[kTextUvs] + 3 * 4) == withClut(kTextUvs8, 3);
 }
 
 uint16_t g_words[32 * 32]; // the composed label, as written to VRAM (800,480)
@@ -270,8 +306,8 @@ bool buildEntry(recomp_context *ctx) {
   using namespace ps1::psyq::guest;
   if (!g_vramRead || !g_vramWrite)
     return false;
-  if (rd32(ctx, kTables[kTextUvs]) != kTextUvs0 ||
-      (rd32(ctx, kTables[kTextUvs] + 8 * 4) != kTextUvs8 && !tablesDone(ctx)))
+  if (rd32(ctx, A.tables[kTextUvs]) != kTextUvs0 ||
+      (rd32(ctx, A.tables[kTextUvs] + 8 * 4) != kTextUvs8 && !tablesDone(ctx)))
     return false; // not the table we know
   static uint8_t nw[128 * 32], co[128 * 32], so[128 * 32], out[128 * 32];
   const uint16_t *vram = g_vramRead();
@@ -295,17 +331,17 @@ bool buildEntry(recomp_context *ctx) {
   // then slot 8 copies CONTINUE (1) and slot 9 NEW GAME (0).
   if (!tablesDone(ctx)) {
     for (int slot : {2, 3}) {
-      wr32(ctx, kTables[kTextUvs] + slot * 4, withClut(kTextUvs8, slot));
-      wr32(ctx, kTables[kTextTpages] + slot * 4, rd32(ctx, kTables[kTextTpages] + 8 * 4));
+      wr32(ctx, A.tables[kTextUvs] + slot * 4, withClut(kTextUvs8, slot));
+      wr32(ctx, A.tables[kTextTpages] + slot * 4, rd32(ctx, A.tables[kTextTpages] + 8 * 4));
     }
     for (Table t : {kOutUvs, kOutTpages, kOutWhs, kOutXys})
-      wr32(ctx, kTables[t] + 3 * 4, rd32(ctx, kTables[t] + 2 * 4));
+      wr32(ctx, A.tables[t] + 3 * 4, rd32(ctx, A.tables[t] + 2 * 4));
     const int twin[2][2] = {{8, 1}, {9, 0}};
     for (const auto &tw : twin)
-      for (uint32_t t : kTables)
+      for (uint32_t t : A.tables)
         wr32(ctx, t + tw[0] * 4, rd32(ctx, t + tw[1] * 4));
     for (int slot : {8, 9}) { // their own palette rows
-      const uint32_t a = kTables[kTextUvs] + slot * 4;
+      const uint32_t a = A.tables[kTextUvs] + slot * 4;
       wr32(ctx, a, withClut(rd32(ctx, a), slot));
     }
   }
@@ -321,13 +357,13 @@ void setMenuItem(recomp_context *) {
 
 void drawFrames(recomp_context *ctx, int n) {
   for (int i = 0; i < n; ++i)
-    ps1::psyq::guest::callGuest(ctx, kFnDrawSync);
+    ps1::psyq::guest::callGuest(ctx, A.fnDrawSync);
 }
 
 constexpr uint32_t kMoveBits = 0x9000 | 0x6100, kConfirmBits = 0x820;
 
 void openSettings(recomp_context *ctx) {
-  ps1::psyq::guest::callGuest(ctx, kFnSelectSfx);
+  ps1::psyq::guest::callGuest(ctx, A.fnSelectSfx);
   fmt::print("[title] SETTINGS entry selected\n");
   runSettings(ctx);
   g_e.quietUntil = vsyncNow() + 20;
@@ -336,7 +372,7 @@ void openSettings(recomp_context *ctx) {
 void move(recomp_context *ctx, int dir) {
   using namespace ps1::psyq::guest;
   const int v = g_e.v;
-  ps1::psyq::guest::callGuest(ctx, kFnChangeSfx);
+  ps1::psyq::guest::callGuest(ctx, A.fnChangeSfx);
   if (dir > 0) {
     reseat(ctx, ringAt(v - 2), 0x80);  // leaves by the top: waits at the bottom
     fadeIn(ctx, ringAt(v + 2), 0x80);  // enters from below
@@ -364,7 +400,7 @@ void earlyBuild(recomp_context *ctx) {
     return; // refused: the wheel hook's gap rule lets it retry
   if (g_e.built && entryBuilt(ctx))
     return; // already made, and still in VRAM
-  if (rd32(ctx, kSigAddrA) != kSigWordA || rd32(ctx, kSigAddrB) != kSigWordB)
+  if (rd32(ctx, A.sigAddrA) != A.sigWordA || rd32(ctx, A.sigAddrB) != A.sigWordB)
     return; // TITLE isn't resident
   if (rd8(ctx, stateAddr(0, kEnabled)) == 0 || rd8(ctx, stateAddr(8, kEnabled)) != 0 ||
       rd8(ctx, stateAddr(9, kEnabled)) != 0)
@@ -382,13 +418,20 @@ void earlyBuild(recomp_context *ctx) {
 // Entry hook on VSync, seen with the caller's $ra: the wheel loop's VSync(-1).
 static void vs_title_wheel_vsync(recomp_context *ctx) {
   using namespace ps1::psyq::guest;
-  if (!ps1::release::isBase())
+  resolve();
+  if (!A.entryOk) {
+    static bool said = false;
+    if (!said && !ps1::release::isBase()) {
+      said = true;
+      fmt::print("[title] SETTINGS entry off: its addresses didn't port to this release\n");
+    }
     return;
-  if (ctx->r[31] != kWheelVsyncRa) {
+  }
+  if (ctx->r[31] != A.wheelVsyncRa) {
     earlyBuild(ctx);
     return;
   }
-  if (rd32(ctx, kSigAddrA) != kSigWordA || rd32(ctx, kSigAddrB) != kSigWordB)
+  if (rd32(ctx, A.sigAddrA) != A.sigWordA || rd32(ctx, A.sigAddrB) != A.sigWordB)
     return; // not TITLE's wheel loop
   g_ram = ram(ctx);
   const uint32_t now = vsyncNow();
@@ -439,22 +482,22 @@ static void vs_title_wheel_vsync(recomp_context *ctx) {
   // its Cross/Start is cleared below).
   setMenuItem(ctx);
 
-  uint32_t b = rd32(ctx, kButtons);
+  uint32_t b = rd32(ctx, A.buttons);
   const int dir = ((b & 0x9000) ? -1 : 0) + ((b & 0x6100) ? 1 : 0);
   if (dir != 0) {
     move(ctx, dir);
     // The ten drawAndSync calls re-read the pad: clear what it brought now.
-    wr32(ctx, kButtons, rd32(ctx, kButtons) & ~(kMoveBits | kConfirmBits));
+    wr32(ctx, A.buttons, rd32(ctx, A.buttons) & ~(kMoveBits | kConfirmBits));
     setMenuItem(ctx);
     return;
   }
   if (b & kConfirmBits) {
     if (quietActive(g_e.quietUntil, now)) {
-      wr32(ctx, kButtons, b & ~kConfirmBits);
+      wr32(ctx, A.buttons, b & ~kConfirmBits);
       return;
     }
     if (g_e.v % 3 == kSettingsEntry) {
-      wr32(ctx, kButtons, b & ~kConfirmBits);
+      wr32(ctx, A.buttons, b & ~kConfirmBits);
       openSettings(ctx);
       return;
     }
@@ -500,20 +543,24 @@ void vs_title_settings_request(uint32_t forVblanks) {
 }
 
 bool vs_title_game_flags(bool *monoSound, bool *vibrationOn) {
-  if (!g_ram || !ps1::release::isBase() || !vs_title_menu_active())
+  if (!g_ram || !vs_title_menu_active())
+    return false;
+  resolve();
+  if (!A.flagsOk)
     return false;
   if (monoSound)
-    *monoSound = g_ram[kMonoSound & 0x1FFFFF] != 0;
+    *monoSound = g_ram[A.monoSound & 0x1FFFFF] != 0;
   if (vibrationOn)
-    *vibrationOn = g_ram[kVibrationOn & 0x1FFFFF] != 0;
+    *vibrationOn = g_ram[A.vibrationOn & 0x1FFFFF] != 0;
   return true;
 }
 
 void vs_title_set_game_flags(bool monoSound, bool vibrationOn) {
-  if (!g_ram || !ps1::release::isBase())
+  resolve();
+  if (!g_ram || !A.flagsOk)
     return;
-  g_ram[kMonoSound & 0x1FFFFF] = monoSound ? 1 : 0;
-  g_ram[kVibrationOn & 0x1FFFFF] = vibrationOn ? 1 : 0;
+  g_ram[A.monoSound & 0x1FFFFF] = monoSound ? 1 : 0;
+  g_ram[A.vibrationOn & 0x1FFFFF] = vibrationOn ? 1 : 0;
   fmt::print("[title] game flags: sound {} vibration {}\n", monoSound ? "mono" : "stereo",
              vibrationOn ? "on" : "off");
 }

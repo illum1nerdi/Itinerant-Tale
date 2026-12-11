@@ -23,8 +23,12 @@
 "vs.submenu_cursor"     = { kind = "data", module = "BATTLE", us = 0x800F4E70 }
 "vs.zone_id"            = { kind = "data", module = "BATTLE", us = 0x800F1880 }
 "vs.arts_learned"       = { kind = "data", module = "BOOT", us = 0x80060040 }
-# vs_title.cpp (Settings from the title screen)
+# vs_title.cpp (Settings from the title screen). sig_a/sig_b: the wheel loop's
+# jal VSync and the word after it (their value on this release proves TITLE is
+# resident); sig_b's address is also the VSync(-1) return the entry hook sees.
 "vs.title_wheel_return" = { kind = "code", module = "TITLE", us = 0x800716E4 }
+"vs.title_sig_a"        = { kind = "word", module = "TITLE", us = 0x80071514 }
+"vs.title_sig_b"        = { kind = "word", module = "TITLE", us = 0x8007151C }
 # configs/vagrant_story.toml [load_turbo]
 "load_turbo.busy_word"  = { kind = "data", module = "BOOT", us = 0x80050460 }
 "load_turbo.state_byte" = { kind = "data", module = "BOOT", us = 0x80055D10 }
@@ -110,9 +114,18 @@ data = { BATTLE = [0x800F4C34, 0x800F18F0, 0x800F4C2C, 0x800EB9AF, 0x800F196C, 0
 # scene pointer vs_battle_getCurrentSceneId reads.
 data = { BOOT = [0x80060020], BATTLE = [0x800F1C84] }
 
+[groups.title]
+# vs_title.cpp (Settings entry on the title wheel and the sound/vibration flags).
+# TITLE's wheel-loop VSync return and its signature words, drawAndSync/menu
+# sfx functions, the slot state array and titleData.c's six UV/outline tables;
+# BOOT's sound/vibration setters. The flags themselves sit at vs_main_settings
+# (0x80060020, ported by [groups.chest]) +10/+11.
+func = { TITLE = [0x80068A68, 0x80068A8C, 0x80070A58], BOOT = [0x800468BC, 0x800438C8, 0x80013230] }
+data = { TITLE = [0x800EFDF8, 0x80074B34, 0x80074B5C, 0x80074B84, 0x80074BAC, 0x80074BD4, 0x80074BFC] }
+
 [hooks]
 # Entry hooks whose C++ bodies use no USA address except through the names
 # above. Every other hook in configs/entry_hooks.txt is USA-only: it is never
 # written to another release's metadata and psyq_entry_hook refuses it there.
 portable = ["libpad_PadInitDirect", "vs_pad_read", "vs_title_menu", "vs_chest_menu", "vs_chest_debug", "vs_chest_transfer", "vs_chest_total", "vs_chest_package", "vs_chest_rows", "vs_list_page", "vs_savelist_save_m7", "vs_savelist_save_ti", "vs_savelist_load_m7", "vs_savelist_load_ti", "vs_savelist_sfiles_m7", "vs_savelist_sfiles_ti", "vs_savelist_lfiles_m7", "vs_savelist_lfiles_ti", "vs_savelist_int_m7", "vs_savelist_int_ti", "vs_savelist_exists_ti", "vs_forest_map_scene", "vs_forest_map_labels", "vs_forest_minimap",
-            "vs_forest_map_spread", "debug_effect_tick", "vs_open_menu"]
+            "vs_forest_map_spread", "debug_effect_tick", "vs_open_menu", "vs_title_wheel_vsync"]

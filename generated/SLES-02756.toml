@@ -58,7 +58,10 @@ ported_from = "SLUS-01040"
 "BATTLE:0x800F5224" = "0x800F5304"  # debug_effects, 6/6 refs
 "BATTLE:0x800F5228" = "0x800F5308"  # debug_effects, 7/7 refs
 "BATTLE:0x800F531C" = "0x800F53FC"  # debug_effects, 6/6 refs
+"BOOT:0x80013230" = "0x80013554"  # title, unique w8
+"BOOT:0x800438C8" = "0x80043E24"  # title, unique w8
 "BOOT:0x80043E3C" = "0x80044398"  # chest, unique w8
+"BOOT:0x800468BC" = "0x80046E30"  # title, unique w12
 "BOOT:0x8004B9DC" = "0x8004BF54"  # debug_actions, 1/1 refs
 "BOOT:0x8005DFDC" = "0x8005E55C"  # savelist, 5/5 refs in TITLE
 "BOOT:0x8005E1D0" = "0x8005E750"  # savelist, 3/3 refs
@@ -109,9 +112,18 @@ ported_from = "SLUS-01040"
 "MENUD:0x80109A69" = "0x80109AF5"  # chest, 4/4 refs
 "MENUD:0x80109A70" = "0x80109AFC"  # chest, 2/2 refs
 "MENUD:0x80109A7A" = "0x80109B06"  # chest, 12/12 refs
+"TITLE:0x80068A68" = "0x80068A68"  # title, unique w8
+"TITLE:0x80068A8C" = "0x80068A8C"  # title, unique w8
 "TITLE:0x800691D4" = "0x800691D4"  # savelist, unique w16
 "TITLE:0x8006C778" = "0x8006C778"  # savelist, unique w16
 "TITLE:0x8006DC14" = "0x8006DC14"  # savelist, unique w16
+"TITLE:0x80070A58" = "0x80070A58"  # title, unique w8
+"TITLE:0x80074B34" = "0x80074E34"  # title, 1/1 refs
+"TITLE:0x80074B5C" = "0x80074E5C"  # title, 1/1 refs
+"TITLE:0x80074B84" = "0x80074E84"  # title, 1/1 refs
+"TITLE:0x80074BAC" = "0x80074EAC"  # title, 1/1 refs
+"TITLE:0x80074BD4" = "0x80074ED4"  # title, 1/1 refs
+"TITLE:0x80074BFC" = "0x80074EFC"  # title, 1/1 refs
 "TITLE:0x800DC8D8" = "0x800DCBD8"  # savelist, 7/7 refs
 "TITLE:0x800DC8DA" = "0x800DCBDA"  # savelist, 7/7 refs
 "TITLE:0x800DC8DB" = "0x800DCBDB"  # savelist, 5/5 refs
@@ -123,7 +135,7 @@ ported_from = "SLUS-01040"
 "TITLE:0x800DEB08" = "0x800DEE08"  # savelist, 18/18 refs
 "TITLE:0x800DEB18" = "0x800DEE18"  # savelist, 27/27 refs
 "TITLE:0x800DED68" = "0x800DF068"  # savelist, 18/18 refs
-"TITLE:0x800EFDF8" = "0x800F00F8"  # script_markers, 20/20 refs
+"TITLE:0x800EFDF8" = "0x800F00F8"  # title, 20/20 refs
 "input.first_person_flag" = "0x800F194C"  # 6/6 refs
 "input.rumble_record" = "0x80050710"  # 8/8 refs
 "load_turbo.busy_word" = "0x800509E0"  # 4/4 refs
@@ -140,6 +152,10 @@ ported_from = "SLUS-01040"
 "vs.control_mode" = "0x800F1A4C"  # 29/29 refs
 "vs.menu_state" = "0x800F52A0"  # 5/5 refs
 "vs.submenu_cursor" = "0x800F4F50"  # 5/5 refs
+"vs.title_sig_a" = "0x80071514"  # unique w16
+"vs.title_sig_a.value" = "0x0C007E7B"  # word
+"vs.title_sig_b" = "0x8007151C"  # unique w16
+"vs.title_sig_b.value" = "0x8FC3ED88"  # word
 "vs.title_wheel_return" = "0x800716E4"  # unique w16
 "vs.zone_id" = "0x800F1960"  # 30/30 refs
 
@@ -510,6 +526,10 @@ module = "MAINMENU"
 name = "vs_title_menu"
 address = "0x8007093C"  # USA 0x8007093C, unique w8
 module = "TITLE"
+
+[[entry_hooks]]
+name = "vs_title_wheel_vsync"
+address = "0x8001F9EC"  # USA 0x8001F6C4, unique w8
 
 [[entry_hooks]]
 name = "vs_forest_map_scene"
@@ -1015,7 +1035,6 @@ binary_path = "../extracted/SLES-02756/MENU/MENUF.PRG"
 # Left out: the feature using each stays off on this release.
 [unported]
 "vs_manual_sprite" = "0x80103E6C: USA-only hook"
-"vs_title_wheel_vsync" = "0x8001F6C4: USA-only hook"
 "vs_text_box" = "0x800C6BF0: USA-only hook"
 "vs_text_menu_item" = "0x800C8E5C: USA-only hook"
 "vs_menubar" = "0x800C930C: USA-only hook"
