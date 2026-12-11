@@ -74,9 +74,9 @@ ui::WeaponInfo readWeapon(const Memory &mem, uint32_t w) {
   out.damageType = mem.read8(w + 0x10E);
   out.risk = mem.read8(w + 0x10A);
   out.pp = mem.read16(w + 0x110), out.ppMax = mem.read16(w + 0x112);
-  // DP is kept in hundredths (Fandango: 12600 for the 126 the game shows);
-  // a sliver of DP left still reads 1.
-  out.dp = (mem.read16(w + 0x114) + 99) / 100, out.dpMax = mem.read16(w + 0x116) / 100;
+  // DP is kept in hundredths and shown rounded up, as the game's own menus
+  // do (MAINMENU vs_mainMenu_setDpPp); PP is shown as kept.
+  out.dp = (mem.read16(w + 0x114) + 99) / 100, out.dpMax = (mem.read16(w + 0x116) + 99) / 100;
   out.str = s16(mem, w + 0x118), out.intel = s16(mem, w + 0x11C), out.agl = s16(mem, w + 0x120);
   for (int i = 0; i < 6; ++i)
     out.classes[i] = s16(mem, w + 0x128 + 2 * i);
