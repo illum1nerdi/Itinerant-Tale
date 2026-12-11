@@ -468,6 +468,57 @@ state_mismatch = "STATE {slot} IS FROM ANOTHER BUILD"
 state_waiting = "SAVING STATE {slot}..."
 state_confirm = "PRESS AGAIN TO LOAD SLOT {slot}"
 
+# --- Second screen (dual-screen handhelds; PC: PS1_DUAL_SCREEN=window) ------
+[second_screen]
+hp = "HP"
+mp = "MP"
+risk = "RISK"
+tab_map = "Map"
+tab_weapon = "Weapon"
+not_in_game = "Not in a game yet"
+no_map = "No map for this place"
+no_weapon = "No weapon equipped"
+weapon_risk = "RISK {value}"
+kind = "{category}, {type}"
+dp = "DP {cur}/{max}"
+pp = "PP {cur}/{max}"
+stats = "STR {str}   INT {int}   AGL {agl}"
+class = "Class"
+affinity = "Affinity"
+
+[second_screen.category]
+dagger = "Dagger"
+sword = "Sword"
+great_sword = "Great Sword"
+axe_mace = "Axe / Mace"
+great_axe = "Great Axe"
+staff = "Staff"
+heavy_mace = "Heavy Mace"
+polearm = "Polearm"
+crossbow = "Crossbow"
+
+[second_screen.damage]
+blunt = "Blunt"
+edged = "Edged"
+piercing = "Piercing"
+
+[second_screen.classes]
+human = "Human"
+beast = "Beast"
+undead = "Undead"
+phantom = "Phantom"
+dragon = "Dragon"
+evil = "Evil"
+
+[second_screen.affinities]
+physical = "Physical"
+air = "Air"
+fire = "Fire"
+earth = "Earth"
+water = "Water"
+light = "Light"
+dark = "Dark"
+
 # --- Title screen -----------------------------------------------------------
 [title]
 settings_hint = "Settings"
