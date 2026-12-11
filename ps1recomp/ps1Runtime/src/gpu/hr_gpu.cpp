@@ -24,7 +24,7 @@ void Queue::cut() {
     segId = 1; // (the stamps then may see an old id: only an extra cut)
 }
 
-uint64_t Queue::seal() {
+uint64_t Queue::seal(bool *dropped) {
   std::lock_guard<std::mutex> l(mu);
   cut();
   open.seq = ++seq_;
@@ -39,6 +39,8 @@ uint64_t Queue::seal() {
     bytes_ = 0;
     overflow_ = true;
   }
+  if (dropped)
+    *dropped = overflow_;
   return seq_;
 }
 
@@ -110,6 +112,10 @@ void GPU::grSwitch(bool on) {
   }
   // Either way, what the other path drew is gone: every block is stale.
   resetHiResTags();
+  if (on) { // (resetHiResTags started the stream over: an earlier restart request is met)
+    std::lock_guard<std::mutex> l(grQ_->mu);
+    grQ_->clearOverflow();
+  }
   if (!on && hrScale_ > 1 && shadowThreadsWanted_ > 0 && !sq_)
     shadowStart();
   grOnPub_.store(on, std::memory_order_release);

@@ -247,7 +247,13 @@ public:
   // PS1_GPU_REPLAY wants it; the game thread switches at its next GP0 word
   // or polygon. It stays on the CPU while a texture pack, a model pack, the
   // tag overlay or the crack probe is on (those draw into the CPU shadow).
-  void setGpuReplayAvailable(bool on) { grAvail_.store(on, std::memory_order_release); }
+  // A presenter's replayer is (no longer) there. A new one starts with an
+  // empty target, so the game thread starts over (all tags stale).
+  void setGpuReplayAvailable(bool on) {
+    if (on)
+      grQ_->requestRestart();
+    grAvail_.store(on, std::memory_order_release);
+  }
   void setGpuReplay(bool on) { grWant_.store(on, std::memory_order_release); }
   bool gpuReplayWanted() const { return grWant_.load(std::memory_order_acquire); }
   // Whether the game thread is recording for the GPU now (any thread).
@@ -769,7 +775,9 @@ private:
   std::shared_ptr<const HiResFrame> displayHi_;
   std::shared_ptr<HiResFrame> hrSpare_;
   // Copies the display area's shadow samples, tags and words into `f`.
-  void buildHiResFrame(const DisplayState &ds, HiResFrame &f) const;
+  // seal: a GPU-replay frame seals the replay queue (the VBlank snapshot);
+  // other callers only look.
+  void buildHiResFrame(const DisplayState &ds, HiResFrame &f, bool seal = true) const;
   // Whether `ds` gets an N x picture (see kHiResMaxW).
   bool hiResDisplayable(const DisplayState &ds) const;
   void forgetHiRes(uint32_t idx) {
@@ -786,6 +794,7 @@ private:
   }
   // GPU replay (hr_gpu.h): the game thread's side.
   std::atomic<bool> grAvail_{false}, grWant_{false}, grOnPub_{false}, grShots_{false};
+  mutable bool grSnapSealed_ = false; // this snapshot sealed the queue (under snapMutex_)
   bool grOn_ = false;                  // game thread: recording for the GPU
   std::unique_ptr<hrgpu::Queue> grQ_;
   std::vector<uint32_t> grStamp_;      // per 1x pixel: the segment that last drew its block

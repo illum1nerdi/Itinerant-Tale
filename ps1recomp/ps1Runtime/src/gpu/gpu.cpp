@@ -2982,7 +2982,7 @@ bool GPU::hiResDisplayable(const DisplayState &ds) const {
   return dw > 0 && dh > 0 && dw * n <= 2048 /* the N x limit before widescreen */ && dh * n <= kHiResMaxH;
 }
 
-void GPU::buildHiResFrame(const DisplayState &ds, HiResFrame &f) const {
+void GPU::buildHiResFrame(const DisplayState &ds, HiResFrame &f, bool seal) const {
   uint32_t dw = 0, dh = 0;
   displaySize(ds, dw, dh);
   // With the worker: the jobs that can touch the display area are done (the
@@ -3027,8 +3027,17 @@ void GPU::buildHiResFrame(const DisplayState &ds, HiResFrame &f) const {
     }
   }
   // Every tag copied above was set by a polygon recorded before this seal.
-  if (f.gpu)
-    f.gpuSeq = grQ_->seal();
+  if (f.gpu && seal) {
+    bool dropped = false;
+    f.gpuSeq = grQ_->seal(&dropped);
+    grSnapSealed_ = true;
+    // Packets were dropped (the presenter fell behind or lost its target)
+    // and the game thread has not started over yet: the tags may point at
+    // samples that never reach the GPU, so this frame shows 1x.
+    if (dropped)
+      for (size_t i = 0; i < f.tag.size(); ++i)
+        f.tag[i] = static_cast<uint16_t>(~f.word[i]);
+  }
 }
 
 void composeHiResFrame(const HiResFrame &f, std::vector<uint8_t> &rgb) {
@@ -3067,7 +3076,7 @@ void composeHiResFrame(const HiResFrame &f, std::vector<uint8_t> &rgb) {
 void GPU::composeHiRes(const DisplayState &ds, std::vector<uint8_t> &rgb, uint32_t &w,
                        uint32_t &h) const {
   HiResFrame f;
-  buildHiResFrame(ds, f);
+  buildHiResFrame(ds, f, false); // (with GPU replay: the 1x words)
   composeHiResFrame(f, rgb);
   w = f.w * f.n;
   h = f.h * f.n;
@@ -3322,8 +3331,14 @@ void GPU::snapshotDisplayBuffer() {
   // switching thread's wait drains even when snapshots keep arriving.)
   if (!hiAllowed)
     hrSnapBusy_.fetch_sub(1, std::memory_order_seq_cst);
+  grSnapSealed_ = false;
   if (hiAllowed || wsW_ <= 320)
     snapshotDisplayBufferImpl(hiAllowed);
+  // GPU replay: every snapshot seals what was recorded, also when it shows
+  // no replayed frame (widescreen, 1x modes, FMV), so the open packet never
+  // grows without bound and the presenter keeps draining it.
+  if (!grSnapSealed_ && grOnPub_.load(std::memory_order_acquire))
+    grQ_->seal();
   if (hiAllowed)
     hrSnapBusy_.fetch_sub(1, std::memory_order_seq_cst);
 }

@@ -127,7 +127,9 @@ public:
   // Seals the open packet (under mu) and returns its sequence number. The
   // VBlank snapshot calls it after copying the tags, so every tag it saw
   // was set by a polygon whose ops are in a packet <= that number.
-  uint64_t seal();
+  // *dropped: the queue is (still) overflowed, so the tags the caller saw
+  // may refer to dropped packets.
+  uint64_t seal(bool *dropped = nullptr);
   // Presenter: every sealed packet with seq <= upTo, oldest first.
   std::vector<Packet> take(uint64_t upTo);
   // A presenter that falls behind by more than this drops what it has not
