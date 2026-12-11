@@ -37,6 +37,12 @@
 # configs/vagrant_story.toml [timing] (libgpu's environment block)
 "timing.gpu_env_addr"   = { kind = "data", module = "BOOT", us = 0x80033444 }
 
+# [groups.<feature>]: a feature's many USA addresses in bulk, by module:
+#   code = { MENU7 = [0x80106E70, ...] }, data = { MENU7 = [0x8010AE40, ...] }
+# Each is ported as "<MODULE>:0x<usa>"; the runtime looks it up with
+# ps1::release::at("<MODULE>", 0x<usa>) (0 when it didn't port: the feature
+# must then stay off on that release).
+
 [hooks]
 # Entry hooks whose C++ bodies use no USA address except through the names
 # above. Every other hook in configs/entry_hooks.txt is USA-only: it is never

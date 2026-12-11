@@ -313,6 +313,7 @@ private:
   std::array<uint8_t, 2352> sectorBuffer_;
   uint32_t sectorSize_ = 2048;
   bool sectorReady_ = false;
+  bool locPSinceAnnounce_ = false; // LibCrypt: GetlocP while a sector waited (cmdGetLocP)
   bool streaming_ = false; // last read was ReadS (movie/audio stream)
   double speed_ = 1.0;     // see setSpeed
   uint32_t sectorsRead_ = 0, sectorsDelivered_ = 0, readsStarted_ = 0, sectorsTaken_ = 0;

@@ -14,6 +14,7 @@
 // only afterwards.
 
 #include <cstdint>
+#include <initializer_list>
 #include <string>
 #include <vector>
 
@@ -51,6 +52,15 @@ bool isBase();
 /// `usAddr` on the base release, the ported one otherwise, 0 when it didn't
 /// port (the caller's feature must then stay off).
 uint32_t addr(const char *name, uint32_t usAddr);
+
+/// A USA address of `module` ("BOOT", "BATTLE", "MENU7", ...) listed in a
+/// [groups.<feature>] table of configs/release_addresses.toml: `usAddr` on
+/// the base release, the ported one otherwise, 0 when it didn't port.
+uint32_t at(const char *module, uint32_t usAddr);
+
+/// True when every one of `usAddrs` in `module` ported (or on the base
+/// release): a feature that needs them all checks this before turning on.
+bool allPorted(const char *module, std::initializer_list<uint32_t> usAddrs);
 
 /// A test input script's RAM marker (runtime/input/input_script.h): the USA
 /// addresses scripts wait on (vs.menu_state, vs.control_mode,

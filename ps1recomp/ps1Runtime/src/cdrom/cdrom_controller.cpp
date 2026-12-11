@@ -324,6 +324,7 @@ void CdromController::loadDataFifo() {
   fifoLoaded_ = true;
   fifoLba_ = currentLba_ - 1;
   sectorReady_ = false;
+  locPSinceAnnounce_ = false;
   ++sectorsTaken_;
 }
 
@@ -430,8 +431,9 @@ void CdromController::tick(uint32_t cycles, uint32_t wallCycles) {
       // At most one sector time per tick: a single long slice (up to six
       // frames) must not expire the hold before the game had a chance to run.
       holdCycles_ += std::min(wallCycles, realCyclesPerSector_);
-      if (holdCycles_ < realCyclesPerSector_ * 4)
+      if (holdCycles_ < realCyclesPerSector_ * 4 && !locPSinceAnnounce_)
         return;
+      locPSinceAnnounce_ = false;
       CDROM_LOG("[CDROM] overrun: lba {} never read, dropped\n", currentLba_ - 1);
       sectorReady_ = false;
       ++overrunDrops_;
@@ -509,6 +511,7 @@ void CdromController::tick(uint32_t cycles, uint32_t wallCycles) {
           std::memcpy(sectorBuffer_.data(), sector->raw,
                       std::min<size_t>(SECTOR_SIZE_RAW, 2352));
           sectorReady_ = true;
+          locPSinceAnnounce_ = false;
           ++sectorsDelivered_;
 
           // Determine data size based on mode
@@ -978,6 +981,15 @@ void CdromController::cmdGetLocP() {
       lba = lastReadLba_;
     while (lba > 0 && libcryptSectors_.count(lba))
       --lba;
+    // The check reads with ReadS and asks GetlocP at each sector's INT1, but
+    // never fetches the data. A real drive turns on regardless; here the
+    // overrun hold would keep the unfetched sector for 4 sector times of host
+    // time (~53 ms at 1x, so ~8 s per check, and far longer in guest time at
+    // a faster game speed). A position read while the announced sector waits
+    // ends its hold at the next tick, through the normal overrun path; a game
+    // that fetches the sector before acknowledging INT1 still gets it.
+    if (state_ == CdromState::ReadingData && sectorReady_)
+      locPSinceAnnounce_ = true;
   }
   uint8_t m, s, f;
   lbaToMsf(lba + 150, m, s, f);

@@ -348,6 +348,32 @@ def port_release(serial, write=True, coverage=False):
             if kind == "word":
                 out["addr"][name + ".value"] = (rel_mods[m].word(a), "word")
 
+    # [groups.<feature>]: bulk USA addresses, ported as "<MODULE>:0x<usa>"
+    # (ps1::release::at). `code`/`data` map a module to a list of addresses.
+    for feature, g in names.get("groups", {}).items():
+        for kind in ("code", "data"):
+            for mod, addrs in g.get(kind, {}).items():
+                for us_addr in addrs:
+                    key = f"{mod}:0x{us_addr:08X}"
+                    if mod not in us_mods or mod not in rel_mods:
+                        unported.append((key, f"0x{us_addr:08X}", f"{feature}: no {mod}"))
+                        continue
+                    if kind == "data":
+                        a, why = port_data(us_mods[mod], rel_mods[mod], us_addr)
+                        if a is None:
+                            for m2 in us_mods:
+                                if m2 != mod and m2 in rel_mods:
+                                    a2, why2 = port_data(us_mods[m2], rel_mods[m2], us_addr)
+                                    if a2 is not None:
+                                        a, why = a2, f"{why2} in {m2}"
+                                        break
+                    else:
+                        a, why = port_code(us_mods[mod], rel_mods[mod], us_addr)
+                    if a is None:
+                        unported.append((key, f"0x{us_addr:08X}", f"{feature}: {why}"))
+                        continue
+                    out["addr"][key] = (a, f"{feature}, {why}")
+
     ported.update({k: len(v) for k, v in out.items()})
     rid, rname, video, lang = RELEASES.get(serial, ("?", serial, "?", "?"))
     print(f"{serial} ({rname}): exe {rel_exe}")

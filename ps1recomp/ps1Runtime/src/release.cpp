@@ -5,6 +5,7 @@
 #include <fmt/format.h>
 #include <toml.hpp>
 
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -127,6 +128,22 @@ uint32_t addr(const char *name, uint32_t usAddr) {
     return usAddr;
   auto it = g_addrs.find(name);
   return it == g_addrs.end() ? 0u : it->second;
+}
+
+uint32_t at(const char *module, uint32_t usAddr) {
+  if (g_info.base)
+    return usAddr;
+  char key[48];
+  std::snprintf(key, sizeof key, "%s:0x%08X", module, static_cast<unsigned>(usAddr));
+  auto it = g_addrs.find(key);
+  return it == g_addrs.end() ? 0u : it->second;
+}
+
+bool allPorted(const char *module, std::initializer_list<uint32_t> usAddrs) {
+  for (const uint32_t a : usAddrs)
+    if (!at(module, a))
+      return false;
+  return true;
 }
 
 uint32_t scriptAddr(uint32_t usAddr, const char **unported) {
