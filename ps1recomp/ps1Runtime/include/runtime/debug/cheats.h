@@ -55,6 +55,24 @@ public:
   int apply(const Read &read, const Write &write) const;
 
   const std::vector<Cheat> &list() const { return cheats_; }
+
+  /// Moves each cheat's base address (its pointer's first word, or its
+  /// absolute address) through `map`, for another release of the game. A
+  /// cheat whose base maps to 0 is removed; returns the removed names.
+  template <typename F> std::vector<std::string> remap(F &&map) {
+    std::vector<std::string> gone;
+    std::vector<Cheat> kept;
+    for (auto &c : cheats_) {
+      uint32_t &base = c.pointer.empty() ? c.offset : c.pointer[0];
+      base = map(base);
+      if (base)
+        kept.push_back(c);
+      else
+        gone.push_back(c.name);
+    }
+    cheats_ = std::move(kept);
+    return gone;
+  }
   bool anyEnabled() const;
 
 private:

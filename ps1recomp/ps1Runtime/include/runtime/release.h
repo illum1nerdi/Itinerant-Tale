@@ -58,14 +58,20 @@ uint32_t addr(const char *name, uint32_t usAddr);
 /// the base release, the ported one otherwise, 0 when it didn't port.
 uint32_t at(const char *module, uint32_t usAddr);
 
+/// A USA address in whichever module's [groups] table lists it: the ported
+/// one, `usAddr` on the base release, 0 when no table lists it (or it didn't
+/// port). For data shared by many modules (the debug cheats' RAM).
+uint32_t port(uint32_t usAddr);
+
 /// True when every one of `usAddrs` in `module` ported (or on the base
 /// release): a feature that needs them all checks this before turning on.
 bool allPorted(const char *module, std::initializer_list<uint32_t> usAddrs);
 
 /// A test input script's RAM marker (runtime/input/input_script.h): the USA
 /// addresses scripts wait on (vs.menu_state, vs.control_mode,
-/// vs.submenu_cursor, vs.zone_id, vs.arts_learned) moved to this release's,
-/// so one script drives every release. Any other address, and every address
+/// vs.submenu_cursor, vs.zone_id, vs.arts_learned, a few struct members
+/// derived from a ported base, and anything a [groups] table ported) moved to
+/// this release's, so one script drives every release. Any other address, and every address
 /// on the base release, is returned as is; a marker this release didn't port
 /// is too, and its name goes in `unported`.
 uint32_t scriptAddr(uint32_t usAddr, const char **unported = nullptr);

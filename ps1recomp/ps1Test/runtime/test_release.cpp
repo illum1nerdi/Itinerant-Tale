@@ -91,6 +91,8 @@ TEST_F(ReleaseTest, GroupAddressesByModule) {
   EXPECT_EQ(ps1::release::at("MENU7", 0x80107E98), 0u); // not ported
   EXPECT_TRUE(ps1::release::allPorted("MENU7", {0x80106E70}));
   EXPECT_FALSE(ps1::release::allPorted("MENU7", {0x80106E70, 0x80107E98}));
+  EXPECT_EQ(ps1::release::port(0x80106E70), 0x80106E80u); // any module
+  EXPECT_EQ(ps1::release::port(0x80107E98), 0u);
 }
 
 TEST_F(ReleaseTest, TableForAnotherSerialIsRefused) {

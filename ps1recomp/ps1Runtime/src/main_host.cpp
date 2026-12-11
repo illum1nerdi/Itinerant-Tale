@@ -5409,6 +5409,11 @@ int main(int argc, char *argv[]) {
     if (!serial.empty())
       fmt::print("[release] {} {} ({}, {}, {}){}\n", serial, rel.id, rel.name, rel.video,
                  rel.language, rel.base ? "" : "; interpreter, ported addresses only");
+    // The debug cheats name USA RAM: on another release they follow its table.
+    if (!rel.base && g_debug)
+      for (const auto &n : g_cheats.remap([](uint32_t a) { return ps1::release::port(a); }))
+        fmt::print(stderr, "[debug] cheat '{}' is off on {}: its address didn't port\n", n,
+                   serial);
     // A PAL disc runs at 60 Hz unless the player chose 50 Hz (PS1_PAL50=0/1
     // overrides, for tests).
     g_palDisc = rel.video == "pal";
