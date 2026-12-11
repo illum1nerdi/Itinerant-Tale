@@ -33,6 +33,18 @@ hooks two game functions (configs/entry_hooks.txt):
 
 - `vs_battle_setTextBox` (balloons, room names): swaps the string pointer.
 - `vs_battle_setMenuItem` (menu rows, item names): swaps the 6th argument.
+- `vs_battle_printf` (increment 3): swaps the template (a1) before the game
+  expands its `{int:N}`/`{hex:N}`/`{str:N}` codes into a buffer (status
+  screens, battle messages, "X learned Y", target info, item stats). Name
+  arguments go through the same hook via printf's `{str:N}` recursion. The
+  game's buffers are fixed (96 bytes for some menu rows, 112 for a scene
+  message), so a translation longer than its original is **kept in the
+  original language** and reported on stderr; `text_wrap.py check` lists them.
+  Keep a template's codes.
+- `vs_mainmenu_setInformationMessage` (MAINMENU 0x800FFBC8, increment 3): the
+  menus' information line. The game copies 96 bytes of the message behind a
+  two-byte prefix and calls `setTextBox(7, buffer)`; the hook notes the key and
+  the box hook builds prefix + translation in host memory (any length).
 
 Strings are matched by content (the fnv key), so a pack needs only the `@`
 header and the `>` line. Translated strings live in host memory mapped at the
@@ -92,12 +104,25 @@ Test pack with over-long lines:
 Unit tests: `ps1Test/runtime/test_vs_text_wrap.cpp` (made-up width table).
 Python and C++ implementations are twins; change both together.
 
+## Coverage (increment 3)
+
+    python -I tools/make_test_text_pack.py --all      # -> game_assets/text_packs/test-all/
+    PS1_TEXT_PACK=game_assets/text_packs/test-all PS1_TEXT_COVERAGE=runs/cov.txt  (run the game)
+
+`--all` turns every string into a short tag, `#<letter><n>` (D dialogue, I
+items, E enemies, H help, P maps, S skills, B battle, M menus), keeping
+leading position codes and format codes and never longer than the original.
+English left on screen is a path packs don't reach. `PS1_TEXT_COVERAGE`
+writes, at exit, one `<hook> <id>` line per pack string swapped
+(`box`, `menu`, `printf`, `info`, joined with `+`) and then every id never
+seen.
+
 ## Not done yet
 
 A pack font for glyphs outside the game's Latin set, adding `{page}` breaks
 when wrapping needs more lines than the balloon holds, menu/item string widths,
-text printed through other paths (status screens, some battle text), and a
-translation pack for languages other than the dump's.
+text printed through paths still unhooked (see the coverage run), formatted
+templates longer than their original, and a translation pack for languages other than the dump's.
 
 ## Executors
 

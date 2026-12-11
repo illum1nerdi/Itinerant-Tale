@@ -123,6 +123,10 @@ void vs_confirm_set_modern(bool modern);
 bool vs_text_translate(const uint8_t *orig, size_t n, std::vector<uint8_t> &out);
 void vs_text_install_test_pack(
     const std::vector<std::pair<std::vector<uint8_t>, std::vector<uint8_t>>> &pairs);
+// Coverage recording (PS1_TEXT_COVERAGE): start recording to `file` for the
+// installed pack (tests; ids are "key:<fnv>"), and write the file now.
+void vs_text_set_coverage(const char *file);
+void vs_text_write_coverage();
 /// Vagrant Story in-game COMMAND menu: the "Settings" bar (src/psyq/vs_menubar.cpp).
 void psyq_register_menubar();
 /// Called on the game thread when the bar is chosen; returns once the Settings

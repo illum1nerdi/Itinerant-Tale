@@ -15,6 +15,27 @@
 //   * BATTLE vs_battle_setMenuItem(row, x, y, w, bgw, text) 0x800C8E5C: menu
 //     rows (item, weapon and armour names, menu labels); it copies up to 31
 //     bytes into the row. `text` is the 6th argument, on the stack at sp+0x14.
+//   * BATTLE vs_battle_printf(dest, src) 0x800C685C: expands a template's
+//     {int:N}/{hex:N}/{str:N} codes into a buffer (status screens, battle
+//     messages, "X learned Y", target info, item stats). The result is then
+//     handed to setTextBox/setMenuItem, where its bytes no longer match any
+//     key, so the template itself is swapped here (a1). {str:N} recurses into
+//     vs_battle_printf for each name argument, so names are swapped by the
+//     same hook. A translated template must keep the original's codes.
+//
+//   * MAINMENU vs_mainmenu_setInformationMessage(msg) 0x800FFBC8: the menus'
+//     information line (help for the highlighted row, save-screen prompts).
+//     It copies 96 bytes of `msg` behind a two-byte prefix in its own buffer
+//     and passes that buffer to setTextBox(7, ...), so the key never reaches
+//     the box hook. This hook only notes the message's key; the box hook that
+//     follows in the same call builds "prefix + translation" in host memory
+//     (any length, cached per key and prefix) and passes that instead.
+//
+// Coverage (PS1_TEXT_COVERAGE=<file>): every pack string swapped during the
+// run is recorded with the hook that swapped it, and the file is written at
+// exit: one "<hook> <id>" line per string seen, then the ids never seen. A
+// test pack that changes every string (tools/make_test_text_pack.py --all)
+// plus this file shows which text paths and screens a pack does not reach.
 //
 // Length changes: a translated string lives in host memory the game sees as
 // the PS1's Expansion Region 1 (physical 0x1F000000, addressed through KSEG0
@@ -54,6 +75,8 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <mutex>
+#include <set>
 #include <sstream>
 #include <string>
 #include <unordered_map>
@@ -65,7 +88,7 @@ namespace fs = std::filesystem;
 
 constexpr uint32_t kHostTextGuest = 0x9F000000; // KSEG0 view of 0x1F000000
 constexpr size_t kMaxString = 4096;             // longest original we hash
-constexpr size_t kWrapReserve = 1u << 20;       // room for wrapped copies
+constexpr size_t kWrapReserve = 1u << 20;       // room for wrapped/prefixed copies
 // Guest addresses in BATTLE.PRG (rood-reverse symbol_addrs.txt).
 constexpr uint32_t kTextBoxes = 0x800F4FE0;        // vs_battle_textBoxes[8], 0x30 each
 constexpr uint32_t kTextBoxSize = 0x30;
@@ -85,8 +108,19 @@ struct Pack {
   };
   std::unordered_map<uint64_t, Src> src;                   // key -> translation
   std::map<std::pair<uint64_t, int>, uint32_t> wrapped;    // (key, box chars) -> address
+  std::map<std::pair<uint64_t, uint32_t>, uint32_t> prefixed; // (key, 2-byte prefix) -> address
+  uint64_t pendingInfo = 0; // set by the info-line hook for the box hook that follows
   uint32_t wrapCount = 0, overflowWarned = 0;
+  // Coverage (only filled when PS1_TEXT_COVERAGE is set).
+  std::string coverageFile;
+  std::unordered_map<uint64_t, std::string> idOf; // key -> first entry id
 };
+
+enum class Via { Box, MenuItem, Printf, Info, Count };
+constexpr const char *kViaName[] = {"box", "menu", "printf", "info"};
+
+std::mutex g_coverageMutex;
+std::map<uint64_t, uint32_t> g_seen; // key -> bit mask of Via
 
 Pack g_pack;
 std::atomic<uint32_t> g_swaps{0};
@@ -152,9 +186,10 @@ void loadPack() {
           continue;
         }
       }
-      if (byKey.emplace(e.fnv, std::move(bytes)).second)
+      if (byKey.emplace(e.fnv, std::move(bytes)).second) {
         spOf[e.fnv] = e.sp;
-      else
+        g_pack.idOf.emplace(e.fnv, e.id);
+      } else
         ++dup;
     }
   }
@@ -169,8 +204,7 @@ void loadPack() {
       ++over;
       continue;
     }
-    if (g_pack.wrap)
-      g_pack.src[key] = {bytes, spOf[key]};
+    g_pack.src[key] = {bytes, spOf[key]};
     g_pack.where[key] = kHostTextGuest + static_cast<uint32_t>(g_pack.region.size());
     g_pack.region.insert(g_pack.region.end(), bytes.begin(), bytes.end());
     g_pack.region.push_back(vs_text::kTerminator);
@@ -188,9 +222,9 @@ void loadPack() {
     if (id == 0)
       id = 1;
     g_pack.identity = id;
-    if (g_pack.wrap)
-      g_pack.region.reserve(std::min<size_t>(g_pack.region.size() + kWrapReserve,
-                                             ps1::Memory::HOST_TEXT_MAX));
+    // Room for strings built at run time (wrapped and prefixed copies).
+    g_pack.region.reserve(
+        std::min<size_t>(g_pack.region.size() + kWrapReserve, ps1::Memory::HOST_TEXT_MAX));
     g_pack.loaded = ps1::Memory::setHostText(g_pack.region.data(),
                                              static_cast<uint32_t>(g_pack.region.size()), id);
   }
@@ -203,8 +237,52 @@ void loadPack() {
              unchanged, bad, dup, keyMismatch, g_pack.wrap ? "on" : "off");
 }
 
+void writeCoverage() {
+  if (g_pack.coverageFile.empty())
+    return;
+  std::lock_guard<std::mutex> lock(g_coverageMutex);
+  std::ofstream out(g_pack.coverageFile, std::ios::binary);
+  if (!out) {
+    fmt::print(stderr, "[text] coverage: can't write {}\n", g_pack.coverageFile);
+    return;
+  }
+  // Sorted by id so two runs diff cleanly.
+  std::vector<std::pair<std::string, std::string>> seen;
+  std::vector<std::string> unseen;
+  for (const auto &[key, id] : g_pack.idOf) {
+    const auto it = g_seen.find(key);
+    if (it == g_seen.end()) {
+      unseen.push_back(id);
+      continue;
+    }
+    std::string via;
+    for (int v = 0; v < static_cast<int>(Via::Count); ++v)
+      if (it->second & (1u << v))
+        via += (via.empty() ? "" : "+") + std::string(kViaName[v]);
+    seen.emplace_back(id, via);
+  }
+  std::sort(seen.begin(), seen.end());
+  std::sort(unseen.begin(), unseen.end());
+  out << "# text-pack coverage: " << seen.size() << " seen, " << unseen.size() << " not seen\n";
+  for (const auto &[id, via] : seen)
+    out << via << ' ' << id << '\n';
+  out << "# not seen\n";
+  for (const auto &id : unseen)
+    out << "- " << id << '\n';
+  fmt::print("[text] coverage: {} of {} pack strings seen, written to {}\n", seen.size(),
+             g_pack.idOf.size(), g_pack.coverageFile);
+}
+
+void recordSeen(uint64_t key, Via via) {
+  if (g_pack.coverageFile.empty())
+    return;
+  std::lock_guard<std::mutex> lock(g_coverageMutex);
+  g_seen[key] |= 1u << static_cast<int>(via);
+}
+
 // The translated copy of the string at `addr`, or 0.
-uint32_t lookup(recomp_context *ctx, uint32_t addr, uint64_t *keyOut = nullptr) {
+uint32_t lookup(recomp_context *ctx, uint32_t addr, Via via, uint64_t *keyOut = nullptr,
+                size_t *lenOut = nullptr) {
   if (!g_pack.loaded || addr == 0)
     return 0;
   // Only strings in RAM or the scratchpad: never read I/O space (those reads
@@ -234,9 +312,29 @@ uint32_t lookup(recomp_context *ctx, uint32_t addr, uint64_t *keyOut = nullptr) 
     return 0;
   if (keyOut)
     *keyOut = key;
+  if (lenOut)
+    *lenOut = n;
+  recordSeen(key, via);
   if (g_swaps.fetch_add(1, std::memory_order_relaxed) == 0)
     fmt::print("[text] first string swapped: 0x{:08X} -> 0x{:08X}\n", addr, it->second);
   return it->second;
+}
+
+// Append `bytes` (+ terminator) to the reserved tail of the host-text region
+// and return its guest address, or 0 when the reserve is spent. Never
+// reallocates: the CPU may be reading the region.
+uint32_t appendRegion(const std::vector<uint8_t> &bytes) {
+  auto &r = g_pack.region;
+  const size_t need = bytes.size() + 2;
+  if (r.size() + need > r.capacity() || r.size() + need > ps1::Memory::HOST_TEXT_MAX)
+    return 0;
+  const uint32_t addr = kHostTextGuest + static_cast<uint32_t>(r.size());
+  r.insert(r.end(), bytes.begin(), bytes.end());
+  r.push_back(vs_text::kTerminator);
+  if (r.size() & 1)
+    r.push_back(0xEB);
+  ps1::Memory::setHostText(r.data(), static_cast<uint32_t>(r.size()), g_pack.identity);
+  return addr;
 }
 
 // The pack string `key` re-flowed to the balloon `boxId`, or `plain` when it
@@ -267,16 +365,8 @@ uint32_t wrapFor(recomp_context *ctx, uint64_t key, uint32_t plain, uint32_t box
                                  cpl * vs_text::kPixelsPerBoxChar, src->second.sp, font, &lines);
   uint32_t addr = plain;
   if (out != bytes) {
-    // Append to the reserved tail; never reallocate (the CPU reads the region).
-    auto &r = g_pack.region;
-    const size_t need = out.size() + 2;
-    if (r.size() + need <= r.capacity() && r.size() + need <= ps1::Memory::HOST_TEXT_MAX) {
-      addr = kHostTextGuest + static_cast<uint32_t>(r.size());
-      r.insert(r.end(), out.begin(), out.end());
-      r.push_back(vs_text::kTerminator);
-      if (r.size() & 1)
-        r.push_back(0xEB);
-      ps1::Memory::setHostText(r.data(), static_cast<uint32_t>(r.size()), g_pack.identity);
+    if (const uint32_t a = appendRegion(out)) {
+      addr = a;
       if (++g_pack.wrapCount == 1)
         fmt::print("[text] auto-wrap: first string re-flowed for a {}-char box\n", cpl);
     }
@@ -290,8 +380,31 @@ uint32_t wrapFor(recomp_context *ctx, uint64_t key, uint32_t plain, uint32_t box
 
 // vs_battle_setTextBox(int boxId, char *str): a1 is the string (NULL polls).
 void hook_text_box(recomp_context *ctx) {
+  if (const uint64_t info = g_pack.pendingInfo) {
+    g_pack.pendingInfo = 0;
+    if (ctx->r[4] == 7 && ctx->r[5] != 0) {
+      const uint32_t buf = ctx->r[5];
+      const uint32_t prefix = ctx->mem->read8(buf) | (ctx->mem->read8(buf + 1) << 8);
+      const auto cached = g_pack.prefixed.find({info, prefix});
+      uint32_t addr = cached != g_pack.prefixed.end() ? cached->second : 0;
+      if (!addr) {
+        const auto src = g_pack.src.find(info);
+        if (src != g_pack.src.end()) {
+          std::vector<uint8_t> out{static_cast<uint8_t>(prefix), static_cast<uint8_t>(prefix >> 8)};
+          out.insert(out.end(), src->second.bytes.begin(), src->second.bytes.end());
+          addr = appendRegion(out);
+          if (addr)
+            g_pack.prefixed[{info, prefix}] = addr;
+        }
+      }
+      if (addr) {
+        psyq_entry_hook_set_arg(1, addr);
+        return;
+      }
+    }
+  }
   uint64_t key = 0;
-  uint32_t t = lookup(ctx, ctx->r[5], &key);
+  uint32_t t = lookup(ctx, ctx->r[5], Via::Box, &key);
   if (!t)
     return;
   if (g_pack.wrap)
@@ -303,8 +416,43 @@ void hook_text_box(recomp_context *ctx) {
 // argument is in the caller's outgoing area at sp+0x14.
 void hook_menu_item(recomp_context *ctx) {
   const uint32_t slot = ctx->r[29] + 0x14;
-  if (const uint32_t t = lookup(ctx, ctx->mem->read32(slot)))
+  if (const uint32_t t = lookup(ctx, ctx->mem->read32(slot), Via::MenuItem))
     ctx->mem->write32(slot, t);
+}
+
+// vs_mainmenu_setInformationMessage(char *msg): note the key for the
+// setTextBox(7, buffer) call the function makes next (see the top).
+void hook_info(recomp_context *ctx) {
+  uint64_t key = 0;
+  g_pack.pendingInfo = lookup(ctx, ctx->r[4], Via::Info, &key) ? key : 0;
+}
+
+// vs_battle_printf(char *dest, char *src): a1 is the template (or, from the
+// {str:N} recursion, a name argument). The game expands it into a buffer of
+// fixed size (96 bytes for some menu rows, 112 for a scene message), so a
+// translation longer than the original could overrun it: those are left in
+// the original language and reported (tools/text_wrap.py check flags them
+// too). Not wrapped: the expanded text is only known after the call.
+void hook_printf(recomp_context *ctx) {
+  uint64_t key = 0;
+  size_t origLen = 0;
+  const uint32_t t = lookup(ctx, ctx->r[5], Via::Printf, &key, &origLen);
+  if (!t)
+    return;
+  const auto src = g_pack.src.find(key);
+  if (src != g_pack.src.end() && src->second.bytes.size() > origLen) {
+    static std::set<uint64_t> warned;
+    if (warned.insert(key).second && warned.size() <= 10) {
+      const auto id = g_pack.idOf.find(key);
+      fmt::print(stderr,
+                 "[text] {}: kept in the original: a template the game formats into a fixed "
+                 "buffer may not be longer than the original ({} > {} bytes)\n",
+                 id != g_pack.idOf.end() ? id->second : fmt::format("{:016x}", key),
+                 src->second.bytes.size(), origLen);
+    }
+    return;
+  }
+  psyq_entry_hook_set_arg(1, t);
 }
 
 } // namespace
@@ -324,18 +472,41 @@ bool vs_text_translate(const uint8_t *orig, size_t n, std::vector<uint8_t> &out)
 
 void vs_text_install_test_pack(
     const std::vector<std::pair<std::vector<uint8_t>, std::vector<uint8_t>>> &pairs) {
+  ps1::Memory::setHostText(nullptr, 0, 0); // the old region is about to go
   g_pack = Pack{};
   for (const auto &[orig, tr] : pairs) {
     g_pack.where[vs_text::fnv64(orig.data(), orig.size())] =
         kHostTextGuest + static_cast<uint32_t>(g_pack.region.size());
+    g_pack.src[vs_text::fnv64(orig.data(), orig.size())] = {tr, 0};
     g_pack.region.insert(g_pack.region.end(), tr.begin(), tr.end());
     g_pack.region.push_back(vs_text::kTerminator);
   }
+  g_pack.region.reserve(g_pack.region.size() + kWrapReserve);
   g_pack.loaded = !pairs.empty();
+  if (g_pack.loaded)
+    ps1::Memory::setHostText(g_pack.region.data(), static_cast<uint32_t>(g_pack.region.size()), 1);
 }
+
+void vs_text_set_coverage(const char *file) {
+  std::lock_guard<std::mutex> lock(g_coverageMutex);
+  g_seen.clear();
+  g_pack.coverageFile = file ? file : "";
+  g_pack.idOf.clear();
+  for (const auto &[key, addr] : g_pack.where)
+    g_pack.idOf.emplace(key, fmt::format("key:{:016x}", key));
+}
+
+void vs_text_write_coverage() { writeCoverage(); }
 
 void psyq_register_text() {
   loadPack();
+  if (const char *cov = std::getenv("PS1_TEXT_COVERAGE"); cov && *cov && g_pack.loaded) {
+    g_pack.coverageFile = cov;
+    std::atexit(writeCoverage);
+    fmt::print("[text] coverage: recording to {}\n", cov);
+  }
   psyq_register_arg_hook("vs_text_box", &hook_text_box);
+  psyq_register_arg_hook("vs_text_printf", &hook_printf);
+  psyq_register_entry_hook("vs_text_info", &hook_info);
   psyq_register_entry_hook("vs_text_menu_item", &hook_menu_item);
 }

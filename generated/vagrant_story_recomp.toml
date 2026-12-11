@@ -1258,6 +1258,16 @@ address = "0x800C8E5C"
 module = "BATTLE"
 
 [[entry_hooks]]
+name = "vs_text_printf"
+address = "0x800C685C"
+module = "BATTLE"
+
+[[entry_hooks]]
+name = "vs_text_info"
+address = "0x800FFBC8"
+module = "MAINMENU"
+
+[[entry_hooks]]
 name = "vs_menubar"
 address = "0x800C930C"
 module = "BATTLE"
