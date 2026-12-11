@@ -5469,8 +5469,15 @@ int main(int argc, char *argv[]) {
       }
       if (firstPersonFlag)
         firstPersonFlag = ps1::release::addr("input.first_person_flag", firstPersonFlag);
-      if (rumbleActuators)
-        rumbleActuators = ps1::release::addr("input.rumble_actuator_addr", rumbleActuators);
+      if (rumbleActuators) {
+        // The pair is +8 of the game's port record (what func_80043034 hands
+        // PadSetAct); the record's base is built by lui/addiu, so it ports.
+        const uint32_t rec = ps1::release::addr("input.rumble_record", rumbleActuators - 8);
+        rumbleActuators = rec ? rec + 8 : 0;
+        if (!rumbleActuators)
+          fmt::print(stderr, "[release] rumble is off on {}: the pad record did not port\n",
+                     rel.serial);
+      }
     }
   }
 

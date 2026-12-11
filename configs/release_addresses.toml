@@ -32,7 +32,9 @@
 "load_turbo.tick_u16"   = { kind = "data", module = "BOOT", us = 0x8002F54C }
 "load_turbo.module_word0" = { kind = "word", module = "BATTLE", us = 0x8009723C }
 "load_turbo.module_word1" = { kind = "word", module = "BATTLE", us = 0x800C8C50 }
-# configs/vagrant_story.toml [input]
+# configs/vagrant_story.toml [input]: the pad record's base (the rumble pair is
+# at +8, what PadSetAct is given), 0x80050190 in func_80043034
+"input.rumble_record"     = { kind = "data", module = "BOOT", us = 0x80050190 }
 "input.first_person_flag" = { kind = "data", module = "BATTLE", us = 0x800F186C }
 # configs/vagrant_story.toml [timing] (libgpu's environment block)
 "timing.gpu_env_addr"   = { kind = "data", module = "BOOT", us = 0x80033444 }
@@ -96,6 +98,12 @@ data = { BATTLE = [0x800F531C, 0x800F521C, 0x800F5224, 0x800F5228] }
 # scene byte, the L2 shortcut panel, the title wheel's first item. Struct
 # members without references of their own are derived in scriptAddr.
 data = { BATTLE = [0x800EB9AF, 0x800EBC78], TITLE = [0x800EFDF8] }
+
+[groups.widescreen]
+# vs_widescreen.cpp (4:3 cutscenes): event state, camera mode, scriptSkipMode.
+# The scene byte (0x800EB9AF), play mode (0x800F196C) and menu state
+# (0x800F51C0) are ported by [groups.script_markers] / [groups.chest].
+data = { BATTLE = [0x800F4C34, 0x800F18F0, 0x800F4C2C, 0x800EB9AF, 0x800F196C, 0x800F51C0] }
 
 [groups.map_shortcut]
 # vs_confirm.cpp hook_open_menu: vs_main_settings (menuFlags at +2) and the
