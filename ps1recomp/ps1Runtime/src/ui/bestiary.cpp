@@ -247,6 +247,11 @@ void statLine(Canvas &c, int x, int y, int w, const std::string &label, const st
 
 } // namespace
 
+std::string entryNumberText(int index, int total) {
+  const int digits = total >= 100 ? 3 : 2;
+  return fmt::format("{:0{}}/{}", index + 1, digits, total);
+}
+
 void BestiaryMenu::draw(Canvas &c) const {
   // Dim the paused game behind.
   c.blend(0, 0, c.w, c.h, {0, 0, 0}, 150);
@@ -285,10 +290,13 @@ void BestiaryMenu::draw(Canvas &c) const {
       drawCursor(c, listX + 12, y);
     }
     const bool known = entryRevealed(e, bits_);
-    const std::string no = fmt::format("{:03}", idx + 1);
-    drawText(c, listX + 16, y, no, kDimColor);
-    const int nameX = listX + 16 + textWidth("000") + 6;
-    drawText(c, nameX, y, known ? fitText(e.name, listX + listW - 6 - nameX) : unknown,
+    // The entry's place in the catalogue, "##/78", on the row's right: shown
+    // whether or not the entry is revealed.
+    const std::string no = entryNumberText(idx, n);
+    const int noX = listX + listW - 8 - textWidth(no);
+    drawText(c, noX, y, no, kDimColor);
+    const int nameX = listX + 16;
+    drawText(c, nameX, y, known ? fitText(e.name, noX - 6 - nameX) : unknown,
              known ? kTextColor : kDimColor);
   }
   // Scroll marks.
@@ -302,7 +310,8 @@ void BestiaryMenu::draw(Canvas &c) const {
   const bool known = entryRevealed(e, bits_);
   const int ix = detX + 8, iw = detW - 16;
   int y = bodyY + 6;
-  drawText(c, ix, y, fmt::format("{:03}", cursor_ + 1), kDimColor);
+  const std::string no = entryNumberText(cursor_, n);
+  drawText(c, ix + iw - textWidth(no), y, no, kDimColor);
   y += kLineH;
   drawText(c, ix, y, known ? fitText(e.name, iw) : unknown, known ? kHeadColor : kDimColor);
   y += kLineH;

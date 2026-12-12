@@ -78,6 +78,10 @@ bool parseMonBin(const std::vector<uint8_t> &mon, const GameTextDecoder &decode,
 int addZndBases(const std::vector<uint8_t> &znd, const GameTextDecoder &decode,
                 BestiaryCatalog &out);
 
+/// The entry's number as the Bestiary list shows it: "07/78" (index 6 of
+/// 78; three digits from 100 entries).
+std::string entryNumberText(int index, int total);
+
 /// True when any of the entry's subtypes is in `bits`.
 bool entryRevealed(const BestiaryEntry &e, const BestiaryBits &bits);
 /// Entries revealed.

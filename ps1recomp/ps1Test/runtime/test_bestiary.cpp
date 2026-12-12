@@ -229,3 +229,10 @@ TEST(Bestiary, DrawsHiddenAndRevealedEntries) {
   e.handle(Action::Confirm);
   EXPECT_TRUE(e.finished());
 }
+
+TEST(Bestiary, EntryNumberIsPlaceOutOfTotal) {
+  EXPECT_EQ(entryNumberText(0, 78), "01/78");
+  EXPECT_EQ(entryNumberText(33, 78), "34/78");
+  EXPECT_EQ(entryNumberText(77, 78), "78/78");
+  EXPECT_EQ(entryNumberText(6, 120), "007/120");
+}
