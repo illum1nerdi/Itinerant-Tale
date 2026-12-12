@@ -1,0 +1,82 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Itinerant Tale",
+  "repo": "illum1nerdi/Itinerant-Tale",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your Vagrant Story disc image. The USA release (SLUS-01040) is the best supported; Europe, France, Germany and Japan also play.",
+      "help": "A raw dump (BIN/CUE or CHD) keeps the movies and voices. Keep a .cue next to its .bin.",
+      "formats": [
+        { "type": "file", "extensions": ["cue", "bin", "chd", "ecm", "pbp", "ccd", "img", "mds", "mdf", "iso", "cso", "ciso", "cdi"] }
+      ],
+      "check": { "ids": ["SLUS-01040", "SLES-02754", "SLES-02755", "SLES-02756", "SLPS-02377", "SLPM-87393", "SCPS-45486", "SLPS-91457"] },
+      "dumps": [
+        { "name": "USA", "size": 750643152, "crc32": "eb695a2e" },
+        { "name": "Europe", "size": 750643152, "crc32": "709c49d2" },
+        { "name": "France", "size": 750643152, "crc32": "9ccb346e" },
+        { "name": "Germany", "size": 750643152, "crc32": "d19c494b" },
+        { "name": "Japan", "size": 750643152, "crc32": "74c57fc7" }
+      ]
+    }
+  ],
+  "start": {
+    "program": ["ItinerantTale.exe", "ItinerantTale-x86_64.AppImage", "play.sh"],
+    "args": ["--data", "{data}", "--game={input:game}"]
+  },
+  "saves": ["{data}/memcards", "{data}/savestates", "{data}/settings.toml", "{data}/controls.toml"],
+  "folders": {
+    "logs": [{ "path": "{data}" }],
+    "mods": [{ "path": "{data}/texture_packs" }],
+    "reports": [{ "path": "{data}/bug_reports" }]
+  },
+  "actions": [
+    { "id": "mods", "label": "Open Texture Packs Folder", "help": "Put texture packs here, then turn them on in Settings > Video > Texture packs.", "open": "mods" },
+    { "id": "reports", "label": "Open Bug Reports Folder", "help": "Reports saved from the game's debug tools.", "open": "reports" }
+  ],
+  "settings": [
+    {
+      "id": "display", "label": "Display Mode", "in": "args",
+      "help": "Full screen or a window. The game's own option is in its Settings menu.",
+      "choices": [
+        { "label": "Game's option", "args": [] },
+        { "label": "Full screen", "args": ["--fullscreen"] },
+        { "label": "Windowed", "args": ["--windowed"] }
+      ]
+    },
+    {
+      "id": "renderer", "label": "Graphics API", "in": "args",
+      "help": "Vulkan is the default and falls back to OpenGL by itself. Pick OpenGL if Vulkan gives you trouble.",
+      "choices": [
+        { "label": "Game's option", "args": [] },
+        { "label": "Vulkan", "args": ["--renderer", "vulkan"] },
+        { "label": "OpenGL", "args": ["--renderer", "opengl"] }
+      ]
+    },
+    {
+      "id": "filter", "label": "Screen Filter", "in": "args",
+      "help": "A look for the picture, from sharp pixels to an old TV.",
+      "choices": [
+        { "label": "Game's option", "args": [] },
+        { "label": "None", "args": ["--filter", "none"] },
+        { "label": "Bilinear", "args": ["--filter", "bilinear"] },
+        { "label": "Scanlines", "args": ["--filter", "scanlines"] },
+        { "label": "CRT", "args": ["--filter", "crt"] },
+        { "label": "LCD", "args": ["--filter", "lcd"] }
+      ]
+    },
+    {
+      "id": "intro", "label": "Intro Movie", "in": "args",
+      "help": "The movie before the title screen.",
+      "choices": [
+        { "label": "Play it", "args": [] },
+        { "label": "Skip it", "args": ["--skipintro"] }
+      ]
+    }
+  ],
+  "system": {
+    "windows": { "version": "10" },
+    "linux": { "glibc": "2.35" }
+  }
+}
