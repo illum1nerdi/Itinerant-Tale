@@ -537,6 +537,8 @@ revealed = "Revealed {count}/{total}"
 # An entry not yet revealed.
 unknown = "????"
 unknown_value = "???"
+# An entry's place in the list, shown on every row: "12/78".
+number = "{index}/{total}"
 str = "STR"
 int = "INT"
 agl = "AGL"
