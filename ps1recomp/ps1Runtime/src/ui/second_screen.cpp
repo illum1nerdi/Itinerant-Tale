@@ -88,6 +88,23 @@ void parseRoom(const std::vector<uint8_t> &d, size_t at, size_t end, MapRoom &r)
   for (uint32_t i = 0; i < nl; ++i, p += 4)
     if (ok(d[p]) && ok(d[p + 1]))
       r.lines.push_back({d[p], d[p + 1]});
+  // Optional in a short room record: the other edges and the marks.
+  if (p + 4 > end)
+    return;
+  const uint32_t ne = count(p, 4, 4096);
+  if (ne == UINT32_MAX)
+    return;
+  for (uint32_t i = 0; i < ne; ++i, p += 4)
+    if (ok(d[p]) && ok(d[p + 1]))
+      r.edges.push_back({d[p], d[p + 1]});
+  if (p + 4 > end)
+    return;
+  const uint32_t nm = count(p, 4, 4096);
+  if (nm == UINT32_MAX)
+    return;
+  for (uint32_t i = 0; i < nm; ++i, p += 4)
+    if (ok(d[p]))
+      r.marks.push_back({d[p], d[p + 2]});
 }
 } // namespace
 
@@ -151,12 +168,27 @@ constexpr int kStatusH = 40;
 constexpr int kTabY = kMargin + kStatusH + 3, kTabH = 15;
 constexpr int kBodyY = kTabY + kTabH + 3;
 
-void line(Canvas &c, int x0, int y0, int x1, int y1, Rgb col) {
+// A line with its colour going from `c0` to `c1`, mixed over what is there
+// at `alpha` (0..256), clipped to the rect (cx, cy, cw, ch).
+void line(Canvas &c, float fx0, float fy0, float fx1, float fy1, Rgb c0, Rgb c1, int alpha, int cx,
+          int cy, int cw, int ch) {
+  int x0 = static_cast<int>(std::floor(fx0)), y0 = static_cast<int>(std::floor(fy0));
+  const int x1 = static_cast<int>(std::floor(fx1)), y1 = static_cast<int>(std::floor(fy1));
   const int dx = std::abs(x1 - x0), sx = x0 < x1 ? 1 : -1;
   const int dy = -std::abs(y1 - y0), sy = y0 < y1 ? 1 : -1;
+  const int steps = std::max(1, std::max(dx, -dy));
   int err = dx + dy;
-  for (int guard = 0; guard < 4096; ++guard) {
-    c.put(x0, y0, col);
+  for (int i = 0; i <= 4096; ++i) {
+    if (x0 >= cx && x0 < cx + cw && y0 >= cy && y0 < cy + ch) {
+      const int t = std::min(256, i * 256 / steps);
+      const Rgb col{static_cast<uint8_t>(c0.r + (c1.r - c0.r) * t / 256),
+                    static_cast<uint8_t>(c0.g + (c1.g - c0.g) * t / 256),
+                    static_cast<uint8_t>(c0.b + (c1.b - c0.b) * t / 256)};
+      if (alpha >= 256)
+        c.put(x0, y0, col);
+      else
+        c.blend(x0, y0, 1, 1, col, alpha);
+    }
     if (x0 == x1 && y0 == y1)
       break;
     const int e2 = 2 * err;
@@ -171,9 +203,8 @@ struct Pt {
   float x, y;
 };
 
-// A filled triangle, mixed over what is there at `alpha` (0..256), clipped to
-// the rect (cx, cy, cw, ch).
-void fillTri(Canvas &c, Pt a, Pt b, Pt d, Rgb col, int alpha, int cx, int cy, int cw, int ch) {
+// A Gouraud-shaded triangle (colours per corner), clipped to the rect.
+void fillTri(Canvas &c, Pt a, Pt b, Pt d, Rgb ca, Rgb cb, Rgb cd, int cx, int cy, int cw, int ch) {
   const int x0 = std::max(cx, static_cast<int>(std::floor(std::min({a.x, b.x, d.x}))));
   const int x1 = std::min(cx + cw - 1, static_cast<int>(std::ceil(std::max({a.x, b.x, d.x}))));
   const int y0 = std::max(cy, static_cast<int>(std::floor(std::min({a.y, b.y, d.y}))));
@@ -187,11 +218,14 @@ void fillTri(Canvas &c, Pt a, Pt b, Pt d, Rgb col, int alpha, int cx, int cy, in
   for (int y = y0; y <= y1; ++y)
     for (int x = x0; x <= x1; ++x) {
       const float px = x + 0.5f, py = y + 0.5f;
-      float w0 = edge(b, d, px, py), w1 = edge(d, a, px, py), w2 = edge(a, b, px, py);
-      if (area < 0)
-        w0 = -w0, w1 = -w1, w2 = -w2;
-      if (w0 >= 0 && w1 >= 0 && w2 >= 0)
-        c.blend(x, y, 1, 1, col, alpha);
+      float w0 = edge(b, d, px, py) / area, w1 = edge(d, a, px, py) / area,
+            w2 = edge(a, b, px, py) / area;
+      if (w0 < 0 || w1 < 0 || w2 < 0)
+        continue;
+      const auto mix = [&](uint8_t u, uint8_t v, uint8_t w) {
+        return static_cast<uint8_t>(std::clamp(w0 * u + w1 * v + w2 * w + 0.5f, 0.0f, 255.0f));
+      };
+      c.put(x, y, {mix(ca.r, cb.r, cd.r), mix(ca.g, cb.g, cd.g), mix(ca.b, cb.b, cd.b)});
     }
 }
 
@@ -275,6 +309,54 @@ void drawTabs(Canvas &c, SecondScreenPage page) {
   }
 }
 
+// The game's map screen (MENU5): the scene scaled x4, centred on the
+// current room (its x/z middle, its floor), seen from a camera 768 away,
+// pitched down by 568 (of 4096), turned to the field camera's yaw; GTE
+// perspective with the game's projection distance, and depth cueing to
+// black from 768 out (SetFogNear(768, H)). Floors are flat Gouraud polygons,
+// blue (0, 64, 128), the current room green (0, 128, 64); the outline glows
+// (half-transparent copies one pixel around it) under a solid line, bright
+// green for the current room; the other edges are half-transparent; the
+// current room's doorways are small cyan crosses.
+constexpr int kMapPitch = 568, kMapDistance = 768, kMapScale = 4;
+
+struct MapView {
+  double sy, cy, sp, cp; // yaw / pitch sines and cosines
+  double camX, camY, camZ;
+  double h;
+  float ox, oy;
+  int cx, cyFloor, cz; // the centre, scaled scene units
+};
+
+struct MapVert {
+  Pt p;
+  float z;   // view depth
+  float fog; // 0 (none) .. 1 (black)
+};
+
+MapVert project(const MapView &v, const std::array<int16_t, 3> &in) {
+  const double px = in[0] * kMapScale - v.cx - v.camX;
+  const double py = in[1] * kMapScale - v.cyFloor - v.camY;
+  const double pz = in[2] * kMapScale - v.cz - v.camZ;
+  // buildYawMatrix(-yaw) then buildPitchMatrix(pitch), as setCamera.
+  const double s = -v.sy, c = v.cy;
+  const double x1 = c * px - s * pz, y1 = py, z1 = s * px + c * pz;
+  const double x2 = x1, y2 = v.cp * y1 - v.sp * z1, z2 = v.sp * y1 + v.cp * z1;
+  MapVert out{};
+  out.z = static_cast<float>(z2);
+  if (z2 < 16)
+    return out;
+  out.p = {static_cast<float>(v.ox + v.h * x2 / z2), static_cast<float>(v.oy + v.h * y2 / z2)};
+  out.fog = static_cast<float>(std::clamp(1.25 * (1.0 - kMapDistance / z2), 0.0, 1.0));
+  return out;
+}
+
+Rgb fogged(Rgb c, float fog) {
+  const float k = 1.0f - fog;
+  return {static_cast<uint8_t>(c.r * k), static_cast<uint8_t>(c.g * k),
+          static_cast<uint8_t>(c.b * k)};
+}
+
 void drawMapPage(Canvas &c, const SecondScreenState &s, const AreaMap *map) {
   const int x = kMargin, y = kBodyY, w = c.w - 2 * kMargin, h = c.h - kBodyY - kMargin;
   drawWindow(c, x, y, w, h);
@@ -287,15 +369,17 @@ void drawMapPage(Canvas &c, const SecondScreenState &s, const AreaMap *map) {
     drawText(c, x + 8, ty, s.roomName, kTextColor);
     ty += kLineH;
   }
-  const int mx = x + 6, my = ty + 3, mw = w - 12, mh = y + h - 6 - my;
-  // The rooms to draw: visited ones and the current one.
+  const int mx = x + 2, my = ty + 1, mw = w - 4, mh = y + h - 2 - my;
+  int current = -1;
   std::vector<int> shown;
   if (map)
     for (size_t i = 0; i < map->rooms.size(); ++i) {
       const auto &r = map->rooms[i];
-      const bool current = r.zone == s.zone && r.map == s.map;
+      const bool cur = r.zone == s.zone && r.map == s.map;
       const bool seen = i < s.visited.size() && s.visited[i];
-      if ((current || seen) && !r.verts.empty())
+      if (cur)
+        current = static_cast<int>(i);
+      if ((cur || seen) && !r.verts.empty())
         shown.push_back(static_cast<int>(i));
     }
   if (shown.empty() || mw < 8 || mh < 8) {
@@ -303,49 +387,104 @@ void drawMapPage(Canvas &c, const SecondScreenState &s, const AreaMap *map) {
     drawText(c, x + (w - textWidth(t)) / 2, my + std::max(0, mh - kGlyphH) / 2, t, kDimColor);
     return;
   }
-  // Fit the shown rooms' x/z extent into the map rect, square units.
-  int x0 = INT_MAX, x1 = INT_MIN, z0 = INT_MAX, z1 = INT_MIN;
-  for (int i : shown)
-    for (const auto &v : map->rooms[i].verts) {
-      x0 = std::min(x0, int(v[0])), x1 = std::max(x1, int(v[0]));
-      z0 = std::min(z0, int(v[2])), z1 = std::max(z1, int(v[2]));
-    }
-  const float ex = std::max(1, x1 - x0), ez = std::max(1, z1 - z0);
-  const float k = std::min((mw - 8) / ex, (mh - 8) / ez);
-  const float cxm = (x0 + x1) * 0.5f, czm = (z0 + z1) * 0.5f;
-  const float sx = mx + mw * 0.5f, sy = my + mh * 0.5f;
-  // Scene x to the right, z up (the map screen's camera at its start angle).
-  const auto proj = [&](const std::array<int16_t, 3> &v) {
-    return Pt{sx + (v[0] - cxm) * k, sy - (v[2] - czm) * k};
+  // The centre: the current room (snapMapToRoom), else the first shown.
+  const auto &centreRoom = map->rooms[current >= 0 ? current : shown.front()];
+  int x0 = INT_MAX, x1 = INT_MIN, z0 = INT_MAX, z1 = INT_MIN, yMax = INT_MIN;
+  for (const auto &v : centreRoom.verts) {
+    x0 = std::min(x0, int(v[0])), x1 = std::max(x1, int(v[0]));
+    z0 = std::min(z0, int(v[2])), z1 = std::max(z1, int(v[2]));
+    yMax = std::max(yMax, int(v[1]));
+  }
+  MapView v{};
+  constexpr double kTurn = 3.14159265358979323846 * 2 / 4096;
+  const int yaw = (2048 - s.cameraYaw) & 4095;
+  v.sy = std::sin(yaw * kTurn), v.cy = std::cos(yaw * kTurn);
+  v.sp = std::sin(kMapPitch * kTurn), v.cp = std::cos(kMapPitch * kTurn);
+  v.camX = v.sy * kMapDistance * v.cp;
+  v.camZ = -v.cy * kMapDistance * v.cp;
+  v.camY = -v.sp * kMapDistance;
+  v.h = std::clamp(s.projection, 128, 2048);
+  v.ox = mx + mw * 0.5f, v.oy = my + mh * 0.5f;
+  v.cx = (x0 + x1) / 2 * kMapScale, v.cz = (z0 + z1) / 2 * kMapScale, v.cyFloor = yMax * kMapScale;
+
+  struct Fill {
+    float depth;
+    MapVert a, b, d;
+    Rgb col;
   };
-  // Lower floors first (y points down: the larger the mean y, the lower).
-  auto meanY = [&](int i) {
-    long sum = 0;
-    for (const auto &v : map->rooms[i].verts)
-      sum += v[1];
-    return sum / static_cast<long>(map->rooms[i].verts.size());
+  std::vector<Fill> fills;
+  struct Edge {
+    float depth;
+    MapVert a, b;
+    int kind; // 0 outline, 1 outline of the current room, 2 other edge, 3 other edge (current)
   };
-  std::stable_sort(shown.begin(), shown.end(), [&](int a, int b) { return meanY(a) > meanY(b); });
+  std::vector<Edge> edges;
+  std::vector<std::pair<MapVert, Rgb>> marks;
   for (int i : shown) {
     const auto &r = map->rooms[i];
-    const bool current = r.zone == s.zone && r.map == s.map;
-    const Rgb fillCol = current ? Rgb{40, 168, 112} : Rgb{40, 80, 160};
-    std::vector<Pt> p;
+    const bool cur = i == current;
+    std::vector<MapVert> p;
     p.reserve(r.verts.size());
-    for (const auto &v : r.verts)
-      p.push_back(proj(v));
-    for (const auto &t : r.tris)
-      fillTri(c, p[t[0]], p[t[1]], p[t[2]], fillCol, 256, mx, my, mw, mh);
-    for (const auto &q : r.quads) {
-      // The corners go round the edge: the game draws them as a POLY_G4 in
-      // the order 0, 1, 3, 2 (its zigzag), so the halves are 0-1-2 and 0-2-3.
-      fillTri(c, p[q[0]], p[q[1]], p[q[2]], fillCol, 256, mx, my, mw, mh);
-      fillTri(c, p[q[0]], p[q[2]], p[q[3]], fillCol, 256, mx, my, mw, mh);
+    bool ok = true;
+    for (const auto &vv : r.verts) {
+      p.push_back(project(v, vv));
+      ok = ok && p.back().z >= 16;
     }
-    const Rgb edge = current ? Rgb{170, 255, 200} : Rgb{110, 170, 255};
+    if (!ok)
+      continue; // as renderRoom: a room reaching behind the camera is skipped
+    const Rgb col = cur ? Rgb{0, 128, 64} : Rgb{0, 64, 128};
+    auto addFill = [&](int a, int b, int d) {
+      fills.push_back({std::max({p[a].z, p[b].z, p[d].z}), p[a], p[b], p[d], col});
+    };
+    for (const auto &t : r.tris)
+      addFill(t[0], t[1], t[2]);
+    for (const auto &q : r.quads) {
+      addFill(q[0], q[1], q[2]);
+      addFill(q[0], q[2], q[3]);
+    }
     for (const auto &l : r.lines)
-      line(c, static_cast<int>(p[l[0]].x), static_cast<int>(p[l[0]].y),
-           static_cast<int>(p[l[1]].x), static_cast<int>(p[l[1]].y), edge);
+      edges.push_back({std::max(p[l[0]].z, p[l[1]].z), p[l[0]], p[l[1]], cur ? 1 : 0});
+    for (const auto &l : r.edges)
+      edges.push_back({std::max(p[l[0]].z, p[l[1]].z), p[l[0]], p[l[1]], cur ? 3 : 2});
+    if (cur)
+      for (const auto &m : r.marks) {
+        if (m[1] & 4)
+          marks.push_back({p[m[0]], Rgb{0, 192, 192}}); // a doorway
+        else if (m[1] == 0)
+          marks.push_back({p[m[0]], Rgb{192, 192, 192}});
+      }
+  }
+  // Far to near, as the game's ordering table.
+  std::stable_sort(fills.begin(), fills.end(),
+                   [](const Fill &a, const Fill &b) { return a.depth > b.depth; });
+  std::stable_sort(edges.begin(), edges.end(),
+                   [](const Edge &a, const Edge &b) { return a.depth > b.depth; });
+  for (const auto &f : fills)
+    fillTri(c, f.a.p, f.b.p, f.d.p, fogged(f.col, f.a.fog), fogged(f.col, f.b.fog),
+            fogged(f.col, f.d.fog), mx, my, mw, mh);
+  for (const auto &e : edges) {
+    if (e.kind >= 2) {
+      const Rgb col{0, static_cast<uint8_t>(e.kind == 3 ? 255 : 64), 128};
+      line(c, e.a.p.x, e.a.p.y, e.b.p.x, e.b.p.y, fogged(col, e.a.fog), fogged(col, e.b.fog), 128,
+           mx, my, mw, mh);
+      continue;
+    }
+    const Rgb glow{0, 128, 255};
+    const Rgb g0 = fogged(glow, e.a.fog), g1 = fogged(glow, e.b.fog);
+    static const int kAround[4][2] = {{-1, 0}, {0, -1}, {1, 0}, {0, 1}};
+    for (const auto &o : kAround)
+      line(c, e.a.p.x + o[0], e.a.p.y + o[1], e.b.p.x + o[0], e.b.p.y + o[1], g0, g1, 128, mx, my,
+           mw, mh);
+    const Rgb solid = e.kind == 1 ? Rgb{0, 255, 128} : glow;
+    line(c, e.a.p.x, e.a.p.y, e.b.p.x, e.b.p.y, fogged(solid, e.a.fog), fogged(solid, e.b.fog), 256,
+         mx, my, mw, mh);
+  }
+  for (const auto &[m, col] : marks) {
+    const int px = static_cast<int>(m.p.x), py = static_cast<int>(m.p.y);
+    if (px >= mx + 1 && px < mx + mw - 1 && py >= my + 1 && py < my + mh - 1) {
+      c.fill(px - 1, py, 3, 1, col);
+      c.fill(px, py - 1, 1, 3, col);
+    }
   }
 }
 

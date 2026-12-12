@@ -61,14 +61,18 @@ struct MapRoom {
   std::vector<std::array<int16_t, 3>> verts;
   std::vector<std::array<uint8_t, 3>> tris;
   std::vector<std::array<uint8_t, 4>> quads; // corners in order round the edge
-  std::vector<std::array<uint8_t, 2>> lines;
+  std::vector<std::array<uint8_t, 2>> lines;  // the floor's outline (glowing)
+  std::vector<std::array<uint8_t, 2>> edges;  // the other edges (walls, steps)
+  /// Points of interest: {vertex, flags}; flags & 4 is a doorway.
+  std::vector<std::array<uint8_t, 2>> marks;
 };
 
 /// One SMALL/SCENnnn.ARM file: roomCount, roomCount x {visited u32, size
 /// u32, zone u16, map u16}, then each room's data (`size` bytes: u32 vertex
 /// count + {x, y, z, pad} s16s, u32 triangle count + {v0, v1, v2, pad},
-/// u32 quad count + {v0, v1, v2, v3}, u32 line count + {v0, v1, ...} 4 bytes
-/// each, then data the map screen uses for labels), then the names.
+/// u32 quad count + {v0, v1, v2, v3}, u32 outline count + {v0, v1, ..},
+/// u32 edge count + {v0, v1, ..}, u32 mark count + {vertex, id, flags, ..},
+/// 4 bytes each), then the names. (MENU5 renderRoom.)
 struct AreaMap {
   int scene = 0;
   std::vector<MapRoom> rooms;
@@ -115,6 +119,12 @@ struct SecondScreenState {
   WeaponInfo weapon;
   /// The enemies in the room, one per kind, in actor order.
   std::vector<RoomEnemy> enemies;
+  /// The field camera's yaw (0..4095 = a full turn; scratchpad
+  /// camera.angles.vy): the map turns with it, as the game's map screen
+  /// opens turned to it and the minimap follows it.
+  int cameraYaw = 0;
+  /// The GTE projection distance the game uses (vs_main_projectionDistance).
+  int projection = 512;
 };
 
 enum class SecondScreenPage : int { Map = 0, Weapon, Bestiary, Count };

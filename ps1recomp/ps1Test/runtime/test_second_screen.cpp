@@ -116,6 +116,18 @@ bool anyColor(const Canvas &c, int x, int y, int w, int h, Rgb col) {
   return false;
 }
 
+// A pixel of another room's floor: Gouraud blue (0, 64, 128) fogged, drawn
+// opaque (red stays 0; the window behind has some red).
+bool anyBlueFloor(const Canvas &c) {
+  for (int y = 80; y < c.h; ++y)
+    for (int x = 0; x < c.w; ++x) {
+      const Rgb p = c.at(x, y);
+      if (p.r == 0 && p.b >= 40 && p.b + 4 >= 2 * p.g)
+        return true;
+    }
+  return false;
+}
+
 } // namespace
 
 TEST(SecondScreen, ModeNames) {
@@ -192,9 +204,9 @@ TEST(SecondScreen, DrawsMapWithCurrentRoom) {
     c.w = w, c.h = h;
     c.rgb.assign(static_cast<size_t>(w) * h * 3, 0);
     drawSecondScreen(c, s, &map, SecondScreenPage::Map);
-    // The current room's edge colour and another room's are both drawn.
-    EXPECT_TRUE(anyColor(c, 0, 80, w, h - 80, {170, 255, 200})) << w << "x" << h;
-    EXPECT_TRUE(anyColor(c, 0, 80, w, h - 80, {110, 170, 255})) << w << "x" << h;
+    // The current room's outline and another room's floor are both drawn.
+    EXPECT_TRUE(anyColor(c, 0, 80, w, h - 80, {0, 255, 128})) << w << "x" << h;
+    EXPECT_TRUE(anyBlueFloor(c)) << w << "x" << h;
     maybeShoot(c, "second_screen_map_" + std::to_string(h));
   }
 }
@@ -206,8 +218,8 @@ TEST(SecondScreen, UnvisitedRoomsStayHidden) {
   s.visited = {false, false, false, false};
   Canvas c;
   drawSecondScreen(c, s, &map, SecondScreenPage::Map);
-  EXPECT_TRUE(anyColor(c, 0, 80, c.w, c.h - 80, {170, 255, 200}));  // the current room
-  EXPECT_FALSE(anyColor(c, 0, 80, c.w, c.h - 80, {110, 170, 255})); // nothing else
+  EXPECT_TRUE(anyColor(c, 0, 80, c.w, c.h - 80, {0, 255, 128})); // the current room
+  EXPECT_FALSE(anyBlueFloor(c));                                  // nothing else
 }
 
 TEST(SecondScreen, DrawsWeaponPage) {
@@ -293,18 +305,36 @@ TEST(SecondScreen, QuadRoomHasNoHole) {
   s.zone = 1, s.map = 1;
   Canvas c;
   drawSecondScreen(c, s, &map, SecondScreenPage::Map);
-  // Every pixel strictly inside the outline is the current room's fill.
+  // The solid outline's bounding box; inside it (a few pixels in, past the
+  // glow) every pixel is the room's green floor.
   int x0 = c.w, x1 = -1, y0 = c.h, y1 = -1;
   for (int y = 80; y < c.h; ++y)
     for (int x = 0; x < c.w; ++x) {
       const Rgb p = c.at(x, y);
-      if (p.r == 170 && p.g == 255 && p.b == 200)
+      if (p.r == 0 && p.g > 200 && p.b > 60 && p.b < 140)
         x0 = std::min(x0, x), x1 = std::max(x1, x), y0 = std::min(y0, y), y1 = std::max(y1, y);
     }
-  ASSERT_LT(x0, x1);
-  for (int y = y0 + 2; y < y1 - 1; ++y)
-    for (int x = x0 + 2; x < x1 - 1; ++x) {
+  ASSERT_LT(x0 + 20, x1);
+  ASSERT_LT(y0 + 20, y1);
+  // The room is a trapezoid in this view: test the middle third of each row.
+  for (int y = y0 + (y1 - y0) / 3; y < y1 - (y1 - y0) / 3; ++y)
+    for (int x = x0 + (x1 - x0) / 3; x < x1 - (x1 - x0) / 3; ++x) {
       const Rgb p = c.at(x, y);
-      ASSERT_TRUE(p.r == 40 && p.g == 168 && p.b == 112) << x << "," << y;
+      ASSERT_TRUE(p.r == 0 && p.g > p.b && p.g > 40) << x << "," << y;
     }
+  maybeShoot(c, "second_screen_quad");
+}
+
+// The map turns with the field camera: a half turn mirrors it left-right.
+TEST(SecondScreen, MapFollowsTheCamera) {
+  AreaMap map;
+  ASSERT_TRUE(parseArmScene(makeArm(kRooms), 7, map));
+  auto s = sampleState();
+  Canvas a, b;
+  s.cameraYaw = 0;
+  drawSecondScreen(a, s, &map, SecondScreenPage::Map);
+  s.cameraYaw = 1024;
+  drawSecondScreen(b, s, &map, SecondScreenPage::Map);
+  EXPECT_NE(a.rgb, b.rgb);
+  maybeShoot(b, "second_screen_map_turned");
 }
