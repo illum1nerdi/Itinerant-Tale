@@ -267,11 +267,75 @@ constexpr const char *kTabIcons[][12] = {
     },
 };
 
+// --- The game's look ---------------------------------------------------------
+
+Rgb mix8(Rgb a, Rgb b, int t) { // a -> b, t of 8 (lerpColor)
+  return {static_cast<uint8_t>((a.r * (8 - t) + b.r * t) / 8),
+          static_cast<uint8_t>((a.g * (8 - t) + b.g * t) / 8),
+          static_cast<uint8_t>((a.b * (8 - t) + b.b * t) / 8)};
+}
+
+// vs_battle_uiGradientStop's two ends for colorIndex `tint` (0 blue .. 8
+// teal): the light one (right) and the dark one (left).
+void plateEnds(int tint, Rgb &light, Rgb &dark) {
+  tint = std::clamp(tint, 0, 8);
+  light = mix8({0, 65, 107}, {25, 130, 108}, tint);
+  dark = mix8({0, 5, 51}, {1, 40, 38}, tint);
+}
+
+void addPixel(Canvas &c, int x, int y, Rgb a) {
+  if (x < 0 || y < 0 || x >= c.w || y >= c.h)
+    return;
+  const Rgb b = c.at(x, y);
+  c.put(x, y, {static_cast<uint8_t>(std::min(255, b.r + a.r)),
+               static_cast<uint8_t>(std::min(255, b.g + a.g)),
+               static_cast<uint8_t>(std::min(255, b.b + a.b))});
+}
+
+// The plate body: dark -> light across, each line brighter than the one
+// above (the game's 32 + 8 * line of 128), added over what is there.
+void plateGradient(Canvas &c, int x, int y, int w, int h, int tint) {
+  Rgb light, dark;
+  plateEnds(tint, light, dark);
+  for (int i = 0; i < h; ++i) {
+    const int b = 32 + 88 * i / std::max(1, h - 1);
+    for (int k = 0; k < w; ++k) {
+      const int t = w > 1 ? k * 256 / (w - 1) : 256;
+      const auto ch = [&](uint8_t d, uint8_t l) {
+        return static_cast<uint8_t>((d * (256 - t) + l * t) / 256 * b / 128);
+      };
+      addPixel(c, x + k, y + i, {ch(dark.r, light.r), ch(dark.g, light.g), ch(dark.b, light.b)});
+    }
+  }
+}
+
+// The map screen's backdrop: a blue glow, brightest a little below the
+// middle, to black at the edges.
+void drawGlowBackdrop(Canvas &c) {
+  const float cx = c.w * 0.5f, cy = c.h * 0.58f, r = std::max(c.w, c.h) * 0.72f;
+  for (int y = 0; y < c.h; ++y)
+    for (int x = 0; x < c.w; ++x) {
+      const float d = std::hypot(x - cx, y - cy) / r;
+      const float k = std::pow(std::clamp(1.0f - d, 0.0f, 1.0f), 1.5f);
+      c.put(x, y, {0, static_cast<uint8_t>(57 * k), static_cast<uint8_t>(6 + 117 * k)});
+    }
+}
+
+const GameFont *pick(const GameFonts *f, SsFont kind, std::string_view s) {
+  if (!f)
+    return nullptr;
+  if (kind == SsFont::Caps && gameFontCovers(f->caps, s))
+    return &f->caps;
+  if (gameFontCovers(f->text, s))
+    return &f->text;
+  return nullptr;
+}
+
 void drawTabIcon(Canvas &c, int x, int y, int page, bool on) {
   if (page < 0 || page >= static_cast<int>(std::size(kTabIcons)))
     return;
-  const Rgb col = on ? kHeadColor : kDimColor;
-  const Rgb dark{14, 18, 44}, dim = on ? Rgb{150, 140, 110} : Rgb{70, 74, 92};
+  const Rgb col = on ? Rgb{236, 244, 236} : Rgb{112, 132, 172};
+  const Rgb dark{4, 12, 36}, dim = on ? Rgb{150, 200, 180} : Rgb{60, 74, 110};
   const Rgb accent = on ? Rgb{224, 88, 72} : Rgb{110, 70, 70};
   for (int r = 0; r < 12; ++r)
     for (int k = 0; k < 12 && kTabIcons[page][r][k]; ++k) {
@@ -288,13 +352,18 @@ int tabX(int canvasW, int i) {
   return (canvasW - total) / 2 + i * (kTabSize + kTabGap);
 }
 
+// A square plate in the row plates' colours: the page shown is teal (the map
+// screen's heading plates), the others the menus' blue.
 void drawTabs(Canvas &c, SecondScreenPage page) {
   for (int i = 0; i < kTabs; ++i) {
     const int tx = tabX(c.w, i);
     const bool on = static_cast<int>(page) == i;
-    drawWindow(c, tx, kTabY, kTabSize, kTabSize);
-    if (on)
-      drawHighlight(c, tx + 2, kTabY + 2, kTabSize - 4, kTabSize - 4);
+    plateGradient(c, tx, kTabY, kTabSize, kTabSize, on ? 8 : 0);
+    const Rgb edge = on ? Rgb{96, 200, 168} : Rgb{24, 52, 104};
+    c.fill(tx, kTabY, kTabSize, 1, edge);
+    c.fill(tx, kTabY, 1, kTabSize, edge);
+    c.fill(tx, kTabY + kTabSize - 1, kTabSize, 1, {0, 0, 0});
+    c.fill(tx + kTabSize - 1, kTabY, 1, kTabSize, {0, 0, 0});
     drawTabIcon(c, tx + (kTabSize - 24) / 2, kTabY + (kTabSize - 24) / 2, i, on);
   }
 }
@@ -347,19 +416,71 @@ Rgb fogged(Rgb c, float fog) {
           static_cast<uint8_t>(c.b * k)};
 }
 
-void drawMapPage(Canvas &c, const SecondScreenState &s, const AreaMap *map) {
+// The map screen's compass (MENU5 renderCompass), centred on (cx, cy) and
+// turned by `angle` (the map camera's yaw, 4096 a turn): sixteen rays (the
+// four main ones bright), the letters on round badges 27 px out, N first
+// (its badge red), clockwise E, S, W, and the camera's pointer in the middle.
+void drawCompass(Canvas &c, const GameFonts *f, int cx, int cy, int angle) {
+  constexpr double kTurn = 3.14159265358979323846 * 2 / 4096;
+  const int big = c.w + c.h;
+  for (int r = 30; r > 0; --r) // the glow under it
+    for (int k = 0; k < 64; ++k) {
+      const double a = k * 3.14159265358979323846 / 32;
+      addPixel(c, cx + static_cast<int>(std::lround(r * std::cos(a))),
+               cy + static_cast<int>(std::lround(r * std::sin(a))),
+               {0, static_cast<uint8_t>(r < 24 ? 3 : 1), static_cast<uint8_t>(r < 24 ? 8 : 3)});
+    }
+  for (int i = 0; i < 8; ++i) {
+    const double a = (angle + i * 256) * kTurn, ux = std::cos(a), uy = std::sin(a);
+    const bool major = (i & 3) == 0;
+    const Rgb col = major ? Rgb{72, 150, 255} : Rgb{24, 80, 210};
+    const float r0 = major ? 0.0f : 13.0f;
+    for (int side = -1; side <= 1; side += 2)
+      line(c, static_cast<float>(cx + side * r0 * ux), static_cast<float>(cy + side * r0 * uy),
+           static_cast<float>(cx + side * 21.5 * ux), static_cast<float>(cy + side * 21.5 * uy),
+           col, col, major ? 224 : 160, 0, 0, big, big);
+  }
+  static const char *kLetters[4] = {"N", "E", "S", "W"};
+  const double a = angle * kTurn;
+  const double dirs[4][2] = {{std::sin(a), -std::cos(a)},
+                             {std::cos(a), std::sin(a)},
+                             {-std::sin(a), std::cos(a)},
+                             {-std::cos(a), -std::sin(a)}};
+  for (int i = 0; i < 4; ++i) {
+    const int bx = cx + static_cast<int>(std::lround(27.6 * dirs[i][0]));
+    const int by = cy + static_cast<int>(std::lround(27.6 * dirs[i][1]));
+    const Rgb ring = i == 0 ? Rgb{150, 40, 110} : Rgb{40, 110, 255};
+    const Rgb fill = i == 0 ? Rgb{70, 10, 50} : Rgb{0, 24, 96};
+    for (int yy = -6; yy <= 6; ++yy)
+      for (int xx = -6; xx <= 6; ++xx) {
+        const int d2 = xx * xx + yy * yy;
+        if (d2 <= 25)
+          c.put(bx + xx, by + yy, fill);
+        else if (d2 <= 42)
+          c.blend(bx + xx, by + yy, 1, 1, ring, 192);
+      }
+    const std::string_view l = kLetters[i];
+    const Rgb ink = i == 0 ? Rgb{236, 206, 128} : Rgb{208, 232, 255};
+    ssDrawText(c, f, SsFont::Caps, bx - ssTextWidth(f, SsFont::Caps, l) / 2, by - 6, l, ink);
+  }
+  // The pointer: an orange outlined triangle, pointing the way the camera
+  // looks (up the screen).
+  const Rgb o{232, 150, 56};
+  line(c, cx, cy - 6, cx - 5, cy + 4, o, o, 256, 0, 0, big, big);
+  line(c, cx, cy - 6, cx + 5, cy + 4, o, o, 256, 0, 0, big, big);
+  line(c, cx - 5, cy + 4, cx + 5, cy + 4, o, o, 256, 0, 0, big, big);
+}
+
+void drawMapPage(Canvas &c, const SecondScreenState &s, const AreaMap *map, const GameFonts *f) {
   const int x = kMargin, y = kBodyY, w = c.w - 2 * kMargin, h = c.h - kBodyY - kMargin;
-  drawWindow(c, x, y, w, h);
-  int ty = y + 5;
-  if (!s.areaName.empty()) {
-    drawText(c, x + 8, ty, s.areaName, kHeadColor);
-    ty += kLineH;
+  int ty = y;
+  if (!s.areaName.empty()) { // the map screen's second plate ("Wine Cellar")
+    drawRowPlate(c, x, ty, w, 8);
+    ssDrawText(c, f, SsFont::Text, x + 6, ty, s.areaName, {173, 231, 74});
+    ty += kRowPitch;
   }
-  if (!s.roomName.empty()) {
-    drawText(c, x + 8, ty, s.roomName, kTextColor);
-    ty += kLineH;
-  }
-  const int mx = x + 2, my = ty + 1, mw = w - 4, mh = y + h - 2 - my;
+  const int bottom = s.roomName.empty() ? y + h : y + h - 14;
+  const int mx = x, my = ty, mw = w, mh = bottom - my;
   int current = -1;
   std::vector<int> shown;
   if (map)
@@ -374,7 +495,8 @@ void drawMapPage(Canvas &c, const SecondScreenState &s, const AreaMap *map) {
     }
   if (shown.empty() || mw < 8 || mh < 8) {
     const std::string t = tr(s.inGame ? "second_screen.no_map" : "second_screen.not_in_game");
-    drawText(c, x + (w - textWidth(t)) / 2, my + std::max(0, mh - kGlyphH) / 2, t, kDimColor);
+    ssDrawText(c, f, SsFont::Text, x + (w - ssTextWidth(f, SsFont::Text, t)) / 2,
+               my + std::max(0, mh - kRowPlateH) / 2, t, kDimColor);
     return;
   }
   // The centre: the current room (snapMapToRoom), else the first shown.
@@ -476,43 +598,54 @@ void drawMapPage(Canvas &c, const SecondScreenState &s, const AreaMap *map) {
       c.fill(px, py - 1, 1, 3, col);
     }
   }
+  if (mh >= 80)
+    drawCompass(c, f, mx + 36, my + mh - 36, yaw);
+  if (!s.roomName.empty()) // the room's name under the map, as its text box
+    ssDrawText(c, f, SsFont::Text, x + (w - ssTextWidth(f, SsFont::Text, s.roomName)) / 2,
+               y + h - 13, s.roomName, kTextColor);
 }
 
-// One value with a bar centred on zero (the game's class / affinity pages
-// colour plus and minus apart the same way).
-void valueRow(Canvas &c, int x, int y, int w, const std::string &label, int v) {
-  drawText(c, x, y, label, kTextColor);
+// One value on a half-width row plate: the name, a bar centred on zero, the
+// signed value (plus and minus coloured apart, as the game's class and
+// affinity pages).
+void valueRow(Canvas &c, const GameFonts *f, int x, int y, int w, const std::string &label,
+              int v) {
+  drawRowPlate(c, x, y, w);
+  ssDrawText(c, f, SsFont::Text, x + 4, y, label, kTextColor);
   const std::string num = fmt::format("{:+d}", v);
-  const int numX = x + w - textWidth(num);
-  drawText(c, numX, y, num, v > 0 ? kPlusColor : v < 0 ? kMinusColor : kDimColor);
-  const int bx = x + 44, bw = numX - 4 - bx, mid = bx + bw / 2;
+  const int numX = x + w - 4 - ssTextWidth(f, SsFont::Caps, num);
+  ssDrawText(c, f, SsFont::Caps, numX, y, num,
+             v > 0 ? kPlusColor : v < 0 ? kMinusColor : kDimColor);
+  const int bx = x + 52, bw = numX - 4 - bx, mid = bx + bw / 2;
   if (bw < 8)
     return;
-  c.fill(bx, y + 3, bw, 3, kBarBack);
-  c.fill(mid, y + 2, 1, 5, kDimColor);
+  c.fill(bx, y + 5, bw, 2, {0, 0, 24});
+  c.fill(mid, y + 3, 1, 6, {90, 110, 160});
   const int len = std::clamp(v * (bw / 2) / 100, -(bw / 2), bw / 2);
   if (len > 0)
-    c.fill(mid + 1, y + 3, len, 3, kPlusColor);
+    c.fill(mid + 1, y + 5, len, 2, kPlusColor);
   else if (len < 0)
-    c.fill(mid + len, y + 3, -len, 3, kMinusColor);
+    c.fill(mid + len, y + 5, -len, 2, kMinusColor);
 }
 
-void drawWeaponPage(Canvas &c, const SecondScreenState &s) {
+void drawWeaponPage(Canvas &c, const SecondScreenState &s, const GameFonts *f) {
   const int x = kMargin, y = kBodyY, w = c.w - 2 * kMargin, h = c.h - kBodyY - kMargin;
-  drawWindow(c, x, y, w, h);
   const WeaponInfo &wp = s.weapon;
   if (!s.inGame || !wp.valid) {
     const std::string t =
         tr(s.inGame ? "second_screen.no_weapon" : "second_screen.not_in_game");
-    drawText(c, x + (w - textWidth(t)) / 2, y + (h - kGlyphH) / 2, t, kDimColor);
+    ssDrawText(c, f, SsFont::Text, x + (w - ssTextWidth(f, SsFont::Text, t)) / 2,
+               y + (h - kRowPlateH) / 2, t, kDimColor);
     return;
   }
-  const int ix = x + 8, iw = w - 16;
-  int ty = y + 5;
-  drawText(c, ix, ty, wp.name, kHeadColor);
+  int ty = y;
+  // The name on a teal heading plate, the weapon's RISK at its right.
+  drawRowPlate(c, x, ty, w, 8);
+  ssDrawText(c, f, SsFont::Text, x + 6, ty, wp.name, kTextColor);
   const std::string risk = tr("second_screen.weapon_risk", {{"value", wp.risk}});
-  drawText(c, ix + iw - textWidth(risk), ty, risk, kNoteColor);
-  ty += kLineH;
+  ssDrawText(c, f, SsFont::Caps, x + w - 6 - ssTextWidth(f, SsFont::Caps, risk), ty, risk,
+             kNoteColor);
+  ty += kRowPitch;
   std::string kind;
   static const char *kCategories[] = {
       "second_screen.category.dagger",     "second_screen.category.sword",
@@ -528,24 +661,28 @@ void drawWeaponPage(Canvas &c, const SecondScreenState &s) {
     const std::string t = tr(kTypes[wp.damageType - 1]);
     kind = kind.empty() ? t : tr("second_screen.kind", {{"category", kind}, {"type", t}});
   }
-  drawText(c, ix, ty, kind, kTextColor);
-  ty += kLineH + 2;
+  drawRowPlate(c, x, ty, w);
+  ssDrawText(c, f, SsFont::Text, x + 6, ty, kind, kTextColor);
+  ty += kRowPitch;
   const std::string dp = tr("second_screen.dp", {{"cur", wp.dp}, {"max", wp.dpMax}});
   const std::string pp = tr("second_screen.pp", {{"cur", wp.pp}, {"max", wp.ppMax}});
-  drawText(c, ix, ty, dp, kTextColor);
-  drawText(c, ix + iw / 2, ty, pp, kTextColor);
-  ty += kLineH;
+  drawRowPlate(c, x, ty, w);
+  ssDrawText(c, f, SsFont::Caps, x + 6, ty, dp, kTextColor);
+  ssDrawText(c, f, SsFont::Caps, x + w / 2 + 4, ty, pp, kTextColor);
+  ty += kRowPitch;
   const std::string stats = tr("second_screen.stats", {{"str", fmt::format("{:+d}", wp.str)},
                                                        {"int", fmt::format("{:+d}", wp.intel)},
                                                        {"agl", fmt::format("{:+d}", wp.agl)}});
-  drawText(c, ix, ty, stats, kTextColor);
-  ty += kLineH + 3;
-  c.fill(ix, ty - 2, iw, 1, {60, 68, 110});
-  // Two columns: class (6) and affinity (7).
-  const int colW = (iw - 8) / 2, ax = ix + colW + 8;
-  drawText(c, ix, ty, tr("second_screen.class"), kHeadColor);
-  drawText(c, ax, ty, tr("second_screen.affinity"), kHeadColor);
-  ty += kLineH;
+  drawRowPlate(c, x, ty, w);
+  ssDrawText(c, f, SsFont::Caps, x + 6, ty, stats, kTextColor);
+  ty += kRowPitch + 3;
+  // Two columns: class (6) and affinity (7), under teal headings.
+  const int colW = (w - 6) / 2, ax = x + colW + 6;
+  drawRowPlate(c, x, ty, colW, 8);
+  drawRowPlate(c, ax, ty, colW, 8);
+  ssDrawText(c, f, SsFont::Caps, x + 4, ty, tr("second_screen.class"), kHeadColor);
+  ssDrawText(c, f, SsFont::Caps, ax + 4, ty, tr("second_screen.affinity"), kHeadColor);
+  ty += kRowPitch;
   static const char *kClasses[] = {
       "second_screen.classes.human",   "second_screen.classes.beast",
       "second_screen.classes.undead",  "second_screen.classes.phantom",
@@ -555,28 +692,45 @@ void drawWeaponPage(Canvas &c, const SecondScreenState &s) {
       "second_screen.affinities.fire",     "second_screen.affinities.earth",
       "second_screen.affinities.water",    "second_screen.affinities.light",
       "second_screen.affinities.dark"};
+  const int pitch = kRowPlateH + 2; // the 2-line shadows touch the next row
   for (int i = 0; i < 7; ++i) {
-    const int ry = ty + i * kLineH;
-    if (ry + kGlyphH > y + h - 3)
+    const int ry = ty + i * pitch;
+    if (ry + kRowPlateH > y + h)
       break;
     if (i < 6)
-      valueRow(c, ix, ry, colW, tr(kClasses[i]),
-               wp.classes[i]);
-    valueRow(c, ax, ry, colW, tr(kAffinities[i]),
-             wp.affinities[i]);
+      valueRow(c, f, x, ry, colW, tr(kClasses[i]), wp.classes[i]);
+    valueRow(c, f, ax, ry, colW, tr(kAffinities[i]), wp.affinities[i]);
   }
 }
 
 } // namespace
 
+void drawRowPlate(Canvas &c, int x, int y, int w, int tint) {
+  plateGradient(c, x, y, w, kRowPlateH, tint);
+  c.fill(x + 2, y + kRowPlateH, w, 2, {0, 0, 0});
+}
+
+int ssTextWidth(const GameFonts *f, SsFont kind, std::string_view s) {
+  if (const GameFont *g = pick(f, kind, s))
+    return gameTextWidth(*g, s);
+  return textWidth(s);
+}
+
+int ssDrawText(Canvas &c, const GameFonts *f, SsFont kind, int x, int y, std::string_view s,
+               Rgb color) {
+  if (const GameFont *g = pick(f, kind, s)) // caps 10 lines, text cells 12
+    return drawGameText(c, *g, x, y + (g == &f->caps ? 1 : 0), s, color);
+  return drawText(c, x, y + (kRowPlateH - kGlyphH) / 2, s, color);
+}
+
 void drawSecondScreen(Canvas &c, const SecondScreenState &s, const AreaMap *map,
-                      SecondScreenPage page) {
-  drawBackdrop(c);
+                      SecondScreenPage page, const GameFonts *fonts) {
+  drawGlowBackdrop(c);
   drawTabs(c, page);
   if (page == SecondScreenPage::Weapon)
-    drawWeaponPage(c, s);
+    drawWeaponPage(c, s, fonts);
   else
-    drawMapPage(c, s, map);
+    drawMapPage(c, s, map, fonts);
 }
 
 SecondScreenPage secondScreenTabAt(int w, int h, int x, int y) {

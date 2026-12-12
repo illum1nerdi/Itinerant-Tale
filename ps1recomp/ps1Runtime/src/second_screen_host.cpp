@@ -14,6 +14,7 @@
 #include <fmt/format.h>
 
 #include <algorithm>
+#include <climits>
 #include <cstdlib>
 #include <fstream>
 #include <vector>
@@ -109,6 +110,11 @@ ui::SecondScreenState readSecondScreenState(const Memory &mem, const ui::AreaMap
   if (const int h = static_cast<int>(mem.read32(kProjection)); h >= 128 && h <= 2048)
     s.projection = h;
   s.weapon = readWeapon(mem, stats + kStatsWeapon);
+  if (const uint32_t ent = mem.read32(actor + 0x44); isRam(ent) && isRam(ent + 0x28)) {
+    s.hasPos = true;
+    s.posX = s16(mem, ent + 0x1C), s.posY = s16(mem, ent + 0x1E), s.posZ = s16(mem, ent + 0x20);
+    s.facing = s16(mem, ent + 0x26) & 0xFFF;
+  }
   s.zone = static_cast<int>(mem.read32(kZone) & 0xFFFF);
   s.map = static_cast<int>(mem.read32(kMap) & 0xFF) + 1; // the ARM's numbering
   if (map) {
@@ -254,8 +260,40 @@ bool SecondScreen::handleEvent(const SDL_Event &e) {
 
 // --- The map scenes (game thread) ------------------------------------------------
 
-void SecondScreen::gameTick(cdrom::VirtualFs *fs) {
-  if (!fs || ready_.load(std::memory_order_acquire) || !wanted_.load(std::memory_order_acquire))
+// The game's fonts (runtime/ui/game_font.h): the art from the font page in
+// VRAM, the widths from BATTLE.PRG's tables (USA addresses; another
+// release's tables fail the check and the host's font stays).
+void SecondScreen::buildFonts(const Memory &mem, const uint16_t *vram) {
+  constexpr uint32_t kCapsKern = 0x800EB708;   // D_800EB708
+  constexpr uint32_t kCapsWidths = 0x800EB7B4; // D_800EB7B4
+  constexpr uint32_t kCapsIndex = 0x800EB7D4;  // D_800EB7D4
+  constexpr uint32_t kTextWidths = 0x800EB810; // vs_battle_characterWidths
+  ui::GameFontTables t;
+  const auto copy = [&](auto &dst, uint32_t at) {
+    for (size_t i = 0; i < dst.size(); ++i)
+      dst[i] = mem.read8(at + static_cast<uint32_t>(i));
+  };
+  copy(t.capsKern, kCapsKern);
+  copy(t.capsWidths, kCapsWidths);
+  copy(t.capsIndex, kCapsIndex);
+  copy(t.textWidths, kTextWidths);
+  if (auto f = ui::buildGameFonts(vram, t)) {
+    std::lock_guard<std::mutex> lock(fontsMutex_);
+    fonts_ = std::move(f);
+    fmt::print("[second-screen] the game's fonts built from VRAM\n");
+  }
+}
+
+void SecondScreen::gameTick(cdrom::VirtualFs *fs, const Memory &mem, const uint16_t *vram) {
+  if (!wanted_.load(std::memory_order_acquire))
+    return;
+  // In the field (BATTLE.PRG loaded), every 2 s until it works.
+  if (vram && !fontsTried_ && ++fontTicks_ % 120 == 0) {
+    buildFonts(mem, vram);
+    std::lock_guard<std::mutex> lock(fontsMutex_);
+    fontsTried_ = fonts_ != nullptr;
+  }
+  if (!fs || ready_.load(std::memory_order_acquire))
     return;
   int scenes = 0;
   for (int n = 1; n < 100; ++n) {
@@ -334,13 +372,24 @@ void SecondScreen::update(const Memory &mem, uint64_t nowMs) {
     if (n != names_.end())
       s.roomName = n->second.first, s.areaName = n->second.second;
   }
-  ui::drawSecondScreen(canvas_, s, map.get(), page_);
-  // PS1_SECOND_SCREEN_DUMP=<file.png>: the picture written every 5 s, for
-  // smoke runs and bug reports (what the second screen showed).
+  std::shared_ptr<const ui::GameFonts> fonts;
+  {
+    std::lock_guard<std::mutex> lock(fontsMutex_);
+    fonts = fonts_;
+  }
+  ui::drawSecondScreen(canvas_, s, map.get(), page_, fonts.get());
+  // PS1_SECOND_SCREEN_DUMP=<file.png>: the picture written every 5 s
+  // (PS1_SECOND_SCREEN_DUMP_MS), for smoke runs and bug reports (what the
+  // second screen showed).
   static const char *dump = std::getenv("PS1_SECOND_SCREEN_DUMP");
+  static const uint64_t dumpEvery = [] {
+    const char *e = std::getenv("PS1_SECOND_SCREEN_DUMP_MS");
+    const long v = e ? std::strtol(e, nullptr, 10) : 0;
+    return static_cast<uint64_t>(v >= 100 ? v : 5000);
+  }();
   static uint64_t nextDumpMs = 0;
   if (dump && *dump && nowMs >= nextDumpMs) {
-    nextDumpMs = nowMs + 5000;
+    nextDumpMs = nowMs + dumpEvery;
     const auto png = debug::encodePng(canvas_.rgb.data(), canvas_.w, canvas_.h);
     std::ofstream(dump, std::ios::binary)
         .write(reinterpret_cast<const char *>(png.data()), static_cast<std::streamsize>(png.size()));
@@ -349,6 +398,20 @@ void SecondScreen::update(const Memory &mem, uint64_t nowMs) {
                nowMs, page_ == ui::SecondScreenPage::Map ? "map" : "weapon", s.inGame, s.zone,
                s.map, map ? map->scene : -1, s.hp, s.hpMax, s.weapon.name, s.weapon.category,
                s.weapon.damageType);
+    // Ashley against the current room's ARM box (lining her marker up).
+    if (map && s.hasPos)
+      for (const auto &r : map->rooms)
+        if (r.zone == s.zone && r.map == s.map && !r.verts.empty()) {
+          int x0 = INT_MAX, x1 = INT_MIN, y0 = INT_MAX, y1 = INT_MIN, z0 = INT_MAX, z1 = INT_MIN;
+          for (const auto &v : r.verts) {
+            x0 = std::min(x0, int(v[0])), x1 = std::max(x1, int(v[0]));
+            y0 = std::min(y0, int(v[1])), y1 = std::max(y1, int(v[1]));
+            z0 = std::min(z0, int(v[2])), z1 = std::max(z1, int(v[2]));
+          }
+          fmt::print("[second-screen] ashley x {} y {} z {} facing {} yaw {}; room box x {}..{} "
+                     "y {}..{} z {}..{}\n",
+                     s.posX, s.posY, s.posZ, s.facing, s.cameraYaw, x0, x1, y0, y1, z0, z1);
+        }
   }
 #if defined(__ANDROID__)
   platform::secondScreenShow(canvas_.rgb.data(), canvas_.w, canvas_.h);

@@ -15,12 +15,20 @@
 //       Weapon  the equipped weapon's status: name, blade category, damage
 //               type, DP/PP, STR/INT/AGL, class and affinity values.
 //
+// Look (user request 2026-12-12: belong with the game's UI): the game's menu
+// style redrawn by the host: a blue glow backdrop like the map screen, the
+// menus' row plates (blue, teal for headings; vs_battle_uiGradientStop's
+// colours and brightness ramp), the map screen's compass, and the game's own
+// fonts (runtime/ui/game_font.h), which the host builds from the player's
+// disc at run time; without them the host's menu font is used.
+//
 // Everything here is drawn by the host into a Canvas (runtime/ui/menu.h),
-// never by the game's code, and nothing of the game's art is used. The game
+// never by the game's code; no game art is shipped. The game
 // state comes in as plain values (SecondScreenState); reading them out of
 // guest RAM is the host's job (main_host.cpp). Pure drawing and parsing, no
 // SDL: unit-tested in test_second_screen.cpp.
 
+#include "runtime/ui/game_font.h"
 #include "runtime/ui/menu.h"
 
 #include <array>
@@ -109,6 +117,10 @@ struct SecondScreenState {
   int cameraYaw = 0;
   /// The GTE projection distance the game uses (vs_main_projectionDistance).
   int projection = 512;
+  /// Ashley's field position and facing (her actor's entity +0x1C/+0x20,
+  /// +0x26; 4096 a turn), when known.
+  bool hasPos = false;
+  int posX = 0, posY = 0, posZ = 0, facing = 0;
 };
 
 enum class SecondScreenPage : int { Map = 0, Weapon, Count };
@@ -122,9 +134,25 @@ SecondScreenPage nextSecondScreenPage(SecondScreenPage p);
 std::array<int, 2> secondScreenCanvasSize(int dispW, int dispH);
 
 /// Draws the whole second screen into `c` (any size from 320x200 up).
-/// `map` may be null (no scene known yet).
+/// `map` may be null (no scene known yet); `fonts` too (the host's menu
+/// font is used then).
 void drawSecondScreen(Canvas &c, const SecondScreenState &s, const AreaMap *map,
-                      SecondScreenPage page);
+                      SecondScreenPage page, const GameFonts *fonts = nullptr);
+
+// The second screen's look, for its pages (the Bestiary page uses them too).
+/// The game's menu row plate (vs_mainMenu renderScrollableRow): 12 lines,
+/// each a horizontal gradient dark -> light added over what is there, its
+/// brightness ramping up line by line, and a 2-line black shadow under it.
+/// `tint` 0 is the menus' blue, 8 the map screen's teal (colorIndex).
+void drawRowPlate(Canvas &c, int x, int y, int w, int tint = 0);
+constexpr int kRowPlateH = 12, kRowPitch = 15;
+enum class SsFont { Caps, Text };
+/// Text in the game's font when it has every character (Caps: the small
+/// capitals; Text: the menu / dialogue font), else the host's menu font.
+/// `y` is the top of a 12-line row; the text is centred in it.
+int ssTextWidth(const GameFonts *f, SsFont kind, std::string_view s);
+int ssDrawText(Canvas &c, const GameFonts *f, SsFont kind, int x, int y, std::string_view s,
+               Rgb color);
 
 /// The page whose tab is at canvas point (x, y) in a `w` x `h` canvas, or
 /// Count when the point is not on a tab.

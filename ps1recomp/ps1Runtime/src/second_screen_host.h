@@ -61,8 +61,9 @@ public:
   void update(const Memory &mem, uint64_t nowMs);
 
   /// Game thread, once per VBlank: loads the map scenes the first time the
-  /// second screen is on.
-  void gameTick(cdrom::VirtualFs *fs);
+  /// second screen is on, and builds the game's fonts out of `vram` (the
+  /// GPU's 1024 x 512 words) and guest RAM once the field is up.
+  void gameTick(cdrom::VirtualFs *fs, const Memory &mem, const uint16_t *vram);
 
   void shutdown();
 
@@ -70,6 +71,7 @@ private:
   void openWindow();
   void closeWindow();
   std::shared_ptr<const ui::AreaMap> mapFor(int zone, int armMap);
+  void buildFonts(const Memory &mem, const uint16_t *vram);
 
   ui::DualScreenMode mode_ = ui::DualScreenMode::Off;
   SDL_Window *main_ = nullptr;
@@ -83,6 +85,11 @@ private:
 
   // The scenes (game thread writes once, main thread reads after `ready_`).
   std::atomic<bool> wanted_{false}, ready_{false};
+  // The game's fonts (game thread builds, main thread draws).
+  std::mutex fontsMutex_;
+  std::shared_ptr<const ui::GameFonts> fonts_;
+  bool fontsTried_ = false; // built (game thread only)
+  uint32_t fontTicks_ = 0;
   std::map<int, std::shared_ptr<const ui::AreaMap>> scenes_;
   std::map<std::pair<int, int>, int> sceneOf_; // (zone, ARM map) -> scene
   std::map<std::pair<int, int>, std::pair<std::string, std::string>> names_; // -> room, area

@@ -6737,7 +6737,8 @@ int main(int argc, char *argv[]) {
         ps1::debug::setCurrentVblank(newCount);
         if (auto *states = ps1::debug::stateRing())
           states->push(sampleGameState(memory, newCount));
-        g_secondScreen.gameTick(&fs);
+        static_assert(sizeof(ps1::gpu::Color16) == 2);
+        g_secondScreen.gameTick(&fs, memory, reinterpret_cast<const uint16_t *>(gpu.getVRAM()));
         vs_minimap_set_hidden(g_hideMinimap.load(std::memory_order_relaxed) &&
                               g_secondScreen.showing());
         if (auto *ins = ps1::debug::inputRing())

@@ -222,7 +222,19 @@ TEST(SecondScreen, UnvisitedRoomsStayHidden) {
   Canvas c;
   drawSecondScreen(c, s, &map, SecondScreenPage::Map);
   EXPECT_TRUE(anyColor(c, 0, 80, c.w, c.h - 80, {0, 255, 128})); // the current room
-  EXPECT_FALSE(anyBlueFloor(c));                                  // nothing else
+  // Nothing else: the same picture as a scene holding only the current room.
+  AreaMap only = map;
+  only.rooms.erase(std::remove_if(only.rooms.begin(), only.rooms.end(),
+                                  [&](const MapRoom &r) {
+                                    return !(r.zone == s.zone && r.map == s.map);
+                                  }),
+                   only.rooms.end());
+  ASSERT_EQ(only.rooms.size(), 1u);
+  auto s1 = s;
+  s1.visited = {false};
+  Canvas ref;
+  drawSecondScreen(ref, s1, &only, SecondScreenPage::Map);
+  EXPECT_EQ(c.rgb, ref.rgb);
 }
 
 TEST(SecondScreen, DrawsWeaponPage) {
