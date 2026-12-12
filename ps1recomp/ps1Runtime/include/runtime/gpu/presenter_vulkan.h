@@ -23,6 +23,7 @@
 namespace ps1::gpu {
 
 struct VulkanState; // backend objects and function pointers (presenter_vulkan.cpp)
+class HrReplayVk;   // the high-res pass's GPU replay (hr_replay_vk.h)
 
 class PresenterVulkan : public Presenter {
 public:
@@ -56,7 +57,13 @@ private:
   void benchGlow(const FilterParams &filter, const PictureLayout &layout, uint32_t outW,
                  uint32_t outH, uint32_t w, uint32_t h, uint32_t scale);
   void fillStaging(const std::vector<uint8_t> &rgb, uint32_t w, uint32_t h);
-  void recordUpload(uint32_t w, uint32_t h, bool forShader);
+  // fromReplay: from the GPU replay's composed image instead of staging.
+  void recordUpload(uint32_t w, uint32_t h, bool forShader, bool fromReplay = false);
+  // The snapshot's picture, as composePresentSnapshot makes it, or composed
+  // by the GPU replay: then into `rgb` only when needRgb, else it stays on
+  // the GPU (gpuOnly).
+  void composeSnapshot(std::vector<uint8_t> &rgb, DisplayState &ds, uint32_t &w, uint32_t &h,
+                       uint32_t &scale, bool needRgb, bool &gpuOnly);
 
   GPU &gpu_;
   SDL_Window *window_ = nullptr;
@@ -84,6 +91,8 @@ private:
   uint32_t picW_ = 0, picH_ = 0, picScale_ = 1, prevW_ = 0, prevH_ = 0;
   DisplayState picDs_{};
   std::vector<uint8_t> prevRgb_;
+  HrReplayVk *hrReplay_ = nullptr; // null: no GPU replay on this device
+  bool picGpu_ = false;            // the picture on show is only on the GPU
 };
 
 } // namespace ps1::gpu

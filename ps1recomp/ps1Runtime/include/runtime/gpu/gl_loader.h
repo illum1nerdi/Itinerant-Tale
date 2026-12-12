@@ -45,7 +45,13 @@
   X(PFNGLFRAMEBUFFERTEXTURE2DPROC, glFramebufferTexture2D)                     \
   X(PFNGLDELETEFRAMEBUFFERSPROC, glDeleteFramebuffers)                         \
   X(PFNGLCHECKFRAMEBUFFERSTATUSPROC, glCheckFramebufferStatus)                 \
-  X(PFNGLBLITFRAMEBUFFERPROC, glBlitFramebuffer)
+  X(PFNGLBLITFRAMEBUFFERPROC, glBlitFramebuffer)                               \
+  X(PFNGLVERTEXATTRIBIPOINTERPROC, glVertexAttribIPointer)                     \
+  X(PFNGLVERTEXATTRIBDIVISORPROC, glVertexAttribDivisor)                       \
+  X(PFNGLDRAWARRAYSINSTANCEDPROC, glDrawArraysInstanced)                       \
+  X(PFNGLBLENDFUNCSEPARATEPROC, glBlendFuncSeparate)                           \
+  X(PFNGLBLENDEQUATIONPROC, glBlendEquation)                                   \
+  X(PFNGLUNIFORM2IPROC, glUniform2i)
 
 namespace ps1::gpu::gl {
 #define PS1_GL_DECLARE(type, name) extern type name;
@@ -88,6 +94,12 @@ PS1_GL_FUNCTIONS(PS1_GL_DECLARE)
 #define glDeleteFramebuffers ps1::gpu::gl::glDeleteFramebuffers
 #define glCheckFramebufferStatus ps1::gpu::gl::glCheckFramebufferStatus
 #define glBlitFramebuffer ps1::gpu::gl::glBlitFramebuffer
+#define glVertexAttribIPointer ps1::gpu::gl::glVertexAttribIPointer
+#define glVertexAttribDivisor ps1::gpu::gl::glVertexAttribDivisor
+#define glDrawArraysInstanced ps1::gpu::gl::glDrawArraysInstanced
+#define glBlendFuncSeparate ps1::gpu::gl::glBlendFuncSeparate
+#define glBlendEquation ps1::gpu::gl::glBlendEquation
+#define glUniform2i ps1::gpu::gl::glUniform2i
 
 namespace ps1::gpu {
 /// Resolve GL entry points for the current context.  Returns false (and

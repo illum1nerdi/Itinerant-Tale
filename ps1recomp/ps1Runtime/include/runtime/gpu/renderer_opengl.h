@@ -2,6 +2,7 @@
 
 #include "runtime/gpu/gpu.h"
 #include "runtime/gpu/gl_loader.h"
+#include "runtime/gpu/hr_replay_gl.h"
 #include "runtime/gpu/presenter.h"
 #include <SDL2/SDL.h>
 #include <atomic>
@@ -73,6 +74,12 @@ private:
   // The internal-resolution picture (GPU::setInternalRes), up to
   // GPU::kHiResMaxW x kHiResMaxH; made on first use.
   GLuint hiTexture_ = 0;
+  void ensureHiTexture();
+  // The high-res pass's GPU replay (hr_replay_gl.h), offered to the GPU
+  // when it initialised.
+  HrReplayGL hrReplay_;
+  bool hrReplayOk_ = false;
+  std::vector<uint8_t> hrRead_; // its picture read back (OSD, shots)
 
   // The picture to draw: the w x h area at (x, y) of texture `tex` (a
   // texW x texH texture), in logical PS1 pixels; with `scale` N the

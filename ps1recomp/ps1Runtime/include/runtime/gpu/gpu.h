@@ -13,6 +13,7 @@
  * the VBlank tick on the game thread.  Internal state is single-writer.
  */
 
+#include "runtime/gpu/hr_gpu.h"
 #include "runtime/gpu/widescreen.h"
 #include "runtime/gpu/texture_replace.h"
 #include "runtime/gpu/model_replace.h"
@@ -79,6 +80,11 @@ struct HiResFrame {
   // Widescreen (GPU::setWidescreen): `pix` is the whole wide picture, `w` its
   // logical width (e.g. 428 for 16:9); `word` and `tag` are unused.
   bool direct = false;
+  // GPU replay (hr_gpu.h): `pix` is empty; the presenter replays the
+  // stream's packets up to `gpuSeq` and composes from its own target.
+  bool gpu = false;
+  uint64_t gpuSeq = 0;
+  uint32_t x0 = 0, y0 = 0; // the display area's VRAM position (GPU replay)
 };
 // The N x picture as RGB888, (w*n) x (h*n): a block whose tag still equals
 // its VRAM word shows its shadow samples, any other the 1x pixel.
@@ -236,6 +242,34 @@ public:
   void setHiResDither(bool on) { hrDither_.store(on, std::memory_order_relaxed); }
   // Texture filtering (Settings "Texture filtering"): bilinear taps on
   // textured 3D polygons in the N x shadow pass (CLUT-aware, holes kept).
+  // GPU replay of the high-res pass (hr_gpu.h, docs/notes/hardware-renderer.md
+  // increment 4). The presenter says it can replay (available), the user or
+  // PS1_GPU_REPLAY wants it; the game thread switches at its next GP0 word
+  // or polygon. It stays on the CPU while a texture pack, a model pack, the
+  // tag overlay or the crack probe is on (those draw into the CPU shadow).
+  // A presenter's replayer is (no longer) there. A new one starts with an
+  // empty target, so the game thread starts over (all tags stale).
+  void setGpuReplayAvailable(bool on) {
+    if (on)
+      grQ_->requestRestart();
+    grAvail_.store(on, std::memory_order_release);
+  }
+  void setGpuReplay(bool on) { grWant_.store(on, std::memory_order_release); }
+  bool gpuReplayWanted() const { return grWant_.load(std::memory_order_acquire); }
+  // Whether the game thread is recording for the GPU now (any thread).
+  bool gpuReplayOn() const { return grOnPub_.load(std::memory_order_acquire); }
+  hrgpu::Queue &gpuReplayQueue() { return *grQ_; }
+  // The presenter's last composed GPU-replay picture, RGB888, for the shot
+  // path (main_host's hires_*.ppm). The presenter fills it while
+  // wantGpuReplayShots() is set.
+  void setGpuReplayShots(bool on) { grShots_.store(on, std::memory_order_relaxed); }
+  bool wantGpuReplayShots() const { return grShots_.load(std::memory_order_relaxed); }
+  void putGpuReplayShot(std::vector<uint8_t> &&rgb, uint32_t w, uint32_t h) {
+    std::lock_guard<std::mutex> l(grShotMu_);
+    grShot_ = std::move(rgb);
+    grShotW_ = w;
+    grShotH_ = h;
+  }
   void setTextureFilter(bool on) { texFilter_.store(on, std::memory_order_relaxed); }
   bool textureFilter() const { return texFilter_.load(std::memory_order_relaxed); }
   bool hiResDither() const { return hrDither_.load(std::memory_order_relaxed); }
@@ -642,6 +676,8 @@ private:
     c.raw |= maskSet_;
     vram_[idx] = c;
     if (hrScale_ > 1) { // a polygon's own 1x pass keeps its shadow block
+      if (grOn_)
+        grMarkDirty(idx);
       // (Clean geometry: the shadow pass need not cover every pixel the 1x
       // pass draws, so a block it left stale is dropped, not re-tagged.)
       if (sq_) // the shadow workers own the tags: they apply this in order
@@ -739,11 +775,15 @@ private:
   std::shared_ptr<const HiResFrame> displayHi_;
   std::shared_ptr<HiResFrame> hrSpare_;
   // Copies the display area's shadow samples, tags and words into `f`.
-  void buildHiResFrame(const DisplayState &ds, HiResFrame &f) const;
+  // seal: a GPU-replay frame seals the replay queue (the VBlank snapshot);
+  // other callers only look.
+  void buildHiResFrame(const DisplayState &ds, HiResFrame &f, bool seal = true) const;
   // Whether `ds` gets an N x picture (see kHiResMaxW).
   bool hiResDisplayable(const DisplayState &ds) const;
   void forgetHiRes(uint32_t idx) {
     if (hrScale_ > 1) {
+      if (grOn_)
+        grMarkDirty(idx);
       if (sq_)
         logPlot(idx, 0, vram_[idx].raw, false, false);
       else
@@ -752,6 +792,31 @@ private:
     if (tagOverlay_)
       cls_[idx] = 0;
   }
+  // GPU replay (hr_gpu.h): the game thread's side.
+  std::atomic<bool> grAvail_{false}, grWant_{false}, grOnPub_{false}, grShots_{false};
+  mutable bool grSnapSealed_ = false; // this snapshot sealed the queue (under snapMutex_)
+  bool grOn_ = false;                  // game thread: recording for the GPU
+  std::unique_ptr<hrgpu::Queue> grQ_;
+  std::vector<uint32_t> grStamp_;      // per 1x pixel: the segment that last drew its block
+  std::vector<uint32_t> grVisited_;    // grTriangle: the blocks its samples fall in
+  std::vector<uint8_t> grDirty_;       // per 16x16 VRAM tile: written since sent
+  bool grSentAll_ = false;             // the next packet reloads all of VRAM
+  int grPendingReset_ = 0;             // the next packet remakes the target at this scale
+  mutable std::mutex grShotMu_;
+  std::vector<uint8_t> grShot_;
+  uint32_t grShotW_ = 0, grShotH_ = 0;
+  uint64_t grTris_ = 0, grMats_ = 0, grUploads_ = 0, grSegs_ = 0, grMaskCheck_ = 0;
+  void grMarkDirty(uint32_t idx) {
+    grDirty_[((idx >> 14) << 6) | ((idx & (VRAM_WIDTH - 1)) >> 4)] = 1;
+  }
+  // Whether replay may run now (available, wanted, nothing that needs the
+  // CPU shadow), and the switch (game thread, between primitives).
+  bool grAllowed() const;
+  void grSync();
+  void grSwitch(bool on);
+  // Sends the dirty tiles of a VRAM rectangle (inclusive; wraps) as Upload ops.
+  void grUpload(int x0, int y0, int x1, int y1);
+  void grNewSegment();
   void resetHiResTags();
   // Fills a stale block with its VRAM word, so a polygon edge drawn into it
   // keeps the pixel's 1x colour around it.
@@ -784,6 +849,8 @@ private:
     int repU0 = 0, repV0 = 0;
   };
   void hiResTriangle(const HiResTri &tri);
+  // GPU replay: a polygon's display-only N x pass, recorded for the GPU.
+  void grTriangle(const HiResTri &tri);
   // The shadow pass of `tri` as a worker job (state taken now).
   void shadowQueueTri(const HiResTri &tri);
   // Swaps vertices 1 and 2 with their attributes (the winding).

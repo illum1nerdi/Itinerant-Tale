@@ -46,3 +46,31 @@ elseif(UNIX AND NOT ANDROID AND NOT APPLE)
     set_target_properties(ps1Runtime PROPERTIES
         BUILD_RPATH "$ORIGIN" INSTALL_RPATH "$ORIGIN")
 endif()
+
+# tools/hr_gpu_test: the high-res pass's GPU replay against the CPU pass,
+# headless through EGL (Linux; Mesa's llvmpipe is enough). Off by default.
+option(PS1_HR_GPU_TEST "Build tools/hr_gpu_test (EGL)" OFF)
+if(PS1_HR_GPU_TEST)
+    find_library(PS1_EGL_LIB EGL REQUIRED)
+    find_package(OpenGL REQUIRED)
+    foreach(api gl gles)
+        # (The GLES one compiles its own replayer, with PS1_GLES's shaders.)
+        add_executable(hr_gpu_test_${api} tools/hr_gpu_test.cpp
+                       $<$<STREQUAL:${api},gles>:ps1recomp/ps1Runtime/src/gpu/hr_replay_gl.cpp>)
+        target_include_directories(hr_gpu_test_${api} PRIVATE
+            ${CMAKE_BINARY_DIR}/ps1recomp/ps1Runtime/shaders)
+        target_link_libraries(hr_gpu_test_${api} PRIVATE ps1Runtime_lib ${PS1_EGL_LIB})
+        target_compile_features(hr_gpu_test_${api} PRIVATE cxx_std_20)
+    endforeach()
+    find_library(PS1_GLES_LIB GLESv2 REQUIRED)
+    target_compile_definitions(hr_gpu_test_gles PRIVATE PS1_GLES=1)
+    target_link_libraries(hr_gpu_test_gles PRIVATE ${PS1_GLES_LIB})
+    target_link_libraries(hr_gpu_test_gl PRIVATE OpenGL::GL)
+    # The Vulkan replayer (no EGL: a headless device, libvulkan via dlopen).
+    add_executable(hr_gpu_test_vk tools/hr_gpu_test.cpp)
+    target_compile_definitions(hr_gpu_test_vk PRIVATE PS1_HR_TEST_VK=1)
+    target_include_directories(hr_gpu_test_vk PRIVATE
+        ps1recomp/third_party/Vulkan-Headers/include)
+    target_link_libraries(hr_gpu_test_vk PRIVATE ps1Runtime_lib ${CMAKE_DL_LIBS})
+    target_compile_features(hr_gpu_test_vk PRIVATE cxx_std_20)
+endif()

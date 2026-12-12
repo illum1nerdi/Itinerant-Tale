@@ -82,6 +82,11 @@ GPU::GPU() {
     shadowThreadsWanted_ = std::clamp(std::atoi(e), 0, 8);
   vram_.resize(VRAM_WIDTH * VRAM_HEIGHT);
   displayVram_.resize(VRAM_WIDTH * VRAM_HEIGHT);
+  grQ_ = std::make_unique<hrgpu::Queue>();
+  grDirty_.assign((VRAM_WIDTH / 16) * (VRAM_HEIGHT / 16), 1);
+  grStamp_.assign(VRAM_WIDTH * VRAM_HEIGHT, 0);
+  if (const char *e = std::getenv("PS1_GPU_REPLAY"); e && *e)
+    grWant_.store(std::strcmp(e, "0") != 0, std::memory_order_relaxed);
   reset();
   if (const char *path = std::getenv("PS1_GPU_RECORD"); path && *path) {
     if (std::FILE *f = std::fopen(path, "wb")) {
@@ -196,9 +201,15 @@ void GPU::setInternalRes(int scale) {
   // resampled (nearest) to the new scale; the rest shows its VRAM word.
   std::vector<Color16> oldPix;
   std::vector<uint16_t> oldTag;
-  if (old > 1 && scale > 1 && old != scale && hrVram_.size() == static_cast<size_t>(VRAM_WIDTH) * VRAM_HEIGHT * old * old) {
+  if (!grOn_ && old > 1 && scale > 1 && old != scale && hrVram_.size() == static_cast<size_t>(VRAM_WIDTH) * VRAM_HEIGHT * old * old) {
     oldPix = std::move(hrVram_);
     oldTag = std::move(hrTag_);
+  }
+  if (grOn_ && scale == 1) { // GPU replay needs a scale above 1
+    grOn_ = false;
+    grOnPub_.store(false, std::memory_order_release);
+    std::lock_guard<std::mutex> l(grQ_->mu);
+    grQ_->restart(0);
   }
   hrScale_ = scale;
   hrRetag_ = false;
@@ -219,7 +230,7 @@ void GPU::setInternalRes(int scale) {
     hrVram_.assign(static_cast<size_t>(VRAM_WIDTH) * VRAM_HEIGHT * scale * scale, Color16{0});
     hrTag_.resize(vram_.size());
     resetHiResTags();
-    if (shadowThreadsWanted_ > 0 && !sq_)
+    if (shadowThreadsWanted_ > 0 && !sq_ && !grOn_)
       shadowStart();
     if (!oldPix.empty()) {
       const size_t n = scale, o = old, hwN = VRAM_WIDTH * n, hwO = VRAM_WIDTH * o;
@@ -292,6 +303,11 @@ void GPU::resetHiResTags() {
   // A tag that can't match: every block shows its VRAM word until drawn.
   for (size_t i = 0; i < vram_.size(); ++i)
     hrTag_[i] = static_cast<uint16_t>(~vram_[i].raw);
+  if (grOn_) { // GPU replay: the target starts over, every tile is sent again
+    std::lock_guard<std::mutex> l(grQ_->mu);
+    grQ_->restart(hrScale_);
+    std::fill(grDirty_.begin(), grDirty_.end(), uint8_t{1});
+  }
 }
 
 void GPU::materializeHiRes(uint32_t idx) {
@@ -1025,7 +1041,10 @@ void GPU::shadowTriangle(const HiResTri &in) {
       c = {255, 0, 255};
   }
   if (hiResActive()) {
-    if (sq_ && !tri.rep && !modelsOn)
+    grSync(); // GPU replay: on or off, between primitives
+    if (grOn_)
+      grTriangle(tri);
+    else if (sq_ && !tri.rep && !modelsOn)
       shadowQueueTri(tri);
     else
       hiResTriangle(tri);
@@ -3009,7 +3028,7 @@ bool GPU::hiResDisplayable(const DisplayState &ds) const {
   return dw > 0 && dh > 0 && dw * n <= 2048 /* the N x limit before widescreen */ && dh * n <= kHiResMaxH;
 }
 
-void GPU::buildHiResFrame(const DisplayState &ds, HiResFrame &f) const {
+void GPU::buildHiResFrame(const DisplayState &ds, HiResFrame &f, bool seal) const {
   uint32_t dw = 0, dh = 0;
   displaySize(ds, dw, dh);
   // With the worker: the jobs that can touch the display area are done (the
@@ -3023,9 +3042,13 @@ void GPU::buildHiResFrame(const DisplayState &ds, HiResFrame &f) const {
   f.w = dw;
   f.h = dh;
   f.direct = false;
+  // GPU replay: the tags and words only; the presenter has the samples.
+  f.gpu = grOnPub_.load(std::memory_order_acquire);
+  f.x0 = ds.x0 % VRAM_WIDTH;
+  f.y0 = ds.y0 % VRAM_HEIGHT;
   f.word.resize(static_cast<size_t>(dw) * dh);
   f.tag.resize(f.word.size());
-  f.pix.resize(f.word.size() * n * n);
+  f.pix.resize(f.gpu ? 0 : f.word.size() * n * n);
   const uint32_t hw = VRAM_WIDTH * n, sw = dw * n;
   // Row by row in at most two pieces (the display area may wrap at x=1024).
   const uint32_t firstW = std::min(dw, VRAM_WIDTH - ds.x0 % VRAM_WIDTH);
@@ -3039,6 +3062,8 @@ void GPU::buildHiResFrame(const DisplayState &ds, HiResFrame &f) const {
       std::memcpy(word + firstW, &vramWords[line], (dw - firstW) * 2);
       std::memcpy(tag + firstW, &hrTag_[line], (dw - firstW) * 2);
     }
+    if (f.gpu)
+      continue;
     for (uint32_t j = 0; j < n; ++j) {
       const size_t src = (static_cast<size_t>(line / VRAM_WIDTH) * n + j) * hw;
       uint16_t *out = f.pix.data() + (static_cast<size_t>(y) * n + j) * sw;
@@ -3046,6 +3071,18 @@ void GPU::buildHiResFrame(const DisplayState &ds, HiResFrame &f) const {
       if (firstW < dw)
         std::memcpy(out + firstW * n, &hrVram_[src], (dw - firstW) * n * 2);
     }
+  }
+  // Every tag copied above was set by a polygon recorded before this seal.
+  if (f.gpu && seal) {
+    bool dropped = false;
+    f.gpuSeq = grQ_->seal(&dropped);
+    grSnapSealed_ = true;
+    // Packets were dropped (the presenter fell behind or lost its target)
+    // and the game thread has not started over yet: the tags may point at
+    // samples that never reach the GPU, so this frame shows 1x.
+    if (dropped)
+      for (size_t i = 0; i < f.tag.size(); ++i)
+        f.tag[i] = static_cast<uint16_t>(~f.word[i]);
   }
 }
 
@@ -3063,13 +3100,15 @@ void composeHiResFrame(const HiResFrame &f, std::vector<uint8_t> &rgb) {
     }
     return;
   }
+  // (A GPU-replay frame has no samples here: the presenter composes it. Off
+  // its path, e.g. a presenter without replay, it shows the 1x words.)
   for (uint32_t sy = 0; sy < h; ++sy) {
     const size_t line = static_cast<size_t>(sy / n) * f.w;
     const uint16_t *pix = f.pix.data() + static_cast<size_t>(sy) * w;
     uint8_t *out = rgb.data() + static_cast<size_t>(sy) * w * 3;
     for (uint32_t x = 0; x < f.w; ++x) {
       const uint16_t word = f.word[line + x];
-      const bool valid = f.tag[line + x] == word;
+      const bool valid = !f.gpu && f.tag[line + x] == word;
       for (uint32_t k = 0; k < n; ++k, out += 3) {
         const uint16_t p = valid ? pix[x * n + k] : word;
         out[0] = x5(p & 0x1F);
@@ -3083,7 +3122,7 @@ void composeHiResFrame(const HiResFrame &f, std::vector<uint8_t> &rgb) {
 void GPU::composeHiRes(const DisplayState &ds, std::vector<uint8_t> &rgb, uint32_t &w,
                        uint32_t &h) const {
   HiResFrame f;
-  buildHiResFrame(ds, f);
+  buildHiResFrame(ds, f, false); // (with GPU replay: the 1x words)
   composeHiResFrame(f, rgb);
   w = f.w * f.n;
   h = f.h * f.n;
@@ -3105,6 +3144,15 @@ bool GPU::copyHiResSnapshot(std::vector<uint8_t> &rgb, uint32_t &w, uint32_t &h)
   }
   if (!f)
     return false;
+  if (f->gpu) { // GPU replay: the presenter's last composed picture
+    std::lock_guard<std::mutex> l(grShotMu_);
+    if (grShot_.empty())
+      return false;
+    rgb = grShot_;
+    w = grShotW_;
+    h = grShotH_;
+    return true;
+  }
   composeHiResFrame(*f, rgb);
   w = f->w * f->n;
   h = f->h * f->n;
@@ -3329,8 +3377,14 @@ void GPU::snapshotDisplayBuffer() {
   // switching thread's wait drains even when snapshots keep arriving.)
   if (!hiAllowed)
     hrSnapBusy_.fetch_sub(1, std::memory_order_seq_cst);
+  grSnapSealed_ = false;
   if (hiAllowed || wsW_ <= 320)
     snapshotDisplayBufferImpl(hiAllowed);
+  // GPU replay: every snapshot seals what was recorded, also when it shows
+  // no replayed frame (widescreen, 1x modes, FMV), so the open packet never
+  // grows without bound and the presenter keeps draining it.
+  if (!grSnapSealed_ && grOnPub_.load(std::memory_order_acquire))
+    grQ_->seal();
   if (hiAllowed)
     hrSnapBusy_.fetch_sub(1, std::memory_order_seq_cst);
 }
@@ -3458,6 +3512,13 @@ void GPU::onVBlank() {
   if (wideActive() && vblanks_ % 60 == 0) {
     fmt::print(stderr, "[wide] edge-wrap n={}\n", edgeWrapped_);
     edgeWrapped_ = 0;
+  }
+  if (grOn_ && vblanks_ % 600 == 0) {
+    fmt::print(stderr,
+               "[hr-gpu] vblank {}: {} polygons, {} block fills, {} texture uploads, {} segment "
+               "cuts, {} polygons with the mask check (not emulated) in 600 VBlanks\n",
+               vblanks_, grTris_, grMats_, grUploads_, grSegs_, grMaskCheck_);
+    grTris_ = grMats_ = grUploads_ = grSegs_ = grMaskCheck_ = 0;
   }
   modelrep::gtecap::tick();
   modelDrawn_.clear();
@@ -5233,6 +5294,8 @@ void GPU::executeFillRect() {
       vram_[py * VRAM_WIDTH + px] = c16;
       if (probeFill) {
         const uint32_t idx = py * VRAM_WIDTH + px;
+        if (grOn_)
+          grMarkDirty(idx);
         materializeHiRes(idx);
         const size_t hw = static_cast<size_t>(VRAM_WIDTH) * hrScale_;
         for (int j = 0; j < hrScale_; ++j)
