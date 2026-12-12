@@ -12,7 +12,7 @@ here, and your disc image never leaves your computer.
 
 Two packages, same game
 -----------------------
-* ItinerantTale-<version>-x86_64.AppImage: one file. Make it executable
+* ItinerantTale-<version>-linux-x86_64.AppImage: one file. Make it executable
   (chmod +x, or Properties > Permissions in a file manager) and run it.
   Your saves, settings and disc folder live in
   ~/.local/share/ItinerantTale/ (set ITINERANT_TALE_HOME to move them).
