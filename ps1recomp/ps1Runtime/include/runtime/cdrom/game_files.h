@@ -26,6 +26,15 @@
 // get a message the player can act on. It doesn't hash the whole image: that
 // stays on the background verifier (disc_verify.h).
 //
+// The end-of-volume test needs the image's size. An ECM image only knows it
+// once its background index reaches the end of the file (a full scan of the
+// .ecm: ~150-350 ms for a Vagrant Story-sized image, seconds from a cold
+// disk), so start-up passes EndCheck::IfSized: an image still being indexed
+// is accepted on its identity alone (`deferred` set), and a truncated or
+// damaged ECM is reported later by the background verifier's on-screen
+// notice and by VirtualFs on the first failed read. The game-files page,
+// where the player has just picked a file, keeps EndCheck::Always.
+//
 // No SDL: unit-tested in test_game_files.cpp.
 
 #include "runtime/cdrom/disc_verify.h"
@@ -125,11 +134,18 @@ struct GameFilesCheck {
   std::string message; // why not (for the player), or a warning when ok
   std::string serial;  // "SLUS-01040"
   std::string format;  // "BIN/CUE", "CHD", ...
+  bool deferred = false; // ok, but the end-of-volume test was skipped (ECM still indexing)
+};
+
+enum class EndCheck {
+  Always, // wait for the image's size if needed (ECM: the whole index)
+  IfSized, // skip the end-of-volume test while the size is still being worked out
 };
 
 /// Opens `image` and checks it's `db`'s game (any PlayStation disc without a
-/// table) and readable to the end of its file system.
-GameFilesCheck checkGameFiles(const std::filesystem::path &image, const DumpDb *db);
+/// table) and readable to the end of its file system (see EndCheck).
+GameFilesCheck checkGameFiles(const std::filesystem::path &image, const DumpDb *db,
+                              EndCheck end = EndCheck::Always);
 
 /// The image formats DiscImage::open reads (lower case, with the dot), for
 /// a file browser's filter.

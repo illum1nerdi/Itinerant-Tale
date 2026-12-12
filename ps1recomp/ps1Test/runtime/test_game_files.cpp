@@ -3,6 +3,7 @@
 // (runtime/cdrom/game_files.h, runtime/ui/game_files_page.h).
 
 #include "runtime/cdrom/cd_sector.h"
+#include "runtime/cdrom/disc_image.h"
 #include "runtime/cdrom/game_files.h"
 #include "runtime/ui/game_files_page.h"
 
@@ -349,6 +350,72 @@ TEST(GameFilesCheck, TruncatedDumpIsRejected) {
   const auto r = checkGameFiles(dir / "vs.bin", &db);
   EXPECT_FALSE(r.ok);
   EXPECT_NE(r.message.find("incomplete"), std::string::npos) << r.message;
+  fs::remove_all(dir);
+}
+
+// Start-up's check (EndCheck::IfSized) still runs the end-of-volume test on
+// images that know their size at open.
+TEST(GameFilesCheck, IfSizedStillChecksTheEndOfASizedImage) {
+  const auto dir = scratchDir("short_ifsized");
+  touch(dir / "vs.bin", makeDisc("SLUS_010.40", 30, 500));
+  const DumpDb db = vsDb();
+  const auto r = checkGameFiles(dir / "vs.bin", &db, EndCheck::IfSized);
+  EXPECT_FALSE(r.ok);
+  EXPECT_FALSE(r.deferred);
+  EXPECT_NE(r.message.find("incomplete"), std::string::npos) << r.message;
+  fs::remove_all(dir);
+}
+
+namespace {
+// `bin` (raw sectors) written as dir/name (ECM).
+fs::path writeEcmOf(const fs::path &dir, const std::string &bin, const std::string &name) {
+  touch(dir / "plain.bin", bin);
+  std::string err;
+  auto img = DiscImage::open(dir / "plain.bin", &err);
+  EXPECT_TRUE(img) << err;
+  {
+    std::ofstream out(dir / name, std::ios::binary);
+    EXPECT_TRUE(writeEcm(*img, out));
+  }
+  img.reset();
+  fs::remove(dir / "plain.bin");
+  return dir / name;
+}
+} // namespace
+
+// ECM sizes itself on a background thread: EndCheck::Always waits for it,
+// IfSized (start-up) takes the image without waiting when the index isn't
+// done yet, and otherwise gives the full answer.
+TEST(GameFilesCheck, EcmEndCheckWaitsOnlyWhenAskedTo) {
+  const auto dir = scratchDir("ecm");
+  const DumpDb db = vsDb();
+  const auto good = writeEcmOf(dir, makeDisc("SLUS_010.40", 2000, 2000), "vs.bin.ecm");
+  for (int i = 0; i < 5; ++i) {
+    auto r = checkGameFiles(good, &db);
+    EXPECT_TRUE(r.ok) << r.message;
+    EXPECT_FALSE(r.deferred);
+    r = checkGameFiles(good, &db, EndCheck::IfSized);
+    EXPECT_TRUE(r.ok) << r.message;
+    EXPECT_EQ(r.serial, "SLUS-01040");
+  }
+  // A volume longer than the image: rejected when waited for; at start-up
+  // either deferred (accepted, end unchecked) or rejected the same way.
+  const auto shortVol = writeEcmOf(dir, makeDisc("SLUS_010.40", 2000, 5000), "short.bin.ecm");
+  // A file cut short: the index fails at the cut.
+  const auto cut = writeEcmOf(dir, makeDisc("SLUS_010.40", 2000, 2000), "cut.bin.ecm");
+  fs::resize_file(cut, fs::file_size(cut) / 2);
+  for (const auto &p : {shortVol, cut}) {
+    for (int i = 0; i < 5; ++i) {
+      auto r = checkGameFiles(p, &db);
+      EXPECT_FALSE(r.ok) << p.filename();
+      EXPECT_FALSE(r.message.empty());
+      r = checkGameFiles(p, &db, EndCheck::IfSized);
+      if (r.ok)
+        EXPECT_TRUE(r.deferred) << p.filename();
+      else
+        EXPECT_FALSE(r.message.empty());
+    }
+  }
   fs::remove_all(dir);
 }
 
