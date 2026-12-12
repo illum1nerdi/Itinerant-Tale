@@ -49,6 +49,9 @@ public:
   /// game's window (the second one goes on another display than it).
   void setMode(ui::DualScreenMode mode, SDL_Window *mainWindow);
   ui::DualScreenMode mode() const { return mode_; }
+  /// True while the second screen is on and actually showing (a second
+  /// window or display is there). Any thread; updated by update().
+  bool showing() const { return showing_.load(std::memory_order_relaxed); }
 
   /// An SDL event: true when it was the second window's (a click on a tab,
   /// its close button, a resize), which the caller then ignores. Display
@@ -60,8 +63,9 @@ public:
   void update(const Memory &mem, uint64_t nowMs);
 
   /// Game thread, once per VBlank: loads the map scenes the first time the
-  /// second screen is on.
-  void gameTick(cdrom::VirtualFs *fs);
+  /// second screen is on, and builds the game's fonts out of `vram` (the
+  /// GPU's 1024 x 512 words) and guest RAM once the field is up.
+  void gameTick(cdrom::VirtualFs *fs, const Memory &mem, const uint16_t *vram);
 
   /// Where the Bestiary page gets the room's enemies from.
   void setBestiary(const Bestiary *b) { bestiary_ = b; }
@@ -72,12 +76,14 @@ private:
   void openWindow();
   void closeWindow();
   std::shared_ptr<const ui::AreaMap> mapFor(int zone, int armMap);
+  void buildFonts(const Memory &mem, const uint16_t *vram);
 
   ui::DualScreenMode mode_ = ui::DualScreenMode::Off;
   SDL_Window *main_ = nullptr;
   SDL_Window *window_ = nullptr; // PC
   bool userClosed_ = false;      // the player closed the window: stays shut
   bool androidShown_ = false;
+  std::atomic<bool> showing_{false};
   ui::SecondScreenPage page_ = ui::SecondScreenPage::Map;
   int enemy_ = 0;                  // the room enemy the Bestiary page shows
   int enemyCount_ = 0;             // how many there were at the last draw
@@ -90,6 +96,11 @@ private:
 
   // The scenes (game thread writes once, main thread reads after `ready_`).
   std::atomic<bool> wanted_{false}, ready_{false};
+  // The game's fonts (game thread builds, main thread draws).
+  std::mutex fontsMutex_;
+  std::shared_ptr<const ui::GameFonts> fonts_;
+  bool fontsTried_ = false; // built (game thread only)
+  uint32_t fontTicks_ = 0;
   std::map<int, std::shared_ptr<const ui::AreaMap>> scenes_;
   std::map<std::pair<int, int>, int> sceneOf_; // (zone, ARM map) -> scene
   std::map<std::pair<int, int>, std::pair<std::string, std::string>> names_; // -> room, area

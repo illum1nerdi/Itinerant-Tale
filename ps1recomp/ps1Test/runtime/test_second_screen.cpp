@@ -224,7 +224,19 @@ TEST(SecondScreen, UnvisitedRoomsStayHidden) {
   Canvas c;
   drawSecondScreen(c, s, &map, SecondScreenPage::Map);
   EXPECT_TRUE(anyColor(c, 0, 80, c.w, c.h - 80, {0, 255, 128})); // the current room
-  EXPECT_FALSE(anyBlueFloor(c));                                  // nothing else
+  // Nothing else: the same picture as a scene holding only the current room.
+  AreaMap only = map;
+  only.rooms.erase(std::remove_if(only.rooms.begin(), only.rooms.end(),
+                                  [&](const MapRoom &r) {
+                                    return !(r.zone == s.zone && r.map == s.map);
+                                  }),
+                   only.rooms.end());
+  ASSERT_EQ(only.rooms.size(), 1u);
+  auto s1 = s;
+  s1.visited = {false};
+  Canvas ref;
+  drawSecondScreen(ref, s1, &only, SecondScreenPage::Map);
+  EXPECT_EQ(c.rgb, ref.rgb);
 }
 
 TEST(SecondScreen, DrawsWeaponPage) {
@@ -265,17 +277,17 @@ SecondScreenState roomWithEnemies() {
 TEST(SecondScreen, BestiaryPageShowsTheRoomsEnemies) {
   const auto s = roomWithEnemies();
   Canvas c;
-  drawSecondScreen(c, s, nullptr, SecondScreenPage::Bestiary, 0);
+  drawSecondScreen(c, s, nullptr, SecondScreenPage::Bestiary, nullptr, 0);
   EXPECT_TRUE(anyColor(c, 0, 80, c.w, c.h - 80, {64, 200, 112})) << "HP bar of an Analyzed kind";
   maybeShoot(c, "second_screen_bestiary_revealed");
   Canvas hidden;
-  drawSecondScreen(hidden, s, nullptr, SecondScreenPage::Bestiary, 1);
+  drawSecondScreen(hidden, s, nullptr, SecondScreenPage::Bestiary, nullptr, 1);
   EXPECT_FALSE(anyColor(hidden, 0, 80, hidden.w, hidden.h - 80, {64, 200, 112}))
       << "no stats until Analyzed";
   maybeShoot(hidden, "second_screen_bestiary_hidden");
   // Index past the end wraps.
   Canvas wrapped;
-  drawSecondScreen(wrapped, s, nullptr, SecondScreenPage::Bestiary, 2);
+  drawSecondScreen(wrapped, s, nullptr, SecondScreenPage::Bestiary, nullptr, 2);
   EXPECT_EQ(wrapped.rgb, c.rgb);
 }
 

@@ -64,6 +64,12 @@ void psyq_register_chest();
 /// step runs from the field frame hook in vs_chest.cpp.
 void psyq_register_warp();
 void vs_warp_frame(recomp_context *ctx);
+/// Settings > Video > Hide minimap (src/psyq/vs_minimap.cpp): while set (the
+/// option is on and the second screen is showing), the field minimap is not
+/// drawn. Any thread; the game thread sets it once per VBlank.
+void vs_minimap_set_hidden(bool hidden);
+bool vs_minimap_hidden();
+void psyq_register_minimap();
 /// The debug menu's warp (any thread): queued like a PS1_WARP entry, taken
 /// at the next field frame.
 void vs_warp_request(int zone, int map);

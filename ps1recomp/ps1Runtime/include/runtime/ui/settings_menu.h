@@ -54,6 +54,8 @@ struct PortSettings {
   /// The second screen (runtime/ui/second_screen.h): a ui::DualScreenMode
   /// (live). Android shows Off / On (Auto); PC Off / Auto / Window.
   int dualScreen = 0;
+  /// Hide the game's field minimap while the second screen is showing (live).
+  bool hideMinimap = false;
   float brightness = 0.0f;
   float gamma = 1.0f;
   gpu::DitherStyle dithering = gpu::DitherStyle::Original;
@@ -137,7 +139,7 @@ public:
   /// Rows, by category; the order they are shown in.
   enum class Item {
     // Video
-    DisplayMode, Scaling, Overscan, DualScreen, Filter, Scanlines, Signal, Curvature, Glow, Brightness,
+    DisplayMode, Scaling, Overscan, DualScreen, HideMinimap, Filter, Scanlines, Signal, Curvature, Glow, Brightness,
     Gamma, Dither,
     InternalRes, Geometry, TextureFilter, Aspect, Cutscene43, TexturePack, ClassicFramerate, FrameCap, Bfi, BfiRatio, BfiBoost,
     BfiWarning, // a line, not a setting: shown while black frame insertion is on

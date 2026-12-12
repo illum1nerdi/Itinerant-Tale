@@ -169,6 +169,7 @@ add_library(ps1Runtime_lib STATIC
     src/ui/menu.cpp
     src/ui/second_screen.cpp
     src/ui/bestiary.cpp
+    src/ui/game_font.cpp
     src/ui/first_boot.cpp
     src/ui/first_boot_stills.cpp
     src/ui/game_files_page.cpp
@@ -191,6 +192,7 @@ add_library(ps1Runtime_lib STATIC
     src/psyq/vs_widescreen.cpp
     src/psyq/vs_actions.cpp
     src/psyq/vs_forestmap.cpp
+    src/psyq/vs_minimap.cpp
     src/psyq/vs_confirm.cpp
     src/psyq/vs_listpage.cpp
     src/psyq/vs_title.cpp
