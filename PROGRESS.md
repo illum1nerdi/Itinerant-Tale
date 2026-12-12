@@ -5,6 +5,11 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 ---
 
 
+## 2026-12-12: Linux build in WSL on the user's PC (unit tests pass; regress not run yet)
+- **Evidence:** Ubuntu 22.04 / WSL 2 / WSLg, 32 cores. Clone of main 2803a7b in `~/it` (ISO/ and extracted/ linked read-only, game_assets/ copied). GCC 12 + SDL 2.32 from source, 609/609 steps; ctest 1950 passed, 2 skipped, 2 disabled. Smoke `runs/20261212-003119-wsl-boot` (WSL clone): title screen (NewGame / Continue / Config), disc verified as a good dump; Vulkan on llvmpipe (no WSL GPU driver in 22.04's Mesa).
+- **Fixed (merged):** smoke/regress look for `ItinerantTale` without `.exe` on Linux; `android.py fetch` on Python 3.10; CMake refuses SDL < 2.26 with advice; docs/linux.md Ubuntu 22.04 recipe. The user's `~/.bashrc` had a broken .NET PATH line (line 118), which the user removed.
+- **Open:** the full regress needs `python3.11` in WSL (user install, sudo). Then the real-Deck check.
+
 ## 2026-12-12: Geometry row says Modern / Classic; Classic checked against the PS1 (branch claude/project-thread-24gsai)
 - **Asked:** the user found Classic (Original) geometry "not very wobbly" and wanted it authentic, not exaggerated, and wobble opt-in.
 - **Finding:** Original is accurate. Measured on the PC (Wine Cellar camera pan, 4:3, shots every 2 VBlanks; runs `20261212-090905-regress-wob-A-1x-orig`, `-090930-...-B-3x-orig`, `-091016-...-C-3x-clean`): at 3x, Original is 97.2% pixel-identical to the same frame's 1x VRAM picture (mean diff 0.32/channel), Clean 69.2% (3.35). Original vs Clean differ on ~5% of the screen per frame. Vagrant Story's small room polygons and low-contrast textures leave little to warp; no extra wobble added (user's rule). Crops/GIFs: `runs/wobble-check/` on the PC.
