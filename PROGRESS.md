@@ -5,6 +5,12 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 ---
 
 
+## Merge, 2026-12-12: all open PRs (1, 4, 5, 6, 7, 8, 9, 10, 11) into main
+- **What:** the user asked to merge every open PR. Merged in order 4, 6, 7, 8, 1, 9, 10, 5, 11 (11 = PR 10 + PR 5 cherry-picked + Settings play-test fixes).
+- **Conflicts resolved by hand:** `vs_menubar.cpp` (PR 6's per-release addresses + PR 10's Bestiary row): the Settings row runs on every release whose addresses ported; the Bestiary row stays USA-only (`barCount()` is 1 elsewhere, item 10 only). Settings rows: Video keeps Downsample, Second screen and Hide minimap; Motion drops the 240 Hz ratio row (PR 11) and keeps PR 6's PAL 50 Hz row. `dual_screen` help is PR 11's short line; `hide_minimap` help kept. PROGRESS/CMake/test files: both sides kept.
+- **Evidence (cloud, Linux, no disc):** full build incl. ItinerantTale; ctest 2015 passed, 0 failed (2 skipped need a disc); `check_strings.py` 0 problems; guard 0.
+- **Not run (needs the disc, on the PC):** full regress, smoke on EU/FR/DE/JP (Settings row via ported addresses, no Bestiary row), the `generated/SLES-*.toml`/`SLPS-*.toml` files were text-merged (PR 6 and PR 9 both regenerated them): rerun `port_release.py --all` and check for a diff. PR 1, 4, 5 and 7 each asked for a Windows regress/review before merging.
+
 ## 2026-12-10: PAL discs pass LibCrypt; JP menus in the disc's font (branch claude/project-thread-d2andc)
 - **What:** LibCrypt emulation (`runtime/cdrom/libcrypt.h`: `.sbi` or the release's key; GetlocP skips modified sectors); keys EU 0x1FC1, FR 0x5917, DE 0xE076 found from each disc's own check (unique checksum match). COP0 debug registers now survive callback/IRQ returns; GetID completes with INT2 and the region letter. JP: `configs/jp_text_codes.txt` (2,011 glyph codes, transcribed from contact sheets) + `runtime/ui/jp_disc_font.h` decode the disc's 12x11 font at run time for the menus. Built on PR 2's Japanese UI branch (merged in). Notes: `docs/notes/libcrypt.md`, international.md section 8.
 - **Evidence:** before the PR 2 merge, full regress interp `-j 2`: 86/86 in 889 s. Unit tests 1926 passed (with PR 2). Smokes: EU (`runs/20261210-172706-lc-eu4`), FR and DE (`runs/20261210-172958-lc-*`) show the opening dialogue in English/French/German after NOW LOADING; before, EU looped on MAP177 at NOW LOADING. JP Settings in Japanese with the disc's glyphs (`jp-font6`).
