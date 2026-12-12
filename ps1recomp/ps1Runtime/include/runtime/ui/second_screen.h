@@ -5,12 +5,13 @@
 // shows as a second window (PS1_DUAL_SCREEN=window, or a second monitor), so
 // the layout can be looked at without the device.
 //
-// What it shows (user decision 2026-12-11: map and status to start):
-//   - always, along the top: Ashley's HP, MP and RISK;
-//   - below, one of two pages, swapped with the tabs under the status (a tap
-//     on Android, a click on PC, or the swap key):
-//       Map     the current area's visited rooms, from the disc's map-screen
-//               scene (SMALL/SCENnnn.ARM), the current room highlighted;
+// What it shows (user decisions 2026-12-11/12): one page at a time, picked
+// with square icon tabs along the top (finger-sized; a tap on Android, a
+// click on PC). HP, MP and RISK are not repeated here: the top screen's HUD
+// has them.
+//       Map     the game's map screen, redrawn: the current area's visited
+//               rooms (SMALL/SCENnnn.ARM) as MENU5 shows them, turning with
+//               the field camera like the minimap;
 //       Weapon  the equipped weapon's status: name, blade category, damage
 //               type, DP/PP, STR/INT/AGL, class and affinity values.
 //

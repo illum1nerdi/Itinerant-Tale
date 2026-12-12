@@ -187,10 +187,15 @@ TEST(SecondScreen, CanvasSizeFollowsTheDisplay) {
 TEST(SecondScreen, TabsSwapPages) {
   EXPECT_EQ(nextSecondScreenPage(SecondScreenPage::Map), SecondScreenPage::Weapon);
   EXPECT_EQ(nextSecondScreenPage(SecondScreenPage::Weapon), SecondScreenPage::Map);
-  EXPECT_EQ(secondScreenTabAt(320, 240, 40, 54), SecondScreenPage::Map);
-  EXPECT_EQ(secondScreenTabAt(320, 240, 280, 54), SecondScreenPage::Weapon);
-  EXPECT_EQ(secondScreenTabAt(320, 240, 280, 120), SecondScreenPage::Count);
-  EXPECT_EQ(secondScreenTabAt(320, 240, 2, 54), SecondScreenPage::Count);
+  // Two square tabs, 34 px, 6 apart, centred along the top (y 4..37):
+  // Map at x 123..156, Weapon at 163..196.
+  EXPECT_EQ(secondScreenTabAt(320, 240, 130, 20), SecondScreenPage::Map);
+  EXPECT_EQ(secondScreenTabAt(320, 240, 156, 37), SecondScreenPage::Map);
+  EXPECT_EQ(secondScreenTabAt(320, 240, 170, 10), SecondScreenPage::Weapon);
+  EXPECT_EQ(secondScreenTabAt(320, 240, 160, 20), SecondScreenPage::Count); // the gap
+  EXPECT_EQ(secondScreenTabAt(320, 240, 130, 3), SecondScreenPage::Count);
+  EXPECT_EQ(secondScreenTabAt(320, 240, 130, 38), SecondScreenPage::Count);
+  EXPECT_EQ(secondScreenTabAt(320, 240, 40, 20), SecondScreenPage::Count);
 }
 
 TEST(SecondScreen, DrawsMapWithCurrentRoom) {
@@ -233,6 +238,23 @@ TEST(SecondScreen, DrawsWeaponPage) {
   tall.rgb.assign(static_cast<size_t>(tall.w) * tall.h * 3, 0);
   drawSecondScreen(tall, s, nullptr, SecondScreenPage::Weapon);
   maybeShoot(tall, "second_screen_weapon_279");
+}
+
+// No HP / MP / RISK on the second screen (the HUD has them): the status
+// colours never appear, on either page.
+TEST(SecondScreen, NoStatusBars) {
+  AreaMap map;
+  ASSERT_TRUE(parseArmScene(makeArm(kRooms), 7, map));
+  const auto s = sampleState();
+  for (auto page : {SecondScreenPage::Map, SecondScreenPage::Weapon}) {
+    Canvas c;
+    drawSecondScreen(c, s, &map, page);
+    for (int y = 0; y < c.h; ++y)
+      for (int x = 0; x < c.w; ++x) {
+        const Rgb p = c.at(x, y);
+        ASSERT_FALSE(p.r == 64 && p.g == 200 && p.b == 112) << x << "," << y; // HP bar
+      }
+  }
 }
 
 TEST(SecondScreen, NotInGame) {

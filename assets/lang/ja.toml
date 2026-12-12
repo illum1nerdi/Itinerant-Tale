@@ -459,11 +459,6 @@ state_waiting = "SAVING STATE {slot}..."
 state_confirm = "PRESS AGAIN TO LOAD SLOT {slot}"
 
 [second_screen]
-hp = "HP"
-mp = "MP"
-risk = "RISK"
-tab_map = "マップ"
-tab_weapon = "武器"
 not_in_game = "まだゲーム中ではありません"
 no_map = "この場所の地図はありません"
 no_weapon = "武器を装備していません"

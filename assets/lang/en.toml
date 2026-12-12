@@ -474,11 +474,6 @@ state_confirm = "PRESS AGAIN TO LOAD SLOT {slot}"
 
 # --- Second screen (dual-screen handhelds; PC: PS1_DUAL_SCREEN=window) ------
 [second_screen]
-hp = "HP"
-mp = "MP"
-risk = "RISK"
-tab_map = "Map"
-tab_weapon = "Weapon"
 not_in_game = "Not in a game yet"
 no_map = "No map for this place"
 no_weapon = "No weapon equipped"

@@ -457,11 +457,6 @@ state_waiting = "GUARDANDO ESTADO {slot}..."
 state_confirm = "PULSA OTRA VEZ PARA CARGAR {slot}"
 
 [second_screen]
-hp = "PV"
-mp = "PM"
-risk = "RIESGO"
-tab_map = "Mapa"
-tab_weapon = "Arma"
 not_in_game = "Aún no estás en la partida"
 no_map = "No hay mapa de este lugar"
 no_weapon = "Ningún arma equipada"

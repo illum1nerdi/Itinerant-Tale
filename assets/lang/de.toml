@@ -457,11 +457,6 @@ state_waiting = "SPEICHERE STAND {slot}..."
 state_confirm = "ERNEUT DRUECKEN: PLATZ {slot} LADEN"
 
 [second_screen]
-hp = "LP"
-mp = "MP"
-risk = "RISIKO"
-tab_map = "Karte"
-tab_weapon = "Waffe"
 not_in_game = "Noch nicht im Spiel"
 no_map = "Keine Karte für diesen Ort"
 no_weapon = "Keine Waffe ausgerüstet"

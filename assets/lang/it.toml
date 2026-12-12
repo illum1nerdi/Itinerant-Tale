@@ -457,11 +457,6 @@ state_waiting = "SALVO LO STATO {slot}..."
 state_confirm = "PREMI ANCORA PER CARICARE {slot}"
 
 [second_screen]
-hp = "PV"
-mp = "PM"
-risk = "RISCHIO"
-tab_map = "Mappa"
-tab_weapon = "Arma"
 not_in_game = "Non ancora in gioco"
 no_map = "Nessuna mappa per questo luogo"
 no_weapon = "Nessuna arma equipaggiata"
