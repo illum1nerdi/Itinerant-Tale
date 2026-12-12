@@ -478,6 +478,10 @@ state_confirm = "PRESS AGAIN TO LOAD SLOT {slot}"
 
 # --- Second screen (dual-screen handhelds; PC: PS1_DUAL_SCREEN=window) ------
 [second_screen]
+hp = "HP"
+mp = "MP"
+no_enemies = "No enemies here"
+enemy_count = "{index}/{count}"
 not_in_game = "Not in a game yet"
 no_map = "No map for this place"
 no_weapon = "No weapon equipped"
@@ -521,6 +525,26 @@ earth = "Earth"
 water = "Water"
 light = "Light"
 dark = "Dark"
+
+# --- Bestiary (COMMAND menu row and its screen; second-screen tab) ----------
+[bestiary]
+# The COMMAND menu row: capitals, like the game's own COMMAND labels. Only the
+# game font's letters can show there (A-Z, digits, basic punctuation); a
+# translation that can't be written in them falls back to "BESTIARY".
+command = "BESTIARY"
+title = "Bestiary"
+revealed = "Revealed {count}/{total}"
+# An entry not yet revealed.
+unknown = "????"
+unknown_value = "???"
+# An entry's place in the list, shown on every row: "12/78".
+number = "{index}/{total}"
+str = "STR"
+int = "INT"
+agl = "AGL"
+hint = "Use Analyze on one of these to fill in this entry."
+variants = "Stats vary by area."
+no_disc = "The enemy list could not be read from the disc."
 
 # --- Title screen -----------------------------------------------------------
 [title]

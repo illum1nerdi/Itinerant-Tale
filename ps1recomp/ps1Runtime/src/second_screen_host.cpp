@@ -2,6 +2,8 @@
 
 #include "second_screen_host.h"
 
+#include "bestiary_host.h"
+
 #include "runtime/cdrom/virtual_fs.h"
 #include "runtime/debug/bug_report.h"
 #include "runtime/debug/vs_rooms.h"
@@ -153,9 +155,11 @@ void SecondScreen::setMode(ui::DualScreenMode mode, SDL_Window *mainWindow) {
   if (mode != ui::DualScreenMode::Off)
     openWindow();
 #endif
-  // PS1_SECOND_SCREEN_PAGE=weapon: start on the weapon page (smoke runs).
+  // PS1_SECOND_SCREEN_PAGE=weapon|bestiary: start on that page (smoke runs).
   if (const char *p = std::getenv("PS1_SECOND_SCREEN_PAGE"); p && std::string(p) == "weapon")
     page_ = ui::SecondScreenPage::Weapon;
+  else if (p && std::string(p) == "bestiary")
+    page_ = ui::SecondScreenPage::Bestiary;
   fmt::print("[second-screen] mode {}\n", ui::dualScreenModeName(mode));
 }
 
@@ -244,12 +248,7 @@ bool SecondScreen::handleEvent(const SDL_Event &e) {
     const SDL_Rect r = fitRect(ww, wh, canvas_.w, canvas_.h); // as drawn
     if (r.w <= 0 || r.h <= 0)
       return true;
-    const int cx = (e.button.x - r.x) * canvas_.w / r.w, cy = (e.button.y - r.y) * canvas_.h / r.h;
-    const auto p = ui::secondScreenTabAt(canvas_.w, canvas_.h, cx, cy);
-    if (p != ui::SecondScreenPage::Count && p != page_) {
-      page_ = p;
-      lastDrawMs_ = 0;
-    }
+    tap((e.button.x - r.x) * canvas_.w / r.w, (e.button.y - r.y) * canvas_.h / r.h);
     return true;
   }
   if ((e.type == SDL_MOUSEBUTTONUP && e.button.windowID == id) ||
@@ -257,6 +256,23 @@ bool SecondScreen::handleEvent(const SDL_Event &e) {
       (e.type == SDL_MOUSEWHEEL && e.wheel.windowID == id))
     return true;
   return false;
+}
+
+void SecondScreen::tap(int cx, int cy) {
+  const auto p = ui::secondScreenTabAt(canvas_.w, canvas_.h, cx, cy);
+  if (p != ui::SecondScreenPage::Count) {
+    if (p != page_) {
+      page_ = p;
+      lastDrawMs_ = 0;
+    }
+    return;
+  }
+  if (page_ != ui::SecondScreenPage::Bestiary || enemyCount_ < 2)
+    return;
+  if (const int d = ui::secondScreenArrowAt(canvas_.w, canvas_.h, cx, cy)) {
+    enemy_ = ui::stepRoomEnemy(enemy_, d, enemyCount_);
+    lastDrawMs_ = 0;
+  }
 }
 
 // --- The map scenes (game thread) ------------------------------------------------
@@ -390,12 +406,8 @@ void SecondScreen::update(const Memory &mem, uint64_t nowMs) {
   int dw = 0, dh = 0;
 #if defined(__ANDROID__)
   float tx, ty;
-  while (platform::secondScreenTakeTap(tx, ty)) {
-    const auto p = ui::secondScreenTabAt(canvas_.w, canvas_.h, static_cast<int>(tx * canvas_.w),
-                                         static_cast<int>(ty * canvas_.h));
-    if (p != ui::SecondScreenPage::Count)
-      page_ = p;
-  }
+  while (platform::secondScreenTakeTap(tx, ty))
+    tap(static_cast<int>(tx * canvas_.w), static_cast<int>(ty * canvas_.h));
   if (!platform::secondScreenDisplay(dw, dh)) {
     androidShown_ = false; // gone (hot-plug): reopened when it comes back
     return;
@@ -424,12 +436,20 @@ void SecondScreen::update(const Memory &mem, uint64_t nowMs) {
     if (n != names_.end())
       s.roomName = n->second.first, s.areaName = n->second.second;
   }
+  if (bestiary_ && s.inGame)
+    s.enemies = bestiary_->roomEnemies(mem);
+  if (std::make_pair(s.zone, s.map) != enemyRoom_) {
+    enemyRoom_ = {s.zone, s.map}; // a new room: start from its first enemy
+    enemy_ = 0;
+  }
+  enemyCount_ = static_cast<int>(s.enemies.size());
+  enemy_ = ui::stepRoomEnemy(enemy_, 0, enemyCount_);
   std::shared_ptr<const ui::GameFonts> fonts;
   {
     std::lock_guard<std::mutex> lock(fontsMutex_);
     fonts = fonts_;
   }
-  ui::drawSecondScreen(canvas_, s, map.get(), page_, fonts.get());
+  ui::drawSecondScreen(canvas_, s, map.get(), page_, fonts.get(), enemy_);
   // PS1_SECOND_SCREEN_DUMP=<file.png>: the picture written every 5 s
   // (PS1_SECOND_SCREEN_DUMP_MS), for smoke runs and bug reports (what the
   // second screen showed).
@@ -445,11 +465,18 @@ void SecondScreen::update(const Memory &mem, uint64_t nowMs) {
     const auto png = debug::encodePng(canvas_.rgb.data(), canvas_.w, canvas_.h);
     std::ofstream(dump, std::ios::binary)
         .write(reinterpret_cast<const char *>(png.data()), static_cast<std::streamsize>(png.size()));
+    std::string enemies;
+    for (const auto &e : s.enemies)
+      enemies += fmt::format("{}'{}'{}", enemies.empty() ? "" : ",", e.name,
+                             e.revealed ? "+" : "?");
     fmt::print("[second-screen] t={} ms page {} in_game {} zone {} map {} scene {} hp {}/{} "
-               "weapon '{}' category {} damage {}\n",
-               nowMs, page_ == ui::SecondScreenPage::Map ? "map" : "weapon", s.inGame, s.zone,
-               s.map, map ? map->scene : -1, s.hp, s.hpMax, s.weapon.name, s.weapon.category,
-               s.weapon.damageType);
+               "weapon '{}' category {} damage {} enemies [{}] showing {}\n",
+               nowMs,
+               page_ == ui::SecondScreenPage::Map      ? "map"
+               : page_ == ui::SecondScreenPage::Weapon ? "weapon"
+                                                       : "bestiary",
+               s.inGame, s.zone, s.map, map ? map->scene : -1, s.hp, s.hpMax, s.weapon.name,
+               s.weapon.category, s.weapon.damageType, enemies, enemy_);
     // Ashley against the current room's ARM box (lining her marker up).
     if (map && s.hasPos)
       for (const auto &r : map->rooms)

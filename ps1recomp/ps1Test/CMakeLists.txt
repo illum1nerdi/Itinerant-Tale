@@ -103,6 +103,7 @@ add_executable(ps1Runtime_tests
     runtime/test_settings.cpp
     runtime/test_menu.cpp
     runtime/test_second_screen.cpp
+    runtime/test_bestiary.cpp
     runtime/test_game_font.cpp
     runtime/test_strings.cpp
     runtime/test_game_files.cpp

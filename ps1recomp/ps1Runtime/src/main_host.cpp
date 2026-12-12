@@ -15,6 +15,7 @@
 #endif
 #include "ui/app_icon_64.h"
 #include "second_screen_host.h"
+#include "bestiary_host.h"
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -1316,6 +1317,8 @@ static SDL_Window *g_hostWindow = nullptr;
 // The second screen (dual-screen handhelds; on PC a second window):
 // second_screen_host.h.
 static ps1::host::SecondScreen g_secondScreen;
+// The Bestiary (COMMAND menu row, second-screen page): bestiary_host.h.
+static ps1::host::Bestiary g_bestiary;
 // settings.toml [display] dual_screen, then PS1_DUAL_SCREEN. Default: on
 // Android, a second display is used when there is one; on PC it is off (the
 // debug flag PS1_DUAL_SCREEN=window shows it as a window).
@@ -3729,6 +3732,15 @@ static void pauseFromCommandMenu() {
   g_settingsFromCommandMenu.store(false, std::memory_order_release);
 }
 
+// The COMMAND menu's BESTIARY row: the same pause, showing the Bestiary
+// screen in place of Settings.
+static std::atomic<bool> g_bestiaryPause{false};
+static void pauseForBestiary() {
+  g_bestiaryPause.store(true, std::memory_order_release);
+  pauseFromCommandMenu();
+  g_bestiaryPause.store(false, std::memory_order_release);
+}
+
 // The paused game's picture on the menus' 320x240 canvas: the pre-menu frame
 // when the preview was reached from the COMMAND menu and one was kept, else
 // the display area as the window showed it (1x). At its own pixel size when it
@@ -3854,6 +3866,42 @@ static bool runFilterPreview(ps1::gpu::Presenter &renderer,
                fmt::format("{:.1f}", result.crtCurvature));
   else
     fmt::print("[filterpreview] closed (window closed)\n");
+  return done;
+}
+
+// The Bestiary screen (runtime/ui/bestiary.h), opened from the COMMAND
+// menu's BESTIARY row with the game paused: drawn over the paused game's
+// picture. False when the window was closed. PS1_BESTIARY_SCRIPT drives it
+// for captures (runHostMenu's steps), shots in PS1_BESTIARY_SHOTS.
+static bool runBestiaryMenu(ps1::gpu::Presenter &renderer,
+                            std::vector<SDL_GameController *> &gamepads,
+                            const ps1::Memory &memory) {
+  static const ps1::ui::BestiaryCatalog empty;
+  const ps1::ui::BestiaryCatalog *cat = g_bestiary.catalog();
+  const ps1::ui::BestiaryBits bits = ps1::host::Bestiary::readBits(memory);
+  ps1::ui::BestiaryMenu bm(cat ? *cat : empty, bits);
+  fmt::print("[bestiary] Bestiary opened: {} of {} entries revealed\n",
+             cat ? ps1::ui::revealedCount(*cat, bits) : 0, cat ? cat->entries.size() : 0);
+  ps1::ui::Canvas background;
+  if (!gameFrameCanvas(background))
+    background.clear({0, 0, 0});
+  HostMenu menu;
+  menu.tag = "bestiary";
+  menu.scriptEnv = "PS1_BESTIARY_SCRIPT";
+  menu.shotsEnv = "PS1_BESTIARY_SHOTS";
+  menu.shotPrefix = "bestiary";
+  menu.writesSettings = false;
+  menu.apply = [](bool) {}; // nothing to apply (runHostMenu calls it every frame)
+  menu.handle = [&](ps1::ui::Action a) { bm.handle(a); };
+  menu.finished = [&] { return bm.finished(); };
+  menu.confirmModern = [] { return g_bindings.confirmSwap; };
+  menu.draw = [&](ps1::ui::Canvas &c, const ps1::ui::FirstBootIcons &, const ps1::ui::IconAtlas &,
+                  const std::string &) {
+    c.rgb = background.rgb;
+    bm.draw(c);
+  };
+  const bool done = runHostMenu(renderer, gamepads, menu) && bm.finished();
+  fmt::print("[bestiary] Bestiary closed{}\n", done ? "" : " (window closed)");
   return done;
 }
 
@@ -6834,6 +6882,7 @@ int main(int argc, char *argv[]) {
         g_secondScreen.gameTick(&fs, memory, reinterpret_cast<const uint16_t *>(gpu.getVRAM()));
         vs_minimap_set_hidden(g_hideMinimap.load(std::memory_order_relaxed) &&
                               g_secondScreen.showing());
+        g_bestiary.gameTick(&fs, memory);
         if (auto *ins = ps1::debug::inputRing())
           ins->push(newCount, input.buttonState(0), input.analogPacked(0));
         // PS1_PGXP_AB=<n> (A/B captures, debug): Geometry is Clean for n
@@ -7354,6 +7403,8 @@ int main(int argc, char *argv[]) {
   // The Settings menu pauses the title from the game thread (vs_title.cpp).
   vs_title_set_pause_handler(&pauseGameForSettings);
   vs_menubar_set_pause_handler(&pauseFromCommandMenu);
+  vs_menubar_set_bestiary_handler(&pauseForBestiary);
+  g_secondScreen.setBestiary(&g_bestiary);
   vs_menubar_set_open_handler(&capturePreMenuFrame);
 
   // Launch game thread (Android: with a desktop-sized stack; bionic's is 1 MB)
@@ -8197,8 +8248,10 @@ int main(int argc, char *argv[]) {
       g_fastForwardHeld.store(false, std::memory_order_relaxed);
       ps1::gpu::osd().hideHint();
       g_audioPaused.store(true, std::memory_order_relaxed);
-      if (!(settingsWaits ? runSettingsMenu(renderer, gamepads)
-                          : runDebugMenu(renderer, gamepads, memory)))
+      const bool bestiary = settingsWaits && g_bestiaryPause.load(std::memory_order_acquire);
+      if (!(bestiary        ? runBestiaryMenu(renderer, gamepads, memory)
+            : settingsWaits ? runSettingsMenu(renderer, gamepads)
+                            : runDebugMenu(renderer, gamepads, memory)))
         running = false;
       // Touch is a level, not an edge: a finger still on a button the menu
       // used is not a new press for the game (only its release is seen).

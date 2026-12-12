@@ -3,6 +3,7 @@
 #include "runtime/ui/second_screen.h"
 
 #include "runtime/debug/vs_rooms.h"
+#include "runtime/ui/bestiary.h"
 #include "runtime/ui/strings.h"
 
 #include <fmt/format.h>
@@ -138,7 +139,14 @@ bool parseArmScene(const std::vector<uint8_t> &arm, int scene, AreaMap &out) {
 }
 
 SecondScreenPage nextSecondScreenPage(SecondScreenPage p) {
-  return p == SecondScreenPage::Map ? SecondScreenPage::Weapon : SecondScreenPage::Map;
+  const int n = static_cast<int>(SecondScreenPage::Count);
+  return static_cast<SecondScreenPage>((static_cast<int>(p) + 1) % n);
+}
+
+int stepRoomEnemy(int index, int delta, int count) {
+  if (count <= 0)
+    return 0;
+  return (((index + delta) % count) + count) % count;
 }
 
 std::array<int, 2> secondScreenCanvasSize(int dispW, int dispH) {
@@ -725,6 +733,137 @@ void drawWeaponPage(Canvas &c, const SecondScreenState &s, const GameFonts *f) {
   }
 }
 
+constexpr int kArrowW = 40, kArrowH = 30; // the < > touch targets
+
+// A big < (dir < 0) or > arrow, 7 x 11, its middle at (x, y).
+void bigArrow(Canvas &c, int x, int y, int dir, Rgb col) {
+  for (int r = -5; r <= 5; ++r) {
+    const int len = 6 - std::abs(r);
+    const int x0 = dir < 0 ? x - 3 + (6 - len) : x - 3;
+    c.fill(x0, y + r, len, 1, col);
+    c.put(dir < 0 ? x0 : x0 + len - 1, y + r + 1, {8, 10, 24}); // shadow
+  }
+}
+
+// Words of `text` wrapped to lines no wider than `maxW` in `kind`'s font.
+std::vector<std::string> ssWrap(const GameFonts *f, SsFont kind, std::string_view text, int maxW) {
+  std::vector<std::string> out;
+  std::string line;
+  size_t i = 0;
+  while (i < text.size()) {
+    if (text[i] == '\n') {
+      out.push_back(line), line.clear(), ++i;
+      continue;
+    }
+    if (text[i] == ' ') {
+      ++i;
+      continue;
+    }
+    size_t j = i;
+    while (j < text.size() && text[j] != ' ' && text[j] != '\n')
+      ++j;
+    const std::string word(text.substr(i, j - i));
+    const std::string tryLine = line.empty() ? word : line + " " + word;
+    if (!line.empty() && ssTextWidth(f, kind, tryLine) > maxW)
+      out.push_back(line), line = word;
+    else
+      line = tryLine;
+    i = j;
+  }
+  if (!line.empty())
+    out.push_back(line);
+  return out;
+}
+
+// HP or MP on a row plate: the label, a bar, "cur/max" (or ??? and no bar
+// before the enemy is Analyzed).
+void plateBar(Canvas &c, const GameFonts *f, int x, int y, int w, const std::string &label,
+              bool known, int cur, int max, Rgb col) {
+  drawRowPlate(c, x, y, w);
+  ssDrawText(c, f, SsFont::Caps, x + 6, y, label, kHeadColor);
+  const std::string v = known ? fmt::format("{}/{}", cur, max) : tr("bestiary.unknown_value");
+  const int vx = x + w - 6 - ssTextWidth(f, SsFont::Caps, v);
+  ssDrawText(c, f, SsFont::Caps, vx, y, v, known ? kTextColor : kDimColor);
+  const int bx = x + 30, bw = vx - 6 - bx, by = y + 4, bh = 4;
+  if (bw < 8)
+    return;
+  c.fill(bx, by, bw, bh, {0, 0, 24});
+  if (known && max > 0 && cur > 0) {
+    const int fw = std::clamp(static_cast<int>(static_cast<int64_t>(bw) * cur / max), 1, bw);
+    c.gradient(bx, by, fw, bh,
+               {static_cast<uint8_t>(std::min(255, col.r + 48)),
+                static_cast<uint8_t>(std::min(255, col.g + 48)),
+                static_cast<uint8_t>(std::min(255, col.b + 48))},
+               col);
+  }
+}
+
+void drawBestiaryPage(Canvas &c, const SecondScreenState &s, int index, const GameFonts *f) {
+  const int x = kMargin, y = kBodyY, w = c.w - 2 * kMargin, h = c.h - kBodyY - kMargin;
+  if (!s.inGame || s.enemies.empty()) {
+    const std::string t =
+        tr(s.inGame ? "second_screen.no_enemies" : "second_screen.not_in_game");
+    ssDrawText(c, f, SsFont::Text, x + (w - ssTextWidth(f, SsFont::Text, t)) / 2,
+               y + (h - kRowPlateH) / 2, t, kDimColor);
+    return;
+  }
+  const int n = static_cast<int>(s.enemies.size());
+  index = stepRoomEnemy(index, 0, n);
+  const RoomEnemy &e = s.enemies[static_cast<size_t>(index)];
+  // The name (teal heading plate) and number / class under it, between the
+  // < > arrows when the room holds more than one kind.
+  const int px = n > 1 ? x + kArrowW : x, pw = n > 1 ? w - 2 * kArrowW : w;
+  if (n > 1) {
+    bigArrow(c, x + kArrowW / 2, y + kArrowH / 2, -1, kHeadColor);
+    bigArrow(c, x + w - kArrowW / 2, y + kArrowH / 2, 1, kHeadColor);
+  }
+  int ty = y + 1;
+  drawRowPlate(c, px, ty, pw, 8);
+  std::string name = e.name;
+  while (!name.empty() && ssTextWidth(f, SsFont::Text, name) > pw - 12)
+    name.pop_back();
+  ssDrawText(c, f, SsFont::Text, px + (pw - ssTextWidth(f, SsFont::Text, name)) / 2, ty, name,
+             kTextColor);
+  ty += kRowPitch;
+  std::string sub;
+  if (e.entry >= 0)
+    sub = fmt::format("{:03}", e.entry + 1);
+  const char *cls = enemyClassId(e.enemyClass);
+  const std::string clsText = e.revealed && cls ? tr(cls) : tr("bestiary.unknown");
+  sub = sub.empty() ? clsText : sub + "  " + clsText;
+  if (n > 1)
+    sub += "   " + tr("second_screen.enemy_count", {{"index", index + 1}, {"count", n}});
+  drawRowPlate(c, px, ty, pw);
+  ssDrawText(c, f, SsFont::Caps, px + (pw - ssTextWidth(f, SsFont::Caps, sub)) / 2, ty, sub,
+             kNoteColor);
+  ty = std::max(ty + kRowPitch, y + kArrowH) + 3;
+  plateBar(c, f, x, ty, w, tr("second_screen.hp"), e.revealed, e.hp, e.hpMax, kHpColor);
+  ty += kRowPitch;
+  plateBar(c, f, x, ty, w, tr("second_screen.mp"), e.revealed, e.mp, e.mpMax, kMpColor);
+  ty += kRowPitch;
+  // STR / INT / AGL in three columns on one plate.
+  drawRowPlate(c, x, ty, w);
+  const int colW = (w - 6) / 3;
+  const std::string labels[3] = {tr("bestiary.str"), tr("bestiary.int"), tr("bestiary.agl")};
+  const int values[3] = {e.str, e.intel, e.agl};
+  for (int i = 0; i < 3; ++i) {
+    const int cx = x + 6 + i * colW;
+    ssDrawText(c, f, SsFont::Caps, cx, ty, labels[i], kHeadColor);
+    const std::string v = e.revealed ? fmt::format("{}", values[i]) : tr("bestiary.unknown_value");
+    ssDrawText(c, f, SsFont::Caps, cx + colW - 10 - ssTextWidth(f, SsFont::Caps, v), ty, v,
+               e.revealed ? kTextColor : kDimColor);
+  }
+  ty += kRowPitch + 4;
+  // The game's own description once Analyzed, else how to reveal it.
+  const std::string text = e.revealed ? e.description : tr("bestiary.hint");
+  for (const auto &l : ssWrap(f, SsFont::Text, text, w - 12)) {
+    if (ty + kRowPlateH > y + h)
+      break;
+    ssDrawText(c, f, SsFont::Text, x + 6, ty, l, e.revealed ? kTextColor : kDimColor);
+    ty += kRowPlateH;
+  }
+}
+
 } // namespace
 
 void drawRowPlate(Canvas &c, int x, int y, int w, int tint) {
@@ -746,11 +885,13 @@ int ssDrawText(Canvas &c, const GameFonts *f, SsFont kind, int x, int y, std::st
 }
 
 void drawSecondScreen(Canvas &c, const SecondScreenState &s, const AreaMap *map,
-                      SecondScreenPage page, const GameFonts *fonts) {
+                      SecondScreenPage page, const GameFonts *fonts, int enemy) {
   drawGlowBackdrop(c);
   drawTabs(c, page);
   if (page == SecondScreenPage::Weapon)
     drawWeaponPage(c, s, fonts);
+  else if (page == SecondScreenPage::Bestiary)
+    drawBestiaryPage(c, s, enemy, fonts);
   else
     drawMapPage(c, s, map, fonts);
 }
@@ -764,6 +905,16 @@ SecondScreenPage secondScreenTabAt(int w, int h, int x, int y) {
       return static_cast<SecondScreenPage>(i);
   }
   return SecondScreenPage::Count;
+}
+
+int secondScreenArrowAt(int w, int h, int x, int y) {
+  if (y < kBodyY || y >= kBodyY + kArrowH || h <= kBodyY + kArrowH)
+    return 0;
+  if (x >= kMargin && x < kMargin + kArrowW)
+    return -1;
+  if (x >= w - kMargin - kArrowW && x < w - kMargin)
+    return 1;
+  return 0;
 }
 
 } // namespace ps1::ui

@@ -13,7 +13,12 @@
 //               rooms (SMALL/SCENnnn.ARM) as MENU5 shows them, turning with
 //               the field camera like the minimap;
 //       Weapon  the equipped weapon's status: name, blade category, damage
-//               type, DP/PP, STR/INT/AGL, class and affinity values.
+//               type, DP/PP, STR/INT/AGL, class and affinity values;
+//       Bestiary the enemies in the current room (user request 2026-12-12),
+//               one at a time, < and > to step through them when there are
+//               two kinds or more: name, Bestiary number and class, and the
+//               enemy's HP, MP, STR, INT and AGL as they are now -- all
+//               "???" until that kind has been Analyzed (runtime/ui/bestiary.h).
 //
 // Look (user request 2026-12-12: belong with the game's UI): the game's menu
 // style redrawn by the host: a blue glow backdrop like the map screen, the
@@ -100,6 +105,16 @@ struct WeaponInfo {
   std::array<int, 7> affinities{}; // physical, air, fire, earth, water, light, dark
 };
 
+/// One kind of enemy in the current room (the first of that kind found).
+struct RoomEnemy {
+  std::string name;   // decoded game text
+  int entry = -1;     // Bestiary entry (0-based), -1 when it has none
+  bool revealed = false; // that kind was Analyzed
+  int enemyClass = -1;
+  int hp = 0, hpMax = 0, mp = 0, mpMax = 0, str = 0, intel = 0, agl = 0;
+  std::string description; // the Bestiary's text (decoded game text)
+};
+
 struct SecondScreenState {
   /// Ashley's stats were readable (in the field or in battle).
   bool inGame = false;
@@ -111,6 +126,8 @@ struct SecondScreenState {
   /// (vs_main_mapStatus.roomFlags). Rooms not visited aren't drawn.
   std::vector<bool> visited;
   WeaponInfo weapon;
+  /// The enemies in the room, one per kind, in actor order.
+  std::vector<RoomEnemy> enemies;
   /// The field camera's yaw (0..4095 = a full turn; scratchpad
   /// camera.angles.vy): the map turns with it, as the game's map screen
   /// opens turned to it and the minimap follows it.
@@ -127,8 +144,8 @@ struct SecondScreenState {
   int tilesW = 0, tilesH = 0;
 };
 
-enum class SecondScreenPage : int { Map = 0, Weapon, Count };
-/// The other page.
+enum class SecondScreenPage : int { Map = 0, Weapon, Bestiary, Count };
+/// The next page (Map, Weapon, Bestiary, Map, ...).
 SecondScreenPage nextSecondScreenPage(SecondScreenPage p);
 
 /// The canvas size the second screen is drawn at: 320 wide (the PS1 UI's
@@ -139,9 +156,11 @@ std::array<int, 2> secondScreenCanvasSize(int dispW, int dispH);
 
 /// Draws the whole second screen into `c` (any size from 320x200 up).
 /// `map` may be null (no scene known yet); `fonts` too (the host's menu
-/// font is used then).
+/// font is used then). `enemy`: the room enemy the Bestiary page shows
+/// (wrapped into range).
 void drawSecondScreen(Canvas &c, const SecondScreenState &s, const AreaMap *map,
-                      SecondScreenPage page, const GameFonts *fonts = nullptr);
+                      SecondScreenPage page, const GameFonts *fonts = nullptr,
+                      int enemy = 0);
 
 // The second screen's look, for its pages (the Bestiary page uses them too).
 /// The game's menu row plate (vs_mainMenu renderScrollableRow): 12 lines,
@@ -161,5 +180,11 @@ int ssDrawText(Canvas &c, const GameFonts *f, SsFont kind, int x, int y, std::st
 /// The page whose tab is at canvas point (x, y) in a `w` x `h` canvas, or
 /// Count when the point is not on a tab.
 SecondScreenPage secondScreenTabAt(int w, int h, int x, int y);
+/// On the Bestiary page: -1 when (x, y) is on the < arrow, +1 on the >
+/// arrow, 0 elsewhere. The arrows are generous touch targets at the page's
+/// left and right edges, level with the enemy's name.
+int secondScreenArrowAt(int w, int h, int x, int y);
+/// `index` stepped by `delta` through `count` enemies, wrapping round.
+int stepRoomEnemy(int index, int delta, int count);
 
 } // namespace ps1::ui

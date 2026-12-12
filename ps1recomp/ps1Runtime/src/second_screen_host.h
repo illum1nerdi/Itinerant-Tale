@@ -37,6 +37,8 @@ class VirtualFs;
 
 namespace ps1::host {
 
+class Bestiary;
+
 /// Reads Ashley's stats, the equipped weapon, the current room and (against
 /// `map`) which rooms were visited, out of guest RAM (USA addresses).
 ui::SecondScreenState readSecondScreenState(const Memory &mem, const ui::AreaMap *map);
@@ -65,6 +67,9 @@ public:
   /// GPU's 1024 x 512 words) and guest RAM once the field is up.
   void gameTick(cdrom::VirtualFs *fs, const Memory &mem, const uint16_t *vram);
 
+  /// Where the Bestiary page gets the room's enemies from.
+  void setBestiary(const Bestiary *b) { bestiary_ = b; }
+
   void shutdown();
 
 private:
@@ -81,6 +86,12 @@ private:
   bool androidShown_ = false;
   std::atomic<bool> showing_{false};
   ui::SecondScreenPage page_ = ui::SecondScreenPage::Map;
+  int enemy_ = 0;                  // the room enemy the Bestiary page shows
+  int enemyCount_ = 0;             // how many there were at the last draw
+  std::pair<int, int> enemyRoom_{-1, -1}; // the room they were in
+  const Bestiary *bestiary_ = nullptr;
+  /// A tap / click at canvas point (cx, cy): a tab, or a Bestiary arrow.
+  void tap(int cx, int cy);
   ui::Canvas canvas_;
   uint64_t lastDrawMs_ = 0;
 

@@ -140,6 +140,8 @@ void psyq_register_menubar();
 /// Called on the game thread when the bar is chosen; returns once the Settings
 /// menu is closed (the game is paused meanwhile).
 void vs_menubar_set_pause_handler(void (*handler)());
+/// The same for the BESTIARY row: returns once the Bestiary screen is closed.
+void vs_menubar_set_bestiary_handler(void (*handler)());
 /// Called on the game thread when the COMMAND menu starts opening from the
 /// field / battle (before its first frame is drawn): the picture on screen
 /// is still menu-free.
@@ -151,16 +153,19 @@ struct BarIn {
   uint16_t flags = 0;
   int sel = 0;
   bool onBar = false;
+  int bar = 0;  // which extra row the cursor is on (0: the top one), when onBar
+  int bars = 1; // extra rows below the game's (BESTIARY, SETTINGS)
   bool up = false, down = false, confirm = false, cancel = false;
 };
 struct BarStep {
   bool onBar = false;
+  int bar = 0; // the extra row the cursor is on, when onBar
   int sel = 0;
   bool takeDirections = false; // hide Up/Down from the game this frame
   bool takeConfirm = false;    // hide the confirm press from the game
   bool change = false;         // play the cursor-moved sound
   bool select = false;         // play the confirm sound
-  bool open = false;           // open the port's Settings menu
+  bool open = false;           // open the extra row's screen (Bestiary or Settings)
 };
 BarStep vs_menubar_step(const BarIn &in);
 /// The bar's label as the game's text codes plus the 0xFF terminator: "SETTINGS"
@@ -168,6 +173,10 @@ BarStep vs_menubar_step(const BarIn &in);
 std::vector<uint8_t> vs_menubar_label();
 /// The label in a disc's language ("en", "fr", "de", "ja").
 std::vector<uint8_t> vs_menubar_label(const char *language);
+/// The BESTIARY row's label in the game's text codes plus 0xFF: the port's
+/// bestiary.command text (assets/lang) in capitals, or "BESTIARY" when the
+/// game's font can't write it.
+std::vector<uint8_t> vs_bestiary_label();
 /// Vagrant Story title screen (src/psyq/vs_title.cpp): the Settings menu.
 void psyq_register_title_settings();
 /// TITLE's main menu wheel is up and waiting for input (drawn within the last
