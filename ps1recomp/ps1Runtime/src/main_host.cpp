@@ -5968,7 +5968,8 @@ int main(int argc, char *argv[]) {
       while (!scriptText.empty() && (scriptText.back() == 10 || scriptText.back() == 13))
         scriptText.pop_back();
     }
-    inputScript = ps1::input::InputScript::parse(scriptText, &errors);
+    inputScript = ps1::input::InputScript::parse(
+        ps1::input::InputScript::forRelease(scriptText, ps1::release::isBase()), &errors);
     // The scripts' RAM markers are USA addresses: other releases get theirs
     // (the steps' text, and so the log, stays as written).
     if (!ps1::release::isBase()) {

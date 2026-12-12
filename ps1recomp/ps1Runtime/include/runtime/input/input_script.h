@@ -37,6 +37,9 @@
 // `key=Return`) or controller button (`pad=a`, `pad=leftshoulder`) through the
 // player's bindings, to check that a rebinding reaches the game.
 // Addresses and values take 0x hex or decimal.
+// `base?<step>` runs the step only on the base release (USA), and is dropped on
+// any other: where a port feature adds a menu row only there (the COMMAND menu's
+// BESTIARY bar), one script still walks every release (forRelease()).
 //
 // Waits make menu walks repeatable: game timing drifts between runs, so a
 // press at a fixed VBlank can land before the menu it was meant for.
@@ -103,6 +106,10 @@ public:
 
   /// Parses `spec`; malformed steps are skipped and described in `errors`.
   static InputScript parse(const std::string &spec, std::vector<std::string> *errors = nullptr);
+
+  /// `spec` with each `base?` step kept (prefix removed) on the base release,
+  /// dropped on any other.
+  static std::string forRelease(const std::string &spec, bool base);
 
   using ReadByte = std::function<uint8_t(uint32_t addr)>;
   struct Event {
