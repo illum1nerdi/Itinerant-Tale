@@ -1304,6 +1304,15 @@ replacement = "0x24020001"
 note = "tile isn't a save tile"
 flag = "saveanywhere"
 
+[[patches]]
+set = "flag:nominimap"
+module = "BATTLE"
+address = "0x8008ADC0"
+expected = "0x30420001"
+replacement = "0x30420000"
+note = "minimap off"
+flag = "nominimap"
+
 # configs/idle_loops.txt
 [[idle_loops]]
 address = "0x8001F8BC"
