@@ -51,9 +51,6 @@ jobs:
             mingw-w64-x86_64-ninja
             mingw-w64-x86_64-SDL2
             mingw-w64-x86_64-python
-      - name: Install Inno Setup
-        shell: pwsh
-        run: choco install innosetup -y --no-progress
       - name: Version
         id: v
         run: |
@@ -63,13 +60,12 @@ jobs:
       - name: Package
         env:
           MINGW_BIN: C:\msys64\mingw64\bin
-        run: python -I tools/package_release.py windows --version "${{ steps.v.outputs.version }}" --installer
+        run: python -I tools/package_release.py windows --version "${{ steps.v.outputs.version }}"
       - uses: actions/upload-artifact@v4
         with:
           name: windows
           path: |
             dist/*-windows-x64.zip
-            dist/*-setup.exe
 
   android:
     needs: guard
