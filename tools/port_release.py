@@ -327,6 +327,22 @@ def port_release(serial, write=True, coverage=False):
                              f"word at 0x{a:08X} isn't {p['expected']}"))
             continue
         out["patches"].append((p, a, why))
+    # [[pal60]]: PAL-only constants (addresses are the PAL release's own),
+    # switched at run time by the "pal60" flag.
+    if RELEASES.get(serial, ("", "", ""))[2] == "pal":
+        for p in names.get("pal60", []):
+            m, a = p["module"], p["address"]
+            if m not in rel_mods:
+                unported.append(("patch pal60", f"0x{a:08X}", f"no {m} on this disc"))
+            elif rel_mods[m].word(a) != p["expected"]:
+                unported.append(("patch pal60", f"0x{a:08X}",
+                                 f"word isn't 0x{p['expected']:08X}"))
+            else:
+                out["patches"].append(({"set": "flag:pal60", "module": m,
+                                        "address": f"0x{a:08X}", "flag": "pal60",
+                                        "expected": f"0x{p['expected']:08X}",
+                                        "replacement": f"0x{p['replacement']:08X}"},
+                                       a, "PAL build constant"))
     for name, spec in names.get("addresses", {}).items():
         kind, mod, us_addr = spec["kind"], spec["module"], spec["us"]
         if mod not in us_mods or mod not in rel_mods:
@@ -428,8 +444,9 @@ def port_release(serial, write=True, coverage=False):
             f.write(f'\n[[pump_only]]\naddress = "0x{a:08X}"  # {m}, {why}\n')
         for p, a, why in out["patches"]:
             flag = f'flag = "{p["flag"]}"\n' if "flag" in p else ""
+            src = why if p["set"] == "flag:pal60" else f'USA {p["address"]}, {why}'
             f.write(f'\n[[patches]]\nset = "{p["set"]}"\nmodule = "{p["module"]}"\n'
-                    f'address = "0x{a:08X}"  # USA {p["address"]}, {why}\n'
+                    f'address = "0x{a:08X}"  # {src}\n'
                     f'expected = "{p["expected"]}"\nreplacement = "{p["replacement"]}"\n{flag}')
         for o in us_meta["overlays"]:
             if o["name"] in rel_mods:

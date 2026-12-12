@@ -1467,15 +1467,46 @@ static constexpr uint32_t SCANLINES_PER_FRAME = 263;  // NTSC
 // A PAL disc at 50 Hz (Settings > Motion > PAL 50 Hz, [display] pal_50hz; off
 // by default, so PAL discs run at the NTSC 60 Hz). Only ever true on a PAL
 // release. VBlanks, the line clock and the CD's per-frame time follow it.
+// palRateUpdate() sets it once a VBlank (docs/notes/pal-timing.md).
 static std::atomic<bool> g_pal50{false};
 static bool g_palDisc = false;   // the running release is PAL
-static bool g_pal50Wanted = false; // the setting (shown only for PAL discs)
+static std::atomic<bool> g_pal50Wanted{false}; // the setting (shown only for PAL discs)
+// [timing] pal_ending_words: [address, value] pairs that are all true while
+// the ending (credits) module is resident. Its timeline was scaled for 50 Hz in
+// the PAL build, in data the "pal60" patches can't reach, so a PAL disc at
+// 60 Hz plays the ending at 50 Hz.
+static std::vector<std::pair<uint32_t, uint32_t>> g_palEndingWords;
 static uint32_t cyclesPerFrame() {
   return g_pal50.load(std::memory_order_relaxed) ? CPU_CLOCK / 50 : CYCLES_PER_FRAME;
 }
 static int64_t frameUs() { return g_pal50.load(std::memory_order_relaxed) ? 20000 : 16667; }
 static uint32_t linesPerFrame() {
   return g_pal50.load(std::memory_order_relaxed) ? 314u : SCANLINES_PER_FRAME;
+}
+// Once a VBlank on the game thread: the PAL disc's rate, 50 Hz when the player
+// chose it or while the ending runs, else 60 Hz. At 60 Hz the "pal60" patches
+// (generated/<serial>.toml) put back the USA values of the VBlank-counted
+// timers the PAL build scaled by 5/6: the play-time clock and the title's logo
+// and movie timings. The flag follows the rate the VBlanks really come at, so
+// the play-time clock is right in the 50 Hz ending too.
+static void palRateUpdate(const ps1::Memory &mem) {
+  if (!g_palDisc)
+    return;
+  const bool wanted = g_pal50Wanted.load(std::memory_order_relaxed);
+  bool ending = !wanted && !g_palEndingWords.empty();
+  for (const auto &[addr, value] : g_palEndingWords)
+    ending = ending && mem.read32(addr) == value;
+  const bool at50 = wanted || ending;
+  if (at50 != g_pal50.load(std::memory_order_relaxed)) {
+    g_pal50.store(at50, std::memory_order_relaxed);
+    fmt::print("[video] PAL disc runs at {} Hz{}\n", at50 ? 50 : 60,
+               ending ? " (ending)" : "");
+  }
+  static int flag = -1;
+  if (flag != (at50 ? 0 : 1)) {
+    flag = at50 ? 0 : 1;
+    recomp_set_flag("pal60", !at50);
+  }
 }
 
 // SIGTERM/SIGINT raises this so `tools/smoke_test.py` (and `timeout`) can
@@ -3099,7 +3130,7 @@ static ps1::ui::PortSettings currentPortSettings() {
       ps1::gpu::texrep::joinPacks(ps1::gpu::texrep::controller().packs()), "",
       ps1::gpu::texrep::Controller::listPacks(), true);
   s.classicFramerate = fs.classicFramerate.load(std::memory_order_relaxed);
-  s.pal50 = g_pal50Wanted;
+  s.pal50 = g_pal50Wanted.load(std::memory_order_relaxed);
   s.bfi = fs.bfi.load(std::memory_order_relaxed);
   s.bfiBoost = fs.bfiBoost.load(std::memory_order_relaxed);
   s.frameCap = fs.frameCap.load(std::memory_order_relaxed);
@@ -3294,10 +3325,8 @@ static void applyPortSettings(const ps1::ui::PortSettings &s, const ps1::ui::Por
                active.empty() ? std::string("none") : ps1::gpu::texrep::joinPacks(active));
   }
   if (s.pal50 != was.pal50) {
-    g_pal50Wanted = s.pal50;
-    g_pal50.store(g_palDisc && s.pal50, std::memory_order_relaxed);
+    g_pal50Wanted.store(s.pal50, std::memory_order_relaxed); // palRateUpdate applies it
     put("display", "pal_50hz", s.pal50);
-    fmt::print("[video] PAL disc runs at {} Hz\n", g_pal50.load() ? 50 : 60);
   }
   if (s.classicFramerate != was.classicFramerate) {
     fs.classicFramerate.store(s.classicFramerate, std::memory_order_relaxed);
@@ -5524,10 +5553,14 @@ int main(int argc, char *argv[]) {
     // A PAL disc runs at 60 Hz unless the player chose 50 Hz (PS1_PAL50=0/1
     // overrides, for tests).
     g_palDisc = rel.video == "pal";
-    g_pal50Wanted = g_settings.getBool("display", "pal_50hz", false);
+    bool pal50 = g_settings.getBool("display", "pal_50hz", false);
     if (const char *e = std::getenv("PS1_PAL50"); e && *e)
-      g_pal50Wanted = std::strcmp(e, "0") != 0;
-    g_pal50.store(g_palDisc && g_pal50Wanted, std::memory_order_relaxed);
+      pal50 = std::strcmp(e, "0") != 0;
+    g_pal50Wanted.store(pal50, std::memory_order_relaxed);
+    g_pal50.store(g_palDisc && pal50, std::memory_order_relaxed);
+    // The "pal60" patch flag, set before the game thread starts (palRateUpdate
+    // switches it from then on).
+    recomp_set_flag("pal60", g_palDisc && !pal50);
     if (g_palDisc)
       fmt::print("[video] PAL disc runs at {} Hz\n", g_pal50.load() ? 50 : 60);
     // The Japanese disc: the menus draw kana and kanji in the disc's own font.
@@ -5829,6 +5862,21 @@ int main(int argc, char *argv[]) {
         st.rcntTicksPerVBlank = readU32("rcnt_ticks_per_vblank");
         st.gpuEnvAddr = ps1::release::addr("timing.gpu_env_addr", readU32("gpu_env_addr"));
         st.intrStackTop = readU32("intr_stack_top");
+        if (t.contains("pal_ending_words"))
+          for (const auto &w : toml::find(t, "pal_ending_words").as_array()) {
+            const auto &pair = w.as_array();
+            auto num = [](const toml::value &x) -> uint32_t {
+              if (x.is_string())
+                if (auto n = ps1::parseConfigU32(x.as_string()))
+                  return *n;
+              if (!x.is_integer() || x.as_integer() < 0 || x.as_integer() > 0xFFFFFFFF)
+                throw std::runtime_error("pal_ending_words: expected 32-bit integers");
+              return static_cast<uint32_t>(x.as_integer());
+            };
+            if (pair.size() != 2)
+              throw std::runtime_error("pal_ending_words: expected [address, value] pairs");
+            g_palEndingWords.emplace_back(num(pair[0]), num(pair[1]));
+          }
         if (st.intrStackTop != 0)
           fmt::print("[timing] interrupt stack top at 0x{:08X}\n", st.intrStackTop);
         if (st.gpuEnvAddr != 0)
@@ -6444,6 +6492,7 @@ int main(int argc, char *argv[]) {
     rcScale = std::min(nextRcScale, 1.0);
     if (!step)
       loadTurboUpdate(memory);
+    palRateUpdate(memory);
     // Lockstep keeps one deterministic CD tick per VBlank; otherwise the
     // drive gets the guest time since its last slice (see cdSlice above).
     if (step)

@@ -13,6 +13,56 @@
 #                (load turbo's module_words): ported as "code", with the
 #                release's word recorded as <name>.value.
 
+
+# PAL discs at 60 Hz (docs/notes/pal-timing.md): VBlank-counted constants the
+# PAL build scaled by 5/6 for 50 Hz, which run 20% fast at 60 Hz.
+# tools/port_release.py writes each one, on a PAL release whose word at the
+# address is `expected`, as a patch switched by the "pal60" flag (on while a
+# PAL disc runs at 60 Hz; main_host.cpp palRateUpdate). The addresses are the
+# PAL releases' own: EU, FR and DE share them. `replacement` is the USA value.
+# The ending's credits timeline is data, not code: the ending runs at 50 Hz
+# instead ([timing] pal_ending_words in configs/vagrant_story.toml).
+[[pal60]]  # play-time clock: frames per second, 50 -> 60 (slti v1,v1,N)
+module = "BOOT"
+address = 0x80042BE0
+expected = 0x28630032
+replacement = 0x2863003C
+[[pal60]]  # title logo 1: fade-out starts, 282 -> 332 (slti v0,s2,N)
+module = "TITLE"
+address = 0x8006F654
+expected = 0x2A42011A
+replacement = 0x2A42014C
+[[pal60]]  # title logo 1: loop end, 314 -> 364
+module = "TITLE"
+address = 0x8006F6EC
+expected = 0x2A42013A
+replacement = 0x2A42016C
+[[pal60]]  # title logo 2: fade-out starts, 282 -> 332
+module = "TITLE"
+address = 0x8006F734
+expected = 0x2A42011A
+replacement = 0x2A42014C
+[[pal60]]  # title logo 2: skip jumps to the fade-out, 281 -> 331 (addiu s2,zero,N)
+module = "TITLE"
+address = 0x8006F75C
+expected = 0x24120119
+replacement = 0x2412014B
+[[pal60]]  # title logo 2: loop end, 314 -> 364
+module = "TITLE"
+address = 0x8006F7EC
+expected = 0x2A42013A
+replacement = 0x2A42016C
+[[pal60]]  # title movie: safety timeout, 3667 -> 4401 VBlanks (sltiu v0,v0,N)
+module = "TITLE"
+address = 0x8006FA30
+expected = 0x2C420E53
+replacement = 0x2C421131
+[[pal60]]  # title movie: cutoff, 1911 -> 2293 VBlanks
+module = "TITLE"
+address = 0x8006FB64
+expected = 0x2C420777
+replacement = 0x2C4208F5
+
 [addresses]
 # vs_confirm.cpp (confirm/cancel swap, map shortcut)
 "vs.battle_exec_return" = { kind = "code", module = "BATTLE", us = 0x80079924 }
