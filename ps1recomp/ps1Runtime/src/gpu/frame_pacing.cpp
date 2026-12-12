@@ -63,16 +63,12 @@ bool bfiUsable(BfiMode m, int k, bool classic, bool vrr) {
   return k >= 2; // Beam: at least two sub-frames per sweep
 }
 
-int litPerSlot(int k, int litAt240) {
-  if (k == 4)
-    return std::clamp(litAt240, 1, 2);
-  return 1;
-}
+int litPerSlot(int k) { return std::max(1, k / 2); }
 
 void Cadence::configure(const PacingOptions &o, int k, bool bfiOn) {
   const int kk = std::max(k, 1);
   const bool on = bfiOn && o.bfi != BfiMode::Off && k > 0;
-  if (o.bfi != opt_.bfi || o.classic != opt_.classic || o.litAt240 != opt_.litAt240 ||
+  if (o.bfi != opt_.bfi || o.classic != opt_.classic ||
       o.boost != opt_.boost || kk != k_ || on != bfiOn_)
     started_ = false;
   opt_ = o;
@@ -149,7 +145,7 @@ RefreshPlan Cadence::next(uint32_t elapsed, uint32_t vblank, bool flipped) {
     const float boost = 1.0f + static_cast<float>(std::clamp(opt_.boost, 0, 100)) / 100.0f;
     p.gain = boost;
     if (opt_.bfi == BfiMode::Full) {
-      p.lit = opt_.classic ? slotLit_ : phase < litPerSlot(k_, opt_.litAt240);
+      p.lit = opt_.classic ? slotLit_ : phase < litPerSlot(k_);
     } else if (opt_.bfi == BfiMode::Beam) {
       p.beam = true;
       p.beamPhase = phase;

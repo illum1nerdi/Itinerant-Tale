@@ -2698,7 +2698,6 @@ public:
     g::PacingOptions o;
     o.bfi = static_cast<g::BfiMode>(std::clamp(fs.bfi.load(std::memory_order_relaxed), 0, 2));
     o.classic = fs.classicFramerate.load(std::memory_order_relaxed);
-    o.litAt240 = fs.bfiLit240.load(std::memory_order_relaxed);
     o.boost = fs.bfiBoost.load(std::memory_order_relaxed);
     const uint64_t nowMs = SDL_GetTicks64();
     if (r.window() && (queriedMs_ == 0 || nowMs - queriedMs_ >= 1000)) {
@@ -3102,7 +3101,6 @@ static ps1::ui::PortSettings currentPortSettings() {
   s.classicFramerate = fs.classicFramerate.load(std::memory_order_relaxed);
   s.pal50 = g_pal50Wanted;
   s.bfi = fs.bfi.load(std::memory_order_relaxed);
-  s.bfiLit240 = fs.bfiLit240.load(std::memory_order_relaxed);
   s.bfiBoost = fs.bfiBoost.load(std::memory_order_relaxed);
   s.frameCap = fs.frameCap.load(std::memory_order_relaxed);
   s.volumePercent =
@@ -3309,10 +3307,6 @@ static void applyPortSettings(const ps1::ui::PortSettings &s, const ps1::ui::Por
     fs.bfi.store(s.bfi, std::memory_order_relaxed);
     put("display", "black_frame_insertion",
         std::string(ps1::gpu::bfiModeName(static_cast<ps1::gpu::BfiMode>(s.bfi))));
-  }
-  if (s.bfiLit240 != was.bfiLit240) {
-    fs.bfiLit240.store(s.bfiLit240, std::memory_order_relaxed);
-    put("display", "bfi_ratio", std::string(s.bfiLit240 == 2 ? "2+2" : "1+3"));
   }
   if (s.frameCap != was.frameCap) {
     fs.frameCap.store(ps1::gpu::snapFrameCap(s.frameCap), std::memory_order_relaxed);
@@ -4440,7 +4434,7 @@ int main(int argc, char *argv[]) {
     };
     rangeEnv("PS1_BRIGHTNESS", fs.brightness, ps1::gpu::kBrightnessMin, ps1::gpu::kBrightnessMax);
     rangeEnv("PS1_GAMMA", fs.gamma, ps1::gpu::kGammaMin, ps1::gpu::kGammaMax);
-    // PS1_BFI=off|full|beam, PS1_BFI_RATIO=1+3|2+2, PS1_BFI_BOOST=0|25|50 and
+    // PS1_BFI=off|full|beam, PS1_BFI_BOOST=0|25|50 and
     // PS1_CLASSIC_FRAMERATE=0|1 override controls.toml (frame_pacing.h).
     if (const char *e = std::getenv("PS1_BFI")) {
       ps1::gpu::BfiMode m;
@@ -4449,8 +4443,6 @@ int main(int argc, char *argv[]) {
       else
         fmt::print(stderr, "[display] PS1_BFI: expected off, full or beam, got '{}'\n", e);
     }
-    if (const char *e = std::getenv("PS1_BFI_RATIO"))
-      fs.bfiLit240.store(std::strcmp(e, "2+2") == 0 ? 2 : 1, std::memory_order_relaxed);
     if (const char *e = std::getenv("PS1_BFI_BOOST")) {
       const int b = std::atoi(e);
       fs.bfiBoost.store(b == 25 || b == 50 ? b : 0, std::memory_order_relaxed);

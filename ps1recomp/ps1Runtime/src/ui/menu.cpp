@@ -619,6 +619,17 @@ void drawCursor(Canvas &c, int x, int y) {
   }
 }
 
+void drawScrollBar(Canvas &c, int x, int y, int h, int total, int first, int shown) {
+  if (h <= 0 || total <= 0 || shown >= total)
+    return;
+  shown = std::max(shown, 1);
+  first = std::clamp(first, 0, total - shown);
+  c.blend(x, y, 2, h, {236, 206, 128}, 60); // the track
+  const int th = std::clamp(h * shown / total, 6, h);
+  const int ty = y + (h - th) * first / (total - shown);
+  c.blend(x - 1, ty, 4, th, {236, 206, 128}, 230); // the thumb
+}
+
 void drawArrow(Canvas &c, int x, int y, int dir, bool enabled) {
   const Rgb col = enabled ? Rgb{236, 206, 128} : Rgb{70, 72, 90};
   for (int i = 0; i < 4; ++i)
@@ -876,13 +887,15 @@ void drawView(Canvas &c, const View &v, const IconAtlas &icons, const std::strin
       continue;
     const int ry = r.pinned ? pinnedTop + (pinIdx++) * kRowH : rowsTop + (i - firstRow) * kRowH;
     const int rowsW = r.pinned ? textW - 8 : rowsWNormal;
+    // Rows tighter than 13 px (long scrolling pages) sit a pixel higher.
+    const int tight = kRowH < 13 ? 1 : 0;
     if (i == v.cursor) {
       drawHighlight(c, rowsX - 2, ry, rowsW + 2, kRowH - 1);
-      drawCursor(c, rowsX - 3, ry + 2);
+      drawCursor(c, rowsX - 3, ry + 2 - tight);
     }
     const Rgb col = r.enabled ? kTextColor : kDimColor;
     if (r.kind == Row::Kind::Choice && r.marked)
-      drawMark(c, rowsX + 3, ry + 4);
+      drawMark(c, rowsX + 3, ry + 4 - tight);
     int labelX = rowsX + 12;
     if (!r.labelIcon.family.empty()) {
       const int iw = icons.draw(c, labelX, ry + (kRowH - 16) / 2, r.labelIcon.family, r.labelIcon.icon);
@@ -911,10 +924,27 @@ void drawView(Canvas &c, const View &v, const IconAtlas &icons, const std::strin
     if (r.kind == Row::Kind::Picker) {
       const int vw = textWidth(r.value);
       const int right = rowsX + rowsW - 6;
-      drawArrow(c, right - 4, ry + 2, +1, r.enabled && r.canRight);
-      drawText(c, right - 8 - vw, ry + 2, r.value, col);
-      drawArrow(c, right - 16 - vw, ry + 2, -1, r.enabled && r.canLeft);
+      drawArrow(c, right - 4, ry + 2 - tight, +1, r.enabled && r.canRight);
+      drawText(c, right - 8 - vw, ry + 2 - tight, r.value, col);
+      drawArrow(c, right - 16 - vw, ry + 2 - tight, -1, r.enabled && r.canLeft);
     }
+  }
+  {
+    // The scroll bar: a track as tall as the rows on show, a thumb sized and
+    // placed by the part of the list they are, just inside the window's
+    // right edge (the rows end 10 px short of it).
+    int total = 0, first = 0, shown = 0;
+    if (v.scrollTotal > 0) {
+      total = v.scrollTotal;
+      first = v.scrollFirst;
+      shown = static_cast<int>(v.rows.size()) - nPinned;
+    } else if (v.maxRows > 0) {
+      total = static_cast<int>(v.rows.size()) - nPinned;
+      first = firstRow;
+      shown = shownRows - nPinned;
+    }
+    if (shown > 0 && total > shown)
+      drawScrollBar(c, kBodyX + bodyW - 7, rowsTop, shown * kRowH - 1, total, first, shown);
   }
   if (v.preview && v.previewW > 0 && v.previewBelow) {
     // Under the rows, down to the footnote's first line.

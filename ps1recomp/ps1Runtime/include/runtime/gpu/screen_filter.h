@@ -184,7 +184,6 @@ struct FilterSettings {
   /// brightness boost (percent: 0, 25, 50) and Classic Framerate (30 fps
   /// output). Any of BFI / Classic on paces presents to the display.
   std::atomic<int> bfi{0};
-  std::atomic<int> bfiLit240{1};
   std::atomic<int> bfiBoost{0};
   std::atomic<bool> classicFramerate{false};
   /// Frame-rate cap (frame_pacing.h kFrameCaps; live): 0 = display, else the
@@ -238,7 +237,7 @@ struct FilterSettings {
 FilterSettings &filterSettings();
 
 /// Applies controls.toml's [display] table (`filter`, `scanline_strength`,
-/// `crt_curvature`, `crt_glow`, `overscan`, `brightness`, `gamma`, `signal`, `mode`, `scaling`, `dithering`, `geometry`, `internal_resolution`, `aspect_ratio`, `cutscenes_4_3`, `black_frame_insertion`, `bfi_ratio`, `bfi_boost`,
+/// `crt_curvature`, `crt_glow`, `overscan`, `brightness`, `gamma`, `signal`, `mode`, `scaling`, `dithering`, `geometry`, `internal_resolution`, `aspect_ratio`, `cutscenes_4_3`, `black_frame_insertion`, `bfi_boost`,
 /// `classic_framerate`, `frame_cap` (0 or "display", 60, 90, 120, 144, 240); the retired `true_color`
 /// and `dither` keys are accepted and ignored) to `s`. Bad entries are described in `errors` and
 /// skipped. Returns the number of entries applied.

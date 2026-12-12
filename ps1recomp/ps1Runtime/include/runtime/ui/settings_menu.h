@@ -15,8 +15,9 @@
 //             downsample (supersampling), geometry, aspect ratio, overscan,
 //             second screen (dual-screen handhelds; PC: a second window),
 //             texture packs (a sub-screen)
-//   Motion    Classic Framerate, black frame insertion (mode, 240 Hz ratio,
-//             brightness boost; a photosensitivity line while on)
+//   Motion    Classic Framerate, frame-rate cap, black frame insertion (mode,
+//             brightness boost; always half lit, half black; a
+//             photosensitivity line while on)
 //   Audio     volume, sound while fast forwarding, stereo / mono (the game's
 //             own flag, where it can be reached)
 //   Gameplay  confirm/cancel layout, storage chest, chest limits, save list,
@@ -70,7 +71,6 @@ struct PortSettings {
   bool classicFramerate = false; // 30 fps output (live)
   bool pal50 = false; // a PAL disc runs at 50 Hz, as on a PAL console (live; else 60 Hz)
   int bfi = 0;       // a gpu::BfiMode (live)
-  int bfiLit240 = 1; // Full frame at 240 Hz: 1 (1+3) or 2 (2+2)
   int bfiBoost = 0;  // percent: 0, 25, 50
   int frameCap = 0;  // gpu::kFrameCaps: 0 = display, else 60..240 (live)
   // Audio
@@ -146,7 +146,7 @@ public:
     // Video
     DisplayMode, Scaling, Overscan, DualScreen, HideMinimap, Filter, Scanlines, Signal, Curvature, Glow, Brightness,
     Gamma, Dither,
-    InternalRes, Downsample, Geometry, TextureFilter, Aspect, Cutscene43, TexturePack, ClassicFramerate, Pal50, FrameCap, Bfi, BfiRatio, BfiBoost,
+    InternalRes, Downsample, Geometry, TextureFilter, Aspect, Cutscene43, TexturePack, ClassicFramerate, Pal50, FrameCap, Bfi, BfiBoost,
     BfiWarning, // a line, not a setting: shown while black frame insertion is on
     // Audio
     Volume, FastForwardAudio, SoundMode, // SoundMode: the game's stereo / mono

@@ -97,19 +97,15 @@ TEST(FramePacing, FullFrameRatios) {
   c.configure(o, 3, true);
   EXPECT_EQ(lits(run(c, 3, 3, 1)), "LBBLBBLBB"); // 180 Hz: 1 + 2
   c.configure(o, 4, true);
-  EXPECT_EQ(lits(run(c, 4, 2, 1)), "LBBBLBBB"); // 240 Hz: 1 + 3 (default)
-  o.litAt240 = 2;
-  c.configure(o, 4, true);
-  EXPECT_EQ(lits(run(c, 4, 2, 1)), "LLBBLLBB"); // 240 Hz: 2 + 2
+  EXPECT_EQ(lits(run(c, 4, 2, 1)), "LLBBLLBB"); // 240 Hz: 2 + 2 (always 1:1)
 }
 
 TEST(FramePacing, ClassicBfiEvenSplit) {
   // Classic Framerate + Full frame: each 30 fps picture lit for half its
-  // refreshes, black for the other half; never 1 + 3; the ratio is ignored.
+  // refreshes, black for the other half.
   PacingOptions o;
   o.bfi = BfiMode::Full;
   o.classic = true;
-  o.litAt240 = 1;
   const char *want[] = {"", "LB", "LLBB", "LLLBBB", "LLLLBBBB"};
   for (int k = 1; k <= 4; ++k) {
     Cadence c;
