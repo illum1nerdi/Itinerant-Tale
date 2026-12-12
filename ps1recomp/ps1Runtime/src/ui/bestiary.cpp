@@ -286,7 +286,7 @@ void BestiaryMenu::draw(Canvas &c) const {
     }
     const bool known = entryRevealed(e, bits_);
     // "12/78" at the row's right, revealed or not (user request 2026-12-12).
-    const std::string no = tr("bestiary.number", {{"index", idx + 1}, {"total", n}});
+    const std::string no = tr("bestiary.number", {{"index", fmt::format("{:02}", idx + 1)}, {"total", n}});
     const int noX = listX + listW - 8 - textWidth(no);
     drawText(c, noX, y, no, kDimColor);
     const int nameX = listX + 16;
@@ -304,7 +304,7 @@ void BestiaryMenu::draw(Canvas &c) const {
   const bool known = entryRevealed(e, bits_);
   const int ix = detX + 8, iw = detW - 16;
   int y = bodyY + 6;
-  drawText(c, ix, y, tr("bestiary.number", {{"index", cursor_ + 1}, {"total", n}}), kDimColor);
+  drawText(c, ix, y, tr("bestiary.number", {{"index", fmt::format("{:02}", cursor_ + 1)}, {"total", n}}), kDimColor);
   y += kLineH;
   drawText(c, ix, y, known ? fitText(e.name, iw) : unknown, known ? kHeadColor : kDimColor);
   y += kLineH;
