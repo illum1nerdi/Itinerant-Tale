@@ -14,7 +14,7 @@ skipped automatically because extracted/ does not exist.
 
 Windows: dist/ItinerantTale-<V>-windows-x64.zip (portable), and with --installer
 dist/ItinerantTale-<V>-setup.exe (Inno Setup, installer/itinerant_tale.iss).
-Android: dist/ItinerantTale-<V>-android.apk, signed with the debug key unless
+Android: dist/ItinerantTale-<V>-android-universal.apk (-debug.apk without a keystore), signed with the debug key unless
 IT_KEYSTORE is set (docs/releasing.md).
 Linux: dist/ItinerantTale-<V>-linux-x86_64.tar.gz (portable folder, play.sh),
 and with --appimage dist/ItinerantTale-<V>-linux-x86_64.AppImage (docs/linux.md).
@@ -299,9 +299,13 @@ def android(args) -> Path:
     check_no_game_code(apk)
     run([sys.executable, "-I", tool, "check-no-game-code", "--release"])
     DIST.mkdir(exist_ok=True)
-    out = DIST / f"ItinerantTale-{v}-android.apk"
+    # "universal" (arm64-v8a + x86_64): RecompLauncher picks an arm64 or universal APK.
+    # A debug-key build says "debug" in its name: the debug key differs per machine, so
+    # Android (and RecompLauncher) can't update one with the next, and launchers pass it over.
+    release_key = bool(os.environ.get("IT_KEYSTORE"))
+    out = DIST / f"ItinerantTale-{v}-android-universal{'' if release_key else '-debug'}.apk"
     shutil.copy2(apk, out)
-    signed = "release keystore" if os.environ.get("IT_KEYSTORE") else "debug key"
+    signed = "release keystore" if release_key else "debug key"
     print(f"{out} ({out.stat().st_size / 1e6:.1f} MB, signed with the {signed})")
     return out
 

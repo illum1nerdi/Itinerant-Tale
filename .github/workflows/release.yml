@@ -106,7 +106,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: android
-          path: dist/*-android.apk
+          path: dist/*-android-*.apk
 
   linux:
     needs: guard
@@ -161,6 +161,9 @@ jobs:
         run: |
           V="${{ github.event.inputs.version }}"
           if [ -z "$V" ]; then V="${GITHUB_REF_NAME#v}"; fi
+          # A debug-key APK can't be updated by the next one (the key differs per runner):
+          # it stays a workflow artifact, never a release file (docs/releasing.md, Android).
+          rm -f dist/*-debug.apk
           gh release create "v$V" dist/* --repo "$GITHUB_REPOSITORY" --draft \
             --title "Itinerant Tale $V" \
             --notes "Interpreter-only builds: no game code and no game data inside. You need your own US Vagrant Story disc image (see README.txt in the Windows and Linux packages, or the first-launch picker on Android)."
