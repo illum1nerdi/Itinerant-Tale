@@ -74,7 +74,10 @@ def fetch(_args) -> None:
         print(f"downloading {SDL_URL}")
         urllib.request.urlretrieve(SDL_URL, tgz)
         with tarfile.open(tgz) as tf:
-            tf.extractall(tmp, filter="data")
+            # Skip the archive's two symlinks (android-project-ant/, unused):
+            # Python 3.10's backported "data" filter rejects them.
+            files = [m for m in tf.getmembers() if not (m.issym() or m.islnk())]
+            tf.extractall(tmp, members=files, filter="data")
         shutil.move(str(Path(tmp) / f"SDL2-{SDL_VERSION}"), SDL_DIR)
     print(f"SDL2 {SDL_VERSION}: {SDL_DIR}")
 

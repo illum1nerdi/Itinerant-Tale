@@ -1,6 +1,14 @@
 # Android (android/app/CMakeLists.txt) builds SDL2 from source first.
 if(NOT TARGET SDL2::SDL2)
     find_package(SDL2 REQUIRED)
+    # SDL_GetWindowSizeInPixels, the Joy-Con controller types and the DPI
+    # hints need 2.26. Older distros (Ubuntu 22.04 has 2.0.20): build SDL
+    # from source with -DIT_SDL2_SOURCE_DIR (docs/linux.md).
+    if(SDL2_VERSION AND SDL2_VERSION VERSION_LESS 2.26)
+        message(FATAL_ERROR "SDL2 ${SDL2_VERSION} is too old (need 2.26+). "
+            "Run `python3 tools/android.py fetch` and configure with "
+            "-DIT_SDL2_SOURCE_DIR=<repo>/android/third_party/SDL2 (docs/linux.md).")
+    endif()
 endif()
 if(NOT ANDROID)
     find_package(OpenGL REQUIRED)

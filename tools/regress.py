@@ -46,6 +46,9 @@ import subprocess
 import sys
 import time
 import threading
+
+if sys.version_info < (3, 11):
+    sys.exit("regress.py needs Python 3.11+ (tomllib); Ubuntu 22.04: sudo apt install python3.11")
 import tomllib
 
 T_START = time.time()
@@ -207,7 +210,7 @@ def state_key(fx, fixtures, load):
     build that made it), the fixture's card and its load script."""
     import hashlib
     h = hashlib.sha1()
-    for path in (os.path.join(REPO, "build", "game", "ps1recomp", "ps1Runtime", "ItinerantTale.exe"), fixture_path(fx)):
+    for path in (os.path.join(REPO, "build", "game", "ps1recomp", "ps1Runtime", "ItinerantTale.exe" if os.name == "nt" else "ItinerantTale"), fixture_path(fx)):
         with open(path, "rb") as f:
             h.update(hashlib.sha1(f.read()).digest())
     h.update(load.encode())

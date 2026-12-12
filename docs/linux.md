@@ -8,25 +8,46 @@ Windows only).
 
 ## Building (development)
 
-Ubuntu / Debian / WSL:
+The runtime needs **SDL 2.26 or newer** and the test tools need
+**Python 3.11 or newer**. Ubuntu 24.04 / Debian 13 / Fedora / Arch ship both:
 
 ```sh
 sudo apt install build-essential cmake ninja-build git pkg-config \
-    libsdl2-dev libgl-dev glslang-tools python3
+    libsdl2-dev libgl-dev libvulkan-dev glslang-tools python3 xvfb
 git clone --recursive https://github.com/illum1nerdi/Itinerant-Tale.git
 cd Itinerant-Tale
 git config core.hooksPath .githooks
-cmake -S . -B build/linux -G Ninja -DPS1RECOMP_BUILD_TESTS=ON
-cmake --build build/linux
-ctest --test-dir build/linux -j"$(nproc)"     # unit tests, no disc needed
-build/linux/ps1recomp/ps1Runtime/ItinerantTale --config configs/vagrant_story.toml
+cmake -S . -B build/game -G Ninja -DPS1RECOMP_BUILD_TESTS=ON
+cmake --build build/game
+ctest --test-dir build/game -j"$(nproc)"     # unit tests, no disc needed
+build/game/ps1recomp/ps1Runtime/ItinerantTale --config configs/vagrant_story.toml
 ```
 
-Run it from the repository root: like the Windows build, it reads `configs/`
-and writes `memcards/`, `settings.toml` and `game_assets/` relative to the
-working folder. Vulkan is used when a loader and driver are present
-(`mesa-vulkan-drivers` on Mesa), otherwise OpenGL 3.3. Under WSLg Vulkan
-usually falls back to OpenGL; that is expected.
+**Ubuntu 22.04 (the WSL default)** has SDL 2.0.20 and Python 3.10, so build
+SDL from source as the release build does, use GCC 12, and add Python 3.11
+for `regress.py`:
+
+```sh
+sudo apt install build-essential gcc-12 g++-12 cmake ninja-build git pkg-config \
+    libgl-dev libvulkan-dev glslang-tools python3 python3.11 xvfb \
+    libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev \
+    libxkbcommon-dev libwayland-dev wayland-protocols libpulse-dev libasound2-dev libudev-dev
+python3 -I tools/android.py fetch            # SDL 2.32 source -> android/third_party/SDL2
+CC=gcc-12 CXX=g++-12 cmake -S . -B build/game -G Ninja -DPS1RECOMP_BUILD_TESTS=ON \
+    -DIT_SDL2_SOURCE_DIR="$PWD/android/third_party/SDL2"
+cmake --build build/game
+python3.11 -I tools/regress.py --cpu interp -j 2
+```
+
+CMake stops with this advice if it finds an SDL older than 2.26.
+
+Run the game from the repository root: like the Windows build, it reads
+`configs/` and writes `memcards/`, `settings.toml` and `game_assets/` relative
+to the working folder. `tools/smoke.py` and `tools/regress.py` use
+`build/game/.../ItinerantTale` (no `.exe`) on Linux. Vulkan is used when a
+loader and driver are present (`mesa-vulkan-drivers` on Mesa), otherwise
+OpenGL 3.3. Under WSL on Ubuntu 22.04, Mesa has no driver for the Windows GPU,
+so both run on llvmpipe (CPU rendering): fine for tests, not for playing.
 
 ## Packages (`tools/package_release.py linux`)
 

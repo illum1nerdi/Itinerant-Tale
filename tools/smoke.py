@@ -32,7 +32,7 @@ import time
 import zlib
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-EXE = os.path.join(REPO, "build", "game", "ps1recomp", "ps1Runtime", "ItinerantTale.exe")
+EXE = os.path.join(REPO, "build", "game", "ps1recomp", "ps1Runtime", "ItinerantTale.exe" if os.name == "nt" else "ItinerantTale")
 CONFIG = "configs/vagrant_story.toml"
 MINGW_BIN = r"C:\msys64\mingw64\bin"
 
@@ -166,7 +166,8 @@ def main():
     os.makedirs(shots, exist_ok=True)
 
     env = dict(os.environ)
-    env["PATH"] = MINGW_BIN + os.pathsep + env.get("PATH", "")
+    if os.name == "nt":
+        env["PATH"] = MINGW_BIN + os.pathsep + env.get("PATH", "")
     # Tests keep the presenters' original 800x600 window (players get 3x).
     env.setdefault("PS1_WINDOW_SCALE", "1")
     # ...placed in the left third of the screen, out of the user's way
