@@ -56,7 +56,7 @@ so both run on llvmpipe (CPU rendering): fine for tests, not for playing.
 - **`ItinerantTale-<V>-linux-x86_64.tar.gz`**: a portable folder, like the
   Windows zip. `play.sh` changes to its own folder and starts the game, so
   saves and settings stay in the folder.
-- **`ItinerantTale-<V>-x86_64.AppImage`**: one file.
+- **`ItinerantTale-<V>-linux-x86_64.AppImage`**: one file.
   [`installer/linux/AppRun`](../installer/linux/AppRun) runs the game in a
   writable data folder, `${ITINERANT_TALE_HOME:-~/.local/share/ItinerantTale}`,
   with `DISC/`, `memcards/`, `settings.toml`, `controls.toml` and
@@ -64,6 +64,9 @@ so both run on llvmpipe (CPU rendering): fine for tests, not for playing.
   `assets/` and `generated/` (refreshed each launch, since the mount path
   changes). It sets `PS1_INSTALL_ROOT` and `PS1_CONTROLS` to that folder.
   Without FUSE, run it with `--appimage-extract-and-run`.
+  Under RecompLauncher (`RECOMPLAUNCHER_DATA` set) `AppRun` skips that folder
+  and the game keeps everything in the launcher's data folder instead
+  (docs/releasing.md, "RecompLauncher").
 
 Portability:
 

@@ -55,7 +55,7 @@ python -I tools/package_release.py windows --version 0.1.0 --installer
 ```
 
 Builds `build/release` (MinGW, static
-libstdc++/libgcc), runs the check, stages `dist/ItinerantTale-<V>-windows/`
+libstdc++/libgcc), runs the check, stages `dist/ItinerantTale-<V>-windows-x64/`
 (exe, MinGW DLLs resolved with `objdump -p`, `configs/`, interpreter
 metadata, `assets/`, `DISC/` with its instruction file, licences,
 `README.txt`, `Play.bat`), zips it, re-checks the zip, and with `--installer`
@@ -97,9 +97,42 @@ Linux only (WSL works). Fetches SDL2's source (`tools/android.py fetch`),
 builds `build/linux-release` with it (`-DIT_SDL2_SOURCE_DIR`), checks the
 executable, and writes `dist/ItinerantTale-<V>-linux-x86_64.tar.gz` (a
 portable folder with `play.sh`) and, with `--appimage`,
-`dist/ItinerantTale-<V>-x86_64.AppImage` (appimagetool is downloaded into
+`dist/ItinerantTale-<V>-linux-x86_64.AppImage` (appimagetool is downloaded into
 `build/tools/` if it is not on `PATH`). Build releases on the oldest glibc you
 want to support: CI uses Ubuntu 22.04 (glibc 2.35).
+
+## RecompLauncher (`recomplauncher.json`)
+
+[RecompLauncher](https://github.com/elripalda/RecompLauncher) installs and
+updates the game from the GitHub release and sets it up from the player's
+disc image. Everything it needs is in `recomplauncher.json` at the repo root
+(its format: RecompLauncher's `docs/DEVELOPERS.md`). `package_release.py`
+copies it to the top of the Windows zip and the Linux tar.gz, next to the
+program, and to the root of the AppImage. Keep it in step when command-line
+options or file places change.
+
+- **Start.** `ItinerantTale.exe` on Windows; on Linux the AppImage (the
+  launcher unpacks it and runs `AppRun`) or the tarball's `play.sh`. Args:
+  `--data {data} --game=<the player's image>`.
+- **`--data DIR`** (or `RECOMPLAUNCHER_DATA`, which the launcher always sets):
+  the game makes `DIR` its working folder, so memory cards, `settings.toml`,
+  `controls.toml`, `savestates/`, `game_assets/`, `texture_packs/`,
+  `bug_reports/` and `last_played.log` all go there, and reads its own
+  `configs/` and `generated/` from the executable's folder. Without either,
+  nothing changes. `AppRun` skips its `~/.local/share` folder when
+  `RECOMPLAUNCHER_DATA` is set.
+- **`--game PATH`**: the disc image to play (the same as `PS1_DISC`, below it
+  in priority). With no `--config` and no game file, the program uses
+  `configs/vagrant_story.toml` beside itself, so it also starts when run
+  with no arguments.
+- **Verification.** `check.ids` lists every supported serial, and `dumps` the
+  redump track sizes and CRC-32s from `configs/vagrant_story_dumps.toml`.
+- **No self-update.** The game never updates itself, so nothing needs to be
+  turned off under the launcher. Keep it that way, or skip it when
+  `RECOMPLAUNCHER=1`.
+- Release file names say the system and processor
+  (`-windows-x64.zip`, `-linux-x86_64.tar.gz`, `-linux-x86_64.AppImage`):
+  the launcher picks a download by those words.
 
 ## CI (`.github/workflows/release.yml`)
 

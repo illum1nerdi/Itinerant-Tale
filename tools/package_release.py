@@ -12,14 +12,17 @@ tools/check_no_game_code.py runs on the result and the package is not
 produced if it fails. In CI (no disc) the byte-pattern half of that check is
 skipped automatically because extracted/ does not exist.
 
-Windows: dist/ItinerantTale-<V>-windows.zip (portable), and with --installer
+Windows: dist/ItinerantTale-<V>-windows-x64.zip (portable), and with --installer
 dist/ItinerantTale-<V>-setup.exe (Inno Setup, installer/itinerant_tale.iss).
 Android: dist/ItinerantTale-<V>-android.apk, signed with the debug key unless
 IT_KEYSTORE is set (docs/releasing.md).
 Linux: dist/ItinerantTale-<V>-linux-x86_64.tar.gz (portable folder, play.sh),
-and with --appimage dist/ItinerantTale-<V>-x86_64.AppImage (docs/linux.md).
+and with --appimage dist/ItinerantTale-<V>-linux-x86_64.AppImage (docs/linux.md).
 SDL2 is built from source (the Android copy, tools/android.py fetch) and
 shipped beside the executable.
+
+Every package carries recomplauncher.json (RecompLauncher's setup file) at its
+top, next to the program, and the AppImage has it at its root as well.
 """
 from __future__ import annotations
 
@@ -39,6 +42,9 @@ REPO = Path(__file__).resolve().parents[1]
 DIST = REPO / "dist"
 MINGW_BIN = Path(os.environ.get("MINGW_BIN", r"C:\msys64\mingw64\bin"))
 CHECK = REPO / "tools" / "check_no_game_code.py"
+
+# RecompLauncher's setup file (docs/releasing.md): at the top of every package.
+LAUNCHER_JSON = REPO / "recomplauncher.json"
 
 # configs/ files that are not for players (test scripts).
 SKIP_CONFIGS = {"regress.toml"}
@@ -107,7 +113,7 @@ def windows(args) -> Path:
     check_no_game_code(exe)
 
     DIST.mkdir(exist_ok=True)
-    name = f"ItinerantTale-{v}-windows"
+    name = f"ItinerantTale-{v}-windows-x64"
     stage = DIST / name
     if stage.exists():
         shutil.rmtree(stage)
@@ -139,6 +145,7 @@ def windows(args) -> Path:
         "libwinpthread: MIT-style licence, https://github.com/mingw-w64/mingw-w64\n"
         "Source for these comes from the MSYS2 packages of the same names.\n", encoding="utf-8")
     shutil.copy2(REPO / "installer" / "README.txt", stage / "README.txt")
+    shutil.copy2(LAUNCHER_JSON, stage / LAUNCHER_JSON.name)
     # Portable launcher: the game reads its config relative to the working folder.
     (stage / "Play.bat").write_text(
         '@echo off\r\ncd /d "%~dp0"\r\nstart "" "ItinerantTale.exe" --config configs/vagrant_story.toml\r\n',
@@ -242,6 +249,7 @@ def linux(args) -> Path:
     shutil.copy2(SDL_SRC / "LICENSE.txt", lic / "SDL2-LICENSE.txt")
     shutil.copy2(LINUX / "README.txt", stage / "README.txt")
     shutil.copy2(LINUX / "play.sh", stage / "play.sh")
+    shutil.copy2(LAUNCHER_JSON, stage / LAUNCHER_JSON.name)
     for f in (stage / "ItinerantTale", stage / "play.sh"):
         f.chmod(0o755)
     no_game_data(stage)
@@ -260,11 +268,12 @@ def linux(args) -> Path:
         shutil.copy2(LINUX / "AppRun", appdir / "AppRun")
         (appdir / "AppRun").chmod(0o755)
         shutil.copy2(LINUX / "itinerant-tale.desktop", appdir / "itinerant-tale.desktop")
+        shutil.copy2(LAUNCHER_JSON, appdir / LAUNCHER_JSON.name)  # read from the image itself
         shutil.copy2(REPO / "assets" / "app_icon" / "icon_256.png", appdir / "itinerant-tale.png")
         icons = appdir / "usr" / "share" / "icons" / "hicolor" / "256x256" / "apps"
         icons.mkdir(parents=True)
         shutil.copy2(REPO / "assets" / "app_icon" / "icon_256.png", icons / "itinerant-tale.png")
-        out = DIST / f"ItinerantTale-{v}-x86_64.AppImage"
+        out = DIST / f"ItinerantTale-{v}-linux-x86_64.AppImage"
         # Extract-and-run: CI runners and containers have no FUSE.
         env = dict(os.environ, ARCH="x86_64", APPIMAGE_EXTRACT_AND_RUN="1")
         run([appimagetool(), "--no-appstream", appdir, out], env=env)
