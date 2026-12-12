@@ -4,6 +4,11 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 
 ---
 
+## Bestiary, 2026-12-12 (branch claude/project-thread-uyrx7m, on the dual-screen branch)
+- **What:** COMMAND menu BESTIARY row (vs_menubar.cpp now has two extra rows), Bestiary screen (runtime/ui/bestiary.h), Analyze noticed from `vs_ActorStats.isAnalyzed` each VBlank and kept in the save's unused kill-flag words (bestiary_host.cpp), second-screen Bestiary tab with < > arrows. Strings in all six languages.
+- **Evidence:** Linux unit tests 1940/1940 (new Bestiary.*, SecondScreen.Bestiary*, VsMenubar.TwoBars*); USA disc check (cloud session over Ben's folder): MON.BIN has 78 entries whose kill-flag ranges all end by 255; 168 ZND subtypes, none with differing stats between zones; subtypes up to 268. Not yet run on Windows.
+- **Next:** Windows build + smoke (row, screen, Analyze, save/load, PS1_DUAL_SCREEN=window page).
+
 ## Loop state (read first; updated by every loop run, see docs/loop-runbook.md)
 - **Runner (changed 2026-12-08 ~20:50 UTC, user decision):** the scheduled task `itinerant-loop` is **paused**. The loop runs again as a single `/loop` in one main session that reports progress in its own thread (the user found per-run sessions too hard to follow). The main session holds `.git/itinerant-loop.lock` while it merges the last workers; any old run session woken by an agent finishing must only file the report and stop. After those merges, testing pauses until the user restarts the loop.
 - **Handoff to the next main session (2026-12-09 ~07:00 local).** Start it with `/loop` (single thread). This session merged 79-93 overnight; nothing is in flight (no workers running, no unmerged worker branches except the held model-replacement branch `worktree-agent-a714c08521d533f30`, still on hold).

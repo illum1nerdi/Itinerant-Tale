@@ -3,6 +3,7 @@
 #include "runtime/ui/second_screen.h"
 
 #include "runtime/debug/vs_rooms.h"
+#include "runtime/ui/bestiary.h"
 #include "runtime/ui/strings.h"
 
 #include <fmt/format.h>
@@ -121,7 +122,14 @@ bool parseArmScene(const std::vector<uint8_t> &arm, int scene, AreaMap &out) {
 }
 
 SecondScreenPage nextSecondScreenPage(SecondScreenPage p) {
-  return p == SecondScreenPage::Map ? SecondScreenPage::Weapon : SecondScreenPage::Map;
+  const int n = static_cast<int>(SecondScreenPage::Count);
+  return static_cast<SecondScreenPage>((static_cast<int>(p) + 1) % n);
+}
+
+int stepRoomEnemy(int index, int delta, int count) {
+  if (count <= 0)
+    return 0;
+  return (((index + delta) % count) + count) % count;
 }
 
 std::array<int, 2> secondScreenCanvasSize(int dispW, int dispH) {
@@ -222,17 +230,48 @@ void drawStatus(Canvas &c, const SecondScreenState &s) {
           fmt::format("{}", s.risk));
 }
 
+constexpr int kTabs = static_cast<int>(SecondScreenPage::Count);
+int tabWidth(int canvasW) { return (canvasW - 2 * kMargin - 4 * (kTabs - 1)) / kTabs; }
+
+// The Bestiary tab's icon: a small closed book (original pixel art), 9 x 9.
+void drawBookIcon(Canvas &c, int x, int y, Rgb col) {
+  static const char *kBook[9] = {
+      " #######.", "#.......#", "#.#####.#", "#.......#", "#.####..#",
+      "#.......#", "#.......#", "########.", " ####### ",
+  };
+  const Rgb dark{24, 28, 56};
+  for (int r = 0; r < 9; ++r)
+    for (int k = 0; kBook[r][k]; ++k) {
+      if (kBook[r][k] == '#')
+        c.put(x + k, y + r, col);
+      else if (kBook[r][k] == '.')
+        c.put(x + k, y + r, dark);
+    }
+}
+
 void drawTabs(Canvas &c, SecondScreenPage page) {
-  const int w = c.w - 2 * kMargin, tw = (w - 4) / 2;
-  const std::string names[2] = {tr("second_screen.tab_map"), tr("second_screen.tab_weapon")};
-  for (int i = 0; i < 2; ++i) {
+  const int tw = tabWidth(c.w);
+  const std::string names[kTabs] = {tr("second_screen.tab_map"), tr("second_screen.tab_weapon"),
+                                    tr("second_screen.tab_bestiary")};
+  for (int i = 0; i < kTabs; ++i) {
     const int tx = kMargin + i * (tw + 4);
     const bool on = static_cast<int>(page) == i;
     drawWindow(c, tx, kTabY, tw, kTabH);
     if (on)
       drawHighlight(c, tx + 2, kTabY + 2, tw - 4, kTabH - 4);
-    drawText(c, tx + (tw - textWidth(names[i])) / 2, kTabY + 3, names[i],
-             on ? kTextColor : kDimColor);
+    const Rgb col = on ? kTextColor : kDimColor;
+    const bool icon = i == static_cast<int>(SecondScreenPage::Bestiary);
+    const int iconW = icon ? 12 : 0;
+    std::string label = names[i];
+    while (!label.empty() && textWidth(label) + iconW > tw - 6) {
+      label.pop_back();
+      while (!label.empty() && (static_cast<unsigned char>(label.back()) & 0xC0) == 0x80)
+        label.pop_back();
+    }
+    const int lx = tx + (tw - textWidth(label) - iconW) / 2;
+    if (icon)
+      drawBookIcon(c, lx, kTabY + 3, on ? kHeadColor : kDimColor);
+    drawText(c, lx + iconW, kTabY + 3, label, col);
   }
 }
 
@@ -399,15 +438,102 @@ void drawWeaponPage(Canvas &c, const SecondScreenState &s) {
   }
 }
 
+constexpr int kArrowW = 40, kArrowH = 30; // the < > touch targets
+
+// A big < (dir < 0) or > arrow, 7 x 11, its middle at (x, y).
+void bigArrow(Canvas &c, int x, int y, int dir, Rgb col) {
+  for (int r = -5; r <= 5; ++r) {
+    const int len = 6 - std::abs(r);
+    const int x0 = dir < 0 ? x - 3 + (6 - len) : x - 3;
+    c.fill(x0, y + r, len, 1, col);
+    c.put(dir < 0 ? x0 : x0 + len - 1, y + r + 1, {8, 10, 24}); // shadow
+  }
+}
+
+void drawBestiaryPage(Canvas &c, const SecondScreenState &s, int index) {
+  const int x = kMargin, y = kBodyY, w = c.w - 2 * kMargin, h = c.h - kBodyY - kMargin;
+  drawWindow(c, x, y, w, h);
+  if (!s.inGame || s.enemies.empty()) {
+    const std::string t =
+        tr(s.inGame ? "second_screen.no_enemies" : "second_screen.not_in_game");
+    drawText(c, x + (w - textWidth(t)) / 2, y + (h - kGlyphH) / 2, t, kDimColor);
+    return;
+  }
+  const int n = static_cast<int>(s.enemies.size());
+  index = stepRoomEnemy(index, 0, n);
+  const RoomEnemy &e = s.enemies[static_cast<size_t>(index)];
+  const int ix = x + 8, iw = w - 16;
+  // Name row, between the arrows when there is more than one kind.
+  int ty;
+  const int nameRowMid = y + kArrowH / 2;
+  if (n > 1) {
+    bigArrow(c, x + kArrowW / 2, nameRowMid, -1, kHeadColor);
+    bigArrow(c, x + w - kArrowW / 2, nameRowMid, 1, kHeadColor);
+  }
+  const int nameW = n > 1 ? w - 2 * kArrowW : iw;
+  std::string name = e.name;
+  while (!name.empty() && textWidth(name) > nameW)
+    name.pop_back();
+  drawText(c, x + (w - textWidth(name)) / 2, nameRowMid - 9, name, kHeadColor);
+  std::string sub;
+  if (e.entry >= 0)
+    sub = fmt::format("{:03}", e.entry + 1);
+  const char *cls = enemyClassId(e.enemyClass);
+  const std::string clsText = e.revealed && cls ? tr(cls) : tr("bestiary.unknown");
+  sub = sub.empty() ? clsText : sub + "  " + clsText;
+  if (n > 1)
+    sub += "   " + tr("second_screen.enemy_count", {{"index", index + 1}, {"count", n}});
+  drawText(c, x + (w - textWidth(sub)) / 2, nameRowMid + 2, sub, kTextColor);
+  ty = y + kArrowH + 4;
+  c.fill(ix, ty - 2, iw, 1, {60, 68, 110});
+  const std::string q = tr("bestiary.unknown_value");
+  if (e.revealed) {
+    statBar(c, ix, ty, iw, tr("second_screen.hp"), e.hp, e.hpMax, kHpColor,
+            fmt::format("{}/{}", e.hp, e.hpMax));
+    ty += kLineH;
+    statBar(c, ix, ty, iw, tr("second_screen.mp"), e.mp, e.mpMax, kMpColor,
+            fmt::format("{}/{}", e.mp, e.mpMax));
+    ty += kLineH;
+  } else {
+    drawText(c, ix, ty, tr("second_screen.hp"), kHeadColor);
+    drawText(c, ix + iw - textWidth(q), ty, q, kDimColor);
+    ty += kLineH;
+    drawText(c, ix, ty, tr("second_screen.mp"), kHeadColor);
+    drawText(c, ix + iw - textWidth(q), ty, q, kDimColor);
+    ty += kLineH;
+  }
+  // STR / INT / AGL in three columns.
+  const int colW = iw / 3;
+  const std::string labels[3] = {tr("bestiary.str"), tr("bestiary.int"), tr("bestiary.agl")};
+  const int values[3] = {e.str, e.intel, e.agl};
+  for (int i = 0; i < 3; ++i) {
+    const int cx = ix + i * colW;
+    drawText(c, cx, ty, labels[i], kHeadColor);
+    const std::string v = e.revealed ? fmt::format("{}", values[i]) : q;
+    drawText(c, cx + colW - 8 - textWidth(v), ty, v, e.revealed ? kTextColor : kDimColor);
+  }
+  ty += kLineH + 3;
+  c.fill(ix, ty - 2, iw, 1, {60, 68, 110});
+  const std::string text = e.revealed ? e.description : tr("bestiary.hint");
+  for (const auto &l : wrapText(text, iw)) {
+    if (ty + kGlyphH > y + h - 3)
+      break;
+    drawText(c, ix, ty, l, e.revealed ? kTextColor : kDimColor);
+    ty += kLineH;
+  }
+}
+
 } // namespace
 
 void drawSecondScreen(Canvas &c, const SecondScreenState &s, const AreaMap *map,
-                      SecondScreenPage page) {
+                      SecondScreenPage page, int enemy) {
   drawBackdrop(c);
   drawStatus(c, s);
   drawTabs(c, page);
   if (page == SecondScreenPage::Weapon)
     drawWeaponPage(c, s);
+  else if (page == SecondScreenPage::Bestiary)
+    drawBestiaryPage(c, s, enemy);
   else
     drawMapPage(c, s, map);
 }
@@ -415,12 +541,23 @@ void drawSecondScreen(Canvas &c, const SecondScreenState &s, const AreaMap *map,
 SecondScreenPage secondScreenTabAt(int w, int h, int x, int y) {
   if (y < kTabY || y >= kTabY + kTabH || x < kMargin || x >= w - kMargin || h <= kTabY)
     return SecondScreenPage::Count;
-  const int tw = (w - 2 * kMargin - 4) / 2;
-  if (x < kMargin + tw)
-    return SecondScreenPage::Map;
-  if (x >= kMargin + tw + 4)
-    return SecondScreenPage::Weapon;
+  const int tw = tabWidth(w);
+  for (int i = 0; i < kTabs; ++i) {
+    const int tx = kMargin + i * (tw + 4);
+    if (x >= tx && x < tx + tw)
+      return static_cast<SecondScreenPage>(i);
+  }
   return SecondScreenPage::Count;
+}
+
+int secondScreenArrowAt(int w, int h, int x, int y) {
+  if (y < kBodyY || y >= kBodyY + kArrowH || h <= kBodyY + kArrowH)
+    return 0;
+  if (x >= kMargin && x < kMargin + kArrowW)
+    return -1;
+  if (x >= w - kMargin - kArrowW && x < w - kMargin)
+    return 1;
+  return 0;
 }
 
 } // namespace ps1::ui

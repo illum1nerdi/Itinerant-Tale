@@ -148,3 +148,63 @@ TEST(VsMenubar, NoRowsNoBar) {
   in.down = true;
   EXPECT_FALSE(vs_menubar_step(in).onBar);
 }
+
+// Two extra rows (BESTIARY above SETTINGS): rows -> bar 0 -> bar 1 -> rows.
+TEST(VsMenubar, TwoBarsDownWalksThroughBoth) {
+  BarIn in = at(9);
+  in.bars = 2;
+  in.down = true;
+  BarStep s = vs_menubar_step(in);
+  ASSERT_TRUE(s.onBar);
+  EXPECT_EQ(s.bar, 0);
+  in.onBar = true;
+  in.bar = 0;
+  s = vs_menubar_step(in);
+  EXPECT_TRUE(s.onBar);
+  EXPECT_EQ(s.bar, 1);
+  EXPECT_TRUE(s.change);
+  EXPECT_TRUE(s.takeDirections);
+  in.bar = 1;
+  s = vs_menubar_step(in);
+  EXPECT_FALSE(s.onBar);
+  EXPECT_EQ(s.sel, 3); // round to the first row
+}
+
+TEST(VsMenubar, TwoBarsUpFromTheTopGoesToTheLowerBar) {
+  BarIn in = at(3);
+  in.bars = 2;
+  in.up = true;
+  BarStep s = vs_menubar_step(in);
+  ASSERT_TRUE(s.onBar);
+  EXPECT_EQ(s.bar, 1);
+  in.onBar = true;
+  in.bar = 1;
+  s = vs_menubar_step(in);
+  EXPECT_EQ(s.bar, 0);
+  EXPECT_TRUE(s.onBar);
+  in.bar = 0;
+  s = vs_menubar_step(in);
+  EXPECT_FALSE(s.onBar);
+  EXPECT_EQ(s.sel, 9);
+}
+
+TEST(VsMenubar, TwoBarsConfirmOpensTheOneUnderTheCursor) {
+  BarIn in = at(9, true);
+  in.bars = 2;
+  in.bar = 0;
+  in.confirm = true;
+  BarStep s = vs_menubar_step(in);
+  EXPECT_TRUE(s.open);
+  EXPECT_EQ(s.bar, 0);
+  in.bar = 1;
+  s = vs_menubar_step(in);
+  EXPECT_TRUE(s.open);
+  EXPECT_EQ(s.bar, 1);
+}
+
+TEST(VsMenubar, BestiaryLabelIsCapitalsInTheGamesFont) {
+  std::vector<uint8_t> want;
+  ASSERT_TRUE(vs_text::encode("BESTIARY", 0, want));
+  want.push_back(0xFF);
+  EXPECT_EQ(vs_bestiary_label(), want);
+}

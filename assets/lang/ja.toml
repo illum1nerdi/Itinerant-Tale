@@ -458,12 +458,16 @@ state_mismatch = "STATE {slot} IS FROM ANOTHER BUILD"
 state_waiting = "SAVING STATE {slot}..."
 state_confirm = "PRESS AGAIN TO LOAD SLOT {slot}"
 
+# --- Second screen (dual-screen handhelds; PC: PS1_DUAL_SCREEN=window) ------
 [second_screen]
 hp = "HP"
 mp = "MP"
 risk = "RISK"
 tab_map = "マップ"
 tab_weapon = "武器"
+tab_bestiary = "モンスター図鑑"
+no_enemies = "ここに敵はいない"
+enemy_count = "{index}/{count}"
 not_in_game = "まだゲーム中ではありません"
 no_map = "この場所の地図はありません"
 no_weapon = "武器を装備していません"
@@ -507,6 +511,20 @@ earth = "地"
 water = "水"
 light = "光"
 dark = "闇"
+
+# --- Bestiary (COMMAND menu row and its screen; second-screen tab) ----------
+[bestiary]
+command = "BESTIARY"
+title = "モンスター図鑑"
+revealed = "判明 {count}/{total}"
+unknown = "????"
+unknown_value = "???"
+str = "STR"
+int = "INT"
+agl = "AGL"
+hint = "アナライズを使うと、この項目が埋まる。"
+variants = "能力値は場所によって異なる。"
+no_disc = "ディスクから敵の一覧を読めなかった。"
 
 # --- Title screen -----------------------------------------------------------
 [title]

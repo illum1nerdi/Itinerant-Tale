@@ -168,6 +168,7 @@ add_library(ps1Runtime_lib STATIC
     src/release.cpp
     src/ui/menu.cpp
     src/ui/second_screen.cpp
+    src/ui/bestiary.cpp
     src/ui/first_boot.cpp
     src/ui/first_boot_stills.cpp
     src/ui/game_files_page.cpp
@@ -340,6 +341,7 @@ if(ANDROID)
     add_library(ps1Runtime SHARED
         src/main_host.cpp
         src/second_screen_host.cpp
+        src/bestiary_host.cpp
         src/ui/native_file_dialog.cpp
         src/platform/android_main.cpp
     )
@@ -347,6 +349,7 @@ else()
     add_executable(ps1Runtime
         src/main_host.cpp
         src/second_screen_host.cpp
+        src/bestiary_host.cpp
         src/ui/native_file_dialog.cpp
     )
     # The exe's Explorer / taskbar icon (resource id 1), from the project's own

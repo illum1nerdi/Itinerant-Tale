@@ -174,9 +174,11 @@ TEST(SecondScreen, CanvasSizeFollowsTheDisplay) {
 
 TEST(SecondScreen, TabsSwapPages) {
   EXPECT_EQ(nextSecondScreenPage(SecondScreenPage::Map), SecondScreenPage::Weapon);
-  EXPECT_EQ(nextSecondScreenPage(SecondScreenPage::Weapon), SecondScreenPage::Map);
+  EXPECT_EQ(nextSecondScreenPage(SecondScreenPage::Weapon), SecondScreenPage::Bestiary);
+  EXPECT_EQ(nextSecondScreenPage(SecondScreenPage::Bestiary), SecondScreenPage::Map);
   EXPECT_EQ(secondScreenTabAt(320, 240, 40, 54), SecondScreenPage::Map);
-  EXPECT_EQ(secondScreenTabAt(320, 240, 280, 54), SecondScreenPage::Weapon);
+  EXPECT_EQ(secondScreenTabAt(320, 240, 160, 54), SecondScreenPage::Weapon);
+  EXPECT_EQ(secondScreenTabAt(320, 240, 280, 54), SecondScreenPage::Bestiary);
   EXPECT_EQ(secondScreenTabAt(320, 240, 280, 120), SecondScreenPage::Count);
   EXPECT_EQ(secondScreenTabAt(320, 240, 2, 54), SecondScreenPage::Count);
 }
@@ -223,11 +225,61 @@ TEST(SecondScreen, DrawsWeaponPage) {
   maybeShoot(tall, "second_screen_weapon_279");
 }
 
+// Two kinds of enemy in the room: one Analyzed, one not.
+SecondScreenState roomWithEnemies() {
+  auto s = sampleState();
+  RoomEnemy a;
+  a.name = "Test Goblin";
+  a.entry = 4;
+  a.revealed = true;
+  a.enemyClass = 1;
+  a.hp = 40, a.hpMax = 96, a.mp = 0, a.mpMax = 0, a.str = 51, a.intel = 30, a.agl = 44;
+  a.description = "A made-up creature that lives only in this unit test.";
+  RoomEnemy b;
+  b.name = "Test Wraith";
+  b.entry = 9;
+  b.revealed = false;
+  b.enemyClass = 3;
+  b.hp = 120, b.hpMax = 120, b.mp = 30, b.mpMax = 30, b.str = 66, b.intel = 70, b.agl = 50;
+  s.enemies = {a, b};
+  return s;
+}
+
+TEST(SecondScreen, BestiaryPageShowsTheRoomsEnemies) {
+  const auto s = roomWithEnemies();
+  Canvas c;
+  drawSecondScreen(c, s, nullptr, SecondScreenPage::Bestiary, 0);
+  EXPECT_TRUE(anyColor(c, 0, 80, c.w, c.h - 80, {64, 200, 112})) << "HP bar of an Analyzed kind";
+  maybeShoot(c, "second_screen_bestiary_revealed");
+  Canvas hidden;
+  drawSecondScreen(hidden, s, nullptr, SecondScreenPage::Bestiary, 1);
+  EXPECT_FALSE(anyColor(hidden, 0, 80, hidden.w, hidden.h - 80, {64, 200, 112}))
+      << "no stats until Analyzed";
+  maybeShoot(hidden, "second_screen_bestiary_hidden");
+  // Index past the end wraps.
+  Canvas wrapped;
+  drawSecondScreen(wrapped, s, nullptr, SecondScreenPage::Bestiary, 2);
+  EXPECT_EQ(wrapped.rgb, c.rgb);
+}
+
+TEST(SecondScreen, BestiaryArrowsStepAndWrap) {
+  EXPECT_EQ(secondScreenArrowAt(320, 240, 10, 70), -1);
+  EXPECT_EQ(secondScreenArrowAt(320, 240, 310, 70), 1);
+  EXPECT_EQ(secondScreenArrowAt(320, 240, 160, 70), 0);
+  EXPECT_EQ(secondScreenArrowAt(320, 240, 10, 200), 0);
+  EXPECT_EQ(secondScreenArrowAt(320, 240, 10, 54), 0); // that's the tabs
+  EXPECT_EQ(stepRoomEnemy(0, 1, 3), 1);
+  EXPECT_EQ(stepRoomEnemy(2, 1, 3), 0);
+  EXPECT_EQ(stepRoomEnemy(0, -1, 3), 2);
+  EXPECT_EQ(stepRoomEnemy(5, 0, 0), 0);
+}
+
 TEST(SecondScreen, NotInGame) {
   SecondScreenState s;
   Canvas c;
   drawSecondScreen(c, s, nullptr, SecondScreenPage::Map);
   drawSecondScreen(c, s, nullptr, SecondScreenPage::Weapon);
+  drawSecondScreen(c, s, nullptr, SecondScreenPage::Bestiary);
   maybeShoot(c, "second_screen_idle");
 }
 

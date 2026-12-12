@@ -33,6 +33,13 @@
 // whenever the game rebuilds the list), so there is no host state to lose on a
 // save state load.
 // Only the base release (USA); elsewhere there's no bar.
+//
+// The Bestiary row (user request 2026-12-12) is a twelfth row, item 11, drawn
+// the same way just above SETTINGS: the cursor goes rows -> BESTIARY ->
+// SETTINGS -> rows. Circle on it opens the port's Bestiary screen with the
+// game paused (main_host.cpp), as SETTINGS opens Settings. Its label is the
+// port's own text, bestiary.command in assets/lang, written in the game's
+// font (capitals; "BESTIARY" when a translation uses letters the font lacks).
 
 #include "runtime/cpu_context.h"
 #include "runtime/psyq/psyq_registry.h"
@@ -43,7 +50,11 @@
 
 #include <fmt/format.h>
 
+#include "runtime/ui/strings.h"
+
+#include <algorithm>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace {
@@ -67,11 +78,16 @@ constexpr uint32_t kItemSize = 64;
 enum ItemField { kState = 0, kBgWidth = 2, kAnimStep = 3, kSelected = 6, kUnselectable = 7,
                  kX = 20, kY = 22, kText = 28 };
 
-constexpr int kBarItem = 10;
+// The extra rows, top to bottom: BESTIARY (item 11), then SETTINGS (item 10,
+// the first one added, kept as it was).
+constexpr int kBars = 2;
+constexpr int kBarItems[kBars] = {11, 10};
+constexpr int kBestiaryBar = 0, kSettingsBar = 1;
 constexpr uint32_t kUp = 1u << 12, kDown = 1u << 14; // PADLup, PADLdown
 constexpr uint32_t kCancelTri = 1u << 4, kCircle = 1u << 5, kCancelCross = 1u << 6;
 
 void (*g_pauseHandler)() = nullptr;
+void (*g_bestiaryHandler)() = nullptr;
 void (*g_openHandler)() = nullptr;
 
 uint32_t itemAddr(uint32_t base, int i) { return base + kItemSize * i; }
@@ -88,8 +104,8 @@ int rowsOn(uint16_t flags) {
 // 0x3C bytes from gradientState, x, y, the text copied up to its terminator).
 // Done here rather than by a guest call because this runs while MAINMENU may
 // still be loading under the interpreter's feet.
-void placeBar(recomp_context *ctx, uint32_t item, int rows, int step) {
-  static const std::vector<uint8_t> label = vs_menubar_label(); // packs load before the game runs
+void placeBar(recomp_context *ctx, uint32_t item, int row, int step,
+              const std::vector<uint8_t> &label) {
   const int x = 194 + rd8(ctx, kRowSteps + step); // the steps are unsigned bytes
   wr8(ctx, item + kState, 1);
   wr8(ctx, item + 1, 126);
@@ -97,9 +113,18 @@ void placeBar(recomp_context *ctx, uint32_t item, int rows, int step) {
   for (uint32_t i = 4; i < 4 + 0x3C; ++i)
     wr8(ctx, item + i, 0);
   wr16(ctx, item + kX, static_cast<uint16_t>(x));
-  wr16(ctx, item + kY, static_cast<uint16_t>(rows * 16 + 18));
+  wr16(ctx, item + kY, static_cast<uint16_t>(row * 16 + 18));
   for (size_t i = 0; i < label.size(); ++i)
     wr8(ctx, item + kText + static_cast<uint32_t>(i), label[i]);
+}
+
+const std::vector<uint8_t> &barLabel(int bar) {
+  static const std::vector<uint8_t> settings = vs_menubar_label(); // packs load before the game runs
+  static std::vector<uint8_t> bestiary;
+  if (bar == kSettingsBar)
+    return settings;
+  bestiary = vs_bestiary_label(); // the language can change in Settings
+  return bestiary;
 }
 
 bool menuLoading(recomp_context *ctx) {
@@ -129,32 +154,45 @@ void hook_menubar(recomp_context *ctx) {
   const int rows = rowsOn(flags);
   if (!rows)
     return;
-  const uint32_t bar = itemAddr(base, kBarItem);
+  uint32_t bars[kBars];
+  for (int b = 0; b < kBars; ++b)
+    bars[b] = itemAddr(base, kBarItems[b]);
   const int anim = static_cast<int32_t>(rd32(ctx, kAnim));
 
   if (anim < 0) {
-    // Sliding in. The list was just rebuilt (all items zero): start the bar's
-    // own animation so that it lands with the last row.
-    if (rd8(ctx, bar + kState) == 0 && rd8(ctx, bar + kAnimStep) == 0)
-      wr8(ctx, bar + kAnimStep, static_cast<uint8_t>(9 + rows));
-    int step = rd8(ctx, bar + kAnimStep);
-    if (step != 0)
-      wr8(ctx, bar + kAnimStep, static_cast<uint8_t>(--step));
-    placeBar(ctx, bar, rows, step);
+    // Sliding in. The list was just rebuilt (all items zero): start each
+    // bar's own animation so that they land after the last row, in turn.
+    for (int b = 0; b < kBars; ++b) {
+      const uint32_t bar = bars[b];
+      if (rd8(ctx, bar + kState) == 0 && rd8(ctx, bar + kAnimStep) == 0)
+        wr8(ctx, bar + kAnimStep, static_cast<uint8_t>(9 + rows + b));
+      int step = rd8(ctx, bar + kAnimStep);
+      if (step != 0)
+        wr8(ctx, bar + kAnimStep, static_cast<uint8_t>(--step));
+      placeBar(ctx, bar, rows + b, step, barLabel(b));
+    }
     return;
   }
-  if (rd8(ctx, bar + kState) == 0)
-    placeBar(ctx, bar, rows, 0); // no slide-in seen (a state loaded mid-way): in place
+  for (int b = 0; b < kBars; ++b)
+    if (rd8(ctx, bars[b] + kState) == 0) // no slide-in seen (a state loaded mid-way): in place
+      placeBar(ctx, bars[b], rows + b, 0, barLabel(b));
 
   if (menuLoading(ctx)) {
-    // Invisible for now: no selecting it, no wrapping onto it.
-    wr8(ctx, bar + kSelected, 0);
+    // Invisible for now: no selecting them, no wrapping onto them.
+    for (int b = 0; b < kBars; ++b)
+      wr8(ctx, bars[b] + kSelected, 0);
     return;
   }
 
   BarIn in;
   in.flags = flags;
-  in.onBar = rd8(ctx, bar + kSelected) != 0;
+  in.bars = kBars;
+  for (int b = 0; b < kBars; ++b)
+    if (rd8(ctx, bars[b] + kSelected) != 0) {
+      in.onBar = true;
+      in.bar = b;
+      break;
+    }
   in.sel = rd8(ctx, kSelection);
   const uint32_t pressed = rd32(ctx, kButtonsPressed), repeat = rd32(ctx, kButtonRepeat);
   in.up = (repeat & kUp) != 0;
@@ -171,9 +209,11 @@ void hook_menubar(recomp_context *ctx) {
     callGuest(ctx, kFnChangeSfx);
   if (out.select)
     callGuest(ctx, kFnSelectSfx);
-  if (out.onBar != in.onBar)
-    fmt::print("[menubar] Settings bar {}\n", out.onBar ? "selected" : "left");
-  wr8(ctx, bar + kSelected, (out.onBar && !in.cancel) ? 1 : 0); // closing: not lit
+  if (out.onBar != in.onBar || (out.onBar && out.bar != in.bar))
+    fmt::print("[menubar] {} bar {}\n", out.bar == kBestiaryBar ? "Bestiary" : "Settings",
+               out.onBar ? "selected" : "left");
+  for (int b = 0; b < kBars; ++b) // closing: not lit
+    wr8(ctx, bars[b] + kSelected, (out.onBar && !in.cancel && out.bar == b) ? 1 : 0);
   if (out.onBar) {
     // The game's cursor logic works on a real row: park it on one that is
     // selectable (it shows no "can't use that now" box for it).
@@ -187,7 +227,11 @@ void hook_menubar(recomp_context *ctx) {
   } else if (out.sel != in.sel) {
     wr8(ctx, kSelection, static_cast<uint8_t>(out.sel));
   }
-  if (out.open) {
+  if (out.open && out.bar == kBestiaryBar) {
+    fmt::print("[menubar] Bestiary opened from the COMMAND menu\n");
+    if (g_bestiaryHandler)
+      g_bestiaryHandler();
+  } else if (out.open) {
     fmt::print("[menubar] Settings opened from the COMMAND menu\n");
     if (g_pauseHandler)
       g_pauseHandler();
@@ -205,14 +249,19 @@ void hook_cursor(recomp_context *ctx) {
   const uint32_t base = rd32(ctx, kMenuItems);
   if (!itemsValid(base))
     return;
-  const uint32_t bar = itemAddr(base, kBarItem);
-  if (rd8(ctx, bar + kSelected) == 0)
+  int on = -1;
+  for (int b = 0; b < kBars; ++b)
+    if (rd8(ctx, itemAddr(base, kBarItems[b]) + kSelected) != 0) {
+      on = b;
+      break;
+    }
+  if (on < 0)
     return;
   const int rows = rowsOn(rd16(ctx, kSettings + 2));
   const int sel = rd8(ctx, kSelection);
-  if (sel < kBarItem)
+  if (sel < 10)
     wr8(ctx, itemAddr(base, sel) + kSelected, 0);
-  psyq_entry_hook_set_arg(1, static_cast<uint32_t>(rows));
+  psyq_entry_hook_set_arg(1, static_cast<uint32_t>(rows + on));
 }
 
 } // namespace
@@ -221,7 +270,9 @@ void hook_cursor(recomp_context *ctx) {
 
 BarStep vs_menubar_step(const BarIn &in) {
   BarStep out;
+  const int bars = std::max(1, in.bars);
   out.onBar = in.onBar;
+  out.bar = std::clamp(in.bar, 0, bars - 1);
   out.sel = in.sel;
   const uint16_t rows = in.flags & 0x3FF;
   if (!rows)
@@ -236,6 +287,7 @@ BarStep vs_menubar_step(const BarIn &in) {
       return out; // the game's own: open the row / close the menu
     if ((in.down && in.sel == last) || (in.up && in.sel == first)) {
       out.onBar = true;
+      out.bar = in.down && in.sel == last ? 0 : bars - 1; // down: the top bar
       out.takeDirections = out.change = true;
     }
     return out;
@@ -251,12 +303,20 @@ BarStep vs_menubar_step(const BarIn &in) {
   if (in.confirm) {
     out.takeConfirm = out.select = out.open = true;
   } else if (in.up) {
-    out.onBar = false;
-    out.sel = last;
+    if (out.bar > 0) {
+      --out.bar;
+    } else {
+      out.onBar = false;
+      out.sel = last;
+    }
     out.change = true;
   } else if (in.down) {
-    out.onBar = false;
-    out.sel = first;
+    if (out.bar < bars - 1) {
+      ++out.bar;
+    } else {
+      out.onBar = false;
+      out.sel = first;
+    }
     out.change = true;
   }
   return out;
@@ -280,5 +340,20 @@ void psyq_register_menubar() {
   psyq_register_arg_hook("vs_menubar_cursor", &hook_cursor);
 }
 
+std::vector<uint8_t> vs_bestiary_label() {
+  std::vector<uint8_t> v;
+  std::string text = ps1::ui::tr("bestiary.command");
+  for (char &ch : text)
+    if (ch >= 'a' && ch <= 'z')
+      ch = static_cast<char>(ch - 'a' + 'A');
+  if (text.empty() || !vs_text::encode(text, 0, v) || v.size() > 30) {
+    v.clear();
+    vs_text::encode("BESTIARY", 0, v); // the font can't write the translation
+  }
+  v.push_back(0xFF); // vs_char_terminator
+  return v;
+}
+
 void vs_menubar_set_pause_handler(void (*handler)()) { g_pauseHandler = handler; }
+void vs_menubar_set_bestiary_handler(void (*handler)()) { g_bestiaryHandler = handler; }
 void vs_menubar_set_open_handler(void (*handler)()) { g_openHandler = handler; }

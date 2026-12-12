@@ -456,12 +456,16 @@ state_mismatch = "ESTADO {slot} DE OTRA VERSION"
 state_waiting = "GUARDANDO ESTADO {slot}..."
 state_confirm = "PULSA OTRA VEZ PARA CARGAR {slot}"
 
+# --- Second screen (dual-screen handhelds; PC: PS1_DUAL_SCREEN=window) ------
 [second_screen]
 hp = "PV"
 mp = "PM"
 risk = "RIESGO"
 tab_map = "Mapa"
 tab_weapon = "Arma"
+tab_bestiary = "Bestiario"
+no_enemies = "No hay enemigos aquí"
+enemy_count = "{index}/{count}"
 not_in_game = "Aún no estás en la partida"
 no_map = "No hay mapa de este lugar"
 no_weapon = "Ningún arma equipada"
@@ -505,6 +509,20 @@ earth = "Tierra"
 water = "Agua"
 light = "Luz"
 dark = "Oscuridad"
+
+# --- Bestiary (COMMAND menu row and its screen; second-screen tab) ----------
+[bestiary]
+command = "BESTIARIO"
+title = "Bestiario"
+revealed = "Descubiertos {count}/{total}"
+unknown = "????"
+unknown_value = "???"
+str = "FUE"
+int = "INT"
+agl = "AGI"
+hint = "Usa Análisis en uno de ellos para completar esta ficha."
+variants = "Las estadísticas varían según la zona."
+no_disc = "No se pudo leer la lista de enemigos del disco."
 
 # --- Title screen -----------------------------------------------------------
 [title]

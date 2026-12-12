@@ -479,6 +479,9 @@ mp = "MP"
 risk = "RISK"
 tab_map = "Map"
 tab_weapon = "Weapon"
+tab_bestiary = "Bestiary"
+no_enemies = "No enemies here"
+enemy_count = "{index}/{count}"
 not_in_game = "Not in a game yet"
 no_map = "No map for this place"
 no_weapon = "No weapon equipped"
@@ -522,6 +525,24 @@ earth = "Earth"
 water = "Water"
 light = "Light"
 dark = "Dark"
+
+# --- Bestiary (COMMAND menu row and its screen; second-screen tab) ----------
+[bestiary]
+# The COMMAND menu row: capitals, like the game's own COMMAND labels. Only the
+# game font's letters can show there (A-Z, digits, basic punctuation); a
+# translation that can't be written in them falls back to "BESTIARY".
+command = "BESTIARY"
+title = "Bestiary"
+revealed = "Revealed {count}/{total}"
+# An entry not yet revealed.
+unknown = "????"
+unknown_value = "???"
+str = "STR"
+int = "INT"
+agl = "AGL"
+hint = "Use Analyze on one of these to fill in this entry."
+variants = "Stats vary by area."
+no_disc = "The enemy list could not be read from the disc."
 
 # --- Title screen -----------------------------------------------------------
 [title]
