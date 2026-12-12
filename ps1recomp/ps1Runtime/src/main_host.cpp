@@ -3854,6 +3854,7 @@ static bool runBestiaryMenu(ps1::gpu::Presenter &renderer,
   menu.shotsEnv = "PS1_BESTIARY_SHOTS";
   menu.shotPrefix = "bestiary";
   menu.writesSettings = false;
+  menu.apply = [](bool) {}; // nothing to apply (runHostMenu calls it every frame)
   menu.handle = [&](ps1::ui::Action a) { bm.handle(a); };
   menu.finished = [&] { return bm.finished(); };
   menu.confirmModern = [] { return g_bindings.confirmSwap; };
