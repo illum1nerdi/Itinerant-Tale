@@ -605,12 +605,13 @@ void drawMapPage(Canvas &c, const SecondScreenState &s, const AreaMap *map, cons
       c.fill(px, py - 1, 1, 3, col);
     }
   }
-  // Ashley: her place on the room's tile grid, put on its outline's box (the
-  // grid runs opposite to the map's x and z), a small yellow dot.
+  // Ashley: her place on the room's tile grid, put on its outline's box (x
+  // runs opposite to the map's, z the same way: checked 2026-12-12 against
+  // the Wine Cellar's door to Worker's Breakroom), a small yellow dot.
   if (current >= 0 && s.hasPos && s.tilesW > 0 && s.tilesH > 0) {
     const double fx = std::clamp(s.posX / 128.0 / s.tilesW, 0.0, 1.0);
     const double fz = std::clamp(s.posZ / 128.0 / s.tilesH, 0.0, 1.0);
-    const MapVert a = project(v, x1 - fx * (x1 - x0), yMax, z1 - fz * (z1 - z0));
+    const MapVert a = project(v, x1 - fx * (x1 - x0), yMax, z0 + fz * (z1 - z0));
     const int px = static_cast<int>(std::lround(a.p.x)), py = static_cast<int>(std::lround(a.p.y));
     if (a.z >= 16 && px >= mx + 2 && px < mx + mw - 2 && py >= my + 2 && py < my + mh - 2) {
       c.fill(px - 2, py - 1, 5, 3, {0, 0, 0});
