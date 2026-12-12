@@ -1,5 +1,7 @@
 # Itinerant-Tale
 
+<a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+
 **A native PC port of *Vagrant Story* (PS1, 2000), built on a cached MIPS interpreter.**
 
 Itinerant-Tale runs the original PlayStation game code from your own disc through a cached R3000A interpreter, against a reimplementation of the PS1 hardware. No translation of the game's code is shipped. It is a purpose-built port, not a general emulator, so it can go beyond the original hardware's limits. (An earlier static-recompilation approach is archived at git tag `archive/recompiler-2026-12-08`; it is not built.)
