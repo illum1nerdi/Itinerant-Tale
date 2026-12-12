@@ -160,13 +160,17 @@ std::array<int, 2> secondScreenCanvasSize(int dispW, int dispH) {
 
 namespace {
 
-constexpr Rgb kHpColor{64, 200, 112}, kMpColor{80, 136, 232}, kRiskColor{224, 88, 72};
+[[maybe_unused]] constexpr Rgb kHpColor{64, 200, 112}, kMpColor{80, 136, 232};
 constexpr Rgb kPlusColor{48, 224, 208}, kMinusColor{220, 120, 159};
 constexpr Rgb kBarBack{16, 20, 44};
 constexpr int kMargin = 4;
-constexpr int kStatusH = 40;
-constexpr int kTabY = kMargin + kStatusH + 3, kTabH = 15;
-constexpr int kBodyY = kTabY + kTabH + 3;
+// The page tabs: square icon buttons along the top, centred. 34 canvas
+// pixels is about 8 mm on the AYN Thor's bottom screen (1240 px across
+// 3.92"; the 320-wide canvas is scaled ~3.9x): a fingertip, no more.
+constexpr int kTabSize = 34, kTabGap = 6;
+constexpr int kTabY = kMargin, kTabH = kTabSize;
+constexpr int kBodyY = kTabY + kTabH + 4;
+constexpr int kTabs = static_cast<int>(SecondScreenPage::Count);
 
 // A line with its colour going from `c0` to `c1`, mixed over what is there
 // at `alpha` (0..256), clipped to the rect (cx, cy, cw, ch).
@@ -230,8 +234,8 @@ void fillTri(Canvas &c, Pt a, Pt b, Pt d, Rgb ca, Rgb cb, Rgb cd, int cx, int cy
 }
 
 // A labelled bar: "HP" then the bar then "cur/max", on one text line at y.
-void statBar(Canvas &c, int x, int y, int w, const std::string &label, int cur, int max, Rgb col,
-             const std::string &value) {
+[[maybe_unused]] void statBar(Canvas &c, int x, int y, int w, const std::string &label, int cur,
+                              int max, Rgb col, const std::string &value) {
   drawText(c, x, y, label, kHeadColor);
   const int bx = x + 26, bw = w - 26 - 62, by = y + 2, bh = 5;
   c.fill(bx, by, bw, bh, kBarBack);
@@ -246,66 +250,60 @@ void statBar(Canvas &c, int x, int y, int w, const std::string &label, int cur, 
   drawText(c, x + w - textWidth(value), y, value, kTextColor);
 }
 
-void drawStatus(Canvas &c, const SecondScreenState &s) {
-  const int w = c.w - 2 * kMargin;
-  drawWindow(c, kMargin, kMargin, w, kStatusH);
-  const int x = kMargin + 8, iw = w - 16;
-  if (!s.inGame) {
-    const std::string t = tr("second_screen.not_in_game");
-    drawText(c, kMargin + (w - textWidth(t)) / 2, kMargin + (kStatusH - kGlyphH) / 2, t,
-             kDimColor);
+// The tab icons: original 12 x 12 pixel art, drawn at 2x. '#' is the icon's
+// colour, '.' a dark fill, 'o' a dim line, 'x' the accent; ' ' is clear.
+// One per page, in SecondScreenPage order: map, weapon, then a book for a
+// Bestiary page.
+constexpr const char *kTabIcons[][12] = {
+    {
+        // a map: a compass rose, its north point in the accent colour
+        "     ##     ", "    #xx#    ", "    #xx#    ", "   #.xx.#   ", " ###.##.### ",
+        "#....##....#", "#....##....#", " ###.##.### ", "   #....#   ", "    #..#    ",
+        "    #..#    ", "     ##     ",
+    },
+    {
+        // a sword, point up
+        "     ##     ", "     ##     ", "     ##     ", "     ##     ", "     ##     ",
+        "     ##     ", "     ##     ", "  ########  ", "     ##     ", "     ##     ",
+        "    ####    ", "     ##     ",
+    },
+    {
+        // a closed book
+        " ########## ", "#..........#", "#.########.#", "#..........#", "#.######...#",
+        "#..........#", "#.#######..#", "#..........#", "#..........#", "############",
+        " ########## ", "            ",
+    },
+};
+
+void drawTabIcon(Canvas &c, int x, int y, int page, bool on) {
+  if (page < 0 || page >= static_cast<int>(std::size(kTabIcons)))
     return;
-  }
-  statBar(c, x, kMargin + 5, iw, tr("second_screen.hp"), s.hp, s.hpMax, kHpColor,
-          fmt::format("{}/{}", s.hp, s.hpMax));
-  statBar(c, x, kMargin + 15, iw, tr("second_screen.mp"), s.mp, s.mpMax, kMpColor,
-          fmt::format("{}/{}", s.mp, s.mpMax));
-  statBar(c, x, kMargin + 25, iw, tr("second_screen.risk"), s.risk, 100, kRiskColor,
-          fmt::format("{}", s.risk));
+  const Rgb col = on ? kHeadColor : kDimColor;
+  const Rgb dark{14, 18, 44}, dim = on ? Rgb{150, 140, 110} : Rgb{70, 74, 92};
+  const Rgb accent = on ? Rgb{224, 88, 72} : Rgb{110, 70, 70};
+  for (int r = 0; r < 12; ++r)
+    for (int k = 0; k < 12 && kTabIcons[page][r][k]; ++k) {
+      const char ch = kTabIcons[page][r][k];
+      if (ch == ' ')
+        continue;
+      const Rgb p = ch == '#' ? col : ch == 'o' ? dim : ch == 'x' ? accent : dark;
+      c.fill(x + 2 * k, y + 2 * r, 2, 2, p);
+    }
 }
 
-constexpr int kTabs = static_cast<int>(SecondScreenPage::Count);
-int tabWidth(int canvasW) { return (canvasW - 2 * kMargin - 4 * (kTabs - 1)) / kTabs; }
-
-// The Bestiary tab's icon: a small closed book (original pixel art), 9 x 9.
-void drawBookIcon(Canvas &c, int x, int y, Rgb col) {
-  static const char *kBook[9] = {
-      " #######.", "#.......#", "#.#####.#", "#.......#", "#.####..#",
-      "#.......#", "#.......#", "########.", " ####### ",
-  };
-  const Rgb dark{24, 28, 56};
-  for (int r = 0; r < 9; ++r)
-    for (int k = 0; kBook[r][k]; ++k) {
-      if (kBook[r][k] == '#')
-        c.put(x + k, y + r, col);
-      else if (kBook[r][k] == '.')
-        c.put(x + k, y + r, dark);
-    }
+int tabX(int canvasW, int i) {
+  const int total = kTabs * kTabSize + (kTabs - 1) * kTabGap;
+  return (canvasW - total) / 2 + i * (kTabSize + kTabGap);
 }
 
 void drawTabs(Canvas &c, SecondScreenPage page) {
-  const int tw = tabWidth(c.w);
-  const std::string names[kTabs] = {tr("second_screen.tab_map"), tr("second_screen.tab_weapon"),
-                                    tr("second_screen.tab_bestiary")};
   for (int i = 0; i < kTabs; ++i) {
-    const int tx = kMargin + i * (tw + 4);
+    const int tx = tabX(c.w, i);
     const bool on = static_cast<int>(page) == i;
-    drawWindow(c, tx, kTabY, tw, kTabH);
+    drawWindow(c, tx, kTabY, kTabSize, kTabSize);
     if (on)
-      drawHighlight(c, tx + 2, kTabY + 2, tw - 4, kTabH - 4);
-    const Rgb col = on ? kTextColor : kDimColor;
-    const bool icon = i == static_cast<int>(SecondScreenPage::Bestiary);
-    const int iconW = icon ? 12 : 0;
-    std::string label = names[i];
-    while (!label.empty() && textWidth(label) + iconW > tw - 6) {
-      label.pop_back();
-      while (!label.empty() && (static_cast<unsigned char>(label.back()) & 0xC0) == 0x80)
-        label.pop_back();
-    }
-    const int lx = tx + (tw - textWidth(label) - iconW) / 2;
-    if (icon)
-      drawBookIcon(c, lx, kTabY + 3, on ? kHeadColor : kDimColor);
-    drawText(c, lx + iconW, kTabY + 3, label, col);
+      drawHighlight(c, tx + 2, kTabY + 2, kTabSize - 4, kTabSize - 4);
+    drawTabIcon(c, tx + (kTabSize - 24) / 2, kTabY + (kTabSize - 24) / 2, i, on);
   }
 }
 
@@ -667,7 +665,6 @@ void drawBestiaryPage(Canvas &c, const SecondScreenState &s, int index) {
 void drawSecondScreen(Canvas &c, const SecondScreenState &s, const AreaMap *map,
                       SecondScreenPage page, int enemy) {
   drawBackdrop(c);
-  drawStatus(c, s);
   drawTabs(c, page);
   if (page == SecondScreenPage::Weapon)
     drawWeaponPage(c, s);
@@ -678,12 +675,11 @@ void drawSecondScreen(Canvas &c, const SecondScreenState &s, const AreaMap *map,
 }
 
 SecondScreenPage secondScreenTabAt(int w, int h, int x, int y) {
-  if (y < kTabY || y >= kTabY + kTabH || x < kMargin || x >= w - kMargin || h <= kTabY)
+  if (y < kTabY || y >= kTabY + kTabH || h <= kTabY + kTabH)
     return SecondScreenPage::Count;
-  const int tw = tabWidth(w);
   for (int i = 0; i < kTabs; ++i) {
-    const int tx = kMargin + i * (tw + 4);
-    if (x >= tx && x < tx + tw)
+    const int tx = tabX(w, i);
+    if (x >= tx && x < tx + kTabSize)
       return static_cast<SecondScreenPage>(i);
   }
   return SecondScreenPage::Count;

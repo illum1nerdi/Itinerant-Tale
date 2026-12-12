@@ -188,11 +188,16 @@ TEST(SecondScreen, TabsSwapPages) {
   EXPECT_EQ(nextSecondScreenPage(SecondScreenPage::Map), SecondScreenPage::Weapon);
   EXPECT_EQ(nextSecondScreenPage(SecondScreenPage::Weapon), SecondScreenPage::Bestiary);
   EXPECT_EQ(nextSecondScreenPage(SecondScreenPage::Bestiary), SecondScreenPage::Map);
-  EXPECT_EQ(secondScreenTabAt(320, 240, 40, 54), SecondScreenPage::Map);
-  EXPECT_EQ(secondScreenTabAt(320, 240, 160, 54), SecondScreenPage::Weapon);
-  EXPECT_EQ(secondScreenTabAt(320, 240, 280, 54), SecondScreenPage::Bestiary);
-  EXPECT_EQ(secondScreenTabAt(320, 240, 280, 120), SecondScreenPage::Count);
-  EXPECT_EQ(secondScreenTabAt(320, 240, 2, 54), SecondScreenPage::Count);
+  // Three square tabs, 34 px, 6 apart, centred along the top (y 4..37):
+  // Map at x 103..136, Weapon at 143..176, Bestiary at 183..216.
+  EXPECT_EQ(secondScreenTabAt(320, 240, 110, 20), SecondScreenPage::Map);
+  EXPECT_EQ(secondScreenTabAt(320, 240, 136, 37), SecondScreenPage::Map);
+  EXPECT_EQ(secondScreenTabAt(320, 240, 150, 10), SecondScreenPage::Weapon);
+  EXPECT_EQ(secondScreenTabAt(320, 240, 200, 20), SecondScreenPage::Bestiary);
+  EXPECT_EQ(secondScreenTabAt(320, 240, 140, 20), SecondScreenPage::Count); // the gap
+  EXPECT_EQ(secondScreenTabAt(320, 240, 110, 3), SecondScreenPage::Count);
+  EXPECT_EQ(secondScreenTabAt(320, 240, 110, 38), SecondScreenPage::Count);
+  EXPECT_EQ(secondScreenTabAt(320, 240, 40, 20), SecondScreenPage::Count);
 }
 
 TEST(SecondScreen, DrawsMapWithCurrentRoom) {
@@ -279,11 +284,28 @@ TEST(SecondScreen, BestiaryArrowsStepAndWrap) {
   EXPECT_EQ(secondScreenArrowAt(320, 240, 310, 70), 1);
   EXPECT_EQ(secondScreenArrowAt(320, 240, 160, 70), 0);
   EXPECT_EQ(secondScreenArrowAt(320, 240, 10, 200), 0);
-  EXPECT_EQ(secondScreenArrowAt(320, 240, 10, 54), 0); // that's the tabs
+  EXPECT_EQ(secondScreenArrowAt(320, 240, 10, 20), 0); // that's the tabs row
   EXPECT_EQ(stepRoomEnemy(0, 1, 3), 1);
   EXPECT_EQ(stepRoomEnemy(2, 1, 3), 0);
   EXPECT_EQ(stepRoomEnemy(0, -1, 3), 2);
   EXPECT_EQ(stepRoomEnemy(5, 0, 0), 0);
+}
+
+// No HP / MP / RISK on the second screen (the HUD has them): the status
+// colours never appear, on either page.
+TEST(SecondScreen, NoStatusBars) {
+  AreaMap map;
+  ASSERT_TRUE(parseArmScene(makeArm(kRooms), 7, map));
+  const auto s = sampleState();
+  for (auto page : {SecondScreenPage::Map, SecondScreenPage::Weapon}) {
+    Canvas c;
+    drawSecondScreen(c, s, &map, page);
+    for (int y = 0; y < c.h; ++y)
+      for (int x = 0; x < c.w; ++x) {
+        const Rgb p = c.at(x, y);
+        ASSERT_FALSE(p.r == 64 && p.g == 200 && p.b == 112) << x << "," << y; // HP bar
+      }
+  }
 }
 
 TEST(SecondScreen, NotInGame) {
