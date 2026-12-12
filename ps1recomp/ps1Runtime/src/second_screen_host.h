@@ -47,6 +47,9 @@ public:
   /// game's window (the second one goes on another display than it).
   void setMode(ui::DualScreenMode mode, SDL_Window *mainWindow);
   ui::DualScreenMode mode() const { return mode_; }
+  /// True while the second screen is on and actually showing (a second
+  /// window or display is there). Any thread; updated by update().
+  bool showing() const { return showing_.load(std::memory_order_relaxed); }
 
   /// An SDL event: true when it was the second window's (a click on a tab,
   /// its close button, a resize), which the caller then ignores. Display
@@ -73,6 +76,7 @@ private:
   SDL_Window *window_ = nullptr; // PC
   bool userClosed_ = false;      // the player closed the window: stays shut
   bool androidShown_ = false;
+  std::atomic<bool> showing_{false};
   ui::SecondScreenPage page_ = ui::SecondScreenPage::Map;
   ui::Canvas canvas_;
   uint64_t lastDrawMs_ = 0;

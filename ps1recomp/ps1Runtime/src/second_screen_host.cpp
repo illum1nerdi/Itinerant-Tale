@@ -288,6 +288,15 @@ std::shared_ptr<const ui::AreaMap> SecondScreen::mapFor(int zone, int armMap) {
 // --- Drawing ---------------------------------------------------------------------
 
 void SecondScreen::update(const Memory &mem, uint64_t nowMs) {
+  // showing(): what the player can see after this call.
+  struct Showing {
+    SecondScreen &self;
+    ~Showing() {
+      const bool on = self.mode_ != ui::DualScreenMode::Off && !self.userClosed_ &&
+                      (self.window_ != nullptr || self.androidShown_);
+      self.showing_.store(on, std::memory_order_relaxed);
+    }
+  } showing{*this};
   if (mode_ == ui::DualScreenMode::Off || userClosed_)
     return;
   if (lastDrawMs_ && nowMs - lastDrawMs_ < 33)
@@ -361,6 +370,7 @@ void SecondScreen::update(const Memory &mem, uint64_t nowMs) {
 }
 
 void SecondScreen::shutdown() {
+  showing_.store(false, std::memory_order_relaxed);
   closeWindow();
 #if defined(__ANDROID__)
   if (androidShown_)

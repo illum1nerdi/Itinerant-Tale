@@ -1334,6 +1334,16 @@ static ps1::ui::DualScreenMode configuredDualScreen() {
   }
   return mode;
 }
+// settings.toml [display] hide_minimap (on/off), then PS1_HIDE_MINIMAP=0/1:
+// the field minimap is hidden while the second screen is showing (it has the
+// map). Off by default.
+static std::atomic<bool> g_hideMinimap{false};
+static bool configuredHideMinimap() {
+  bool on = g_settings.getString("display", "hide_minimap", "off") == "on";
+  if (const char *e = std::getenv("PS1_HIDE_MINIMAP"); e && *e)
+    on = std::string(e) != "0" && std::string(e) != "off";
+  return on;
+}
 
 // Full screen (borderless, desktop-sized, on the window's display) or
 // windowed (the PS1_WINDOW_SCALE size set at start-up, which SDL restores on
@@ -3057,6 +3067,7 @@ static ps1::ui::PortSettings currentPortSettings() {
   s.crtGlow = fs.crtGlow.load(std::memory_order_relaxed);
   s.overscan = fs.overscan.load(std::memory_order_relaxed);
   s.dualScreen = static_cast<int>(g_secondScreen.mode());
+  s.hideMinimap = g_hideMinimap.load(std::memory_order_relaxed);
   s.brightness = fs.brightness.load(std::memory_order_relaxed);
   s.gamma = fs.gamma.load(std::memory_order_relaxed);
   s.dithering = fs.currentDitherStyle();
@@ -3190,6 +3201,10 @@ static void applyPortSettings(const ps1::ui::PortSettings &s, const ps1::ui::Por
     const auto m = static_cast<ps1::ui::DualScreenMode>(s.dualScreen);
     g_secondScreen.setMode(m, g_hostWindow);
     put("display", "dual_screen", std::string(ps1::ui::dualScreenModeName(m)));
+  }
+  if (s.hideMinimap != was.hideMinimap) {
+    g_hideMinimap.store(s.hideMinimap, std::memory_order_relaxed);
+    put("display", "hide_minimap", std::string(s.hideMinimap ? "on" : "off"));
   }
   if (s.brightness != was.brightness) {
     fs.brightness.store(s.brightness, std::memory_order_relaxed);
@@ -4946,6 +4961,7 @@ int main(int argc, char *argv[]) {
   ps1::gpu::Presenter &renderer = *presenter;
   g_hostWindow = renderer.window();
   g_secondScreen.setMode(configuredDualScreen(), g_hostWindow);
+  g_hideMinimap.store(configuredHideMinimap(), std::memory_order_relaxed);
 
   // Window size: `PS1_WINDOW_SCALE` times the presenters' 800x600 (default
   // 2 = 1600x1200, user request: 800x600 was too small to play in),
@@ -6722,6 +6738,8 @@ int main(int argc, char *argv[]) {
         if (auto *states = ps1::debug::stateRing())
           states->push(sampleGameState(memory, newCount));
         g_secondScreen.gameTick(&fs);
+        vs_minimap_set_hidden(g_hideMinimap.load(std::memory_order_relaxed) &&
+                              g_secondScreen.showing());
         if (auto *ins = ps1::debug::inputRing())
           ins->push(newCount, input.buttonState(0), input.analogPacked(0));
         // PS1_PGXP_AB=<n> (A/B captures, debug): Geometry is Clean for n

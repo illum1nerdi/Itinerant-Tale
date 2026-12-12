@@ -190,6 +190,7 @@ add_library(ps1Runtime_lib STATIC
     src/psyq/vs_widescreen.cpp
     src/psyq/vs_actions.cpp
     src/psyq/vs_forestmap.cpp
+    src/psyq/vs_minimap.cpp
     src/psyq/vs_confirm.cpp
     src/psyq/vs_listpage.cpp
     src/psyq/vs_title.cpp
