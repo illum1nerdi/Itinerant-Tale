@@ -257,6 +257,10 @@ View GameFilesPage::view(const FirstBootIcons &icons) const {
     v.rows.push_back(r);
   }
   v.cursor = cursor_ - top_;
+  if (n > vis) {
+    v.scrollTotal = n;
+    v.scrollFirst = top_;
+  }
   if (n > vis)
     v.pageInfo = fmt::format("{}/{}", cursor_ + 1, n);
   v.footnote = message_;

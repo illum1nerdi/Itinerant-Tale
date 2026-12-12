@@ -52,7 +52,6 @@ double refreshFromSdl(int sdlRate);
 struct PacingOptions {
   BfiMode bfi = BfiMode::Off;
   bool classic = false; // Classic Framerate
-  int litAt240 = 1;     // Full frame at 240 Hz: 1 (1 lit + 3 black) or 2 (2 + 2)
   int boost = 0;        // brightness boost, percent (0, 25, 50)
 };
 
@@ -65,7 +64,9 @@ bool bfiUsable(BfiMode m, int k, bool classic, bool vrr);
 inline bool wantsPacing(const PacingOptions &o) { return o.bfi != BfiMode::Off || o.classic; }
 
 /// Full frame BFI, no Classic Framerate: lit refreshes per 60 Hz slot of k.
-int litPerSlot(int k, int litAt240);
+/// Half of them, lit then black (1:1 at 120 and 240 Hz); 180 Hz can't split
+/// evenly and shows 1 lit + 2 black.
+int litPerSlot(int k);
 
 /// One display refresh: what to show.
 struct RefreshPlan {

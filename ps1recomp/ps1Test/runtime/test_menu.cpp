@@ -1130,7 +1130,8 @@ TEST(SettingsMenu, ClassicFramerateAndBlackFrameInsertion) {
     EXPECT_EQ(row(m, Item::Bfi).value, "Full frame");
     const auto its = m.items();
     EXPECT_NE(std::find(its.begin(), its.end(), Item::BfiWarning), its.end());
-    EXPECT_FALSE(row(m, Item::BfiRatio).enabled); // not 240 Hz
+    EXPECT_EQ(std::find(its.begin(), its.end(), Item::BfiBoost) - its.begin(),
+              std::find(its.begin(), its.end(), Item::Bfi) - its.begin() + 1); // no ratio row
   }
   {
     SettingsContext ctx;
@@ -1139,11 +1140,6 @@ TEST(SettingsMenu, ClassicFramerateAndBlackFrameInsertion) {
     toMotion(m);
     moveTo(m, Item::Bfi);
     m.handle(Action::Right);
-    EXPECT_TRUE(row(m, Item::BfiRatio).enabled);
-    moveTo(m, Item::BfiRatio);
-    m.handle(Action::Right);
-    EXPECT_EQ(m.values().bfiLit240, 2);
-    EXPECT_EQ(row(m, Item::BfiRatio).value, "2 lit + 2 black");
     moveTo(m, Item::BfiBoost);
     m.handle(Action::Right);
     EXPECT_EQ(m.values().bfiBoost, 25);
@@ -1195,14 +1191,14 @@ TEST(SettingsMenu, FrameRateCap) {
   EXPECT_EQ(m.values().frameCap, 0);
   m.handle(Action::Right);
   EXPECT_EQ(row(m, Item::FrameCap).value, "60 Hz");
-  // Classic Framerate at 120 Hz paces the display: the cap is ignored.
+  // Classic Framerate at 120 Hz ignores the cap; the value stays short (no
+  // note: the help says so).
   PortSettings p;
   p.frameCap = 90;
   p.classicFramerate = true;
   SettingsMenu m2(p, ctx);
   toMotion(m2);
-  EXPECT_NE(row(m2, Item::FrameCap).value.find("not while"), std::string::npos)
-      << row(m2, Item::FrameCap).value;
+  EXPECT_EQ(row(m2, Item::FrameCap).value, "90 Hz");
   // An invalid stored value reads as Display.
   PortSettings q;
   q.frameCap = 77;
@@ -1906,4 +1902,33 @@ TEST(SettingsMenu, SecondScreenRow) {
   m.handle(Action::Left);
   m.handle(Action::Left);
   EXPECT_EQ(m.values().dualScreen, 0);
+}
+
+// A list longer than its window gets a scroll bar right of the rows; its
+// thumb moves down with the window. A list that fits gets none.
+TEST(MenuView, ScrollBarShowsWhereTheWindowIs) {
+  IconAtlas atlas;
+  auto thumbTop = [&](int rows, int maxRows, int first) {
+    View v;
+    for (int i = 0; i < rows; ++i) {
+      Row r;
+      r.label = "Row";
+      v.rows.push_back(r);
+    }
+    v.maxRows = maxRows;
+    v.firstRow = first;
+    Canvas c;
+    drawView(c, v, atlas, "");
+    const int x = 8 + (kCanvasW - 16) - 7 + 2; // the thumb's right column (not the track)
+    for (int y = 40; y < 212; ++y) {
+      const Rgb p = c.at(x, y);
+      if (p.r > 180 && p.g > 150)
+        return y;
+    }
+    return -1;
+  };
+  EXPECT_EQ(thumbTop(5, 0, 0), -1);
+  const int top = thumbTop(20, 8, 0), bottom = thumbTop(20, 8, 12);
+  EXPECT_GT(top, 0);
+  EXPECT_GT(bottom, top);
 }

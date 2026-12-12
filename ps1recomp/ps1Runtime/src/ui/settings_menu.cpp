@@ -127,7 +127,7 @@ std::vector<Item> SettingsMenu::items() const {
     return v;
   }
   case Category::Motion: {
-    std::vector<Item> v = {Item::ClassicFramerate, Item::FrameCap, Item::Bfi, Item::BfiRatio, Item::BfiBoost};
+    std::vector<Item> v = {Item::ClassicFramerate, Item::FrameCap, Item::Bfi, Item::BfiBoost};
     if (values_.bfi != 0) // the photosensitivity warning, while BFI is on
       v.push_back(Item::BfiWarning);
     return v;
@@ -310,14 +310,10 @@ Row SettingsMenu::row(Item it) const {
   case Item::FrameCap: {
     const int i = indexOf(gpu::kFrameCaps, gpu::snapFrameCap(v.frameCap));
     const int cap = gpu::kFrameCaps[i];
-    std::string value = cap == 0 ? tr("settings.value.cap_display")
-                                 : tr("settings.value.cap_hz", {{"value", cap}});
-    // BFI and Classic Framerate pace presents to the display and hold its
-    // rate: the cap waits for them to go off.
-    if (cap != 0 && ctx_.displayHz > 0 &&
-        gpu::wantsPacing({static_cast<gpu::BfiMode>(std::clamp(v.bfi, 0, 2)), v.classicFramerate}) &&
-        gpu::refreshMultiple(ctx_.displayHz) > 0 && !ctx_.displayVrr)
-      value = tr("settings.value.cap_inactive", {{"value", value}});
+    // Just the value: the row is narrow (BFI and Classic Framerate ignoring
+    // the cap is in its help text).
+    const std::string value = cap == 0 ? tr("settings.value.cap_display")
+                                       : tr("settings.value.cap_hz", {{"value", cap}});
     list("settings.label.frame_cap", i, gpu::kFrameCapCount, value);
     break;
   }
@@ -341,16 +337,6 @@ Row SettingsMenu::row(Item it) const {
       value = tr("settings.value.bfi_inactive", {{"value", value}, {"hz", hz}});
     }
     number("settings.label.bfi", value, canL, canR);
-    break;
-  }
-  case Item::BfiRatio: {
-    const int lit = v.bfiLit240 == 2 ? 2 : 1;
-    list("settings.label.bfi_ratio", lit - 1, 2,
-         tr(lit == 2 ? "video.bfi.ratio_2_2" : "video.bfi.ratio_1_3"));
-    // Only Full frame at 240 Hz without Classic Framerate (which splits
-    // evenly) uses it.
-    r.enabled = v.bfi == static_cast<int>(gpu::BfiMode::Full) && !v.classicFramerate &&
-                gpu::refreshMultiple(ctx_.displayHz) == 4 && !ctx_.displayVrr;
     break;
   }
   case Item::BfiBoost: {
@@ -506,7 +492,6 @@ void SettingsMenu::change(Item it, int d) {
       }
     break;
   }
-  case Item::BfiRatio: v.bfiLit240 = right ? 2 : 1; break;
   case Item::BfiBoost: v.bfiBoost = step(kBoosts, v.bfiBoost, d); break;
   case Item::Volume: {
     const int before = v.volumePercent;
@@ -622,7 +607,6 @@ std::string SettingsMenu::help(Item it) const {
   case Item::ClassicFramerate: return tr("settings.help.classic_framerate");
   case Item::FrameCap: return tr("settings.help.frame_cap");
   case Item::Bfi: return tr("settings.help.bfi");
-  case Item::BfiRatio: return tr("settings.help.bfi_ratio");
   case Item::BfiBoost: return tr("settings.help.bfi_boost");
   case Item::BfiWarning: return "";
   case Item::Volume: return tr("settings.help.volume");
@@ -689,21 +673,26 @@ View SettingsMenu::view(const FirstBootIcons &icons) const {
   v.cursor = cursor_;
   if (cursor_ >= 0 && cursor_ < static_cast<int>(its.size()))
     v.footnote = help(its[cursor_]);
-  // A long page (Video) scrolls: only as many rows as fit above the help
-  // text of the page's longest help, so the window doesn't jump as the
-  // cursor moves.
+  // A long page (Video) scrolls: as many rows as fit above the help text of
+  // the row under the cursor, at a tighter pitch. The window's top keeps a
+  // fixed number of rows above the cursor, so a longer help only hides rows
+  // at the bottom instead of shifting the list.
   {
-    constexpr int kTextW = 284, kRowsTop = 46, kLimitNoNote = 208, kRowH = 13;
-    size_t worstLines = 0;
-    for (Item it : its)
-      worstLines = std::max(worstLines, wrapText(help(it), kTextW).size());
-    const int limit = kLimitNoNote - (worstLines ? static_cast<int>(worstLines) * kLineH + 4 : 0);
-    const int visible = std::max(4, (limit - kRowsTop) / kRowH);
+    constexpr int kTextW = 284, kRowsTop = 46, kLimitNoNote = 208, kTightRowH = 12;
     const int n = static_cast<int>(v.rows.size());
-    if (n > visible) {
-      const int c = std::clamp(cursor_, 0, n - 1);
-      v.maxRows = visible;
-      v.firstRow = std::clamp(c - visible / 2, 0, n - visible);
+    auto fits = [&](int rowH) {
+      const int lines = static_cast<int>(wrapText(v.footnote, kTextW).size());
+      const int limit = kLimitNoNote - (lines ? lines * kLineH + 4 : 0);
+      return std::max(4, (limit - kRowsTop) / rowH);
+    };
+    if (n > fits(v.rowH)) {
+      v.rowH = kTightRowH;
+      const int visible = fits(v.rowH);
+      if (n > visible) {
+        const int c = std::clamp(cursor_, 0, n - 1);
+        v.maxRows = visible;
+        v.firstRow = std::clamp(c - std::min(3, visible - 2), 0, n - visible);
+      }
     }
   }
   if (category_ == Category::Motion) {

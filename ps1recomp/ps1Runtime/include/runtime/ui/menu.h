@@ -113,6 +113,11 @@ void drawCursor(Canvas &c, int x, int y);
 /// A left (dir < 0) or right arrow for a value picker; dim when the value
 /// can't move that way.
 void drawArrow(Canvas &c, int x, int y, int dir, bool enabled);
+
+/// A vertical scroll bar at (x, y), `h` tall: a faint track and a gold thumb
+/// showing which `shown` of `total` entries, from `first`, are on show.
+/// Nothing when everything fits.
+void drawScrollBar(Canvas &c, int x, int y, int h, int total, int first, int shown);
 /// A small diamond marking the setting in use.
 void drawMark(Canvas &c, int x, int y);
 /// The backdrop behind every menu: black, with a faint blue glow at the top.
@@ -218,6 +223,11 @@ struct View {
   /// A page with more rows than fit shows `maxRows` of them from `firstRow`
   /// (0: all); `cursor` stays an index into `rows`.
   int firstRow = 0, maxRows = 0;
+  /// A page that slices its own rows out of a longer list: the list's length
+  /// and the index of the first row on show (0: worked out from
+  /// firstRow/maxRows). Either way, a list longer than what is shown gets a
+  /// scroll bar on the right of the rows.
+  int scrollTotal = 0, scrollFirst = 0;
   /// The row pitch (13; taller for rows that hold 16 px icons).
   int rowH = 13;
   /// Titles over the right-hand icon cells, in order (the Controls screen).
