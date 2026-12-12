@@ -173,9 +173,19 @@ void hook_menubar(recomp_context *ctx) {
     }
     return;
   }
-  for (int b = 0; b < kBars; ++b)
-    if (rd8(ctx, bars[b] + kState) == 0) // no slide-in seen (a state loaded mid-way): in place
-      placeBar(ctx, bars[b], rows + b, 0, barLabel(b));
+  for (int b = 0; b < kBars; ++b) {
+    const uint32_t bar = bars[b];
+    if (rd8(ctx, bar + kState) == 0) { // no slide-in seen (a state loaded mid-way): in place
+      placeBar(ctx, bar, rows + b, 0, barLabel(b));
+    } else if (int step = rd8(ctx, bar + kAnimStep); step != 0) {
+      // The game's slide-in is over but this bar started later than the last
+      // row (SETTINGS one step after BESTIARY): finish it, or it stays a step
+      // short, its bar and label a few pixels right of the others (seen in
+      // widescreen, where the bar's end isn't cut off by the screen edge).
+      wr8(ctx, bar + kAnimStep, static_cast<uint8_t>(--step));
+      wr16(ctx, bar + kX, static_cast<uint16_t>(194 + rd8(ctx, kRowSteps + step)));
+    }
+  }
 
   if (menuLoading(ctx)) {
     // Invisible for now: no selecting them, no wrapping onto them.
