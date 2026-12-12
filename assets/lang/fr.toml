@@ -171,6 +171,8 @@ signal = "Signal vidéo"
 curvature = "Courbure CRT"
 glow = "Rémanence"
 overscan = "Surbalayage"
+dual_screen = "Second écran"
+hide_minimap = "Masquer la mini-carte"
 dither = "Tramage"
 geometry = "Géométrie"
 texture_filter = "Filtrage des textures"
@@ -239,6 +241,8 @@ bfi_inactive = "{value} (inactif, {hz} Hz)"
 boost = "+{value} %"
 stereo = "Stéréo"
 mono = "Mono"
+dual_auto = "Second moniteur"
+dual_window = "Fenêtre"
 
 [settings.help]
 display = "Plein écran ou fenêtre. F11 ou Alt+Entrée bascule aussi."
@@ -249,6 +253,8 @@ signal = "Le câble vers la télé. RVB est le plus net ; Composite et RF ajoute
 curvature = "La courbure de la vitre du téléviseur (filtre TV cathodique)."
 glow = "La lumière vive déborde sur la vitre autour d'elle et s'estompe en quelques images, laissant une courte traînée derrière les objets lumineux en mouvement (filtre TV cathodique). 0 désactive."
 overscan = "Oui : masque la fine bordure que le cadre d'un téléviseur cachait et agrandit le reste pour remplir l'écran (sans étirer). En écran large, seulement le haut et le bas, et les côtés des scènes 4:3."
+dual_screen = "Non : un seul écran, comme l'original. Sur une console à deux écrans, l'écran du bas montre PV, PM et RISQUE, la carte de la zone et l'arme équipée ; touchez les onglets pour passer de la carte à l'arme. Second moniteur : en plein écran sur un autre moniteur s'il y en a un. Fenêtre : une fenêtre à part, à côté du jeu. S'applique tout de suite."
+hide_minimap = "Oui : masque la carte dans le coin de l'écran pendant que le second écran est affiché, puisqu'il montre déjà la carte. S'applique tout de suite."
 brightness = "Appliquée en dernier, aux films aussi. 0 laisse l'image telle quelle."
 gamma = "Au-dessus de 1, les tons moyens s'éclaircissent ; en dessous, ils s'assombrissent."
 dither = "Original : le tramage 4x4 de la PS1 à sa taille de pixel. Tramage haute rés. : le même motif à la résolution interne."
@@ -453,6 +459,51 @@ state_bad = "ETAT {slot} ENDOMMAGE"
 state_mismatch = "ETAT {slot} D'UNE AUTRE VERSION"
 state_waiting = "SAUVEGARDE DE L'ETAT {slot}..."
 state_confirm = "REAPPUYEZ POUR CHARGER {slot}"
+
+[second_screen]
+not_in_game = "Pas encore en jeu"
+no_map = "Pas de carte pour ce lieu"
+no_weapon = "Aucune arme équipée"
+weapon_risk = "RISQUE {value}"
+kind = "{category}, {type}"
+dp = "DP {cur}/{max}"
+pp = "PP {cur}/{max}"
+stats = "FOR {str}   INT {int}   AGI {agl}"
+class = "Classe"
+affinity = "Affinité"
+
+[second_screen.category]
+dagger = "Dague"
+sword = "Épée"
+great_sword = "Grande épée"
+axe_mace = "Hache / Masse"
+great_axe = "Grande hache"
+staff = "Bâton"
+heavy_mace = "Masse lourde"
+polearm = "Arme d'hast"
+crossbow = "Arbalète"
+
+[second_screen.damage]
+blunt = "Contondant"
+edged = "Tranchant"
+piercing = "Perforant"
+
+[second_screen.classes]
+human = "Humain"
+beast = "Bête"
+undead = "Mort-vivant"
+phantom = "Fantôme"
+dragon = "Dragon"
+evil = "Démon"
+
+[second_screen.affinities]
+physical = "Physique"
+air = "Air"
+fire = "Feu"
+earth = "Terre"
+water = "Eau"
+light = "Lumière"
+dark = "Ténèbres"
 
 # --- Title screen -----------------------------------------------------------
 [title]

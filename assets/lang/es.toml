@@ -171,6 +171,8 @@ signal = "Señal de vídeo"
 curvature = "Curvatura CRT"
 glow = "Brillo de fósforo"
 overscan = "Sobrebarrido"
+dual_screen = "Segunda pantalla"
+hide_minimap = "Ocultar minimapa"
 dither = "Tramado"
 geometry = "Geometría"
 texture_filter = "Filtrado de texturas"
@@ -239,6 +241,8 @@ bfi_inactive = "{value} (inactivo, {hz} Hz)"
 boost = "+{value} %"
 stereo = "Estéreo"
 mono = "Mono"
+dual_auto = "Segundo monitor"
+dual_window = "Ventana"
 
 [settings.help]
 display = "Pantalla completa o ventana. F11 o Alt+Intro también lo alterna."
@@ -249,6 +253,8 @@ signal = "El cable hacia la tele. RGB es el más limpio; Compuesto y RF añaden 
 curvature = "Cuánto se curva el cristal del televisor (filtro TV de tubo)."
 glow = "La luz intensa se derrama en el cristal a su alrededor y se apaga en unos cuadros, dejando un breve rastro tras los objetos brillantes en movimiento (filtro TV de tubo). 0 lo desactiva."
 overscan = "Sí: oculta el borde fino que tapaba el marco de un televisor y amplía el resto para llenar la pantalla (nunca estirado). En pantalla panorámica, solo arriba y abajo, y a los lados de las escenas 4:3."
+dual_screen = "No: una sola pantalla, como el original. En una consola de dos pantallas, la de abajo muestra PV, PM y RIESGO, el mapa de la zona y el arma equipada; toca las pestañas para cambiar entre el mapa y el arma. Segundo monitor: a pantalla completa en otro monitor, si lo hay. Ventana: una ventana aparte junto al juego. Se aplica al momento."
+hide_minimap = "Sí: oculta el mapa de la esquina de la pantalla mientras se muestra la segunda pantalla, que ya tiene el mapa. Se aplica al momento."
 brightness = "Se aplica al final, también a los vídeos. 0 deja la imagen como está."
 gamma = "Por encima de 1 aclara los tonos medios, por debajo los oscurece."
 dither = "Original: el tramado 4x4 de la PS1 a su tamaño de píxel. Tramado alta res.: el mismo patrón a la resolución interna."
@@ -453,6 +459,51 @@ state_bad = "ESTADO {slot} DANADO"
 state_mismatch = "ESTADO {slot} DE OTRA VERSION"
 state_waiting = "GUARDANDO ESTADO {slot}..."
 state_confirm = "PULSA OTRA VEZ PARA CARGAR {slot}"
+
+[second_screen]
+not_in_game = "Aún no estás en la partida"
+no_map = "No hay mapa de este lugar"
+no_weapon = "Ningún arma equipada"
+weapon_risk = "RIESGO {value}"
+kind = "{category}, {type}"
+dp = "DP {cur}/{max}"
+pp = "PP {cur}/{max}"
+stats = "FUE {str}   INT {int}   AGI {agl}"
+class = "Clase"
+affinity = "Afinidad"
+
+[second_screen.category]
+dagger = "Daga"
+sword = "Espada"
+great_sword = "Mandoble"
+axe_mace = "Hacha / Maza"
+great_axe = "Gran hacha"
+staff = "Bastón"
+heavy_mace = "Maza pesada"
+polearm = "Arma de asta"
+crossbow = "Ballesta"
+
+[second_screen.damage]
+blunt = "Contundente"
+edged = "Cortante"
+piercing = "Perforante"
+
+[second_screen.classes]
+human = "Humano"
+beast = "Bestia"
+undead = "No muerto"
+phantom = "Fantasma"
+dragon = "Dragón"
+evil = "Maligno"
+
+[second_screen.affinities]
+physical = "Física"
+air = "Aire"
+fire = "Fuego"
+earth = "Tierra"
+water = "Agua"
+light = "Luz"
+dark = "Oscuridad"
 
 # --- Title screen -----------------------------------------------------------
 [title]

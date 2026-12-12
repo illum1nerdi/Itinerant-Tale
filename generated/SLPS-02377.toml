@@ -601,6 +601,14 @@ expected = "0x00001021"
 replacement = "0x24020001"
 flag = "saveanywhere"
 
+[[patches]]
+set = "flag:nominimap"
+module = "BATTLE"
+address = "0x8008B510"  # USA 0x8008ADC0, unique w16
+expected = "0x30420001"
+replacement = "0x30420000"
+flag = "nominimap"
+
 [[overlays]]
 name = "TITLE"
 ram_base = 0x80069000

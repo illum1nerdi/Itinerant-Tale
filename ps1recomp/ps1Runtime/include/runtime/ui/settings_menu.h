@@ -12,7 +12,8 @@
 // Categories (L1/R1, or Left/Right on the category row at the top):
 //   Video     display mode, scaling, filter, scanline strength,
 //             signal, CRT curvature, phosphor glow, brightness, gamma, dithering, internal resolution,
-//             geometry, aspect ratio, overscan, texture packs (a sub-screen)
+//             geometry, aspect ratio, overscan, second screen (dual-screen
+//             handhelds; PC: a second window), texture packs (a sub-screen)
 //   Motion    Classic Framerate, black frame insertion (mode, 240 Hz ratio,
 //             brightness boost; a photosensitivity line while on)
 //   Audio     volume, sound while fast forwarding, stereo / mono (the game's
@@ -50,6 +51,11 @@ struct PortSettings {
   float crtCurvature = 0.0f;
   float crtGlow = gpu::kCrtGlowDefault; // CRT phosphor glow / afterglow, 0..1 (live)
   bool overscan = false;                // crop the TV-hidden border (live)
+  /// The second screen (runtime/ui/second_screen.h): a ui::DualScreenMode
+  /// (live). Android shows Off / On (Auto); PC Off / Auto / Window.
+  int dualScreen = 0;
+  /// Hide the game's field minimap while the second screen is showing (live).
+  bool hideMinimap = false;
   float brightness = 0.0f;
   float gamma = 1.0f;
   gpu::DitherStyle dithering = gpu::DitherStyle::Original;
@@ -136,7 +142,7 @@ public:
   /// Rows, by category; the order they are shown in.
   enum class Item {
     // Video
-    DisplayMode, Scaling, Overscan, Filter, Scanlines, Signal, Curvature, Glow, Brightness,
+    DisplayMode, Scaling, Overscan, DualScreen, HideMinimap, Filter, Scanlines, Signal, Curvature, Glow, Brightness,
     Gamma, Dither,
     InternalRes, Geometry, TextureFilter, Aspect, Cutscene43, TexturePack, ClassicFramerate, Pal50, FrameCap, Bfi, BfiRatio, BfiBoost,
     BfiWarning, // a line, not a setting: shown while black frame insertion is on

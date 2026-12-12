@@ -1861,3 +1861,60 @@ TEST(SettingsMenu, Pal50RowShowsOnlyForPalDiscs) {
   EXPECT_EQ(std::find(ntsc.begin(), ntsc.end(), Item::Pal50), ntsc.end());
   EXPECT_FALSE(PortSettings{}.pal50);
 }
+
+// Second screen (runtime/ui/second_screen.h): a Video row after Overscan;
+// on PC Off / Second display / Window, stepping and stopping at the ends.
+TEST(SettingsMenu, SecondScreenRow) {
+  PortSettings s;
+  SettingsMenu m(s, SettingsContext{});
+  const auto its = m.items();
+  const auto at = [&](Item it) {
+    return static_cast<int>(std::find(its.begin(), its.end(), it) - its.begin());
+  };
+  ASSERT_LT(at(Item::DualScreen), static_cast<int>(its.size()));
+  EXPECT_EQ(at(Item::DualScreen), at(Item::Overscan) + 1);
+  EXPECT_EQ(m.values().dualScreen, 0);
+  while (m.items()[m.cursor()] != Item::DualScreen)
+    m.handle(Action::Down);
+  EXPECT_EQ(m.view(FirstBootIcons{}).rows[m.cursor()].value, "Off");
+  m.handle(Action::Right);
+  EXPECT_EQ(m.values().dualScreen, 1);
+#if !defined(__ANDROID__)
+  EXPECT_EQ(m.view(FirstBootIcons{}).rows[m.cursor()].value, "Second display");
+  m.handle(Action::Right);
+  m.handle(Action::Right);
+  EXPECT_EQ(m.values().dualScreen, 2);
+  EXPECT_EQ(m.view(FirstBootIcons{}).rows[m.cursor()].value, "Window");
+  m.handle(Action::Left);
+  EXPECT_EQ(m.values().dualScreen, 1);
+#endif
+  m.handle(Action::Left);
+  m.handle(Action::Left);
+  EXPECT_EQ(m.values().dualScreen, 0);
+}
+
+TEST(SettingsMenu, HideMinimapRow) {
+  PortSettings s;
+  {
+    SettingsMenu m(s, SettingsContext{});
+    const auto its = m.items();
+    const auto at = [&](Item it) {
+      return static_cast<int>(std::find(its.begin(), its.end(), it) - its.begin());
+    };
+    ASSERT_LT(at(Item::HideMinimap), static_cast<int>(its.size()));
+    EXPECT_EQ(at(Item::HideMinimap), at(Item::DualScreen) + 1);
+    // Greyed while the second screen is off.
+    EXPECT_FALSE(m.view(FirstBootIcons{}).rows[at(Item::HideMinimap)].enabled);
+  }
+  s.dualScreen = 1;
+  SettingsMenu m(s, SettingsContext{});
+  while (m.items()[m.cursor()] != Item::HideMinimap)
+    m.handle(Action::Down);
+  EXPECT_TRUE(m.view(FirstBootIcons{}).rows[m.cursor()].enabled);
+  EXPECT_EQ(m.view(FirstBootIcons{}).rows[m.cursor()].value, "Off");
+  m.handle(Action::Right);
+  EXPECT_TRUE(m.values().hideMinimap);
+  EXPECT_EQ(m.view(FirstBootIcons{}).rows[m.cursor()].value, "On");
+  m.handle(Action::Left);
+  EXPECT_FALSE(m.values().hideMinimap);
+}

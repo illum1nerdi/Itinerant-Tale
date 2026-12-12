@@ -107,6 +107,7 @@ public class ItinerantActivity extends SDLActivity {
         if (mInput != null)
             mInput.registerInputDeviceListener(mPads, null);
         updateTouchVisibility();
+        SecondScreen.init(this);
     }
 
     // --- Touch buttons --------------------------------------------------------
@@ -382,6 +383,7 @@ public class ItinerantActivity extends SDLActivity {
 
     @Override
     protected void onDestroy() {
+        SecondScreen.shutdown();
         // A pick that will never answer: let the waiting native thread go,
         // or SDL's shutdown waits on it forever.
         if (mPickPending) {

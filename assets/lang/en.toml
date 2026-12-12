@@ -182,6 +182,8 @@ signal = "Video signal"
 curvature = "CRT curvature"
 glow = "Phosphor glow"
 overscan = "Overscan"
+dual_screen = "Second screen"
+hide_minimap = "Hide minimap"
 dither = "Dithering"
 geometry = "Geometry"
 texture_filter = "Texture filtering"
@@ -251,6 +253,8 @@ bfi_inactive = "{value} (inactive at {hz} Hz)"
 boost = "+{value}%"
 stereo = "Stereo"
 mono = "Mono"
+dual_auto = "Second display"
+dual_window = "Window"
 
 [settings.help]
 display = "Full screen or a window. F11 or Alt+Enter also switches."
@@ -261,6 +265,8 @@ signal = "The cable to the TV. RGB is the cleanest; Composite and RF add an old 
 curvature = "How curved the TV's glass is (CRT TV filter)."
 glow = "Bright light blooms into the glass around it and fades over a few frames, leaving a short trail behind bright moving things (CRT TV filter). 0 turns it off."
 overscan = "On: hides the thin border a TV's frame covered, and scales the rest up to fill (never stretched). In widescreen only the top and bottom, and the sides of 4:3 scenes."
+dual_screen = "Off: one screen, as the original. On a dual-screen handheld, the bottom screen shows HP, MP and RISK, the area map and the equipped weapon; tap the tabs to swap the map and the weapon. Second display: full screen on another monitor when there is one. Window: a window of its own beside the game. Applies at once."
+hide_minimap = "On: hides the map in the corner of the screen while the second screen is showing, since it has the map. Applies at once."
 brightness = "Applied last, to movies too. 0 leaves the picture as it is."
 gamma = "Above 1 lifts the midtones, below darkens them."
 dither = "Original: the PS1's 4x4 dither at its own pixel size. High-res dither: the same pattern at the internal resolution."
@@ -469,6 +475,52 @@ state_bad = "STATE {slot} IS DAMAGED"
 state_mismatch = "STATE {slot} IS FROM ANOTHER BUILD"
 state_waiting = "SAVING STATE {slot}..."
 state_confirm = "PRESS AGAIN TO LOAD SLOT {slot}"
+
+# --- Second screen (dual-screen handhelds; PC: PS1_DUAL_SCREEN=window) ------
+[second_screen]
+not_in_game = "Not in a game yet"
+no_map = "No map for this place"
+no_weapon = "No weapon equipped"
+weapon_risk = "RISK {value}"
+kind = "{category}, {type}"
+dp = "DP {cur}/{max}"
+pp = "PP {cur}/{max}"
+stats = "STR {str}   INT {int}   AGL {agl}"
+class = "Class"
+affinity = "Affinity"
+
+[second_screen.category]
+dagger = "Dagger"
+sword = "Sword"
+great_sword = "Great Sword"
+axe_mace = "Axe / Mace"
+great_axe = "Great Axe"
+staff = "Staff"
+heavy_mace = "Heavy Mace"
+polearm = "Polearm"
+crossbow = "Crossbow"
+
+[second_screen.damage]
+blunt = "Blunt"
+edged = "Edged"
+piercing = "Piercing"
+
+[second_screen.classes]
+human = "Human"
+beast = "Beast"
+undead = "Undead"
+phantom = "Phantom"
+dragon = "Dragon"
+evil = "Evil"
+
+[second_screen.affinities]
+physical = "Physical"
+air = "Air"
+fire = "Fire"
+earth = "Earth"
+water = "Water"
+light = "Light"
+dark = "Dark"
 
 # --- Title screen -----------------------------------------------------------
 [title]

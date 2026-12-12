@@ -171,6 +171,8 @@ signal = "Videosignal"
 curvature = "Röhrenwölbung"
 glow = "Phosphorglühen"
 overscan = "Overscan"
+dual_screen = "Zweiter Bildschirm"
+hide_minimap = "Minikarte ausblenden"
 dither = "Dithering"
 geometry = "Geometrie"
 texture_filter = "Texturfilter"
@@ -239,6 +241,8 @@ bfi_inactive = "{value} (inaktiv, {hz} Hz)"
 boost = "+{value} %"
 stereo = "Stereo"
 mono = "Mono"
+dual_auto = "Zweiter Monitor"
+dual_window = "Fenster"
 
 [settings.help]
 display = "Vollbild oder Fenster. Auch F11 oder Alt+Enter wechselt."
@@ -249,6 +253,8 @@ signal = "Das Kabel zum Fernseher. RGB ist am saubersten; Composite und HF füge
 curvature = "Wie stark das Glas des Fernsehers gewölbt ist (Filter Röhren-TV)."
 glow = "Helles Licht strahlt ins Glas ringsum und klingt über einige Bilder ab, was hinter hellen bewegten Dingen eine kurze Spur lässt (Filter Röhren-TV). 0 schaltet es aus."
 overscan = "An: blendet den schmalen Rand aus, den der Fernsehrahmen verdeckte, und vergrößert den Rest zum Füllen (nie verzerrt). Im Breitbild nur oben und unten, und an den Seiten von 4:3-Szenen."
+dual_screen = "Aus: ein Bildschirm wie im Original. Auf einem Handheld mit zwei Bildschirmen zeigt der untere LP, MP und RISIKO, die Karte des Gebiets und die ausgerüstete Waffe; tippe auf die Reiter, um zwischen Karte und Waffe zu wechseln. Zweiter Monitor: Vollbild auf einem anderen Monitor, falls vorhanden. Fenster: ein eigenes Fenster neben dem Spiel. Gilt sofort."
+hide_minimap = "An: blendet die Karte in der Bildschirmecke aus, solange der zweite Bildschirm angezeigt wird, da er die Karte schon zeigt. Gilt sofort."
 brightness = "Wird zuletzt angewendet, auch auf Filme. 0 lässt das Bild unverändert."
 gamma = "Über 1 hellt die Mitteltöne auf, darunter dunkelt sie ab."
 dither = "Original: das 4x4-Dithering der PS1 in ihrer Pixelgröße. Hochauflös. Dither: dasselbe Muster in der internen Auflösung."
@@ -453,6 +459,51 @@ state_bad = "STAND {slot} BESCHAEDIGT"
 state_mismatch = "STAND {slot} AUS ANDERER VERSION"
 state_waiting = "SPEICHERE STAND {slot}..."
 state_confirm = "ERNEUT DRUECKEN: PLATZ {slot} LADEN"
+
+[second_screen]
+not_in_game = "Noch nicht im Spiel"
+no_map = "Keine Karte für diesen Ort"
+no_weapon = "Keine Waffe ausgerüstet"
+weapon_risk = "RISIKO {value}"
+kind = "{category}, {type}"
+dp = "DP {cur}/{max}"
+pp = "PP {cur}/{max}"
+stats = "STR {str}   INT {int}   GES {agl}"
+class = "Klasse"
+affinity = "Affinität"
+
+[second_screen.category]
+dagger = "Dolch"
+sword = "Schwert"
+great_sword = "Großschwert"
+axe_mace = "Axt / Keule"
+great_axe = "Großaxt"
+staff = "Stab"
+heavy_mace = "Schwere Keule"
+polearm = "Stangenwaffe"
+crossbow = "Armbrust"
+
+[second_screen.damage]
+blunt = "Stumpf"
+edged = "Schneidend"
+piercing = "Stechend"
+
+[second_screen.classes]
+human = "Mensch"
+beast = "Bestie"
+undead = "Untot"
+phantom = "Phantom"
+dragon = "Drache"
+evil = "Böse"
+
+[second_screen.affinities]
+physical = "Physisch"
+air = "Luft"
+fire = "Feuer"
+earth = "Erde"
+water = "Wasser"
+light = "Licht"
+dark = "Dunkel"
 
 # --- Title screen -----------------------------------------------------------
 [title]

@@ -20,3 +20,11 @@ flag:skipintro  TITLE  0x8006F634  0x00009021  0x2412014B  # --skipintro: only t
 flag:saveanywhere  BATTLE  0x8008A578  0x00001021  0x24020001  # flag bits 0x504000 set
 flag:saveanywhere  BATTLE  0x8008A5A8  0x00001021  0x24020001  # room isn't a save room
 flag:saveanywhere  BATTLE  0x8008A5B8  0x00001021  0x24020001  # tile isn't a save tile
+
+# Settings > Video > Hide minimap (src/psyq/vs_minimap.cpp sets the flag while
+# the option is on and the second screen is showing). BATTLE func_8008AC78
+# draws the field minimap only when the game's map setting has bit 0
+# (vs_main_settings.simpleMap & 1); reading it as 0 returns before the map, its
+# frame and Ashley's marker. The game's own setting is left untouched.
+# andi v0,v0,0x1 -> andi v0,v0,0x0
+flag:nominimap  BATTLE  0x8008ADC0  0x30420001  0x30420000  # minimap off

@@ -123,7 +123,7 @@ std::vector<Item> SettingsMenu::items() const {
 #endif
         Item::Scaling,    Item::Filter, Item::Scanlines,  Item::Signal,
         Item::Curvature,  Item::Glow, Item::Brightness, Item::Gamma, Item::Dither,
-        Item::InternalRes, Item::Geometry, Item::TextureFilter, Item::Aspect, Item::Cutscene43, Item::Overscan, Item::TexturePack};
+        Item::InternalRes, Item::Geometry, Item::TextureFilter, Item::Aspect, Item::Cutscene43, Item::Overscan, Item::DualScreen, Item::HideMinimap, Item::TexturePack};
     return v;
   }
   case Category::Motion: {
@@ -246,6 +246,21 @@ Row SettingsMenu::row(Item it) const {
     break;
   case Item::Overscan:
     onOff("settings.label.overscan", !v.overscan, "common.off", "common.on");
+    break;
+  case Item::DualScreen: {
+#if defined(__ANDROID__)
+    onOff("settings.label.dual_screen", v.dualScreen == 0, "common.off", "common.on");
+#else
+    static const char *kIds[] = {"common.off", "settings.value.dual_auto",
+                                 "settings.value.dual_window"};
+    const int i = std::clamp(v.dualScreen, 0, 2);
+    list("settings.label.dual_screen", i, 3, tr(kIds[i]));
+#endif
+    break;
+  }
+  case Item::HideMinimap:
+    onOff("settings.label.hide_minimap", !v.hideMinimap, "common.off", "common.on");
+    r.enabled = v.dualScreen != 0; // only matters while the second screen is on
     break;
   case Item::Brightness:
     number("common.brightness", tenths(v.brightness, true), v.brightness > gpu::kBrightnessMin + 0.05f,
@@ -463,6 +478,12 @@ void SettingsMenu::change(Item it, int d) {
   case Item::Curvature: v.crtCurvature = gpu::stepTenths(v.crtCurvature, d); break;
   case Item::Glow: v.crtGlow = gpu::stepGlow(v.crtGlow, d); break;
   case Item::Overscan: v.overscan = right; break;
+#if defined(__ANDROID__) // Off / On: the bottom screen when there is one
+  case Item::DualScreen: v.dualScreen = right ? 1 : 0; break;
+#else
+  case Item::DualScreen: v.dualScreen = std::clamp(v.dualScreen + d, 0, 2); break;
+#endif
+  case Item::HideMinimap: v.hideMinimap = right; break;
   case Item::Brightness:
     v.brightness = gpu::stepTenthsIn(v.brightness, d, gpu::kBrightnessMin, gpu::kBrightnessMax);
     break;
@@ -591,6 +612,8 @@ std::string SettingsMenu::help(Item it) const {
   case Item::Curvature: return tr("settings.help.curvature");
   case Item::Glow: return tr("settings.help.glow");
   case Item::Overscan: return tr("settings.help.overscan");
+  case Item::DualScreen: return tr("settings.help.dual_screen");
+  case Item::HideMinimap: return tr("settings.help.hide_minimap");
   case Item::Brightness: return tr("settings.help.brightness");
   case Item::Gamma: return tr("settings.help.gamma");
   case Item::Dither: return tr("settings.help.dither");
