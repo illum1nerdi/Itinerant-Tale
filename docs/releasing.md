@@ -1,7 +1,8 @@
 # Releasing
 
 Public releases are files attached to a GitHub Release: a Windows package
-(portable zip, and an Inno Setup installer), an Android APK, and a Linux
+(portable zip only: no installer, the user's decision 2026-12-12, since
+RecompLauncher never runs installers), an Android APK, and a Linux
 package (portable tar.gz, and an AppImage; docs/linux.md). All run the
 game through the **cached interpreter** from the player's own disc image. No
 game code and no game data is inside either (the user's decision, ROADMAP
@@ -51,14 +52,15 @@ validated both ways: the development exe fails it, the release exe passes.
 ## Windows
 
 ```
-python -I tools/package_release.py windows --version 0.1.0 --installer
+python -I tools/package_release.py windows --version 0.1.0
 ```
 
 Builds `build/release` (MinGW, static
 libstdc++/libgcc), runs the check, stages `dist/ItinerantTale-<V>-windows-x64/`
 (exe, MinGW DLLs resolved with `objdump -p`, `configs/`, interpreter
 metadata, `assets/`, `DISC/` with its instruction file, licences,
-`README.txt`, `Play.bat`), zips it, re-checks the zip, and with `--installer`
+`README.txt`, `Play.bat`), zips it and re-checks the zip. Releases ship only that zip. `--installer`
+still builds a local installer for testing (never attached to a release): it
 compiles `installer/itinerant_tale.iss` with Inno Setup (`winget install
 JRSoftware.InnoSetup`). The installer is per-user by default
 (`%LOCALAPPDATA%\Programs\Itinerant Tale`) because saves, settings and
