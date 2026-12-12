@@ -15,6 +15,14 @@
 #                                     every launch)
 HERE="$(dirname "$(readlink -f "$0")")"
 APP="$HERE/opt/itinerant-tale"
+
+# Started by RecompLauncher (unpacked, with RECOMPLAUNCHER_DATA set): the game
+# keeps everything it writes in that folder itself (--data / RECOMPLAUNCHER_DATA
+# in the program), so none of the folder set-up below runs and nothing is
+# written to ~/.local/share.
+if [ -n "$RECOMPLAUNCHER_DATA" ]; then
+  exec "$APP/ItinerantTale" --config "$APP/configs/vagrant_story.toml" "$@"
+fi
 DATA="${ITINERANT_TALE_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/ItinerantTale}"
 
 mkdir -p "$DATA/DISC" || { echo "Itinerant Tale: can't create $DATA" >&2; exit 1; }

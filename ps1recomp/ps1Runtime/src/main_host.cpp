@@ -1079,10 +1079,40 @@ static void applyStorageChest() {
   fmt::print("[game] forest map: {}\n", g_forestMap);
 }
 
+// One folder for everything the game writes: `--data DIR`, else
+// RECOMPLAUNCHER_DATA (set by RecompLauncher). main() makes it the working
+// folder, so memcards/, settings.toml, controls.toml, savestates/,
+// game_assets/, texture_packs/, bug_reports/ and the logs all land there; the
+// release's own files (configs/, generated/) are then read from g_installDir,
+// the executable's folder. Both stay empty without a data folder, and nothing
+// changes.
+static std::filesystem::path g_dataDir;
+static std::filesystem::path g_installDir;
+
+static std::filesystem::path executableDir() {
+  std::filesystem::path dir;
+  if (char *base = SDL_GetBasePath()) {
+    dir = std::filesystem::u8path(base);
+    SDL_free(base);
+  }
+  return dir;
+}
+
+// A relative path the release ships (configs/..., generated/...): from the
+// install folder when the working folder is the data folder.
+static std::string fromInstall(const std::string &p) {
+  if (g_installDir.empty() || p.empty())
+    return p;
+  const std::filesystem::path rel = std::filesystem::u8path(p);
+  return rel.is_relative() ? (g_installDir / rel).string() : p;
+}
+
 static void loadControls() {
   std::string path;
   if (const char *p = std::getenv("PS1_CONTROLS")) {
     path = p;
+  } else if (!g_dataDir.empty()) {
+    path = (g_dataDir / "controls.toml").string();
   } else if (char *base = SDL_GetBasePath()) {
     path = std::string(base) + "controls.toml";
     SDL_free(base);
@@ -2428,6 +2458,7 @@ static std::optional<ps1::cdrom::DumpDb> loadDumpDb(const std::string &configPat
   }
   if (dbPath.empty())
     return std::nullopt;
+  dbPath = fromInstall(dbPath);
   std::string err;
   auto db = ps1::cdrom::DumpDb::load(dbPath, &err);
   if (!db)
@@ -3533,6 +3564,8 @@ static void requestTitleSettings(const char *why, uint32_t forVblanks) {
 static std::string controlsWritePath() {
   if (const char *p = std::getenv("PS1_CONTROLS"); p && *p)
     return p;
+  if (!g_dataDir.empty())
+    return (g_dataDir / "controls.toml").string();
   std::string path;
   if (char *base = SDL_GetBasePath()) {
     path = std::string(base) + "controls.toml";
@@ -4228,9 +4261,18 @@ int main(int argc, char *argv[]) {
   // Everything printed from here on goes to the in-RAM log too; last_played.log
   // is written once, at exit or crash (runtime/debug/log_ring.h).
   ps1::debug::startLogCapture({});
-  if (argc < 2) {
+  // Started without --config or a game file (double-clicked, or by a
+  // launcher): the game's own config beside the executable, when it is there.
+  std::string default_config;
+  {
+    std::error_code ec;
+    const auto cfg = executableDir() / "configs" / "vagrant_story.toml";
+    if (std::filesystem::is_regular_file(cfg, ec))
+      default_config = cfg.string();
+  }
+  if (argc < 2 && default_config.empty()) {
     std::cerr << "Usage: ps1Runtime <ps1_elf_or_iso> [disc_image] [--config "
-                 "game.toml]\n"
+                 "game.toml] [--game disc_image] [--data folder]\n"
               << "       ps1Runtime --config game.toml\n";
     return 1;
   }
@@ -4246,6 +4288,7 @@ int main(int argc, char *argv[]) {
   // the mounted disc's own boot EXE is preferred to it.
   bool exe_from_config = false;
   std::string config_path;
+  std::string data_dir; // --data: see g_dataDir
   std::string renderer_name; // --renderer vulkan|opengl|gles (default: Vulkan)
   // --filter none|bilinear|scanlines|crt|lcd (default: controls.toml
   // [display] filter, else none); PS1_FILTER likewise, below --filter.
@@ -4275,8 +4318,17 @@ int main(int argc, char *argv[]) {
   if (const char *e = std::getenv("PS1_SKIP_INTRO"))
     g_skipIntro = *e && std::strcmp(e, "0") != 0;
   for (int i = 1; i < argc; i++) {
-    if (std::string(argv[i]) == "--config" && i + 1 < argc) {
+    const std::string arg = argv[i];
+    if (arg == "--config" && i + 1 < argc) {
       config_path = argv[++i];
+    } else if (arg == "--data" && i + 1 < argc) {
+      data_dir = argv[++i]; // everything the game writes goes here (g_dataDir)
+    } else if (arg.rfind("--data=", 0) == 0) {
+      data_dir = arg.substr(7);
+    } else if (arg == "--game" && i + 1 < argc) {
+      explicit_disc_path = argv[++i]; // the disc image to play, as PS1_DISC
+    } else if (arg.rfind("--game=", 0) == 0) {
+      explicit_disc_path = arg.substr(7);
     } else if (std::string(argv[i]) == "--log-level" && i + 1 < argc) {
       // "info" or "info,dma=trace,cd=debug" (runtime/debug/log_level.h)
       ps1::log::Filter f = ps1::log::filter();
@@ -4315,6 +4367,54 @@ int main(int argc, char *argv[]) {
     } else if (explicit_disc_path.empty()) {
       explicit_disc_path = argv[i];
     }
+  }
+
+  if (config_path.empty() && input_path.empty())
+    config_path = default_config;
+  if (config_path.empty() && input_path.empty()) {
+    std::cerr << "No ELF/EXE path provided (via argument or --config)\n";
+    return 1;
+  }
+
+  // The data folder (g_dataDir): --data, else RECOMPLAUNCHER_DATA. Paths given
+  // relative to the starting folder are made absolute first, then the data
+  // folder becomes the working folder.
+  if (data_dir.empty())
+    if (const char *e = std::getenv("RECOMPLAUNCHER_DATA"); e && *e)
+      data_dir = e;
+  if (!data_dir.empty()) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    g_installDir = executableDir();
+    if (g_installDir.empty())
+      g_installDir = fs::current_path(ec);
+    // A relative path that exists from where we started is kept as such;
+    // otherwise a relative config is the release's own, beside the executable.
+    auto anchor = [&](std::string &p, bool fromInstallDir) {
+      if (p.empty())
+        return;
+      const fs::path q = fs::u8path(p);
+      if (!q.is_relative())
+        return;
+      if (fs::exists(q, ec))
+        p = fs::absolute(q, ec).string();
+      else if (fromInstallDir)
+        p = (g_installDir / q).string();
+    };
+    anchor(config_path, true);
+    anchor(explicit_disc_path, false);
+    anchor(input_path, false);
+    const fs::path dir = fs::absolute(fs::u8path(data_dir), ec);
+    fs::create_directories(dir, ec);
+    fs::current_path(dir, ec);
+    if (ec) {
+      fmt::print(stderr, "[data] can't use the data folder {}: {}\n", dir.string(), ec.message());
+      return 1;
+    }
+    g_dataDir = fs::current_path(ec);
+    fs::create_directories(g_dataDir / "texture_packs", ec); // where players put packs
+    fmt::print("[data] data folder {} (release files from {})\n", g_dataDir.string(),
+               g_installDir.string());
   }
 
   if (g_skipIntro)
@@ -5510,7 +5610,7 @@ int main(int argc, char *argv[]) {
         serial = id.serial; // a serial that isn't a VS release selects the base
     }
     std::string err;
-    if (!ps1::release::select(serial, "generated", err))
+    if (!ps1::release::select(serial, fromInstall("generated"), err))
       fmt::print(stderr, "[release] {}: {}\n", serial, err);
     const auto &rel = ps1::release::current();
     if (!serial.empty())
@@ -5761,6 +5861,7 @@ int main(int argc, char *argv[]) {
         fmt::print(stderr, "[cpu] no address table for {}: running without metadata\n",
                    ps1::release::current().serial);
     }
+    metadata = fromInstall(metadata);
     if (!metadata.empty()) {
       std::string err;
       if (!ps1::interp::Interpreter::instance().loadMetadata(metadata, err))
