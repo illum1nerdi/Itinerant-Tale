@@ -673,6 +673,126 @@ TEST_F(ModelReplaceTest, DrawsTheReplacementRoomInsteadOfItsPolygons) {
   EXPECT_EQ(noRoom, base);
 }
 
+// Polygons whose UV bytes the game rewrites every picture (water, flowing
+// light) are marked after a few changes; a one-time rewrite (the CLUT and page
+// words after loading) is not. The pack's triangles at an animated polygon's
+// corners are masked, others are not.
+TEST(ModelRepRoom, AnimatedPolygonsAreMarkedByRepeatedRewrites) {
+  std::vector<uint8_t> g = roomSection();
+  modelrep::Room r;
+  ASSERT_TRUE(modelrep::parseRoom(g.data(), g.size(), r));
+  modelrep::RoomAnim a;
+  ASSERT_TRUE(a.init(g.data(), g.size(), r));
+  ASSERT_EQ(a.off.size(), 2u);
+  const size_t tri = 4 + 64 + 8, quad = tri + 32;
+  // A one-time fixup of the CLUT and page words: not animation.
+  put16(g, tri + 26, 0x38B0);
+  put16(g, tri + 30, 0x0011);
+  EXPECT_FALSE(a.sample(g.data(), true));
+  EXPECT_FALSE(a.sample(g.data(), true));
+  // The quad's V bytes scroll: marked at the third change, not before.
+  for (int i = 1; i <= modelrep::RoomAnim::kChanges; ++i) {
+    g[quad + 23] = static_cast<uint8_t>(3 * i);
+    g[quad + 39] = static_cast<uint8_t>(3 * i);
+    EXPECT_EQ(a.sample(g.data(), true), i == modelrep::RoomAnim::kChanges) << i;
+  }
+  EXPECT_EQ(a.animated, 1u);
+  EXPECT_EQ(a.version, 1u);
+  EXPECT_EQ(a.corners.size(), 4u); // a quad's four triples
+  EXPECT_EQ(a.edges.size(), 6u);
+  // A changing field is re-based, not counted, while `count` is false.
+  modelrep::RoomAnim b;
+  ASSERT_TRUE(b.init(g.data(), g.size(), r));
+  for (int i = 0; i < 6; ++i) {
+    g[tri + 19] = static_cast<uint8_t>(i + 1);
+    EXPECT_FALSE(b.sample(g.data(), false));
+  }
+  EXPECT_EQ(b.animated, 0u);
+  // The mask: the quad's two triangles (the dumper's split 0,1,2 and 1,3,2) and
+  // a triangle elsewhere; only the quad's are masked.
+  modelrep::Model m;
+  modelrep::Mesh me;
+  const float p[5][3] = {{-16, -16, 0}, {16, -16, 0}, {-16, 16, 0}, {16, 16, 0}, {100, 0, 0}};
+  for (const auto &v : p)
+    me.pos.insert(me.pos.end(), {v[0], v[1], v[2]});
+  me.idx = {0, 1, 2, 1, 3, 2, 4, 1, 2};
+  m.meshes.push_back(me);
+  const modelrep::TriMask mask = modelrep::roomAnimMask(m, a);
+  ASSERT_EQ(mask.size(), 1u);
+  EXPECT_EQ(mask[0], (std::vector<uint8_t>{1, 1, 0}));
+}
+
+// The same room in the GPU: a quad the game keeps rewriting is replaced until
+// it is known to animate (not for the first half second after the room binds),
+// then the original draws it; a quad that is not rewritten stays replaced.
+TEST_F(ModelReplaceTest, AnimatedRoomPolygonIsLeftToTheOriginal) {
+  const std::vector<uint8_t> g = roomSection();
+  std::copy(g.begin(), g.end(), ram.begin() + 0x2000);
+  modelrep::Room r;
+  ASSERT_TRUE(modelrep::parseRoom(g.data(), g.size(), r));
+  char name[32];
+  std::snprintf(name, sizeof name, "room_%016llx", static_cast<unsigned long long>(r.key));
+  writeModel(dir / "pack" / "models", name);
+  texrep::controller().setPack((dir / "pack").string());
+  const int16_t corners[4][3] = {{-16, -16, 0}, {16, -16, 0}, {-16, 16, 0}, {16, 16, 0}};
+  const size_t quadAt = 0x2000 + 4 + 64 + 8 + 32;
+  const uint32_t tp = static_cast<uint32_t>((2u << 7) | (640 / 64)) << 16;
+  auto run = [&](bool rewrite, int pictures, std::vector<bool> &replaced) {
+    GPU gp;
+    gp.reset();
+    gp.setInternalRes(2);
+    upload(gp, 640, 0, 16, 16, weaponTexture());
+    modelrep::gtecap::clear();
+    drawArea(gp, 0, 0, 320, 240);
+    for (int p = 1; p <= pictures; ++p) {
+      if (rewrite) // the game scrolls the quad's V bytes
+        for (const size_t o : {size_t(23), size_t(39)})
+          ram[quadAt + o] = static_cast<uint8_t>(3 * p);
+      gp.writeGP1(0x05000000u | (static_cast<uint32_t>(p * 16) << 10));
+      gp.writeGP0(0x02000000u);
+      gp.writeGP0(0);
+      gp.writeGP0(240u << 16 | 320);
+      gteState(1000);
+      for (const auto &c : corners)
+        modelrep::gtecap::record(xy(160 + c[0], 120 + c[1]), cop2c, c[0], c[1], c[2], 1, 1);
+      gp.writeGP0(0x2D808080);
+      gp.writeGP0(xy(144, 104));
+      gp.writeGP0(0u << 16 | 0);
+      gp.writeGP0(xy(176, 104));
+      gp.writeGP0(tp | 15);
+      gp.writeGP0(xy(144, 136));
+      gp.writeGP0(15u << 8 | 0);
+      gp.writeGP0(xy(176, 136));
+      gp.writeGP0(15u << 8 | 15);
+      gp.onVBlank();
+      gp.onVBlank();
+      gp.writeGP1(0x05000000u);
+      std::vector<uint8_t> rgb;
+      uint32_t w = 0, h = 0;
+      ASSERT_TRUE(gp.composeHiResDisplay(rgb, w, h));
+      const auto c = at(rgb, w, 320, 240);
+      replaced.push_back(c[0] >= 240 && c[1] == 0);
+    }
+  };
+  std::vector<bool> still, scrolling;
+  run(false, 40, still);
+  run(true, 40, scrolling);
+  ASSERT_EQ(still.size(), 40u);
+  for (int i = 0; i < 40; ++i)
+    EXPECT_TRUE(still[i]) << "unrewritten quad, picture " << i + 1;
+  EXPECT_TRUE(scrolling[2]);   // (settling after the bind: the replacement)
+  EXPECT_FALSE(scrolling[39]); // known to scroll by now: the original (grey)
+  // It stays with the original once marked.
+  int firstOriginal = -1;
+  for (int i = 0; i < 40; ++i) {
+    if (!scrolling[i] && firstOriginal < 0)
+      firstOriginal = i;
+    if (firstOriginal >= 0)
+      EXPECT_FALSE(scrolling[i]) << i;
+  }
+  EXPECT_GT(firstOriginal, 10); // not before the settling time (30 VBlanks)
+}
+
 // A room polygon is drawn some VBlanks after its corners were projected (the
 // game builds a whole picture's lists first, 2 to 5 VBlanks at its frame rate):
 // the corners must still be found then, or the polygon is left to the original

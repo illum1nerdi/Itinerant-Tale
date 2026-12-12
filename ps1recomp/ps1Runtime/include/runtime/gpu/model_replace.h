@@ -184,6 +184,38 @@ inline uint64_t packVec(const int16_t *v) {
          static_cast<uint64_t>(static_cast<uint16_t>(v[1])) << 16 |
          static_cast<uint64_t>(static_cast<uint16_t>(v[2])) << 32;
 }
+/// Room polygons the game animates in RAM (water, flowing light): it rewrites
+/// their UV bytes (a scroll) every picture, and their CLUT or texture page
+/// words if it cycles palettes or pages. The pack's textures and UVs are the
+/// disc's, so a replaced polygon of that kind would stand still; such polygons
+/// are left to the original instead (GPU::roomPoly refuses them, the pack's
+/// triangles at the same corners are not drawn). A polygon is animated once its
+/// UV / CLUT / page bytes have changed `kChanges` times between samples
+/// (a one-time rewrite after loading changes them once).
+struct RoomAnim {
+  static constexpr int kChanges = 3;
+  uint64_t key = 0; // the room it tracks (a new room: init again)
+  uint32_t addr = 0;
+  std::vector<uint32_t> off; // each polygon's offset in the section
+  std::vector<uint8_t> quad;
+  std::vector<uint64_t> last; // the fingerprint at the last sample
+  std::vector<uint8_t> changes;
+  std::unordered_set<uint64_t> corners; // Room::cornerKey of every triple of an animated polygon
+  std::unordered_set<uint64_t> edges;   // Room::edgeKey of every edge of one
+  uint32_t animated = 0;                // polygons marked
+  uint32_t version = 0;                 // bumped whenever more polygons are marked
+  /// Walks the section `g` (`len` bytes) of `room`; false if it does not parse.
+  bool init(const uint8_t *g, size_t len, const Room &room);
+  /// Compares every polygon's animated fields with the last sample. `count`
+  /// false only re-bases (right after loading: the game's own fixups).
+  /// Returns true if polygons were newly marked.
+  bool sample(const uint8_t *g, bool count);
+};
+/// Per mesh of `m`, per triangle: 1 if its corners (rounded to game units) are
+/// three corners of an animated polygon of `a`; the replacement leaves those out.
+using TriMask = std::vector<std::vector<uint8_t>>;
+TriMask roomAnimMask(const Model &m, const RoomAnim &a);
+
 /// Scans `ram` (4-byte aligned) for the first geometry section that parses
 /// and whose key `wanted` accepts; false if none.
 bool findRoom(const uint8_t *ram, size_t ramSize, const std::unordered_set<uint64_t> &wanted,
