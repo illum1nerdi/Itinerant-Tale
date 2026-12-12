@@ -14,6 +14,11 @@ This file lists all code in this repository that came from other projects, and t
   - game-specific runtime fixes
 - **What remains (2026-12-08):** `ps1Runtime/` (the runtime and its HLE/GPU/SPU/CDROM/interpreter), `ps1Test/` (runtime tests plus the ELF-parser test), `ps1Analyzer/` reduced to `elf_parser` (the ELF loader), `third_party/`, `LICENSE` and `README.md`. The static recompiler (`ps1Recomp/`), the analyzer proper, the GUI studio (`ps1Interface/`), the upstream `tools/`, `configs/examples/` and the recompiler docs were removed. They stay available, with full history, at git tag `archive/recompiler-2026-12-08`, which is also the source offer for the removed GPL code. The subtree is frozen: no further upstream pulls.
 
+### RecompLauncher save door (`android/app/src/main/java/com/recomplauncher/savedoor/RecompSaveDoor.java`)
+- **Source:** https://github.com/elripalda/RecompLauncher, `docs/android/RecompSaveDoor.java` (version 1, commit a3a2099)
+- **License:** GNU GPL v3.0 (the RecompLauncher repository's licence)
+- **How it's included:** copied unchanged, as RecompLauncher asks. It lets RecompLauncher, and only it, back up the Android build's memory cards and save states.
+
 ### rood-reverse symbol names (`tools/symbols/`)
 - **Source:** https://github.com/ser-pounce/rood-reverse (local clone in `external/rood-reverse`, commit 4e5fed7)
 - **License:** CC0-1.0
