@@ -287,7 +287,7 @@ Order matters here. Reach gameplay first, then do controller support **before an
   - **Packs:** a folder per pack with a manifest; enable and order packs in the Settings menu.
   - *Done when:* a test pack replaces one character's textures in-game, and the dumpers round-trip a sample of each format. (The model half is on hold; see the last Phase 3 item.)
 
-- [ ] **ON HOLD (user, 2026-12-08): don't start, continue or dispatch any part of it until the user says otherwise.** Exception: the English PAL disc (SLES-02754) may still be fixed when it breaks. Japanese, French and German disc work is held. **International releases: Japanese and European discs (user request, 2026-12-07).** Itinerant Tale must run the JP and EU releases as well as the US one.
+- [ ] **Hold lifted (user, 2026-12-10).** **Progress 2026-12-10:** LibCrypt emulated, so EU/FR/DE reach the opening; the JP disc's font draws the menus' Japanese (`docs/notes/international.md` section 8). Left: 50 Hz PAL timing, save/reload per release, the US-only extras. **International releases: Japanese and European discs (user request, 2026-12-07).** Itinerant Tale must run the JP and EU releases as well as the US one.
   - **Why it's big:** every hook, RAM address, overlay base and patch so far is tied to the US executable (SLUS-01040) and its overlays. Other releases are different binaries, so addresses move and some code differs.
   - **Plan first:** design doc `docs/notes/international.md` covering:
     - detection (the SYSTEM.CNF serial; known-dump table per release);

@@ -27,6 +27,7 @@
 #include "runtime/gpu/vram_dump.h"
 #include "runtime/memory.h"
 #include "runtime/psyq/psyq_registry.h"
+#include "runtime/release.h"
 #include "runtime/state_io.h"
 #include "runtime/psyq/psyq_state.h"
 #include "runtime/psyq/vs_guest.h"
@@ -47,18 +48,39 @@ namespace {
 using namespace guest;
 namespace vs = ps1::debug::vs;
 
-// --- Game addresses (USA). -----------------------------------------------
-constexpr uint32_t kZone = 0x800F1880;        // zoneContext.zndId
-constexpr uint32_t kZndCdFile = 0x800F18A0;   // zoneContext.zndCdFile (loading)
-constexpr uint32_t kMap = 0x800F18B4;         // zoneContext.mapId
-constexpr uint32_t kMpdCdFile = 0x800F18D8;   // zoneContext.mpdCdFile (loading)
-constexpr uint32_t kControlMode = 0x800F196C; // D_800F196C: 1 = Ashley free to move
-constexpr uint32_t kTransition = 0x800F1A48;  // vs_battle_screenTransitionStep
-constexpr uint32_t kMenuState = 0x800F51C0;   // vs_battle_menuState.currentMenu
-constexpr uint32_t fnWarpToMap = 0x8007C4E0;
-constexpr uint32_t fnWarpToZone = 0x8007C5C0;
-constexpr uint32_t fnStopActor = 0x800A0ABC;  // func_800A0ABC(actor)
-constexpr uint32_t fnSetDoorEntered = 0x8008B8F8; // func_8008B8F8(vs_Warp*): door used
+// --- Game addresses: USA values, looked up per release (release::at / addr;
+// [groups.warp] in configs/release_addresses.toml). A release where any did not
+// port keeps the warp off (never a USA address on another disc).
+struct Addrs {
+  uint32_t zone, zndCdFile, map, mpdCdFile, controlMode, transition, menuState;
+  uint32_t fnWarpToMap, fnWarpToZone, fnStopActor, fnSetDoorEntered;
+  bool ok = false;
+};
+const Addrs &addrs() {
+  static const Addrs a = [] {
+    namespace rel = ps1::release;
+    Addrs x{};
+    x.zone = rel::at("BATTLE", 0x800F1880);        // zoneContext.zndId
+    // zoneContext's fields sit at fixed offsets from zndId (no references of their own).
+    x.zndCdFile = x.zone ? x.zone + 0x20 : 0;      // zoneContext.zndCdFile (loading)
+    x.map = x.zone ? x.zone + 0x34 : 0;            // zoneContext.mapId
+    x.mpdCdFile = x.zone ? x.zone + 0x58 : 0;      // zoneContext.mpdCdFile (loading)
+    x.controlMode = rel::addr("vs.control_mode", 0x800F196C); // 1 = Ashley free to move
+    x.transition = rel::addr("load_turbo.gate_word", 0x800F1A48); // screenTransitionStep
+    x.menuState = rel::addr("vs.menu_state", 0x800F51C0); // vs_battle_menuState.currentMenu
+    x.fnWarpToMap = rel::at("BATTLE", 0x8007C4E0);
+    x.fnWarpToZone = rel::at("BATTLE", 0x8007C5C0);
+    x.fnStopActor = rel::at("BATTLE", 0x800A0ABC); // func_800A0ABC(actor)
+    x.fnSetDoorEntered = rel::at("BATTLE", 0x8008B8F8); // func_8008B8F8(vs_Warp*): door used
+    x.ok = x.zone && x.zndCdFile && x.map && x.mpdCdFile && x.controlMode && x.transition &&
+           x.menuState && x.fnWarpToMap && x.fnWarpToZone && x.fnStopActor && x.fnSetDoorEntered;
+    if (!x.ok)
+      fmt::print("[warp] some addresses did not port to {}: debug warp is off on this release\n",
+                 rel::current().serial);
+    return x;
+  }();
+  return a;
+}
 constexpr uint32_t kWarpRecord = 0x8000FF40;  // kernel area the HLE BIOS leaves unused
 constexpr int kSettleFrames = 30;             // idle field frames before a warp
 uint32_t g_dwell = 0;                         // PS1_WARP_DWELL: VBlanks per room
@@ -217,8 +239,10 @@ std::optional<vs::Door> findEntry(cdrom::VirtualFs *fs, int zone, int map, int *
 }
 
 bool fieldIdle(recomp_context *ctx) {
-  return rd32(ctx, kControlMode) == 1 && rd8(ctx, kMenuState) == 0x3F &&
-         rd8(ctx, kTransition) == 0 && rd32(ctx, kZndCdFile) == 0 && rd32(ctx, kMpdCdFile) == 0;
+  const Addrs &a = addrs();
+  return rd32(ctx, a.controlMode) == 1 && rd8(ctx, a.menuState) == 0x3F &&
+         rd8(ctx, a.transition) == 0 && rd32(ctx, a.zndCdFile) == 0 &&
+         rd32(ctx, a.mpdCdFile) == 0;
 }
 
 void startWarp(recomp_context *ctx, cdrom::VirtualFs *fs, const vs::WarpSpec &w, uint32_t now) {
@@ -261,19 +285,19 @@ void startWarp(recomp_context *ctx, cdrom::VirtualFs *fs, const vs::WarpSpec &w,
   }
   for (int i = 0; i < 12; ++i)
     wr8(ctx, kWarpRecord + i, d.raw[i]);
-  const int zone = static_cast<int>(rd32(ctx, kZone));
-  const int map = static_cast<int>(rd32(ctx, kMap));
+  const int zone = static_cast<int>(rd32(ctx, addrs().zone));
+  const int map = static_cast<int>(rd32(ctx, addrs().map));
   fmt::print("[warp] vsync={} from {}:{} ({}) to zone {} room {} ({}), tile {},{}{}\n", now, zone,
              map, nameOf(zone, map), w.zone, w.map, nameOf(w.zone, w.map), d.x, d.z,
              door ? fmt::format(" (the door from {}:{})", fromZone, fromMap) : std::string());
-  callGuest(ctx, w.zone == zone ? fnWarpToMap : fnWarpToZone, kWarpRecord, 0, 8);
-  callGuest(ctx, fnStopActor, 0);
+  callGuest(ctx, w.zone == zone ? addrs().fnWarpToMap : addrs().fnWarpToZone, kWarpRecord, 0, 8);
+  callGuest(ctx, addrs().fnStopActor, 0);
   // func_8008B8F8 looks the record's doorId up in the *current* room's scene
   // data (getDoorId), which is right only when the record is one of this
   // room's own doors; otherwise the warp routines' own NULL call stands
   // (no door entered), so no unrelated map door is marked as used.
   if (door && fromZone == zone && fromMap == map)
-    callGuest(ctx, fnSetDoorEntered, kWarpRecord);
+    callGuest(ctx, addrs().fnSetDoorEntered, kWarpRecord);
   g_inFlight = true;
   g_startedAt = now;
 }
@@ -293,6 +317,11 @@ void vs_warp_frame(recomp_context *ctx) {
   }
   if ((!g_list && g_queue.empty() && !g_inFlight && !g_shotPending) || !recomp_flag("debug"))
     return;
+  if (!addrs().ok) { // not ported to this release: drop the requests
+    g_queue.clear();
+    g_list = false;
+    return;
+  }
   ps1::cdrom::VirtualFs *fs = disc(ctx);
   if (!fs)
     return;
@@ -313,8 +342,8 @@ void vs_warp_frame(recomp_context *ctx) {
     return;
   }
   if (g_inFlight) {
-    const int zone = static_cast<int>(rd32(ctx, kZone));
-    const int map = static_cast<int>(rd32(ctx, kMap));
+    const int zone = static_cast<int>(rd32(ctx, addrs().zone));
+    const int map = static_cast<int>(rd32(ctx, addrs().map));
     g_inFlight = false;
     fmt::print("[warp] vsync={} arrived: zone {} room {} ({}), {} VBlanks\n", now, zone, map,
                nameOf(zone, map), now - g_startedAt);

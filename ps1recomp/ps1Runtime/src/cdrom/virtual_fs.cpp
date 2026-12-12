@@ -21,6 +21,7 @@ bool VirtualFs::loadDisc(const std::filesystem::path &imagePath) {
     return false;
   }
   image_ = std::move(img);
+  imagePath_ = imagePath;
   // An ECM image is still being indexed in the background: the track and
   // sector counts would make this wait for the whole file, so skip them.
   if (image_->resolved()) {

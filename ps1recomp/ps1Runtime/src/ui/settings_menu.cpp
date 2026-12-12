@@ -128,6 +128,8 @@ std::vector<Item> SettingsMenu::items() const {
   }
   case Category::Motion: {
     std::vector<Item> v = {Item::ClassicFramerate, Item::FrameCap, Item::Bfi, Item::BfiRatio, Item::BfiBoost};
+    if (ctx_.palDisc) // PAL discs only: run at 50 Hz like a PAL console
+      v.insert(v.begin() + 1, Item::Pal50);
     if (values_.bfi != 0) // the photosensitivity warning, while BFI is on
       v.push_back(Item::BfiWarning);
     return v;
@@ -292,6 +294,7 @@ Row SettingsMenu::row(Item it) const {
     break;
   }
   case Item::ClassicFramerate: onOff("settings.label.classic_framerate", v.classicFramerate); break;
+  case Item::Pal50: onOff("settings.label.pal_50hz", v.pal50); break;
   case Item::FrameCap: {
     const int i = indexOf(gpu::kFrameCaps, gpu::snapFrameCap(v.frameCap));
     const int cap = gpu::kFrameCaps[i];
@@ -472,6 +475,7 @@ void SettingsMenu::change(Item it, int d) {
   case Item::Cutscene43: v.cutscene43 = !right; break;
   case Item::TexturePack: break; // an Action row: Confirm opens the screen
   case Item::ClassicFramerate: v.classicFramerate = !right; break;
+  case Item::Pal50: v.pal50 = !right; break;
   case Item::FrameCap:
     v.frameCap = gpu::kFrameCaps[std::clamp(
         indexOf(gpu::kFrameCaps, gpu::snapFrameCap(v.frameCap)) + d, 0, gpu::kFrameCapCount - 1)];
@@ -597,6 +601,7 @@ std::string SettingsMenu::help(Item it) const {
   case Item::Cutscene43: return tr("settings.help.cutscene43");
   case Item::TexturePack: return tr("settings.help.texture_packs");
   case Item::ClassicFramerate: return tr("settings.help.classic_framerate");
+  case Item::Pal50: return tr("settings.help.pal_50hz");
   case Item::FrameCap: return tr("settings.help.frame_cap");
   case Item::Bfi: return tr("settings.help.bfi");
   case Item::BfiRatio: return tr("settings.help.bfi_ratio");

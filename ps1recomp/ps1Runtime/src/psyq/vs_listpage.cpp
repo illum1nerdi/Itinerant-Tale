@@ -15,6 +15,7 @@
 
 #include "runtime/cpu_context.h"
 #include "runtime/psyq/psyq_registry.h"
+#include "runtime/release.h"
 #include "runtime/psyq/vs_guest.h"
 
 #include <fmt/format.h>
@@ -22,33 +23,78 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <iterator>
 
 namespace ps1::psyq {
 namespace {
 using namespace guest;
 
-// MAINMENU (0x800F9800) list statics, USA.
-constexpr uint32_t kItemsListRow = 0x801023D0; // vs_mainMenu_itemsListRow (17: taking input)
-constexpr uint32_t kItemsText = 0x801023D4;    // itemsText: non-zero while a list is up
-constexpr uint32_t kSelectedRow = 0x801023D8;  // selectedRow (int): screen row of the cursor
-constexpr uint32_t kRowInfo = 0x801023DD;      // subMenuRowInfo: rows hidden at the top
-constexpr uint32_t kPage = 0x801023DE;         // subMenuPage: first list row on screen
-constexpr uint32_t kRowX = 0x801023DF;         // menuRowYOffset (an x offset in fact)
-constexpr uint32_t kRowCount = 0x801023E0;     // subMenuRowCount (u16)
-constexpr uint32_t fnInitItemRow = 0x801008F0; // initItemRow(row, x): sets up one row
-constexpr uint32_t fnGetMenuItem = 0x800C8E48; // BATTLE vs_battle_getMenuItem
-constexpr uint32_t fnPlayChangeSfx = 0x800C02F8;
-constexpr uint32_t fnPlayInvalidSfx = 0x800C02E0;
-constexpr uint32_t kButtonsPressed = 0x8005E1D0; // vs_main_buttonsPressed.all
-constexpr uint32_t kButtonRepeat = 0x8005DFDC;   // vs_main_buttonRepeat
+// MAINMENU (0x800F9800) list statics (USA values).
+uint32_t kItemsListRow = 0x801023D0; // vs_mainMenu_itemsListRow (17: taking input)
+uint32_t kItemsText = 0x801023D4;    // itemsText: non-zero while a list is up
+uint32_t kSelectedRow = 0x801023D8;  // selectedRow (int): screen row of the cursor
+uint32_t kRowInfo = 0x801023DD;      // subMenuRowInfo: rows hidden at the top
+uint32_t kPage = 0x801023DE;         // subMenuPage: first list row on screen
+uint32_t kRowX = 0x801023DF;         // menuRowYOffset (an x offset in fact)
+uint32_t kRowCount = 0x801023E0;     // subMenuRowCount (u16)
+uint32_t fnInitItemRow = 0x801008F0; // initItemRow(row, x): sets up one row
+uint32_t fnGetMenuItem = 0x800C8E48; // BATTLE vs_battle_getMenuItem
+uint32_t fnPlayChangeSfx = 0x800C02F8;
+uint32_t fnPlayInvalidSfx = 0x800C02E0;
+uint32_t kButtonsPressed = 0x8005E1D0; // vs_main_buttonsPressed.all
+uint32_t kButtonRepeat = 0x8005DFDC;   // vs_main_buttonRepeat
 constexpr uint32_t PADL2 = 1 << 0, PADR2 = 1 << 1;
 // vs_MenuItem fields.
 constexpr uint32_t kItemGradient = 4, kItemScrollable = 5, kItemSelected = 6;
 constexpr uint8_t kScrollDown = 2;
 
+// Per-release addresses: the variables above hold the USA values; on another
+// release each comes from [groups.chest] of configs/release_addresses.toml.
+// If one didn't port, the hook does nothing there (never a USA address on
+// another disc).
+struct Bind {
+  uint32_t *var;
+  const char *module;
+};
+const Bind kBinds[] = {
+    {&kItemsListRow, "MAINMENU"},
+    {&kItemsText, "MAINMENU"},
+    {&kSelectedRow, "MAINMENU"},
+    {&kRowInfo, "MAINMENU"},
+    {&kPage, "MAINMENU"},
+    {&kRowX, "MAINMENU"},
+    {&kRowCount, "MAINMENU"},
+    {&fnInitItemRow, "MAINMENU"},
+    {&fnGetMenuItem, "BATTLE"},
+    {&fnPlayChangeSfx, "BATTLE"},
+    {&fnPlayInvalidSfx, "BATTLE"},
+    {&kButtonsPressed, "BOOT"},
+    {&kButtonRepeat, "BOOT"},
+};
+
+bool ready() {
+  static const bool ok = [] {
+    if (release::isBase())
+      return true;
+    uint32_t out[std::size(kBinds)];
+    for (size_t i = 0; i < std::size(kBinds); ++i) {
+      out[i] = release::at(kBinds[i].module, *kBinds[i].var);
+      if (!out[i]) {
+        fmt::print(stderr, "[list] paging off on {}: {} 0x{:08X} did not port\n",
+                   release::current().serial, kBinds[i].module, *kBinds[i].var);
+        return false;
+      }
+    }
+    for (size_t i = 0; i < std::size(kBinds); ++i)
+      *kBinds[i].var = out[i];
+    return true;
+  }();
+  return ok;
+}
+
 // The hook on vs_mainMenu_renderItemsList (MAINMENU 0x80100A5C).
 void hook_list_page(recomp_context *ctx) {
-  if (!recomp_flag("listpaging") || rd8(ctx, kItemsListRow) != 17 || rd32(ctx, kItemsText) == 0)
+  if (!recomp_flag("listpaging") || !ready() || rd8(ctx, kItemsListRow) != 17 || rd32(ctx, kItemsText) == 0)
     return;
   const uint32_t repeat = rd32(ctx, kButtonRepeat) & (PADL2 | PADR2);
   if (repeat != PADL2 && repeat != PADR2)

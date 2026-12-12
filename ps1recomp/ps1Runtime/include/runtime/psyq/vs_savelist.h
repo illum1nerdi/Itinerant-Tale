@@ -25,4 +25,8 @@ int mounted();
 /// `file` (1..5) on `c`; false if it is missing or bad (vs_chest.cpp).
 bool readSaveInfo(const input::MemoryCard &c, int file, uint8_t out[0x80]);
 
+/// on() and every address the list needs ported on this release (always on
+/// the base release): the list is really running, so card files 1..10 are in use.
+bool active();
+
 } // namespace ps1::psyq::savelist

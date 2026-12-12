@@ -45,6 +45,7 @@
 #include "runtime/psyq/psyq_registry.h"
 #include "runtime/state_io.h"
 #include "runtime/psyq/psyq_state.h"
+#include "runtime/release.h"
 #include "runtime/psyq/vs_guest.h"
 
 #include <fmt/format.h>
@@ -66,18 +67,69 @@ namespace {
 using namespace guest;
 namespace vs = ps1::debug::vs;
 
-// --- Game addresses (USA). --------------------------------------------------
-constexpr uint32_t kZone = 0x800F1880;        // zoneContext.zndId
-constexpr uint32_t kZndCdFile = 0x800F18A0;   // zoneContext.zndCdFile (loading)
-constexpr uint32_t kMap = 0x800F18B4;         // zoneContext.mapId
-constexpr uint32_t kMpdCdFile = 0x800F18D8;   // zoneContext.mpdCdFile (loading)
-constexpr uint32_t kControlMode = 0x800F196C; // D_800F196C: 1 = Ashley free to move
-constexpr uint32_t kTransition = 0x800F1A48;  // vs_battle_screenTransitionStep
-constexpr uint32_t kMenuState = 0x800F51C0;   // vs_battle_menuState.currentMenu
-constexpr uint32_t kSettings = 0x80060020;    // vs_main_settings
-constexpr uint32_t fnRenderText = 0x800C6828; // BATTLE vs_battle_renderTextRaw
-constexpr uint32_t kGlyphWidths = 0x800EB7B4; // BATTLE D_800EB7B4: 4-bit widths from ' '
-constexpr uint32_t kMapHideUi = 0x80108D94;   // MENU5 hideUi: Select hid the map's panels
+// --- Game addresses. ----------------------------------------------------------
+// USA values until resolveAddrs() maps them to the running release
+// (configs/release_addresses.toml [groups.forest_map]); on a release where one
+// didn't port, g_addrsOk stays false and every hook does nothing.
+uint32_t kZone = 0x800F1880;        // zoneContext.zndId
+uint32_t kZndCdFile = 0x800F18A0;   // zoneContext.zndCdFile (loading)
+uint32_t kMap = 0x800F18B4;         // zoneContext.mapId
+uint32_t kMpdCdFile = 0x800F18D8;   // zoneContext.mpdCdFile (loading)
+uint32_t kControlMode = 0x800F196C; // D_800F196C: 1 = Ashley free to move
+uint32_t kTransition = 0x800F1A48;  // vs_battle_screenTransitionStep
+uint32_t kMenuState = 0x800F51C0;   // vs_battle_menuState.currentMenu
+uint32_t kSettings = 0x80060020;    // vs_main_settings
+uint32_t fnRenderText = 0x800C6828; // BATTLE vs_battle_renderTextRaw
+uint32_t kGlyphWidths = 0x800EB7B4; // BATTLE D_800EB7B4: 4-bit widths from ' '
+uint32_t kMapHideUi = 0x80108D94;   // MENU5 hideUi: Select hid the map's panels
+bool g_addrsOk = true;
+bool g_addrsResolved = false;
+
+// True when the feature may run on this release. The labels are drawn with
+// ASCII codes, which the Japanese disc's font doesn't use, so they stay off
+// there.
+bool addrsReady() {
+  if (g_addrsResolved)
+    return g_addrsOk;
+  g_addrsResolved = true;
+  namespace rel = ps1::release;
+  if (rel::isBase())
+    return g_addrsOk;
+  g_addrsOk = false;
+  if (rel::current().language == "ja") {
+    fmt::print("[forest] map labels are off on the Japanese release (text codes differ)\n");
+    return false;
+  }
+  if (!rel::allPorted("BATTLE", {0x800F1880, 0x800F18A8, 0x800F18B0, 0x800F18E0, 0x800F196C,
+                                 0x800F1A48, 0x800F51C0, 0x800EB7B4, 0x80060020, 0x80060028,
+                                 0x800C6828}) ||
+      !rel::allPorted("MENU5", {0x80108D94})) {
+    fmt::print("[forest] some addresses didn't port to {}: map labels off\n",
+               rel::current().serial);
+    return false;
+  }
+  const uint32_t z = rel::at("BATTLE", 0x800F1880), s = rel::at("BATTLE", 0x80060020);
+  // The members stand in for ones the code never names: the struct must keep its shape.
+  if (rel::at("BATTLE", 0x800F18A8) - z != 0x28 || rel::at("BATTLE", 0x800F18B0) - z != 0x30 ||
+      rel::at("BATTLE", 0x800F18E0) - z != 0x60 || rel::at("BATTLE", 0x80060028) - s != 8) {
+    fmt::print("[forest] zone/settings structs moved apart on {}: map labels off\n",
+               rel::current().serial);
+    return false;
+  }
+  kZone = z;
+  kZndCdFile = z + 0x20;
+  kMap = z + 0x34;
+  kMpdCdFile = z + 0x58;
+  kControlMode = rel::at("BATTLE", 0x800F196C);
+  kTransition = rel::at("BATTLE", 0x800F1A48);
+  kMenuState = rel::at("BATTLE", 0x800F51C0);
+  kSettings = s;
+  fnRenderText = rel::at("BATTLE", 0x800C6828);
+  kGlyphWidths = rel::at("BATTLE", 0x800EB7B4);
+  kMapHideUi = rel::at("MENU5", 0x80108D94);
+  g_addrsOk = true;
+  return true;
+}
 
 constexpr int kZoneWest = 40, kZoneEast = 41; // Snowfly Forest, Snowfly Forest East
 bool forestZone(int zone) { return zone == kZoneWest || zone == kZoneEast; }
@@ -618,6 +670,8 @@ bool spreadScene(recomp_context *ctx, uint32_t scene, int factor) {
 // just loaded. A forest scene is spread and scaled here; the game's own
 // scaling then runs with factor 1.
 void hook_map_spread(recomp_context *ctx) {
+  if (!addrsReady())
+    return;
   const int factor = static_cast<int>(ctx->r[5]);
   if (recomp_flag("forestmap") && (ctx->r[4] & 0x1FFFFF) != 0 && factor >= 1 && factor <= 16 &&
       spreadScene(ctx, ctx->r[4], factor))
@@ -627,14 +681,17 @@ void hook_map_spread(recomp_context *ctx) {
 uint32_t g_mapScene = 0; // renderMap's scene this frame
 
 // MENU5 renderMap(scene) entry: remember the scene drawn.
-void hook_map_scene(recomp_context *ctx) { g_mapScene = ctx->r[4]; }
+void hook_map_scene(recomp_context *ctx) {
+  if (addrsReady())
+    g_mapScene = ctx->r[4];
+}
 
 // MENU5 renderMapLabels entry: renderMap has drawn the visited rooms with the
 // GTE state still set for them; label their exits.
 void hook_map_labels(recomp_context *ctx) {
   const uint32_t scene = g_mapScene;
   g_mapScene = 0;
-  if (!recomp_flag("forestmap") || (scene & 0x1FFFFF) == 0)
+  if (!addrsReady() || !recomp_flag("forestmap") || (scene & 0x1FFFFF) == 0)
     return;
   const uint32_t count = rd32(ctx, scene);
   if (count == 0 || count > 256 || !forestZone(sceneRoom(ctx, scene, 0).id.zone))
@@ -660,7 +717,7 @@ void hook_map_labels(recomp_context *ctx) {
 // scene (rooms[0] is the current room) with this rotation, translation
 // (0, 0, 256) and screen offset. Label the current room's exits.
 void hook_minimap(recomp_context *ctx) {
-  if (!recomp_flag("forestmap"))
+  if (!addrsReady() || !recomp_flag("forestmap"))
     return;
   const uint32_t scene = ctx->r[4];
   if ((scene & 0x1FFFFF) == 0 || rd32(ctx, scene) == 0)
@@ -687,6 +744,8 @@ using namespace ps1::psyq;
 
 // Per field frame (BATTLE's frame swap; called by vs_chest.cpp's hook).
 void vs_forest_frame(recomp_context *ctx) {
+  if (!addrsReady())
+    return;
   const uint32_t now = psyq_state().vsyncCounter.load(std::memory_order_relaxed);
   syncIdentity(ctx, now);
   if (rd8(ctx, kMenuState) == 0x3F)
@@ -720,6 +779,8 @@ void vs_forest_frame(recomp_context *ctx) {
 // packageGameSaveData (MENU7) is building a save: the next identity change
 // is that save, which carries the record.
 void vs_forest_on_save(recomp_context *ctx) {
+  if (!addrsReady())
+    return;
   const Identity cur = readIdentity(ctx);
   if (!g_pending)
     g_pendingFrom = cur;

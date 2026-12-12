@@ -19,6 +19,7 @@ serial = "SLES-02754"
 [addresses]
 "vs.menu_state" = "0x800F51B8"
 "load_turbo.busy_word" = 0x800509D8
+"MENU7:0x80106E70" = "0x80106E80"
 [[entry_hooks]]
 name = "rel_test_ported"
 address = "0x80043940"
@@ -62,6 +63,36 @@ TEST_F(ReleaseTest, TableAddressesAndHooks) {
   EXPECT_EQ(ps1::release::addr("vs.control_mode", 0x800F196C), 0u); // not ported
   EXPECT_TRUE(ps1::release::hookAllowed("rel_test_ported"));
   EXPECT_FALSE(ps1::release::hookAllowed("vs_chest_menu"));
+}
+
+TEST_F(ReleaseTest, ScriptMarkersFollowTheRelease) {
+  EXPECT_EQ(ps1::release::scriptAddr(0x800F51C0), 0x800F51C0u); // base: unchanged
+  std::string err;
+  ps1::release::select("SLES-02754", "does-not-exist", err);
+  ASSERT_TRUE(ps1::release::loadTable("SLES-02754", kTable, err)) << err;
+  const char *unported = nullptr;
+  EXPECT_EQ(ps1::release::scriptAddr(0x800F51C0, &unported), 0x800F51B8u);
+  EXPECT_EQ(unported, nullptr);
+  EXPECT_EQ(ps1::release::scriptAddr(0x80000000, &unported), 0x80000000u); // no marker
+  EXPECT_EQ(unported, nullptr);
+  // vs.control_mode isn't in kTable: left as is, and named
+  EXPECT_EQ(ps1::release::scriptAddr(0x800F196C, &unported), 0x800F196Cu);
+  EXPECT_STREQ(unported, "vs.control_mode");
+}
+
+TEST_F(ReleaseTest, GroupAddressesByModule) {
+  EXPECT_EQ(ps1::release::at("MENU7", 0x80106E70), 0x80106E70u); // base
+  EXPECT_TRUE(ps1::release::allPorted("MENU7", {0x80106E70, 0x80107E98}));
+  std::string err;
+  ps1::release::select("SLES-02754", "does-not-exist", err);
+  ASSERT_TRUE(ps1::release::loadTable("SLES-02754", kTable, err)) << err;
+  EXPECT_EQ(ps1::release::at("MENU7", 0x80106E70), 0x80106E80u);
+  EXPECT_EQ(ps1::release::at("TITLE", 0x80106E70), 0u); // another module
+  EXPECT_EQ(ps1::release::at("MENU7", 0x80107E98), 0u); // not ported
+  EXPECT_TRUE(ps1::release::allPorted("MENU7", {0x80106E70}));
+  EXPECT_FALSE(ps1::release::allPorted("MENU7", {0x80106E70, 0x80107E98}));
+  EXPECT_EQ(ps1::release::port(0x80106E70), 0x80106E80u); // any module
+  EXPECT_EQ(ps1::release::port(0x80107E98), 0u);
 }
 
 TEST_F(ReleaseTest, TableForAnotherSerialIsRefused) {

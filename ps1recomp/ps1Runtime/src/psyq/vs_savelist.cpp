@@ -25,12 +25,14 @@
 #include "runtime/psyq/vs_savelist.h"
 
 #include "runtime/psyq/psyq_registry.h"
+#include "runtime/release.h"
 #include "runtime/state_io.h"
 #include "runtime/psyq/psyq_state.h"
 #include "runtime/psyq/vs_guest.h"
 
 #include <fmt/format.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -39,29 +41,66 @@ namespace ps1::psyq {
 namespace {
 using namespace guest;
 
-constexpr uint32_t kButtonsPressed = 0x8005E1D0; // vs_main_buttonsPressed.all
-constexpr uint32_t kButtonRepeat = 0x8005DFDC;   // vs_main_buttonRepeat
 constexpr uint32_t PADL1 = 1 << 2, PADR1 = 1 << 3, PADRdown = 1 << 6;
 constexpr uint32_t PADLup = 1 << 12, PADLdown = 1 << 14;
 constexpr uint32_t kElemSize = 0x34; // vs_FileMenuElements
 constexpr uint32_t kInfoSize = 0x80; // vs_SaveInfoFrame
 
+// One overlay's addresses (USA values; resolved per release, see resolve()).
 struct Overlay {
-  uint32_t selectSave, selectLoad, initSaveFileInfo, drawSprt;
-  uint32_t saveSlotInfo, elements, cursorXy;
+  uint32_t selectSave, selectLoad, initSaveFileInfo; // code
+  uint32_t saveSlotInfo, elements, cursorXy;         // data
   uint32_t saveMenuState, loadMenuState;
   uint32_t saveFilesState, saveFilesPage, saveFilesSlot;
   uint32_t loadFilesState, loadFilesPage, loadFilesSlot;
-  uint32_t drawInteger;
+  bool ok = false; // every address ported on this release
 };
-constexpr Overlay kMenu7{0x80106E70, 0x80107E98, 0x80103134, 0x801046C0, 0x8010AE40,
-                         0x8010AE50, 0x8010B0A0, 0x8010AAEB, 0x8010AB00, 0x8010AAE4,
-                         0x8010AAE6, 0x8010AAE7, 0x8010AAF8, 0x8010AAFA, 0x8010AAFB,
-                         0x801047A8};
-constexpr Overlay kTitle{0x8006DC14, 0x8006C778, 0x800691D4, 0x8006A778, 0x800DEB08,
-                         0x800DEB18, 0x800DED68, 0x800DC923, 0x800DC8E0, 0x800DC91C,
-                         0x800DC91E, 0x800DC91F, 0x800DC8D8, 0x800DC8DA, 0x800DC8DB,
-                         0x8006A860};
+constexpr Overlay kMenu7Usa{0x80106E70, 0x80107E98, 0x80103134, 0x8010AE40, 0x8010AE50,
+                            0x8010B0A0, 0x8010AAEB, 0x8010AB00, 0x8010AAE4, 0x8010AAE6,
+                            0x8010AAE7, 0x8010AAF8, 0x8010AAFA, 0x8010AAFB};
+constexpr Overlay kTitleUsa{0x8006DC14, 0x8006C778, 0x800691D4, 0x800DEB08, 0x800DEB18,
+                            0x800DED68, 0x800DC923, 0x800DC8E0, 0x800DC91C, 0x800DC91E,
+                            0x800DC91F, 0x800DC8D8, 0x800DC8DA, 0x800DC8DB};
+
+// The overlay's addresses on the running release (configs/release_addresses.toml
+// [groups.savelist]); ok is false, and every hook then does nothing, when any
+// of them didn't port. On the base release they are the USA values.
+Overlay resolve(const char *module, Overlay o) {
+  uint32_t *f = &o.selectSave;
+  const int n = static_cast<int>(offsetof(Overlay, ok) / sizeof(uint32_t));
+  bool ok = true;
+  for (int i = 0; i < n; ++i) {
+    f[i] = ps1::release::at(module, f[i]);
+    ok = ok && f[i] != 0;
+  }
+  o.ok = ok;
+  return o;
+}
+
+struct Shared {
+  uint32_t buttonsPressed, buttonRepeat;
+  bool ok;
+};
+const Shared &shared() {
+  static const Shared s = [] {
+    Shared r{ps1::release::at("BOOT", 0x8005E1D0), // vs_main_buttonsPressed.all
+             ps1::release::at("BOOT", 0x8005DFDC), // vs_main_buttonRepeat
+             false};
+    r.ok = r.buttonsPressed && r.buttonRepeat;
+    return r;
+  }();
+  return s;
+}
+const Overlay &menu7() {
+  static const Overlay o = resolve("MENU7", kMenu7Usa);
+  return o;
+}
+const Overlay &title() {
+  static const Overlay o = resolve("TITLE", kTitleUsa);
+  return o;
+}
+#define kButtonsPressed (shared().buttonsPressed)
+#define kButtonRepeat (shared().buttonRepeat)
 
 std::string g_cardDir = "memcards";
 int g_mounted = 0;
@@ -123,8 +162,27 @@ void renameHeader(recomp_context *ctx, const Overlay &ov) {
   int cut = end;
   while (cut > 0 && rd8(ctx, text + cut - 1) != 0x8F)
     --cut;
-  if (cut == 0)
+  if (cut == 0) {
+    // The Japanese disc's header ends "<digit> 00" ("slot N" in its own
+    // glyphs, no 0x8F space): swap the trailing number for the card's, a
+    // digit then a zero byte per place.
+    if (ps1::release::current().id != "jp" || end < 4 || end > 28 || rd8(ctx, text + end - 1) != 0 ||
+        rd8(ctx, text + end - 2) > 9)
+      return;
+    int at = end;
+    while (at >= 4 && rd8(ctx, text + at - 1) == 0 && rd8(ctx, text + at - 2) <= 9)
+      at -= 2;
+    const int card = g_mounted + 1;
+    int i = at;
+    if (card >= 10) {
+      wr8(ctx, text + i++, card / 10);
+      wr8(ctx, text + i++, 0);
+    }
+    wr8(ctx, text + i++, card % 10);
+    wr8(ctx, text + i++, 0);
+    wr8(ctx, text + i, 0xFF);
     return;
+  }
   // Drop "slot " (glyphs s l o t) once; a renamed header has none.
   static constexpr uint8_t kSlot[] = {0x36, 0x2F, 0x32, 0x37, 0x8F};
   if (cut >= 5) {
@@ -163,7 +221,7 @@ void leaveMenu(recomp_context *ctx, uint32_t statePtr, uint8_t inputState) {
 
 // showSaveMenu: 3 initSlot1, 5 waitForSlotAnimation, 6 handleInput, 7 selectCard.
 void saveMenu(recomp_context *ctx, const Overlay &ov) {
-  if (!savelist::on())
+  if (!ov.ok || !shared().ok || !savelist::on())
     return;
   if (ctx->r[4] != 0) {
     g_inList = false;
@@ -181,7 +239,7 @@ void saveMenu(recomp_context *ctx, const Overlay &ov) {
 
 // loadFileMenu: 1 displaySlot1, 3 waitForSlotAnimation, 4 handleInput, 5 slotSelected.
 void loadMenu(recomp_context *ctx, const Overlay &ov) {
-  if (!savelist::on())
+  if (!ov.ok || !shared().ok || !savelist::on())
     return;
   if (ctx->r[4] != 0) {
     g_inList = false;
@@ -199,7 +257,7 @@ void loadMenu(recomp_context *ctx, const Overlay &ov) {
 
 // The file list's input state (1 in both): page to the previous/next card.
 void filesMenu(recomp_context *ctx, const Overlay &ov, bool save) {
-  if (!savelist::on() || !listActive() || ctx->r[4] != 0)
+  if (!ov.ok || !shared().ok || !savelist::on() || !listActive() || ctx->r[4] != 0)
     return;
   const uint32_t stPtr = save ? ov.saveFilesState : ov.loadFilesState;
   const uint32_t pagePtr = save ? ov.saveFilesPage : ov.loadFilesPage;
@@ -257,8 +315,8 @@ void filesMenu(recomp_context *ctx, const Overlay &ov, bool save) {
 // drawInteger(xy, value, placeDivisor): the file number of a list row is
 // drawn at x 55 with divisor 10 (drawFileMenuElement). a1 becomes the global slot number
 // (card-1)*5 + n: rows read NO.01..NO.50 in the game's own digits.
-void drawInteger(recomp_context *ctx, const Overlay &) {
-  if (!savelist::on() || !listActive())
+void drawInteger(recomp_context *ctx, const Overlay &ov) {
+  if (!ov.ok || !shared().ok || !savelist::on() || !listActive())
     return;
   const uint32_t xy = ctx->r[4], value = ctx->r[5];
   if (ctx->r[6] != 10 || (xy & 0xFFFF) != 55 || value < 1 || value > 5)
@@ -271,26 +329,28 @@ void drawInteger(recomp_context *ctx, const Overlay &) {
 // both ports. Mount the card with the newest save on port 1 first, so a save
 // on any of the 10 card files counts.
 void hook_exists_ti(recomp_context *c) {
-  if (savelist::on())
+  if (title().ok && savelist::on())
     savelist::mount(c->mem->input(), newestCard(c));
 }
 
-void hook_save_m7(recomp_context *c) { saveMenu(c, kMenu7); }
-void hook_save_ti(recomp_context *c) { saveMenu(c, kTitle); }
-void hook_load_m7(recomp_context *c) { loadMenu(c, kMenu7); }
-void hook_load_ti(recomp_context *c) { loadMenu(c, kTitle); }
-void hook_sfiles_m7(recomp_context *c) { filesMenu(c, kMenu7, true); }
-void hook_sfiles_ti(recomp_context *c) { filesMenu(c, kTitle, true); }
-void hook_lfiles_m7(recomp_context *c) { filesMenu(c, kMenu7, false); }
-void hook_lfiles_ti(recomp_context *c) { filesMenu(c, kTitle, false); }
-void hook_int_m7(recomp_context *c) { drawInteger(c, kMenu7); }
-void hook_int_ti(recomp_context *c) { drawInteger(c, kTitle); }
+void hook_save_m7(recomp_context *c) { saveMenu(c, menu7()); }
+void hook_save_ti(recomp_context *c) { saveMenu(c, title()); }
+void hook_load_m7(recomp_context *c) { loadMenu(c, menu7()); }
+void hook_load_ti(recomp_context *c) { loadMenu(c, title()); }
+void hook_sfiles_m7(recomp_context *c) { filesMenu(c, menu7(), true); }
+void hook_sfiles_ti(recomp_context *c) { filesMenu(c, title(), true); }
+void hook_lfiles_m7(recomp_context *c) { filesMenu(c, menu7(), false); }
+void hook_lfiles_ti(recomp_context *c) { filesMenu(c, title(), false); }
+void hook_int_m7(recomp_context *c) { drawInteger(c, menu7()); }
+void hook_int_ti(recomp_context *c) { drawInteger(c, title()); }
 
 } // namespace
 
 bool savelist::on() { return recomp_flag("savelist"); }
 
 int savelist::mounted() { return g_mounted; }
+
+bool savelist::active() { return on() && menu7().ok && title().ok && shared().ok; }
 
 input::MemoryCard *savelist::mount(input::InputController *in, int index) {
   if (!in || index < 0 || index >= kCards)

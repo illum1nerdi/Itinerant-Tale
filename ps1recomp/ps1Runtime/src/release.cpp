@@ -5,6 +5,7 @@
 #include <fmt/format.h>
 #include <toml.hpp>
 
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -127,6 +128,81 @@ uint32_t addr(const char *name, uint32_t usAddr) {
     return usAddr;
   auto it = g_addrs.find(name);
   return it == g_addrs.end() ? 0u : it->second;
+}
+
+uint32_t at(const char *module, uint32_t usAddr) {
+  if (g_info.base)
+    return usAddr;
+  char key[48];
+  std::snprintf(key, sizeof key, "%s:0x%08X", module, static_cast<unsigned>(usAddr));
+  auto it = g_addrs.find(key);
+  return it == g_addrs.end() ? 0u : it->second;
+}
+
+uint32_t port(uint32_t usAddr) {
+  if (g_info.base)
+    return usAddr;
+  char suffix[16];
+  std::snprintf(suffix, sizeof suffix, ":0x%08X", static_cast<unsigned>(usAddr));
+  for (const auto &[k, v] : g_addrs)
+    if (k.size() > 11 && k.compare(k.size() - 11, 11, suffix) == 0)
+      return v;
+  return 0;
+}
+
+bool allPorted(const char *module, std::initializer_list<uint32_t> usAddrs) {
+  for (const uint32_t a : usAddrs)
+    if (!at(module, a))
+      return false;
+  return true;
+}
+
+uint32_t scriptAddr(uint32_t usAddr, const char **unported) {
+  struct Marker {
+    const char *name;
+    uint32_t us;
+  };
+  static constexpr Marker kMarkers[] = {
+      {"vs.menu_state", 0x800F51C0},     {"vs.control_mode", 0x800F196C},
+      {"vs.submenu_cursor", 0x800F4E70}, {"vs.zone_id", 0x800F1880},
+      {"vs.arts_learned", 0x80060040},
+  };
+  if (unported)
+    *unported = nullptr;
+  // Struct members the game never addresses on their own: a ported base
+  // plus the member's offset (the layouts match across releases).
+  struct Member {
+    uint32_t us, base;
+    const char *name;
+  };
+  static constexpr Member kMembers[] = {
+      {0x800F18B4, 0x800F1880, "zoneContext.mapId"},
+      {0x8006002A, 0x80060020, "vs_main_settings.monoSound"},
+      {0x8006002B, 0x80060020, "vs_main_settings.vibrationOn"},
+      {0x80061064, 0x80060168, "vs_main_inventory.misc[63].id"},
+  };
+  if (g_info.base)
+    return usAddr;
+  for (const auto &m : kMarkers)
+    if (m.us == usAddr) {
+      if (const uint32_t a = addr(m.name, m.us))
+        return a;
+      if (unported)
+        *unported = m.name;
+      return usAddr;
+    }
+  for (const auto &m : kMembers)
+    if (m.us == usAddr) {
+      if (const uint32_t b = port(m.base))
+        return b + (m.us - m.base);
+      if (unported)
+        *unported = m.name;
+      return usAddr;
+    }
+  // Any other address a [groups] table ported ([groups.script_markers]).
+  if (const uint32_t a = port(usAddr))
+    return a;
+  return usAddr;
 }
 
 bool hookAllowed(const std::string &name) { return g_info.base || g_hooks.count(name) != 0; }

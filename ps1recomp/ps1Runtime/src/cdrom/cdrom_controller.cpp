@@ -324,6 +324,7 @@ void CdromController::loadDataFifo() {
   fifoLoaded_ = true;
   fifoLba_ = currentLba_ - 1;
   sectorReady_ = false;
+  locPSinceAnnounce_ = false;
   ++sectorsTaken_;
 }
 
@@ -430,8 +431,9 @@ void CdromController::tick(uint32_t cycles, uint32_t wallCycles) {
       // At most one sector time per tick: a single long slice (up to six
       // frames) must not expire the hold before the game had a chance to run.
       holdCycles_ += std::min(wallCycles, realCyclesPerSector_);
-      if (holdCycles_ < realCyclesPerSector_ * 4)
+      if (holdCycles_ < realCyclesPerSector_ * 4 && !locPSinceAnnounce_)
         return;
+      locPSinceAnnounce_ = false;
       CDROM_LOG("[CDROM] overrun: lba {} never read, dropped\n", currentLba_ - 1);
       sectorReady_ = false;
       ++overrunDrops_;
@@ -489,6 +491,7 @@ void CdromController::tick(uint32_t cycles, uint32_t wallCycles) {
       if (vfs_) {
         auto sector = vfs_->readSector(currentLba_);
         ++sectorsRead_;
+        lastReadLba_ = currentLba_; // the sector under the head (GetlocP)
         // XA-ADPCM mode (bit 6): a Mode 2 real-time audio sector (submode
         // RT 0x40 + audio 0x04) that passes the filter goes to the XA
         // decoder, never to the data FIFO, and raises no INT1. With the
@@ -508,6 +511,7 @@ void CdromController::tick(uint32_t cycles, uint32_t wallCycles) {
           std::memcpy(sectorBuffer_.data(), sector->raw,
                       std::min<size_t>(SECTOR_SIZE_RAW, 2352));
           sectorReady_ = true;
+          locPSinceAnnounce_ = false;
           ++sectorsDelivered_;
 
           // Determine data size based on mode
@@ -560,6 +564,7 @@ void CdromController::passSectors(int64_t cycles) {
       continue;
     auto sector = vfs_->readSector(currentLba_);
     ++sectorsRead_;
+    lastReadLba_ = currentLba_;
     if (sector && isAdpcmSector(sector->raw)) {
       if (currentLba_ >= xaAheadLba_)
         playXaSector(sector->raw);
@@ -802,6 +807,7 @@ void CdromController::startRead(bool streaming) {
   ++readsStarted_;
   streaming_ = streaming; // before applySectorPeriod: streams keep real time
   currentLba_ = seekTarget_;
+  lastReadLba_ = UINT32_MAX;
   // A new read discards the drive's buffered sector. The data FIFO is only
   // reset by the request register, so a handler can still DMA the rest of
   // the current sector after queueing the next read.
@@ -966,8 +972,30 @@ void CdromController::cmdGetLocL() {
 }
 
 void CdromController::cmdGetLocP() {
+  uint32_t lba = currentLba_;
+  if (!libcryptSectors_.empty()) {
+    // LibCrypt: while reading, Q is the sector last read. A modified sector's
+    // Q has a bad CRC, which the drive drops, so it keeps reporting the last
+    // good position (psx-spx "CDROM Protection - LibCrypt").
+    if (state_ == CdromState::ReadingData && lastReadLba_ != UINT32_MAX)
+      lba = lastReadLba_;
+    while (lba > 0 && libcryptSectors_.count(lba))
+      --lba;
+    // The check reads with ReadS and asks GetlocP at each sector's INT1, but
+    // never fetches the data. A real drive turns on regardless; here the
+    // overrun hold would keep the unfetched sector for 4 sector times of host
+    // time (~53 ms at 1x, so ~8 s per check, and far longer in guest time at
+    // a faster game speed). A position read while the announced sector waits
+    // ends its hold at the next tick, through the normal overrun path; a game
+    // that fetches the sector before acknowledging INT1 still gets it.
+    if (state_ == CdromState::ReadingData && sectorReady_)
+      locPSinceAnnounce_ = true;
+  }
   uint8_t m, s, f;
-  lbaToMsf(currentLba_ + 150, m, s, f);
+  lbaToMsf(lba + 150, m, s, f);
+  if (s_cdTrace && !libcryptSectors_.empty())
+    fmt::print("[CDTRACE] GetlocP lba={} (head {}, last read {})\n", lba, currentLba_,
+               int64_t(lastReadLba_ == UINT32_MAX ? -1 : int64_t(lastReadLba_)));
   pushResponse(INT_ACKNOWLEDGE, {0x01, 0x01, toBcd(m), toBcd(s), toBcd(f),
                                  toBcd(m), toBcd(s), toBcd(f)});
 }
@@ -1016,8 +1044,10 @@ void CdromController::cmdGetID() {
   // 20,00,53,43,45,49 = "  SCEI"
   hasSecondaryResponse_ = true;
   secondaryResponseDelay_ = 20000;    // Arbitrary mechanical delay
-  secondaryInterrupt_ = INT_DATA_END; // INT5
-  secondaryData_ = {0x02, 0x00, 0x20, 0x00, 0x53, 0x43, 0x45, 0x49};
+  // A licensed disc completes with INT2 (INT5 is for no disc / unlicensed,
+  // psx-spx "GetID"); the PAL discs' LibCrypt check waits for that INT2.
+  secondaryInterrupt_ = INT_COMPLETE; // INT2
+  secondaryData_ = {0x02, 0x00, 0x20, 0x00, 0x53, 0x43, 0x45, uint8_t(regionLetter_)};
 }
 
 // Save states

@@ -53,7 +53,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CONFIG = os.path.join(REPO, "configs", "regress.toml")
 FIXTURES = os.path.join(REPO, "game_assets", "test_fixtures")
 # What the card holds after a save: the directory entry of VS's save file.
-SAVE_MARK = b"BASLUS-01040VAG"  # any VS save file (VAG1..VAG5)
+SAVE_MARK = re.compile(rb"B[AEI]S[A-Z]{3}[-P]\d{5}VAG")  # any VS save file (VAG1..5), any release (JP: BISLPSP02377)
 
 # Failures in any checkpoint.
 GLOBAL_FORBID = [
@@ -107,7 +107,7 @@ def make_fixture(name, fx, fixtures=None):
         data = open(card, "rb").read()
     except OSError:
         return "fixture run left no card1.mcd"
-    if SAVE_MARK not in data or (fx.get("from_save") and
+    if not SAVE_MARK.search(data) or (fx.get("from_save") and
                                  data == open(fixture_path(fx["from_save"]), "rb").read()):
         return f"fixture run saved nothing ({os.path.relpath(run_dir, REPO)})"
     if problems:
@@ -479,7 +479,7 @@ def run(cp, build, fixtures, make=False):
         except OSError:
             problems.append(f"no {name} in the run")
             continue
-        if SAVE_MARK not in data:
+        if not SAVE_MARK.search(data):
             problems.append(f"{name} holds no save")
         elif before and os.path.exists(before) and open(before, "rb").read() == data:
             problems.append(f"{name} is unchanged: nothing was written")
@@ -882,6 +882,11 @@ def main():
                     help="also run the checkpoints tagged `framerate = true` (frame-rate "
                          "dependent: frame-cap-*, latency-paced; they need a quiet machine, "
                          "at most 1-2 game copies). Skipped by default; naming one runs it")
+    ap.add_argument("--disc", metavar="IMAGE",
+                    help="run on another disc image (PS1_DISC), e.g. \"ISO/Vagrant Story "
+                         "(Europe).cue\"; its fixtures and states are kept apart, under "
+                         "game_assets/test_fixtures/<image name>/. The scripts' USA RAM "
+                         "markers are moved to that release's addresses by the runtime")
     ap.add_argument("--strict-state", action="store_true",
                     help="a checkpoint that failed from its save state and passed only "
                          "from the card counts as a failure")
@@ -889,6 +894,11 @@ def main():
     global NO_STATE
     NO_STATE = a.no_state
     EXTRA_ENV.extend(a.env)
+    if a.disc:
+        global FIXTURES
+        EXTRA_ENV.append("PS1_DISC=" + a.disc)
+        slug = re.sub(r"[^A-Za-z0-9]+", "-", os.path.splitext(os.path.basename(a.disc))[0])
+        FIXTURES = os.path.join(FIXTURES, slug.strip("-").lower())
     cps = load(a.config)
     if a.list:
         for c in cps:

@@ -11,6 +11,7 @@
 #include "runtime/gpu/gpu.h"
 #include "runtime/gpu/screen_filter.h"
 #include "runtime/memory.h"
+#include "runtime/release.h"
 #include "runtime/psyq/psyq_registry.h"
 #include "runtime/state_io.h"
 #include "runtime/psyq/psyq_state.h"
@@ -33,14 +34,36 @@ namespace {
 // under, set by the setter at 0x800CB654) is 1 only in the cinematics, where
 // scriptSkipMode (0x800F4C2C) is also 1. Unlike scriptSkipMode it stays 1
 // while the next scene of a cinematic loads (eventState 2-3).
-constexpr uint32_t kEventState = 0x800F4C34; // u8: 0 idle .. 4 running
-constexpr uint32_t kPlayMode = 0x800F196C;   // u32: 3 = event
-constexpr uint32_t kCameraMode = 0x800F18F0; // u32: 2 = the script drives the camera
-constexpr uint32_t kSceneByte = 0x800EB9AF;  // u8: 1 in a cinematic (or a full-screen menu)
-constexpr uint32_t kSkipMode = 0x800F4C2C;   // u8: scriptSkipMode (trace only)
-constexpr uint32_t kMenuState = 0x800F51C0; // vs_battle_menuState.currentMenu
+uint32_t kEventState = 0x800F4C34; // u8: 0 idle .. 4 running
+uint32_t kPlayMode = 0x800F196C;   // u32: 3 = event
+uint32_t kCameraMode = 0x800F18F0; // u32: 2 = the script drives the camera
+uint32_t kSceneByte = 0x800EB9AF;  // u8: 1 in a cinematic (or a full-screen menu)
+uint32_t kSkipMode = 0x800F4C2C;   // u8: scriptSkipMode (trace only)
+uint32_t kMenuState = 0x800F51C0; // vs_battle_menuState.currentMenu
 
 std::atomic<bool> g_cutscene{false};
+
+// This release's addresses, once (the release is chosen before the first
+// frame). Where one didn't port, 4:3 cutscenes stay off on that disc.
+bool widescreenReady() {
+  static const bool ok = [] {
+    uint32_t *const vars[] = {&kEventState, &kPlayMode, &kCameraMode,
+                              &kSceneByte,  &kSkipMode, &kMenuState};
+    uint32_t out[6];
+    for (int i = 0; i < 6; ++i) {
+      out[i] = ps1::release::at("BATTLE", *vars[i]);
+      if (!out[i]) {
+        fmt::print(stderr, "[display] 4:3 cutscenes off on {}: BATTLE 0x{:08X} did not port\n",
+                   ps1::release::current().serial, *vars[i]);
+        return false;
+      }
+    }
+    for (int i = 0; i < 6; ++i)
+      *vars[i] = out[i];
+    return true;
+  }();
+  return ok;
+}
 
 } // namespace
 
@@ -67,6 +90,8 @@ bool vs_cutscene_43(bool battleResident) {
 }
 
 void vs_widescreen_frame(recomp_context *ctx) {
+  if (!widescreenReady())
+    return;
   const uint32_t now = ps1::psyq::psyq_state().vsyncCounter.load(std::memory_order_relaxed);
   const uint8_t ev = rd8(ctx, kEventState);
   const uint32_t play = rd32(ctx, kPlayMode), cam = rd32(ctx, kCameraMode);

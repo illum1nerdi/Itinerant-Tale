@@ -18,8 +18,17 @@
 "vs.battle_exec_return" = { kind = "code", module = "BATTLE", us = 0x80079924 }
 "vs.menu_state"         = { kind = "data", module = "BATTLE", us = 0x800F51C0 }
 "vs.control_mode"       = { kind = "data", module = "BATTLE", us = 0x800F196C }
-# vs_title.cpp (Settings from the title screen)
+# Test scripts' RAM markers (configs/regress.toml), translated on other
+# releases by ps1::release::scriptAddr
+"vs.submenu_cursor"     = { kind = "data", module = "BATTLE", us = 0x800F4E70 }
+"vs.zone_id"            = { kind = "data", module = "BATTLE", us = 0x800F1880 }
+"vs.arts_learned"       = { kind = "data", module = "BOOT", us = 0x80060040 }
+# vs_title.cpp (Settings from the title screen). sig_a/sig_b: the wheel loop's
+# jal VSync and the word after it (their value on this release proves TITLE is
+# resident); sig_b's address is also the VSync(-1) return the entry hook sees.
 "vs.title_wheel_return" = { kind = "code", module = "TITLE", us = 0x800716E4 }
+"vs.title_sig_a"        = { kind = "word", module = "TITLE", us = 0x80071514 }
+"vs.title_sig_b"        = { kind = "word", module = "TITLE", us = 0x8007151C }
 # configs/vagrant_story.toml [load_turbo]
 "load_turbo.busy_word"  = { kind = "data", module = "BOOT", us = 0x80050460 }
 "load_turbo.state_byte" = { kind = "data", module = "BOOT", us = 0x80055D10 }
@@ -27,13 +36,105 @@
 "load_turbo.tick_u16"   = { kind = "data", module = "BOOT", us = 0x8002F54C }
 "load_turbo.module_word0" = { kind = "word", module = "BATTLE", us = 0x8009723C }
 "load_turbo.module_word1" = { kind = "word", module = "BATTLE", us = 0x800C8C50 }
-# configs/vagrant_story.toml [input]
+# configs/vagrant_story.toml [input]: the pad record's base (the rumble pair is
+# at +8, what PadSetAct is given), 0x80050190 in func_80043034
+"input.rumble_record"     = { kind = "data", module = "BOOT", us = 0x80050190 }
 "input.first_person_flag" = { kind = "data", module = "BATTLE", us = 0x800F186C }
 # configs/vagrant_story.toml [timing] (libgpu's environment block)
 "timing.gpu_env_addr"   = { kind = "data", module = "BOOT", us = 0x80033444 }
+
+# [groups.<feature>]: a feature's many USA addresses in bulk, by module:
+#   code = { MENU7 = [0x80106E70, ...] }, data = { MENU7 = [0x8010AE40, ...] }
+#   (func: a function entry, matched from its first words; code: any instruction)
+# Each is ported as "<MODULE>:0x<usa>"; the runtime looks it up with
+# ps1::release::at("<MODULE>", 0x<usa>) (0 when it didn't port: the feature
+# must then stay off on that release).
+
+[groups.chest]
+# vs_chest.cpp and vs_listpage.cpp (the L2/R2 list paging).
+func = { BOOT = [0x80043E3C], BATTLE = [0x800C02D8, 0x800CCC1C, 0x800C8E04, 0x800C8E5C, 0x800C02E0, 0x800C6828, 0x800743E0, 0x800C8E48, 0x800C02F8], MAINMENU = [0x800FBD80, 0x800FFB68, 0x800FFA88, 0x80100814, 0x800FA8E0, 0x800FFC68, 0x80100344, 0x801008F0], MENU7 = [0x801043C4, 0x801037E8], MENUD = [0x801037D8] }
+data = { BOOT = [0x80060020, 0x8006169D, 0x8005E1D0, 0x8005E238, 0x8005DFDC], BATTLE = [0x800F51C0, 0x800F4EA0, 0x800EB7B4, 0x800F4EE8, 0x800F1910, 0x800F196C, 0x800F1A48], MAINMENU = [0x80102578, 0x8010245C, 0x801023D0, 0x801023D4, 0x801022E3, 0x801023D8, 0x801023DD, 0x801023DE, 0x801023DF, 0x801023E0], MENU7 = [0x8010ADF0, 0x8010AE40, 0x8010A9D8], MENUD = [0x80109A7A, 0x80109A70, 0x80109A68, 0x80109A69] }
+
+# Addresses checked by hand where the signature match fails though the code is
+# the same (tools/port_release.py [manual.<serial>]).
+[manual.SLPS-02377]
+# packageGameSaveData: the same function, one more saved register (the prologue
+# and the calls after it agree), at the USA address.
+"vs_chest_package" = 0x801037E8
+"MENU7:0x801037E8" = 0x801037E8
+# subMenuRowX: the byte after subMenuPage; its neighbours moved +0x74 here.
+"MAINMENU:0x801023DF" = 0x80102453
+
+# vs_savelist.cpp (50-slot save list): its overlays' functions and file-menu
+# state, and the pad words it reads.
+[groups.savelist.code]
+MENU7 = [0x80106E70, 0x80107E98, 0x80103134]
+TITLE = [0x8006DC14, 0x8006C778, 0x800691D4]
+
+[groups.savelist.data]
+MENU7 = [0x8010AE40, 0x8010AE50, 0x8010B0A0, 0x8010AAEB, 0x8010AB00, 0x8010AAE4, 0x8010AAE6, 0x8010AAE7, 0x8010AAF8, 0x8010AAFA, 0x8010AAFB]
+TITLE = [0x800DEB08, 0x800DEB18, 0x800DED68, 0x800DC923, 0x800DC8E0, 0x800DC91C, 0x800DC91E, 0x800DC91F, 0x800DC8D8, 0x800DC8DA, 0x800DC8DB]
+BOOT = [0x8005E1D0, 0x8005DFDC]
+
+[groups.forest_map]
+# vs_forestmap.cpp (Snowfly Forest exit labels).
+# renderText (BATTLE:0x800C6828) is ported by [groups.chest].
+# Struct bases and a nearby referenced member stand in for members the code
+# never names (zoneContext +0x20/+0x34/+0x58, vs_main_settings fields).
+data = { BATTLE = [0x800F1880, 0x800F18A8, 0x800F18B0, 0x800F18E0, 0x800F196C, 0x800F1A48, 0x800F51C0, 0x800EB7B4, 0x80060020, 0x80060028], MENU5 = [0x80108D94] }
+
+[groups.warp]
+code = { BATTLE = [0x8007C4E0, 0x8007C5C0, 0x800A0ABC, 0x8008B8F8] }
+# zoneContext's other fields (zndCdFile +0x20, mapId +0x34, mpdCdFile +0x58) have no
+# lui/lo reference of their own: the runtime adds the offsets to zndId's address.
+data = { BATTLE = [0x800F1880] }
+
+[groups.debug_actions]
+code = { BATTLE = [0x800BEC14] }
+data = { BATTLE = [0x800F1928, 0x800EBDA8, 0x800EBDAC, 0x800EBDBC, 0x800EBDCC], BOOT = [0x80060168, 0x800619D8, 0x8004B9DC] }
+
+[groups.debug_effects]
+code = { BATTLE = [0x800CEF74, 0x800CF1A8, 0x8007BE20] }
+data = { BATTLE = [0x800F531C, 0x800F521C, 0x800F5224, 0x800F5228] }
+
+[groups.script_markers]
+# Other RAM the regress scripts wait on (ps1::release::scriptAddr): the
+# scene byte, the L2 shortcut panel, the title wheel's first item. Struct
+# members without references of their own are derived in scriptAddr.
+data = { BATTLE = [0x800EB9AF, 0x800EBC78], TITLE = [0x800EFDF8] }
+
+[groups.widescreen]
+# vs_widescreen.cpp (4:3 cutscenes): event state, camera mode, scriptSkipMode.
+# The scene byte (0x800EB9AF), play mode (0x800F196C) and menu state
+# (0x800F51C0) are ported by [groups.script_markers] / [groups.chest].
+data = { BATTLE = [0x800F4C34, 0x800F18F0, 0x800F4C2C, 0x800EB9AF, 0x800F196C, 0x800F51C0] }
+
+[groups.map_shortcut]
+# vs_confirm.cpp hook_open_menu: vs_main_settings (menuFlags at +2) and the
+# scene pointer vs_battle_getCurrentSceneId reads.
+data = { BOOT = [0x80060020], BATTLE = [0x800F1C84] }
+
+[groups.title]
+# vs_title.cpp (Settings entry on the title wheel and the sound/vibration flags).
+# TITLE's wheel-loop VSync return and its signature words, drawAndSync/menu
+# sfx functions, the slot state array and titleData.c's six UV/outline tables;
+# BOOT's sound/vibration setters. The flags themselves sit at vs_main_settings
+# (0x80060020, ported by [groups.chest]) +10/+11.
+func = { TITLE = [0x80068A68, 0x80068A8C, 0x80070A58], BOOT = [0x800468BC, 0x800438C8, 0x80013230] }
+data = { TITLE = [0x800EFDF8, 0x80074B34, 0x80074B5C, 0x80074B84, 0x80074BAC, 0x80074BD4, 0x80074BFC] }
+
+[groups.menubar]
+# vs_menubar.cpp (the COMMAND menu's Settings row): func_800C930C (the list's
+# per-frame update), vs_battle_drawCursor, playMenuSelectSfx; the item array
+# pointer, the row slide-in steps, the slide-in counter and the selection. The menu
+# state's `loading` byte (+3) is derived from menu_state (0x800F51C0); the pad
+# words, vs_main_settings and the change sfx come from [groups.chest].
+func = { BATTLE = [0x800C930C, 0x800CCD40, 0x800C02F0] }
+data = { BATTLE = [0x800EB9C0, 0x800EBBC8, 0x800F4CC0, 0x800F4E70] }
 
 [hooks]
 # Entry hooks whose C++ bodies use no USA address except through the names
 # above. Every other hook in configs/entry_hooks.txt is USA-only: it is never
 # written to another release's metadata and psyq_entry_hook refuses it there.
-portable = ["libpad_PadInitDirect", "vs_pad_read", "vs_title_menu"]
+portable = ["libpad_PadInitDirect", "vs_pad_read", "vs_title_menu", "vs_chest_menu", "vs_chest_debug", "vs_chest_transfer", "vs_chest_total", "vs_chest_package", "vs_chest_rows", "vs_list_page", "vs_savelist_save_m7", "vs_savelist_save_ti", "vs_savelist_load_m7", "vs_savelist_load_ti", "vs_savelist_sfiles_m7", "vs_savelist_sfiles_ti", "vs_savelist_lfiles_m7", "vs_savelist_lfiles_ti", "vs_savelist_int_m7", "vs_savelist_int_ti", "vs_savelist_exists_ti", "vs_forest_map_scene", "vs_forest_map_labels", "vs_forest_minimap",
+            "vs_forest_map_spread", "debug_effect_tick", "vs_open_menu", "vs_title_wheel_vsync", "vs_menubar", "vs_menubar_cursor"]

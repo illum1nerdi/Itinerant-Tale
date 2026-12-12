@@ -177,7 +177,9 @@ constexpr uint32_t kMapMenu = 6;
 // A request the field didn't take within a few game frames (it refused the
 // press: action delay, status...) expires, so a later tap is still the menu.
 constexpr uint32_t kRequestFrames = 4;
-constexpr uint32_t kMenuFlags = 0x80060022; // vs_main_settings.menuFlags (u16)
+// USA addresses; another release's come from [groups.map_shortcut] (the
+// settings base, whose menuFlags is +2, and the scene pointer).
+constexpr uint32_t kSettings = 0x80060020;  // vs_main_settings
 constexpr uint32_t kScenePtr = 0x800F1C84;  // read by vs_battle_getCurrentSceneId
 std::atomic<uint32_t> g_mapRequestAt{0}; // g_padReads + 1 at the request; 0: none
 
@@ -191,11 +193,15 @@ void hook_open_menu(recomp_context *ctx) {
   // (vs_main_settings.menuFlags bit 5, u16 0x80060022) and selectable
   // (vs_battle_getCurrentSceneId() != 0: s16 at +0x50 of the scene pointer
   // 0x800F1C84). Where the map isn't available the ring menu opens as usual.
+  const uint32_t settings = ps1::release::at("BOOT", kSettings);
+  const uint32_t scenePtr = ps1::release::at("BATTLE", kScenePtr);
+  if (!settings || !scenePtr)
+    return; // not ported to this release: the ring menu, as the game does
   const uint8_t *ram = ctx->mem->ramPtr();
   uint16_t flags;
-  std::memcpy(&flags, ram + (kMenuFlags & 0x1FFFFF), 2);
+  std::memcpy(&flags, ram + ((settings + 2) & 0x1FFFFF), 2); // menuFlags
   uint32_t scene;
-  std::memcpy(&scene, ram + (kScenePtr & 0x1FFFFF), 4);
+  std::memcpy(&scene, ram + (scenePtr & 0x1FFFFF), 4);
   int16_t sceneId = 0;
   if ((scene & 0x1FFFFF) < 0x200000 - 0x52 && (scene >> 24) == 0x80)
     std::memcpy(&sceneId, ram + ((scene + 0x50) & 0x1FFFFF), 2);

@@ -117,6 +117,13 @@ public:
                           const std::function<void(const std::string &)> &log = {});
 
   const std::vector<Step> &steps() const { return steps_; }
+  /// Moves every Wait/Until address through `map` (another release's RAM);
+  /// each step's text stays as written, so logs match the script.
+  template <typename F> void remapAddresses(F &&map) {
+    for (auto &st : steps_)
+      if (st.kind != Step::Press)
+        st.addr = map(st.addr);
+  }
   bool empty() const { return steps_.empty(); }
 
 private:

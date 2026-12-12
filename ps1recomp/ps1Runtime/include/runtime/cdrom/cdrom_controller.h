@@ -1,4 +1,5 @@
 #pragma once
+#include <set>
 /**
  * @file cdrom_controller.h
  * @brief PS1 CD-ROM drive: command FIFO, response FIFO, sector buffer, state machine.
@@ -100,6 +101,12 @@ public:
   // the status during it (cmdReadN).
   // Set at start-up (not locked: not for toggling while running).
   void setFastLoad(bool on) { fastLoad_ = on; }
+  // LibCrypt (runtime/cdrom/libcrypt.h): the sectors whose subchannel Q is
+  // "modified" on a pressed disc. GetlocP skips back over them. Empty: off.
+  void setLibCryptSectors(std::set<uint32_t> s) { libcryptSectors_ = std::move(s); }
+  size_t libCryptSectorCount() const { return libcryptSectors_.size(); }
+  // GetID's licence string "SCE<letter>" (the disc's region).
+  void setRegionLetter(char c) { regionLetter_ = c; }
   // ~2800 sectors/s at 2x (~1400 at 1x), banked up to kBankSectors.
   static constexpr uint32_t kFastSectorCycles = 12000;
   // A banked sector is due: the host may wake an idle game thread so its
@@ -288,6 +295,9 @@ private:
   uint8_t setLocSector_ = 0;
   uint32_t currentLba_ = 0;
   uint32_t seekTarget_ = 0;
+  uint32_t lastReadLba_ = UINT32_MAX; // last sector read since ReadN/ReadS
+  std::set<uint32_t> libcryptSectors_; // sectors whose Q the drive drops
+  char regionLetter_ = 'I'; // GetID's "SCEx": I Japan, A America, E Europe
 
   // Mode
   uint8_t mode_ = 0; // bit7=speed, bit6=XA-ADPCM, bit5=sector size,
@@ -303,6 +313,7 @@ private:
   std::array<uint8_t, 2352> sectorBuffer_;
   uint32_t sectorSize_ = 2048;
   bool sectorReady_ = false;
+  bool locPSinceAnnounce_ = false; // LibCrypt: GetlocP while a sector waited (cmdGetLocP)
   bool streaming_ = false; // last read was ReadS (movie/audio stream)
   double speed_ = 1.0;     // see setSpeed
   uint32_t sectorsRead_ = 0, sectorsDelivered_ = 0, readsStarted_ = 0, sectorsTaken_ = 0;
