@@ -5,6 +5,12 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 ---
 
 
+## 2026-12-12: Geometry row says Modern / Classic; Classic checked against the PS1 (branch claude/project-thread-24gsai)
+- **Asked:** the user found Classic (Original) geometry "not very wobbly" and wanted it authentic, not exaggerated, and wobble opt-in.
+- **Finding:** Original is accurate. Measured on the PC (Wine Cellar camera pan, 4:3, shots every 2 VBlanks; runs `20261212-090905-regress-wob-A-1x-orig`, `-090930-...-B-3x-orig`, `-091016-...-C-3x-clean`): at 3x, Original is 97.2% pixel-identical to the same frame's 1x VRAM picture (mean diff 0.32/channel), Clean 69.2% (3.35). Original vs Clean differ on ~5% of the screen per frame. Vagrant Story's small room polygons and low-contrast textures leave little to warp; no extra wobble added (user's rule). Crops/GIFs: `runs/wobble-check/` on the PC.
+- **Changed:** the row's values now read Modern (default, unchanged) / Classic via `common.modern` / `common.classic`; help texts in all six languages; `[video.geometry]` strings removed. settings.toml still writes `clean` / `original` and now also reads `modern` / `classic`.
+- **Evidence:** `check_strings.py` 0 problems; unit test `SettingsMenu.Geometry` updated (CI runs ctest).
+
 ## Merge, 2026-12-12: all open PRs (1, 4, 5, 6, 7, 8, 9, 10, 11) into main
 - **What:** the user asked to merge every open PR. Merged in order 4, 6, 7, 8, 1, 9, 10, 5, 11 (11 = PR 10 + PR 5 cherry-picked + Settings play-test fixes).
 - **Conflicts resolved by hand:** `vs_menubar.cpp` (PR 6's per-release addresses + PR 10's Bestiary row): the Settings row runs on every release whose addresses ported; the Bestiary row stays USA-only (`barCount()` is 1 elsewhere, item 10 only). Settings rows: Video keeps Downsample, Second screen and Hide minimap; Motion drops the 240 Hz ratio row (PR 11) and keeps PR 6's PAL 50 Hz row. `dual_screen` help is PR 11's short line; `hide_minimap` help kept. PROGRESS/CMake/test files: both sides kept.

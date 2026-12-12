@@ -247,11 +247,13 @@ int applyDisplayToml(std::string_view text, FilterSettings &s, std::vector<std::
       s.textureFilter.store(g == "bilinear", std::memory_order_relaxed);
     } else if (name == "geometry") {
       const std::string g = v.is_string() ? v.as_string() : std::string();
-      if (g != "clean" && g != "original") {
+      // The menu shows these as Modern / Classic; both spellings are read,
+      // and "clean" / "original" stay what is written (older builds read it).
+      if (g != "clean" && g != "original" && g != "modern" && g != "classic") {
         errors.push_back(fmt::format("{}: expected \"clean\" or \"original\"", where));
         continue;
       }
-      s.preciseGeometry.store(g == "clean", std::memory_order_relaxed);
+      s.preciseGeometry.store(g == "clean" || g == "modern", std::memory_order_relaxed);
     } else if (name == "internal_resolution") {
       if (!v.is_integer() || v.as_integer() < 1 || v.as_integer() > 4) {
         errors.push_back(fmt::format("{}: expected 1, 2, 3 or 4", where));
