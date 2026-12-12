@@ -71,6 +71,30 @@ bool InputScript::parseAxes(const std::string &hex, uint32_t &packed) {
   return true;
 }
 
+std::string InputScript::forRelease(const std::string &spec, bool base) {
+  static const std::string kBase = "base?";
+  std::string out;
+  std::size_t pos = 0;
+  while (pos <= spec.size()) {
+    std::size_t comma = spec.find(',', pos);
+    if (comma == std::string::npos)
+      comma = spec.size();
+    std::string item = spec.substr(pos, comma - pos);
+    pos = comma + 1;
+    if (item.rfind(kBase, 0) == 0) {
+      if (!base)
+        continue;
+      item.erase(0, kBase.size());
+    }
+    if (item.empty())
+      continue;
+    if (!out.empty())
+      out += ',';
+    out += item;
+  }
+  return out;
+}
+
 InputScript InputScript::parse(const std::string &spec, std::vector<std::string> *errors) {
   InputScript script;
   auto bad = [&](const std::string &item, const char *why) {

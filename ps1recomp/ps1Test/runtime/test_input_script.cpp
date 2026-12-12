@@ -141,3 +141,15 @@ TEST(InputScript, UntilTakesNoRetryOrMax) {
   InputScript::parse("until:0x40=9/100,until:0x40=9:circle", &errors);
   EXPECT_EQ(errors.size(), 2u);
 }
+
+// `base?` steps: kept, without the prefix, on the base release; dropped elsewhere.
+TEST(InputScript, BaseOnlyStepsFollowTheRelease) {
+  const std::string spec = "wait:0x800F4E70=9/600,+30:down,base?+30:down,+30:circle";
+  EXPECT_EQ(InputScript::forRelease(spec, true),
+            "wait:0x800F4E70=9/600,+30:down,+30:down,+30:circle");
+  EXPECT_EQ(InputScript::forRelease(spec, false), "wait:0x800F4E70=9/600,+30:down,+30:circle");
+  EXPECT_EQ(InputScript::forRelease("base?+1:up", false), "");
+  std::vector<std::string> errors;
+  InputScript::parse(InputScript::forRelease(spec, false), &errors);
+  EXPECT_TRUE(errors.empty());
+}

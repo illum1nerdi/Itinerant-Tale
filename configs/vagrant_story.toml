@@ -158,6 +158,11 @@ value = 0
 # minimap (drawn under its own DR_AREA) showed only its border.
 [timing]
 gpu_env_addr = 0x80033444
+# PAL discs at 60 Hz (docs/notes/pal-timing.md): the PAL build scaled the
+# ending's credits timeline for 50 Hz, in data, so a PAL disc at 60 Hz plays
+# the ending at 50 Hz. These words (ENDING's header: the same pointer table on
+# every release) are all true only while ENDING is resident.
+pal_ending_words = [[0x80068800, 0x80069794], [0x80068804, 0x80069848]]
 
 # Widescreen: Snowfly Forest's snow is spawned in the 4:3 picture's columns;
 # with edge_wrap on, a frame of snow (dozens of 1x1 / 2x2 translucent
