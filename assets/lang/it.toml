@@ -73,10 +73,6 @@ highres = "Dither ad alta ris."
 off = "No"
 bilinear = "Bilineare"
 
-[video.geometry]
-clean = "Pulita"
-original = "Originale"
-
 [video.bfi]
 off = "No"
 full = "Intero"
@@ -255,8 +251,8 @@ hide_minimap = "Sì: nasconde la mappa nell'angolo dello schermo mentre il secon
 brightness = "Applicata per ultima, anche ai filmati. 0 lascia l'immagine com'è."
 gamma = "Sopra 1 schiarisce i mezzitoni, sotto li scurisce."
 dither = "Originale: il dither 4x4 della PS1 alla sua dimensione di pixel. Dither ad alta ris.: lo stesso schema alla risoluzione interna."
-texture_filter = "No: texel nitidi, l'aspetto originale. Bilineare: ammorbidisce le texture 3D con risoluzione interna sopra 1x; i buchi nelle texture restano buchi, menu e testi restano nitidi. Serve una risoluzione interna sopra 1x e la geometria Pulita."
-geometry = "Pulita: il 3D sta fermo e le texture mantengono la prospettiva (con risoluzione interna sopra 1x, o in widescreen). Originale: i vertici ballerini e le texture deformate della PS1."
+texture_filter = "No: texel nitidi, l'aspetto originale. Bilineare: ammorbidisce le texture 3D con risoluzione interna sopra 1x; i buchi nelle texture restano buchi, menu e testi restano nitidi. Serve una risoluzione interna sopra 1x e la geometria Moderna."
+geometry = "Moderno: il 3D sta fermo e le texture mantengono la prospettiva (con risoluzione interna sopra 1x, o in widescreen). Classico: i vertici ballerini e le texture deformate della PS1, come sulla console."
 internal_res = "Disegna il 3D fino a 4x la risoluzione della PS1: bordi più nitidi, stessa dimensione dell'immagine."
 downsample = "Sì: disegna il 3D alla risoluzione interna, poi lo riporta con una media alla risoluzione della PS1. Bordi dei poligoni più morbidi con la dimensione dei pixel originale; costa quanto la risoluzione interna. Richiede una risoluzione interna superiore a 1x."
 aspect = "16:9, 16:10 e 21:9 mostrano più scena ai lati; l'interfaccia resta al centro 4:3, e le schermate 2D e i filmati hanno bande nere. Mai deformato. Vale dal prossimo avvio."

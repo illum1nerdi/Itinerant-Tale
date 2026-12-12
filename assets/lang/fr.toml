@@ -73,10 +73,6 @@ highres = "Tramage haute rés."
 off = "Non"
 bilinear = "Bilinéaire"
 
-[video.geometry]
-clean = "Propre"
-original = "Original"
-
 [video.bfi]
 off = "Non"
 full = "Image entière"
@@ -255,8 +251,8 @@ hide_minimap = "Oui : masque la carte dans le coin de l'écran pendant que le se
 brightness = "Appliquée en dernier, aux films aussi. 0 laisse l'image telle quelle."
 gamma = "Au-dessus de 1, les tons moyens s'éclaircissent ; en dessous, ils s'assombrissent."
 dither = "Original : le tramage 4x4 de la PS1 à sa taille de pixel. Tramage haute rés. : le même motif à la résolution interne."
-texture_filter = "Non : texels nets, l'aspect d'origine. Bilinéaire : lisse les textures 3D au-delà de 1x de résolution interne ; les trous des textures restent des trous, menus et textes restent nets. Demande une résolution interne au-delà de 1x et la géométrie Propre."
-geometry = "Propre : la 3D reste stable et les textures gardent leur perspective (au-delà de 1x de résolution interne, ou en écran large). Original : les sommets qui tremblent et les textures déformées de la PS1."
+texture_filter = "Non : texels nets, l'aspect d'origine. Bilinéaire : lisse les textures 3D au-delà de 1x de résolution interne ; les trous des textures restent des trous, menus et textes restent nets. Demande une résolution interne au-delà de 1x et la géométrie Moderne."
+geometry = "Moderne : la 3D reste stable et les textures gardent leur perspective (au-delà de 1x de résolution interne, ou en écran large). Classique : les sommets qui tremblent et les textures déformées de la PS1, comme sur la console."
 internal_res = "Dessine la 3D jusqu'à 4x la résolution de la PS1 : bords plus nets, même taille d'image."
 downsample = "Oui : dessine la 3D à la résolution interne, puis la ramène par moyenne à la résolution de la PS1. Bords des polygones plus doux, taille de pixel d'origine ; coûte autant que la résolution interne. Nécessite une résolution interne supérieure à 1x."
 aspect = "16:9, 16:10 et 21:9 montrent plus de la scène sur les côtés ; l'interface reste au centre 4:3, et les écrans 2D et les films ont des bandes noires. Jamais étiré. Pris en compte au prochain démarrage."

@@ -1010,12 +1010,12 @@ TEST(SettingsMenu, Geometry) {
       static_cast<int>(std::find(its.begin(), its.end(), Item::InternalRes) - its.begin());
   ASSERT_EQ(geo, res + 2);
   EXPECT_TRUE(m.values().geometryClean);
-  EXPECT_EQ(m.view({}).rows[geo].value, "Clean");
+  EXPECT_EQ(m.view({}).rows[geo].value, "Modern");
   while (m.cursor() < geo)
     m.handle(Action::Down);
   m.handle(Action::Right);
   EXPECT_FALSE(m.values().geometryClean);
-  EXPECT_EQ(m.view({}).rows[geo].value, "Original");
+  EXPECT_EQ(m.view({}).rows[geo].value, "Classic");
   m.handle(Action::Left);
   EXPECT_TRUE(m.values().geometryClean);
 }
