@@ -454,8 +454,14 @@ def port_release(serial, write=True, coverage=False):
                 f.write(f'\n[[overlays]]\nname = "{o["name"]}"\nram_base = 0x{rel_mods[o["name"]].base:08X}\n'
                         f'binary_path = "../extracted/{serial}/{rel}"\n')
         f.write("\n# Left out: the feature using each stays off on this release.\n[unported]\n")
+        # One key per name: a hook registered at several addresses (or several
+        # pal60 words) would otherwise repeat a key, and a TOML table with a
+        # repeated key fails to parse, so the runtime loses the whole release.
+        merged = {}
         for n, a, why in unported:
-            f.write(f'"{n}" = "{a}: {why}"\n')
+            merged.setdefault(n, []).append(f"{a}: {why}")
+        for n, whys in merged.items():
+            f.write(f'"{n}" = "{"; ".join(whys)}"\n')
     print(f"  wrote {os.path.relpath(path, REPO)}")
 
 
