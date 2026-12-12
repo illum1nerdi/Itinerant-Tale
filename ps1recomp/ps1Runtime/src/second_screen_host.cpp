@@ -34,6 +34,10 @@ constexpr uint32_t kLocationIds = 0x8004F0CC;
 // vs_ActorStats: HP +0x18, max +0x1A, MP +0x1C, max +0x1E, RISK +0x20; the
 // equipped weapon (vs_UiWeapon) at +0x3C.
 constexpr uint32_t kStatsWeapon = 0x3C;
+// The field camera's yaw: scratchpad vs_Scratch.camera.angles.vy (0x34 +
+// 0x20 + 4); the map screen opens turned to 2048 minus it.
+constexpr uint32_t kCameraYaw = 0x1F800058;
+constexpr uint32_t kProjection = 0x8005E248; // vs_main_projectionDistance
 
 // Where a cw x ch picture goes in a w x h window: a whole multiple when one
 // fits (sharp pixels), else the largest fit; centred.
@@ -101,6 +105,9 @@ ui::SecondScreenState readSecondScreenState(const Memory &mem, const ui::AreaMap
   if (s.hpMax <= 0 || s.hpMax > 999 || s.mpMax < 0 || s.mpMax > 999 || s.risk > 100)
     return {};
   s.inGame = true;
+  s.cameraYaw = static_cast<int>(mem.read32(kCameraYaw) & 0xFFF);
+  if (const int h = static_cast<int>(mem.read32(kProjection)); h >= 128 && h <= 2048)
+    s.projection = h;
   s.weapon = readWeapon(mem, stats + kStatsWeapon);
   s.zone = static_cast<int>(mem.read32(kZone) & 0xFFFF);
   s.map = static_cast<int>(mem.read32(kMap) & 0xFF) + 1; // the ARM's numbering
