@@ -19,6 +19,11 @@ string no script shows (menus, items) has no box: by default it is not
 checked; with --all it is held to the widest line of its own original (a
 rough guide: menus print with other fonts).
 
+`check` also lists formatted templates (strings with {int:N}, {hex:N} or
+{str:N} codes) whose translation encodes longer than the original: the game
+expands those into fixed-size buffers, so the runtime keeps them in the
+original language rather than risk an overrun (vs_text.cpp, printf hook).
+
 The measuring model is rood-reverse's printVariableWidthFont (CC0); the
 wrapping twin is ps1Runtime/src/psyq/vs_text_wrap.cpp.
 """
@@ -26,6 +31,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import struct
 import sys
 import tempfile
@@ -304,6 +310,28 @@ def check_pack(folder: str, m: Metrics, boxes: dict[str, tuple[int, int]],
     return seen, bad
 
 
+FORMAT_CODE = re.compile(r'\{(?:int|hex|str):\d+\}')
+
+
+def long_templates(folder: str, originals: dict[str, str] | None = None):
+    """[(id, translated bytes, original bytes)] for formatted templates whose
+    translation is longer than the original (kept untranslated at run time)."""
+    out = []
+    for path in pack_files(folder):
+        for eid, fnv, orig, text, sp in dump_text.read_pack_file(path):
+            if orig is None and originals:
+                orig = originals.get(eid)
+            if text is None or orig is None or text == orig or not FORMAT_CODE.search(orig):
+                continue
+            try:
+                tb, ob = dump_text.encode(text, sp), dump_text.encode(orig, sp)
+            except ValueError:
+                continue  # reported by check_pack
+            if len(tb) > len(ob):
+                out.append((eid, len(tb), len(ob)))
+    return out
+
+
 def cmd_check(args) -> int:
     m = Metrics.load(args.image)
     boxes = disc_boxes(m, args.image) if args.image else {}
@@ -320,7 +348,13 @@ def cmd_check(args) -> int:
                 print(f"{eid}: fits {limit} px but wrapped needs {extra}")
     print(f"{seen} translated strings checked, {len(bad)} too wide"
           + ('' if boxes else " (no disc image: only original-line widths)"))
-    return 1 if bad else 0
+    longt = long_templates(args.pack, dump_originals(args.dump))
+    for eid, tn, on in longt:
+        print(f"{eid}: formatted template is {tn} bytes, the original {on}: "
+              f"the game keeps it in the original language (shorten it)")
+    if longt:
+        print(f"{len(longt)} formatted templates longer than their original")
+    return 1 if bad or longt else 0
 
 
 def cmd_wrap(args) -> int:

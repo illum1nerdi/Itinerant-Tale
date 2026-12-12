@@ -1258,6 +1258,36 @@ address = "0x800C8E5C"
 module = "BATTLE"
 
 [[entry_hooks]]
+name = "vs_text_printf"
+address = "0x800C685C"
+module = "BATTLE"
+
+[[entry_hooks]]
+name = "vs_text_info"
+address = "0x800FFC04"
+module = "MAINMENU"
+
+[[entry_hooks]]
+name = "vs_text_card_print"
+address = "0x801052D0"
+module = "MENU7"
+
+[[entry_hooks]]
+name = "vs_text_card_element"
+address = "0x80104DB8"
+module = "MENU7"
+
+[[entry_hooks]]
+name = "vs_text_card_print"
+address = "0x8006B364"
+module = "TITLE"
+
+[[entry_hooks]]
+name = "vs_text_card_element"
+address = "0x8006AE70"
+module = "TITLE"
+
+[[entry_hooks]]
 name = "vs_menubar"
 address = "0x800C930C"
 module = "BATTLE"

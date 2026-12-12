@@ -85,6 +85,7 @@ add_executable(ps1Runtime_tests
     runtime/test_vs_items.cpp
     runtime/test_vs_text_codec.cpp
     runtime/test_vs_text_wrap.cpp
+    runtime/test_vs_text_hooks.cpp
     runtime/test_vs_title.cpp
     runtime/test_vs_menubar.cpp
     runtime/test_osd.cpp

@@ -33,6 +33,32 @@ hooks two game functions (configs/entry_hooks.txt):
 
 - `vs_battle_setTextBox` (balloons, room names): swaps the string pointer.
 - `vs_battle_setMenuItem` (menu rows, item names): swaps the 6th argument.
+- `vs_battle_printf` (increment 3): swaps the template (a1) before the game
+  expands its `{int:N}`/`{hex:N}`/`{str:N}` codes into a buffer (status
+  screens, battle messages, "X learned Y", target info, item stats). Name
+  arguments go through the same hook via printf's `{str:N}` recursion. The
+  game's buffers are fixed (96 bytes for some menu rows, 112 for a scene
+  message), so a translation longer than its original is **kept in the
+  original language** and reported on stderr; `text_wrap.py check` lists them.
+  Keep a template's codes.
+- `vs_mainmenu_setInformationMessage` (MAINMENU 0x800FFC04, increment 3): the
+  menus' information line. The game copies 96 bytes of the message behind a
+  two-byte prefix and calls `setTextBox(7, buffer)`; the hook notes the key and
+  the box hook builds prefix + translation in host memory (any length).
+  The scroll lists (config, equip, manual, chest and other submenus) reach it
+  every frame through MAINMENU's list driver (0x80100A5C): the list builder
+  (0x801005E0) copies each row into a 128-byte record (label, 26 bytes; then
+  an `F8 00` header and the description, 92 bytes), and the driver passes the
+  record's header, so the key is also tried after `F8 00`, which is kept.
+  Item descriptions in the chest and bag lists come through the same path.
+- The memory-card screens (title LOAD and the in-game save, both built from
+  rood-reverse `memcard.h`, so one static copy in TITLE.PRG and one in
+  MENU7.PRG): `printString(text, x, y, clut)` (TITLE 0x8006B364, MENU7
+  0x801052D0) draws messages and slot text from the pointer every frame, so
+  a0 is swapped (any length); `initFileMenuElement(id, xy, wh, text)` (TITLE
+  0x8006AE70, MENU7 0x80104DB8) copies a label into a 32-byte field, so a3 is
+  swapped only when the translation is at most 31 bytes (longer ones stay in
+  the original and are reported).
 
 Strings are matched by content (the fnv key), so a pack needs only the `@`
 header and the `>` line. Translated strings live in host memory mapped at the
@@ -92,15 +118,54 @@ Test pack with over-long lines:
 Unit tests: `ps1Test/runtime/test_vs_text_wrap.cpp` (made-up width table).
 Python and C++ implementations are twins; change both together.
 
+## Coverage (increment 3)
+
+    python -I tools/make_test_text_pack.py --all      # -> game_assets/text_packs/test-all/
+    PS1_TEXT_PACK=game_assets/text_packs/test-all PS1_TEXT_COVERAGE=runs/cov.txt  (run the game)
+
+`--all` turns every string into a short tag, `#<letter><n>` (D dialogue, I
+items, E enemies, H help, P maps, S skills, B battle, M menus), keeping
+leading position codes and format codes and never longer than the original.
+English left on screen is a path packs don't reach. `PS1_TEXT_COVERAGE`
+appends one `<hook> <id>` line per pack string the moment a hook first swaps
+it (`box`, `menu`, `printf`, `info`, `card`), flushed, because smoke and
+regress runs end by killing the game; a clean exit rewrites the file sorted
+(hooks joined with `+`) with a header and every id never seen. A value that
+is a folder or ends in a slash gets one `text-coverage-<pid>.txt` per
+process, so a parallel regress keeps them apart:
+
+    python -I tools/regress.py -j 6 --env PS1_TEXT_PACK=game_assets/text_packs/test-all ^
+        --env PS1_TEXT_COVERAGE=C:/path/runs/textcov/ every-submenu save-overwrite ...
+    python -I tools/text_coverage.py game_assets/text_packs/test-all runs/textcov/ [--unseen] [--out merged.txt]
+
+`text_coverage.py` merges the files against the pack and prints seen/total,
+the count per hook and per pack section (ids only, no game text). Most
+regress checkpoints keep no screenshots (`shots = 0`); to look at the screens,
+run them from a copy of `configs/regress.toml` with `shots = 30` (`--config`).
+
+What a coverage run on the menus, chest, save/load and first fight still
+shows in English (2026-12-11):
+
+- Small uppercase labels drawn by `vs_battle_renderTextRawColor`
+  (BATTLE 0x800C6540) from plain ASCII strings, which the dumper doesn't read:
+  STATUS, INFORMATION, CAUTION, PLAY TIME, CHEST: NORMAL, GADGET BAG,
+  CONTAINER/WEAPON/BLADE/.../MISC column heads, STRENGTH/INTELLIGENCE/AGILITY,
+  R.ARM ... GOOD, ORG/EQP, SWITCH/CANCEL/END, MAP/SAVE/CLEAR/TIME on save
+  slots. Covering them needs an ASCII dump category and a hook on that
+  function; its font has A-Z, digits and punctuation only (no lowercase, no
+  accents).
+- Texture art, not text: NOW LOADING, NO DATA/NEW DATA, BATTLE MODE, the title
+  menu, HP/MP/RISK on the HUD (an image-pack job).
+
 ## Not done yet
 
 A pack font for glyphs outside the game's Latin set, adding `{page}` breaks
 when wrapping needs more lines than the balloon holds, menu/item string widths,
-text printed through other paths (status screens, some battle text), and a
-translation pack for languages other than the dump's.
+the ASCII labels and paths a coverage run has not visited yet (see above), formatted
+templates longer than their original, and a translation pack for languages other than the dump's.
 
 ## Executors
 
-The two hooks are ordinary entry hooks (configs/entry_hooks.txt, mirrored in
+The hooks are ordinary entry hooks (configs/entry_hooks.txt, mirrored in
 generated/vagrant_story_recomp.toml), so they work on the interpreter,
 the only CPU; nothing in the loader depends on how the guest code runs.
