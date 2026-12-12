@@ -393,10 +393,10 @@ struct MapVert {
   float fog; // 0 (none) .. 1 (black)
 };
 
-MapVert project(const MapView &v, const std::array<int16_t, 3> &in) {
-  const double px = in[0] * kMapScale - v.cx - v.camX;
-  const double py = in[1] * kMapScale - v.cyFloor - v.camY;
-  const double pz = in[2] * kMapScale - v.cz - v.camZ;
+MapVert project(const MapView &v, double ix, double iy, double iz) {
+  const double px = ix * kMapScale - v.cx - v.camX;
+  const double py = iy * kMapScale - v.cyFloor - v.camY;
+  const double pz = iz * kMapScale - v.cz - v.camZ;
   // buildYawMatrix(-yaw) then buildPitchMatrix(pitch), as setCamera.
   const double s = -v.sy, c = v.cy;
   const double x1 = c * px - s * pz, y1 = py, z1 = s * px + c * pz;
@@ -408,6 +408,10 @@ MapVert project(const MapView &v, const std::array<int16_t, 3> &in) {
   out.p = {static_cast<float>(v.ox + v.h * x2 / z2), static_cast<float>(v.oy + v.h * y2 / z2)};
   out.fog = static_cast<float>(std::clamp(1.25 * (1.0 - kMapDistance / z2), 0.0, 1.0));
   return out;
+}
+
+MapVert project(const MapView &v, const std::array<int16_t, 3> &in) {
+  return project(v, in[0], in[1], in[2]);
 }
 
 Rgb fogged(Rgb c, float fog) {
@@ -599,6 +603,20 @@ void drawMapPage(Canvas &c, const SecondScreenState &s, const AreaMap *map, cons
     if (px >= mx + 1 && px < mx + mw - 1 && py >= my + 1 && py < my + mh - 1) {
       c.fill(px - 1, py, 3, 1, col);
       c.fill(px, py - 1, 1, 3, col);
+    }
+  }
+  // Ashley: her place on the room's tile grid, put on its outline's box (the
+  // grid runs opposite to the map's x and z), a small yellow dot.
+  if (current >= 0 && s.hasPos && s.tilesW > 0 && s.tilesH > 0) {
+    const double fx = std::clamp(s.posX / 128.0 / s.tilesW, 0.0, 1.0);
+    const double fz = std::clamp(s.posZ / 128.0 / s.tilesH, 0.0, 1.0);
+    const MapVert a = project(v, x1 - fx * (x1 - x0), yMax, z1 - fz * (z1 - z0));
+    const int px = static_cast<int>(std::lround(a.p.x)), py = static_cast<int>(std::lround(a.p.y));
+    if (a.z >= 16 && px >= mx + 2 && px < mx + mw - 2 && py >= my + 2 && py < my + mh - 2) {
+      c.fill(px - 2, py - 1, 5, 3, {0, 0, 0});
+      c.fill(px - 1, py - 2, 3, 5, {0, 0, 0});
+      c.fill(px - 1, py - 1, 3, 3, {255, 224, 80});
+      c.put(px, py, {255, 255, 200});
     }
   }
   if (mh >= 80)

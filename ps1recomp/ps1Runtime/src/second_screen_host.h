@@ -72,6 +72,7 @@ private:
   void closeWindow();
   std::shared_ptr<const ui::AreaMap> mapFor(int zone, int armMap);
   void buildFonts(const Memory &mem, const uint16_t *vram);
+  void readTiles(cdrom::VirtualFs *fs, int zone, int armMap);
 
   ui::DualScreenMode mode_ = ui::DualScreenMode::Off;
   SDL_Window *main_ = nullptr;
@@ -90,6 +91,10 @@ private:
   std::shared_ptr<const ui::GameFonts> fonts_;
   bool fontsTried_ = false; // built (game thread only)
   uint32_t fontTicks_ = 0;
+  // Each room's tile grid, read from its MPD on the disc when first entered.
+  std::mutex tilesMutex_;
+  std::map<std::pair<int, int>, std::pair<int, int>> tiles_; // (zone, ARM map)
+  std::pair<int, int> lastRoom_{-1, -1}; // game thread
   std::map<int, std::shared_ptr<const ui::AreaMap>> scenes_;
   std::map<std::pair<int, int>, int> sceneOf_; // (zone, ARM map) -> scene
   std::map<std::pair<int, int>, std::pair<std::string, std::string>> names_; // -> room, area

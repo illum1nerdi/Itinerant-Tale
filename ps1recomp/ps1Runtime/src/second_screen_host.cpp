@@ -17,6 +17,7 @@
 #include <climits>
 #include <cstdlib>
 #include <fstream>
+#include <tuple>
 #include <vector>
 
 namespace ps1::host {
@@ -284,9 +285,55 @@ void SecondScreen::buildFonts(const Memory &mem, const uint16_t *vram) {
   }
 }
 
+// The room's tile grid size: the head of its MPD (up to the collision map's
+// header) from the disc, once per room.
+void SecondScreen::readTiles(cdrom::VirtualFs *fs, int zone, int armMap) {
+  std::pair<int, int> wh{0, 0};
+  if (const auto znd = fs->readFile(fmt::format("MAP/ZONE{:03}.ZND", zone))) {
+    const auto files = debug::vs::zndMpdFiles(*znd);
+    if (armMap >= 1 && armMap <= static_cast<int>(files.size())) {
+      const auto [lba, size] = files[armMap - 1];
+      std::vector<uint8_t> mpd;
+      size_t want = 2048;
+      for (uint32_t s = 0; mpd.size() < want && mpd.size() < size && s < 2048; ++s) {
+        const auto sec = fs->readSector(lba + s);
+        if (!sec)
+          break;
+        const auto d = sec->getDataMode2Form1();
+        mpd.insert(mpd.end(), d.begin(), d.end());
+        if (mpd.size() >= 0x68 && want == 2048) { // the room section, its geometry length
+          const uint32_t room = mpd[0] | mpd[1] << 8 | mpd[2] << 16 | uint32_t(mpd[3]) << 24;
+          if (room + 0x68 <= mpd.size()) {
+            const uint32_t geom = mpd[room] | mpd[room + 1] << 8 | mpd[room + 2] << 16 |
+                                  uint32_t(mpd[room + 3]) << 24;
+            want = std::min<size_t>(size, size_t(room) + 0x60 + geom + 8);
+          }
+        }
+      }
+      wh = debug::vs::mpdTileSize(mpd);
+    }
+  }
+  std::lock_guard<std::mutex> lock(tilesMutex_);
+  tiles_[{zone, armMap}] = wh;
+}
+
 void SecondScreen::gameTick(cdrom::VirtualFs *fs, const Memory &mem, const uint16_t *vram) {
   if (!wanted_.load(std::memory_order_acquire))
     return;
+  if (fs) { // a new room: its tile grid (for Ashley's marker)
+    const std::pair<int, int> room{static_cast<int>(mem.read32(kZone) & 0xFFFF),
+                                   static_cast<int>(mem.read32(kMap) & 0xFF) + 1};
+    if (room != lastRoom_ && room.first > 0 && room.first < 512) {
+      lastRoom_ = room;
+      bool known;
+      {
+        std::lock_guard<std::mutex> lock(tilesMutex_);
+        known = tiles_.count(room) != 0;
+      }
+      if (!known)
+        readTiles(fs, room.first, room.second);
+    }
+  }
   // In the field (BATTLE.PRG loaded), every 2 s until it works.
   if (vram && !fontsTried_ && ++fontTicks_ % 120 == 0) {
     buildFonts(mem, vram);
@@ -367,6 +414,11 @@ void SecondScreen::update(const Memory &mem, uint64_t nowMs) {
   auto probe = readSecondScreenState(mem, nullptr);
   const auto map = probe.inGame ? mapFor(probe.zone, probe.map) : nullptr;
   auto s = map ? readSecondScreenState(mem, map.get()) : std::move(probe);
+  {
+    std::lock_guard<std::mutex> lock(tilesMutex_);
+    if (const auto t = tiles_.find({s.zone, s.map}); t != tiles_.end())
+      std::tie(s.tilesW, s.tilesH) = t->second;
+  }
   if (s.inGame && ready_.load(std::memory_order_acquire)) {
     const auto n = names_.find({s.zone, s.map});
     if (n != names_.end())
@@ -409,8 +461,9 @@ void SecondScreen::update(const Memory &mem, uint64_t nowMs) {
             z0 = std::min(z0, int(v[2])), z1 = std::max(z1, int(v[2]));
           }
           fmt::print("[second-screen] ashley x {} y {} z {} facing {} yaw {}; room box x {}..{} "
-                     "y {}..{} z {}..{}\n",
-                     s.posX, s.posY, s.posZ, s.facing, s.cameraYaw, x0, x1, y0, y1, z0, z1);
+                     "y {}..{} z {}..{}, tiles {}x{}\n",
+                     s.posX, s.posY, s.posZ, s.facing, s.cameraYaw, x0, x1, y0, y1, z0, z1,
+                     s.tilesW, s.tilesH);
         }
   }
 #if defined(__ANDROID__)

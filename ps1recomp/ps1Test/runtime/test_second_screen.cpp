@@ -320,3 +320,19 @@ TEST(SecondScreen, MapFollowsTheCamera) {
   EXPECT_NE(a.rgb, b.rgb);
   maybeShoot(b, "second_screen_map_turned");
 }
+
+TEST(SecondScreen, AshleyMarkerOnTheCurrentRoom) {
+  AreaMap map;
+  ASSERT_TRUE(parseArmScene(makeArm(kRooms), 7, map));
+  auto s = sampleState();
+  s.hasPos = true;
+  s.posX = s.posZ = 4 * 128; // the middle of an 8 x 8 tile room
+  Canvas none;
+  drawSecondScreen(none, s, &map, SecondScreenPage::Map);
+  EXPECT_FALSE(anyColor(none, 0, 0, none.w, none.h, {255, 224, 80})); // grid unknown
+  s.tilesW = s.tilesH = 8;
+  Canvas c;
+  drawSecondScreen(c, s, &map, SecondScreenPage::Map);
+  EXPECT_TRUE(anyColor(c, 0, 0, c.w, c.h, {255, 224, 80}));
+  maybeShoot(c, "second_screen_map_ashley");
+}

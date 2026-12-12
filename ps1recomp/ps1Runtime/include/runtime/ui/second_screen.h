@@ -121,6 +121,10 @@ struct SecondScreenState {
   /// +0x26; 4096 a turn), when known.
   bool hasPos = false;
   int posX = 0, posY = 0, posZ = 0, facing = 0;
+  /// The current room's tile grid (its MPD collision map, 128 units a tile):
+  /// Ashley's marker is placed by it on the room's map outline, the grid
+  /// running opposite to the map's x and z (debug/vs_rooms.h). 0: unknown.
+  int tilesW = 0, tilesH = 0;
 };
 
 enum class SecondScreenPage : int { Map = 0, Weapon, Count };
