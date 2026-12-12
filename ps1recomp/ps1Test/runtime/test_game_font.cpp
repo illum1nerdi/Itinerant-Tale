@@ -82,7 +82,10 @@ TEST(GameFont, NeedsTheArtAndTheTables) {
   bad.capsWidths.fill(0); // BATTLE.PRG not loaded
   EXPECT_FALSE(gameFontTablesLookValid(bad));
   EXPECT_EQ(buildGameFonts(v.w.data(), bad), nullptr);
-  EXPECT_EQ(buildGameFonts(nullptr, tables()), nullptr);
+  EXPECT_EQ(buildGameFonts(nullptr, tables()), nullptr);  // The US disc's W is 13 wide (the 4-bit table's widest letters pass).
+  GameFontTables wide = tables();
+  wide.capsWidths[('W' - ' ') >> 1] = 0xD5;
+  EXPECT_TRUE(gameFontTablesLookValid(wide));
 }
 
 TEST(GameFont, CoversWidthsAndKerning) {

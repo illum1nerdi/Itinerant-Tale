@@ -434,10 +434,10 @@ void drawCompass(Canvas &c, const GameFonts *f, int cx, int cy, int angle) {
     const double a = (angle + i * 256) * kTurn, ux = std::cos(a), uy = std::sin(a);
     const bool major = (i & 3) == 0;
     const Rgb col = major ? Rgb{72, 150, 255} : Rgb{24, 80, 210};
-    const float r0 = major ? 0.0f : 13.0f;
+    const float r0 = major ? 0.0f : 11.0f;
     for (int side = -1; side <= 1; side += 2)
       line(c, static_cast<float>(cx + side * r0 * ux), static_cast<float>(cy + side * r0 * uy),
-           static_cast<float>(cx + side * 21.5 * ux), static_cast<float>(cy + side * 21.5 * uy),
+           static_cast<float>(cx + side * 18.0 * ux), static_cast<float>(cy + side * 18.0 * uy),
            col, col, major ? 224 : 160, 0, 0, big, big);
   }
   static const char *kLetters[4] = {"N", "E", "S", "W"};
@@ -447,10 +447,9 @@ void drawCompass(Canvas &c, const GameFonts *f, int cx, int cy, int angle) {
                              {-std::sin(a), std::cos(a)},
                              {-std::cos(a), -std::sin(a)}};
   for (int i = 0; i < 4; ++i) {
-    const int bx = cx + static_cast<int>(std::lround(27.6 * dirs[i][0]));
-    const int by = cy + static_cast<int>(std::lround(27.6 * dirs[i][1]));
-    const Rgb ring = i == 0 ? Rgb{150, 40, 110} : Rgb{40, 110, 255};
-    const Rgb fill = i == 0 ? Rgb{70, 10, 50} : Rgb{0, 24, 96};
+    const int bx = cx + static_cast<int>(std::lround(24.0 * dirs[i][0]));
+    const int by = cy + static_cast<int>(std::lround(24.0 * dirs[i][1]));
+    const Rgb ring{40, 110, 255}, fill{0, 24, 96};
     for (int yy = -6; yy <= 6; ++yy)
       for (int xx = -6; xx <= 6; ++xx) {
         const int d2 = xx * xx + yy * yy;
@@ -460,23 +459,27 @@ void drawCompass(Canvas &c, const GameFonts *f, int cx, int cy, int angle) {
           c.blend(bx + xx, by + yy, 1, 1, ring, 192);
       }
     const std::string_view l = kLetters[i];
-    const Rgb ink = i == 0 ? Rgb{236, 206, 128} : Rgb{208, 232, 255};
+    const Rgb ink = i == 0 ? Rgb{255, 88, 72} : Rgb{208, 232, 255}; // N in red
     ssDrawText(c, f, SsFont::Caps, bx - ssTextWidth(f, SsFont::Caps, l) / 2, by - 6, l, ink);
   }
   // The pointer: an orange outlined triangle, pointing the way the camera
   // looks (up the screen).
   const Rgb o{232, 150, 56};
-  line(c, cx, cy - 6, cx - 5, cy + 4, o, o, 256, 0, 0, big, big);
-  line(c, cx, cy - 6, cx + 5, cy + 4, o, o, 256, 0, 0, big, big);
-  line(c, cx - 5, cy + 4, cx + 5, cy + 4, o, o, 256, 0, 0, big, big);
+  for (int k = 0; k < 2; ++k) { // two pixels thick
+    line(c, cx, cy - 8 + k, cx - 6 + k, cy + 5, o, o, 256, 0, 0, big, big);
+    line(c, cx, cy - 8 + k, cx + 6 - k, cy + 5, o, o, 256, 0, 0, big, big);
+    line(c, cx - 6, cy + 5 - k, cx + 6, cy + 5 - k, o, o, 256, 0, 0, big, big);
+  }
 }
 
 void drawMapPage(Canvas &c, const SecondScreenState &s, const AreaMap *map, const GameFonts *f) {
   const int x = kMargin, y = kBodyY, w = c.w - 2 * kMargin, h = c.h - kBodyY - kMargin;
   int ty = y;
   if (!s.areaName.empty()) { // the map screen's second plate ("Wine Cellar")
-    drawRowPlate(c, x, ty, w, 8);
-    ssDrawText(c, f, SsFont::Text, x + 6, ty, s.areaName, {173, 231, 74});
+    // As the game's plates: as long as the name needs, not the screen.
+    const int pw = std::min(w, ssTextWidth(f, SsFont::Text, s.areaName) + 48);
+    drawRowPlate(c, x + w - pw, ty, pw, 8);
+    ssDrawText(c, f, SsFont::Text, x + w - pw + 6, ty, s.areaName, {173, 231, 74});
     ty += kRowPitch;
   }
   const int bottom = s.roomName.empty() ? y + h : y + h - 14;
@@ -599,7 +602,7 @@ void drawMapPage(Canvas &c, const SecondScreenState &s, const AreaMap *map, cons
     }
   }
   if (mh >= 80)
-    drawCompass(c, f, mx + 36, my + mh - 36, yaw);
+    drawCompass(c, f, mx + 32, my + mh - 32, yaw);
   if (!s.roomName.empty()) // the room's name under the map, as its text box
     ssDrawText(c, f, SsFont::Text, x + (w - ssTextWidth(f, SsFont::Text, s.roomName)) / 2,
                y + h - 13, s.roomName, kTextColor);

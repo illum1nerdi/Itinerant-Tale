@@ -89,8 +89,8 @@ int gameTextCode(char c) {
 
 bool gameFontTablesLookValid(const GameFontTables &t) {
   for (char ch = 'A'; ch <= 'Z'; ++ch) {
-    const int w = capsWidth(t, ch - ' ');
-    if (w < 3 || w > 12 || t.textWidths[gameTextCode(ch)] < 3 ||
+    const int w = capsWidth(t, ch - ' '); // 4 bits: the US W is 13
+    if (w < 3 || t.textWidths[gameTextCode(ch)] < 3 ||
         t.textWidths[gameTextCode(ch)] > 12)
       return false;
   }
