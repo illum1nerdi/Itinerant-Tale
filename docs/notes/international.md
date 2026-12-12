@@ -371,5 +371,23 @@ Items 1–6 need no new discs and can start now.
   string it uses is the disc's own "Container" text. `[manual.<serial>]` in
   release_addresses.toml holds addresses checked by hand (JP packageGameSaveData,
   which differs from USA only in register allocation).
-- **Not yet:** the US-only extras (chest, save list, forest map, warp, debug
-  tools) on the other releases (in progress), and the PAL60 timer patches.
+- **Extras on every release (2026-12-11):** chest, 50-slot save list, forest
+  map (off on JP: its labels need Latin glyphs), warp, debug actions and cheats,
+  map shortcut, 4:3 cutscenes, rumble, the title's Settings entry and the
+  COMMAND menu's Settings row (SETTINGS / RÉGLAGES / EINSTELLUNGEN / 設定) all
+  resolve their addresses per release and stay off where one didn't port.
+- **Full regress (2026-12-11, -j 4):** USA 86/86, EU 82/86, FR 79/86,
+  DE 77/86, JP 72/86. What still fails, and why:
+  - every disc: perf-field, perf-fight (real-time runs that load from the card
+    too slowly under -j 4; not yet checked alone), quick-manual-icons-modern
+    (the swap is keyed to the USA manual's line numbers; left USA-only).
+  - PAL: shp-wep-field (the checkpoint expects the USA model's hash).
+  - FR, DE: warp-snowfly and debug-menu-warp (the warp's room name in the log
+    is the disc's language); controls-clear (its log lines are translated);
+    DE report-replay (not looked at).
+  - JP: the forest-map checkpoints (feature off), warp-snowfly /
+    debug-menu-warp (as FR/DE), past-the-wyvern, past-the-dragon and
+    credits-pages-16x9 (expect USA disc LBAs), l2-shortcut-panel (USA font
+    page), map-field-no-trails and controls-clear (not looked at).
+- **Not yet:** the PAL60 timer patches (`docs/notes/pal-timing.md`), and the
+  test expectations above that are tied to the USA disc or English text.
