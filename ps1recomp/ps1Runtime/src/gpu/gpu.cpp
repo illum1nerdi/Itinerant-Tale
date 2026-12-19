@@ -6154,7 +6154,7 @@ int GPU::hudShift(int slot, int x0, int y0, int x1, int y1, bool corners) const 
   // scrollable row: 126-wide lines) is no minimap piece, however low its row:
   // with a main-game row list COMMAND's SETTINGS is at y 146, and its bar
   // moved out while its label and shadow (sprites) stayed.
-  if (x1 - x0 >= 100 && y1 - y0 <= 12)
+  if (x1 - x0 >= 112 && y1 - y0 <= 12) // (the minimap frame is 98 wide)
     return 0;
   if (cy >= 140 && cx >= 200) // the minimap, the bottom-right corner
     return wsM_;
