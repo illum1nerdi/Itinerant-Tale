@@ -153,7 +153,9 @@ std::vector<Item> SettingsMenu::items() const {
             Item::TouchControls, Item::TouchOpacity,
 #endif
     };
-  default: return {Item::Language, Item::RunFirstBoot, Item::BackToTitle};
+  default:
+    return {Item::Language, Item::SkipLogos, Item::SkipIntroMovie, Item::RunFirstBoot,
+            Item::BackToTitle};
   }
 }
 
@@ -442,6 +444,12 @@ Row SettingsMenu::row(Item it) const {
                 : strings::languageName(codes[i - 1]));
     break;
   }
+  case Item::SkipLogos:
+    onOff("settings.label.skip_logos", !v.skipLogos, "common.off", "common.on");
+    break;
+  case Item::SkipIntroMovie:
+    onOff("settings.label.skip_intro_movie", !v.skipIntroMovie, "common.off", "common.on");
+    break;
   case Item::RunFirstBoot:
     r.kind = Row::Kind::Action;
     r.label = tr("settings.label.first_boot");
@@ -537,6 +545,8 @@ void SettingsMenu::change(Item it, int d) {
     v.language = i == 0 ? std::string() : codes[i - 1];
     break;
   }
+  case Item::SkipLogos: v.skipLogos = right; break;
+  case Item::SkipIntroMovie: v.skipIntroMovie = right; break;
   default: break;
   }
 }
@@ -651,6 +661,8 @@ std::string SettingsMenu::help(Item it) const {
       h += " " + tr("settings.help.lang_machine", {{"lang", strings::languageName(shown)}});
     return h;
   }
+  case Item::SkipLogos: return tr("settings.help.skip_logos");
+  case Item::SkipIntroMovie: return tr("settings.help.skip_intro_movie");
   case Item::RunFirstBoot: return tr("settings.help.first_boot");
   case Item::BackToTitle: return tr("settings.help.back_to_title");
   case Item::ChestLimits:

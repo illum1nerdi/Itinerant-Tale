@@ -1320,7 +1320,8 @@ TEST(SettingsMenu, SystemRunsFirstBootAndBacksOut) {
   SettingsMenu m(PortSettings{}, SettingsContext{});
   m.handle(Action::PrevPage);
   ASSERT_EQ(m.category(), Cat::System);
-  m.handle(Action::Down); // past Language
+  for (int i = 0; i < 3; ++i) // past Language, Skip publisher logos, Skip intro movie
+    m.handle(Action::Down);
   m.handle(Action::Confirm);
   EXPECT_TRUE(m.takeFirstBootRequest());
   EXPECT_FALSE(m.takeFirstBootRequest());
@@ -1945,6 +1946,34 @@ TEST(SettingsMenu, HideMinimapRow) {
   EXPECT_EQ(m.view(FirstBootIcons{}).rows[m.cursor()].value, "On");
   m.handle(Action::Left);
   EXPECT_FALSE(m.values().hideMinimap);
+}
+
+// System page: Skip publisher logos and Skip intro movie, both Off by
+// default, right after Language.
+TEST(SettingsMenu, StartupSkipRows) {
+  PortSettings s;
+  SettingsMenu m(s, SettingsContext{});
+  while (m.category() != SettingsMenu::Category::System)
+    m.handle(Action::NextPage);
+  const auto its = m.items();
+  ASSERT_GE(its.size(), 3u);
+  EXPECT_EQ(its[0], Item::Language);
+  EXPECT_EQ(its[1], Item::SkipLogos);
+  EXPECT_EQ(its[2], Item::SkipIntroMovie);
+  while (m.items()[m.cursor()] != Item::SkipLogos)
+    m.handle(Action::Down);
+  EXPECT_EQ(m.view(FirstBootIcons{}).rows[m.cursor()].value, "Off");
+  m.handle(Action::Right);
+  EXPECT_TRUE(m.values().skipLogos);
+  EXPECT_FALSE(m.values().skipIntroMovie);
+  EXPECT_EQ(m.view(FirstBootIcons{}).rows[m.cursor()].value, "On");
+  m.handle(Action::Down);
+  ASSERT_EQ(m.items()[m.cursor()], Item::SkipIntroMovie);
+  m.handle(Action::Right);
+  EXPECT_TRUE(m.values().skipIntroMovie);
+  m.handle(Action::Left);
+  EXPECT_FALSE(m.values().skipIntroMovie);
+  EXPECT_TRUE(m.values().skipLogos);
 }
 
 // A list longer than its window gets a scroll bar right of the rows; its
