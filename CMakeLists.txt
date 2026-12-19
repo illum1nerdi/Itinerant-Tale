@@ -50,7 +50,19 @@ endif()
 # tools/hr_gpu_test: the high-res pass's GPU replay against the CPU pass,
 # headless through EGL (Linux; Mesa's llvmpipe is enough). Off by default.
 option(PS1_HR_GPU_TEST "Build tools/hr_gpu_test (EGL)" OFF)
-if(PS1_HR_GPU_TEST)
+if(PS1_HR_GPU_TEST AND WIN32)
+    # (Through the machine's own drivers: a hidden SDL window, vulkan-1.dll.)
+    foreach(api gl vk)
+        add_executable(hr_gpu_test_${api} tools/hr_gpu_test.cpp)
+        target_include_directories(hr_gpu_test_${api} PRIVATE
+            ${CMAKE_BINARY_DIR}/ps1recomp/ps1Runtime/shaders
+            ps1recomp/third_party/Vulkan-Headers/include)
+        target_link_libraries(hr_gpu_test_${api} PRIVATE ps1Runtime_lib)
+        target_compile_features(hr_gpu_test_${api} PRIVATE cxx_std_20)
+    endforeach()
+    target_compile_definitions(hr_gpu_test_vk PRIVATE PS1_HR_TEST_VK=1)
+    target_link_libraries(hr_gpu_test_gl PRIVATE opengl32)
+elseif(PS1_HR_GPU_TEST)
     find_library(PS1_EGL_LIB EGL REQUIRED)
     find_package(OpenGL REQUIRED)
     foreach(api gl gles)

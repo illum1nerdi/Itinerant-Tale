@@ -125,6 +125,9 @@ struct VerifyOptions {
   bool sidecarSubchannel = false;
   // Most sectors verified (a CD's worth); tests lower it to keep runs short.
   uint32_t maxSectors = kMaxDiscSectors;
+  // verifyImageNow: answer from the cache only, never hash (nullopt when the
+  // image has no cached verdict). For callers that may not block.
+  bool cachedOnly = false;
 };
 
 VerifyReport verifyDisc(DiscImage &disc, const DumpDb &db, const VerifyOptions &opt = {});

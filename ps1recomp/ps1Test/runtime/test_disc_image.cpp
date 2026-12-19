@@ -1594,6 +1594,29 @@ TEST_F(DiscImageTest, OnlyABadDumpNeedsANotice) {
   EXPECT_FALSE(verdictNeedsNotice(Verdict::WrongDisc));
 }
 
+// First Boot's disc check runs where the window is drawn: it may read a
+// cached verdict, but never hash a whole disc (18 s of black screen on a
+// handheld).
+TEST_F(DiscImageTest, CachedOnlyVerificationNeverHashes) {
+  auto bad = disc;
+  bad[kXaLba + 1][500] ^= 0xFF;
+  write("bad.bin", bytesOf(bad));
+  const auto cue = write("bad.cue", "FILE \"bad.bin\" BINARY\n  TRACK 01 MODE2/2352\n"
+                                    "    INDEX 01 00:00:00\n");
+  const auto cache = dir / "cache3.txt";
+  VerifyOptions quick;
+  quick.cachedOnly = true;
+  bool hashed = false;
+  quick.progress = [&](uint32_t, uint32_t) { return hashed = true; };
+  EXPECT_FALSE(verifyImageNow(cue, dbFor(disc), cache, quick));
+  EXPECT_FALSE(hashed);
+  ASSERT_TRUE(verifyImageNow(cue, dbFor(disc), cache)); // a full run caches it
+  const auto r = verifyImageNow(cue, dbFor(disc), cache, quick);
+  ASSERT_TRUE(r);
+  EXPECT_EQ(r->verdict, Verdict::BadDump);
+  EXPECT_FALSE(hashed);
+}
+
 TEST_F(DiscImageTest, BackgroundVerifierHandsOutItsOutcomeOnce) {
   auto bad = disc;
   bad[kXaLba + 1][500] ^= 0xFF;

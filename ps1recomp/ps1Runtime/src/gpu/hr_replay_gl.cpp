@@ -39,7 +39,7 @@ flat out uvec3 vCol;
 flat out uvec4 vAttr;
 flat out vec3 vIz;
 void main() {
-  gl_Position = vec4((hrCorner(aP01, aP2, gl_VertexID) + 0.5) / uTarget * 2.0 - 1.0, 0.0, 1.0);
+  gl_Position = vec4((hrCorner(aP01, aP2, aAttr.y, gl_VertexID) + 0.5) / uTarget * 2.0 - 1.0, 0.0, 1.0);
   vP01 = aP01;
   vP2 = aP2;
   vUV = aUV;
@@ -51,6 +51,7 @@ void main() {
 
 const char *kReplayFrag = R"(
 uniform highp usampler2D uVram;
+uniform highp sampler2D uWide;
 uniform int uN;
 uniform int uPass;
 flat in ivec4 vP01;
@@ -62,7 +63,7 @@ flat in vec3 vIz;
 out vec4 oColor;
 void main() {
   vec4 o;
-  if (!hrShade(uVram, gl_FragCoord.xy, vP01, vP2, vUV, vCol, vAttr, vIz, uN, uPass, o))
+  if (!hrShade(uVram, uWide, gl_FragCoord.xy, vP01, vP2, vUV, vCol, vAttr, vIz, uN, uPass, o))
     discard;
   oColor = o;
 }
@@ -99,12 +100,15 @@ void main() {
 
 const char *kCompFrag = R"(
 uniform highp usampler2D uWordTag;
-uniform sampler2D uTargetTex;
+uniform highp sampler2D uTargetTex;
 uniform int uN;
 uniform ivec2 uOrg;
+uniform ivec2 uLit;
+uniform int uFlags; // 1: direct, 2: down
 out vec4 oColor;
 void main() {
-  oColor = hrCompose(uWordTag, uTargetTex, ivec2(gl_FragCoord.xy), uN, uOrg);
+  oColor = hrCompose(uWordTag, uTargetTex, ivec2(gl_FragCoord.xy), uN, uOrg, (uFlags & 1) != 0,
+                     uLit, (uFlags & 2) != 0);
 }
 )";
 
@@ -179,6 +183,7 @@ bool HrReplayGL::init() {
   }
   glUseProgram(prog_);
   glUniform1i(glGetUniformLocation(prog_, "uVram"), 0);
+  glUniform1i(glGetUniformLocation(prog_, "uWide"), 1);
   uN_ = glGetUniformLocation(prog_, "uN");
   uPass_ = glGetUniformLocation(prog_, "uPass");
   uTarget_ = glGetUniformLocation(prog_, "uTarget");
@@ -190,6 +195,8 @@ bool HrReplayGL::init() {
   glUniform1i(glGetUniformLocation(compProg_, "uTargetTex"), 1);
   uCompN_ = glGetUniformLocation(compProg_, "uN");
   uCompOrg_ = glGetUniformLocation(compProg_, "uOrg");
+  uCompLit_ = glGetUniformLocation(compProg_, "uLit");
+  uCompFlags_ = glGetUniformLocation(compProg_, "uFlags");
   glUseProgram(0);
 
   // Vertex layouts (hrgpu::Vert, and the materializations' index/word pairs).
@@ -265,23 +272,59 @@ void HrReplayGL::destroy() {
       glDeleteBuffers(1, b);
       *b = 0;
     }
-  for (GLuint *f : {&fbo_, &outFbo_})
+  for (GLuint *f : {&fbo_, &outFbo_, &wideFbo_})
     if (*f) {
       glDeleteFramebuffers(1, f);
       *f = 0;
     }
-  for (GLuint *t : {&vram_, &target_, &wordTag_, &out_})
+  for (GLuint *t : {&vram_, &target_, &wordTag_, &out_, &wide_, &slot_})
     if (*t) {
       glDeleteTextures(1, t);
       *t = 0;
     }
-  n_ = 0;
+  n_ = wideW_ = 0;
+  outSeq_ = 0;
   wtW_ = wtH_ = 0;
 }
 
-void HrReplayGL::ensureTarget(int n) {
-  if (n == n_ && target_)
-    return;
+bool HrReplayGL::ensureTarget(int n, int wideW) {
+  if (n == n_ && wideW == wideW_ && target_)
+    return true;
+  for (int i = 0; i < 16 && glGetError() != GL_NO_ERROR; ++i) { // (someone else's)
+  }
+  n_ = 0;
+  bool ok = true;
+  auto complete = [] {
+    return glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+  };
+  for (GLuint *t : {&wide_, &slot_})
+    if (*t) {
+      glDeleteTextures(1, t);
+      *t = 0;
+    }
+  if (wideW) {
+    const int slotH = hrgpu::kWideRows * n;
+    glActiveTexture(GL_TEXTURE0);
+    glGenTextures(1, &slot_);
+    glBindTexture(GL_TEXTURE_2D, slot_);
+    texParams(GL_NEAREST);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, wideW * n, slotH, 0, GL_RGBA, GL_UNSIGNED_BYTE,
+                 nullptr);
+    glGenTextures(1, &wide_);
+    glBindTexture(GL_TEXTURE_2D, wide_);
+    texParams(GL_NEAREST);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, wideW * n, slotH * hrgpu::kWideSlots, 0, GL_RGBA,
+                 GL_UNSIGNED_BYTE, nullptr);
+    if (!wideFbo_)
+      glGenFramebuffers(1, &wideFbo_);
+    glBindFramebuffer(GL_FRAMEBUFFER, wideFbo_);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, wide_, 0);
+    ok = complete();
+    glDisable(GL_SCISSOR_TEST);
+    glClearColor(0, 0, 0, 0);
+    glClear(GL_COLOR_BUFFER_BIT);
+  }
+  wideW_ = wideW;
   if (!target_)
     glGenTextures(1, &target_);
   glBindTexture(GL_TEXTURE_2D, target_);
@@ -294,8 +337,15 @@ void HrReplayGL::ensureTarget(int n) {
   glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, target_, 0);
   // (Every block starts stale on the CPU: the content is never shown.)
   glClearColor(0, 0, 0, 0);
+  glDisable(GL_SCISSOR_TEST);
   glClear(GL_COLOR_BUFFER_BIT);
+  if (!ok || !complete() || glGetError() != GL_NO_ERROR) {
+    fmt::print(stderr, "[hr-gpu] OpenGL: the {}x target failed\n", n);
+    failed_ = true;
+    return false;
+  }
   n_ = n;
+  return true;
 }
 
 void HrReplayGL::drain(hrgpu::Queue &q, uint64_t upTo) {
@@ -304,11 +354,9 @@ void HrReplayGL::drain(hrgpu::Queue &q, uint64_t upTo) {
     return;
   for (hrgpu::Packet &p : packets) {
     if (p.reset)
-      ensureTarget(p.reset);
-    if (!n_)
+      ensureTarget(p.reset, p.wideW);
+    if (!n_ || failed_)
       continue; // nothing to draw into yet (the first packet carries a reset)
-    glBindFramebuffer(GL_FRAMEBUFFER, fbo_);
-    glViewport(0, 0, GPU::VRAM_WIDTH * n_, GPU::VRAM_HEIGHT * n_);
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_CULL_FACE);
     for (const hrgpu::Segment &s : p.segs)
@@ -318,45 +366,99 @@ void HrReplayGL::drain(hrgpu::Queue &q, uint64_t upTo) {
 }
 
 void HrReplayGL::runSegment(const hrgpu::Segment &s) {
-  const float tw = static_cast<float>(GPU::VRAM_WIDTH * n_), th = static_cast<float>(GPU::VRAM_HEIGHT * n_);
+  const int tw = static_cast<int>(GPU::VRAM_WIDTH) * n_, th = static_cast<int>(GPU::VRAM_HEIGHT) * n_;
   if (!s.mat.empty()) {
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo_);
+    glViewport(0, 0, tw, th);
     glDisable(GL_BLEND);
     glDisable(GL_SCISSOR_TEST);
     glUseProgram(matProg_);
     glUniform1i(uMatN_, n_);
-    glUniform2f(uMatTarget_, tw, th);
+    glUniform2f(uMatTarget_, static_cast<float>(tw), static_cast<float>(th));
     glBindVertexArray(matVao_);
     glBindBuffer(GL_ARRAY_BUFFER, matVbo_);
     glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(s.mat.size() * 4), s.mat.data(),
                  GL_STREAM_DRAW);
     glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, static_cast<GLsizei>(s.mat.size() / 2));
   }
-  if (s.ops.empty())
+  if (s.ops.empty() && s.wide.empty())
     return;
   glUseProgram(prog_);
   glUniform1i(uN_, n_);
-  glUniform2f(uTarget_, tw, th);
   glBindVertexArray(vao_);
   glBindBuffer(GL_ARRAY_BUFFER, vbo_);
   glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(s.verts.size() * sizeof(hrgpu::Vert)),
                s.verts.data(), GL_STREAM_DRAW);
+  glActiveTexture(GL_TEXTURE1);
+  glBindTexture(GL_TEXTURE_2D, slot_);
   glActiveTexture(GL_TEXTURE0);
   glBindTexture(GL_TEXTURE_2D, vram_);
   glEnable(GL_SCISSOR_TEST);
-  int pass = -1, eq = -1;
-  for (const hrgpu::Op &op : s.ops) {
-    if (op.kind == hrgpu::Op::Upload) {
-      glPixelStorei(GL_UNPACK_ALIGNMENT, 2);
-      glTexSubImage2D(GL_TEXTURE_2D, 0, op.x, op.y, op.w, op.h, GL_RED_INTEGER,
-                      GL_UNSIGNED_SHORT, s.words.data() + op.first);
-      continue;
-    }
+  pass_ = -1;
+  auto into = [&](GLuint fbo, int w, int h) {
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glViewport(0, 0, w, h);
+    glUniform2f(uTarget_, static_cast<float>(w), static_cast<float>(h));
+  };
+  hrgpu::runLists(
+      s,
+      [&](size_t k, size_t e) {
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 2);
+        for (; k < e; ++k) {
+          const hrgpu::Op &op = s.ops[k];
+          glTexSubImage2D(GL_TEXTURE_2D, 0, op.x, op.y, op.w, op.h, GL_RED_INTEGER,
+                          GL_UNSIGNED_SHORT, s.words.data() + op.first);
+        }
+      },
+      [&](size_t k, size_t e) {
+        into(fbo_, tw, th);
+        drawOps(s.ops, k, e);
+      },
+      [&](size_t k, size_t e) {
+        if (!wide_)
+          return;
+        const int slotH = hrgpu::kWideRows * n_;
+        into(wideFbo_, wideW_ * n_, slotH * hrgpu::kWideSlots);
+        while (k < e) {
+          if (s.wide[k].kind != hrgpu::Op::Copy) {
+            size_t j = k;
+            while (j < e && s.wide[j].kind != hrgpu::Op::Copy)
+              ++j;
+            drawOps(s.wide, k, j);
+            k = j;
+            continue;
+          }
+          // The slot copy that the next draws sample.
+          const hrgpu::Op &op = s.wide[k++];
+          glActiveTexture(GL_TEXTURE1);
+          glCopyTexSubImage2D(GL_TEXTURE_2D, 0, op.clipX0,
+                              op.clipY0 - static_cast<int>(op.first) * slotH, op.clipX0, op.clipY0,
+                              op.clipX1 - op.clipX0 + 1, op.clipY1 - op.clipY0 + 1);
+          glActiveTexture(GL_TEXTURE0);
+        }
+      });
+  glBlendEquation(GL_FUNC_ADD);
+  glActiveTexture(GL_TEXTURE1);
+  glBindTexture(GL_TEXTURE_2D, 0);
+  glActiveTexture(GL_TEXTURE0);
+}
+
+void HrReplayGL::drawOps(const std::vector<hrgpu::Op> &ops, size_t i, size_t j) {
+  int eq = -1;
+  bool alphaOnly = false;
+  for (; i < j; ++i) {
+    const hrgpu::Op &op = ops[i];
     const int p = static_cast<int>(op.pass);
-    if (p != pass) {
+    if (p != pass_) {
       glUniform1i(uPass_, p);
-      pass = p;
+      pass_ = p;
     }
-    if (op.pass == hrgpu::Pass::Opaque || op.pass == hrgpu::Pass::Sub2Opaque) {
+    if ((op.pass == hrgpu::Pass::Alpha) != alphaOnly) {
+      alphaOnly = !alphaOnly;
+      const GLboolean rgb = alphaOnly ? GL_FALSE : GL_TRUE;
+      glColorMask(rgb, rgb, rgb, GL_TRUE);
+    }
+    if (op.pass == hrgpu::Pass::Opaque || op.pass == hrgpu::Pass::Sub2Opaque || alphaOnly) {
       glDisable(GL_BLEND);
     } else {
       glEnable(GL_BLEND);
@@ -366,7 +468,8 @@ void HrReplayGL::runSegment(const hrgpu::Segment &s) {
         glBlendEquation(e ? GL_FUNC_REVERSE_SUBTRACT : GL_FUNC_ADD);
         eq = e;
       }
-      glBlendFuncSeparate(GL_ONE, GL_SRC_ALPHA, GL_ZERO, GL_ONE);
+      // The alpha is the draw's (bit 15: hrgpu::Pass::Alpha).
+      glBlendFuncSeparate(GL_ONE, GL_SRC_ALPHA, GL_ONE, GL_ZERO);
     }
     glScissor(op.clipX0, op.clipY0, op.clipX1 - op.clipX0 + 1, op.clipY1 - op.clipY0 + 1);
     // (No base instance in GL 3.3 / GLES 3.0: the records start where the
@@ -374,14 +477,25 @@ void HrReplayGL::runSegment(const hrgpu::Segment &s) {
     bindRecords(op.first);
     glDrawArraysInstanced(GL_TRIANGLES, 0, 6, static_cast<GLsizei>(op.count));
   }
-  if (eq == 1)
-    glBlendEquation(GL_FUNC_ADD);
+  if (alphaOnly)
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
 }
 
-GLuint HrReplayGL::compose(const HiResFrame &f) {
+GLuint HrReplayGL::compose(const HiResFrame &f, bool down) {
+  const size_t px = static_cast<size_t>(f.w) * f.h;
   if (!n_ || static_cast<int>(f.n) != n_ || f.w == 0 || f.h == 0 ||
-      f.w * f.n > GPU::kHiResMaxW || f.h * f.n > GPU::kHiResMaxH)
-    return 0;
+      f.w * f.n > GPU::kHiResMaxW || f.h * f.n > GPU::kHiResMaxH ||
+      (f.direct ? !wide_ || f.x0 + f.w * f.n > static_cast<uint32_t>(wideW_ * n_)
+                : f.word.size() < px || f.tag.size() < px))
+    // (The target may have been remade at another scale while the game thread
+    // holds the last wide picture: out_ still has it.)
+    return f.direct && outSeq_ && outSeq_ == f.gpuSeq && outN_ == f.n && outDown_ == down ? out_
+                                                                                          : 0;
+  glActiveTexture(GL_TEXTURE0);
+  if (f.direct) {
+    composeDraw(f, down);
+    return out_;
+  }
   // The display area's words and tags, interleaved for one RG16UI texture.
   wt_.resize(static_cast<size_t>(f.w) * f.h * 2);
   for (size_t i = 0, e = static_cast<size_t>(f.w) * f.h; i < e; ++i) {
@@ -403,21 +517,34 @@ GLuint HrReplayGL::compose(const HiResFrame &f) {
   }
   glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
   glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, f.w, f.h, GL_RG_INTEGER, GL_UNSIGNED_SHORT, wt_.data());
+  composeDraw(f, down);
+  return out_;
+}
+
+void HrReplayGL::composeDraw(const HiResFrame &f, bool down) {
+  const uint32_t k = down ? 1 : f.n;
+  glActiveTexture(GL_TEXTURE0);
+  if (f.direct) // (not read: no texture of another type may be left there)
+    glBindTexture(GL_TEXTURE_2D, vram_);
   glActiveTexture(GL_TEXTURE1);
-  glBindTexture(GL_TEXTURE_2D, target_);
+  glBindTexture(GL_TEXTURE_2D, f.direct ? wide_ : target_);
   glBindFramebuffer(GL_FRAMEBUFFER, outFbo_);
-  glViewport(0, 0, f.w * f.n, f.h * f.n);
+  glViewport(0, 0, f.w * k, f.h * k);
   glDisable(GL_BLEND);
   glDisable(GL_SCISSOR_TEST);
   glUseProgram(compProg_);
   glUniform1i(uCompN_, n_);
   glUniform2i(uCompOrg_, static_cast<GLint>(f.x0), static_cast<GLint>(f.y0));
+  glUniform2i(uCompLit_, static_cast<GLint>(f.lit0), static_cast<GLint>(f.lit1));
+  glUniform1i(uCompFlags_, (f.direct ? 1 : 0) | (down ? 2 : 0));
   glBindVertexArray(emptyVao_);
   glDrawArrays(GL_TRIANGLES, 0, 3);
   glActiveTexture(GL_TEXTURE1);
   glBindTexture(GL_TEXTURE_2D, 0);
   restoreState();
-  return out_;
+  outSeq_ = f.gpuSeq;
+  outN_ = f.n;
+  outDown_ = down;
 }
 
 void HrReplayGL::restoreState() {

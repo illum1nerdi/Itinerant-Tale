@@ -123,7 +123,13 @@ bool hrMiters(vec2 P[3], out vec2 off[3]) {
 // triangle is drawn with every edge one sample further out (vertices 0-2;
 // 3-5 are degenerate), or, when a corner is too sharp for that, as its
 // bounding box one sample larger (two triangles).
-vec2 hrCorner(ivec4 p01, ivec2 p2, int k) {
+// A rectangle record (mode bit 10) is drawn exactly: its edges lie between
+// samples, so both rasterizers agree on it.
+vec2 hrCorner(ivec4 p01, ivec2 p2, uint mode, int k) {
+  if ((mode & 1024u) != 0u) {
+    int q = k < 3 ? k : k - 2;
+    return vec2((q & 1) != 0 ? p01.z : p01.x, (q & 2) != 0 ? p01.w : p01.y) / 16.0 - 0.5;
+  }
   vec2 P[3];
   P[0] = vec2(p01.xy) / 16.0;
   P[1] = vec2(p01.zw) / 16.0;
@@ -179,15 +185,17 @@ int hrAttr(ivec3 w, vec3 wf, ivec3 a, int scale, uint area, float areaF) {
 // iz: perspective 1/z. pass: hr_gpu.h Pass. False: no sample (outside by
 // the CPU's edge rule, a transparent texel, or the other pass's).
 // o: rgb in the target's scale; a: the destination factor (blend passes).
-bool hrShade(highp usampler2D vram, vec2 frag, ivec4 p01, ivec2 p2, uvec2 uv, uvec3 col,
-             uvec4 attr, vec3 iz, int n, int pass, out vec4 o) {
+// The target's alpha holds bit 15 of the wide buffers' pixels (the passes
+// without blending write it; Blend's is its destination factor, right for a
+// textured draw without the mask bit, else Pass::Alpha follows).
+bool hrTriShade(highp usampler2D vram, vec2 frag, ivec4 p01, ivec2 p2, uvec2 uv, uvec3 col,
+                uvec4 attr, vec3 iz, int n, out uint outw) {
   uint tex = attr.x, mode = attr.y, win = attr.z, box = attr.w;
   bool textured = (mode & 1u) != 0u, gouraud = (mode & 2u) != 0u, raw = (mode & 4u) != 0u;
-  bool blend = (mode & 8u) != 0u, dither = (mode & 16u) != 0u, hrd = (mode & 32u) != 0u;
+  bool dither = (mode & 16u) != 0u, hrd = (mode & 32u) != 0u;
   bool persp = (mode & 64u) != 0u, filt = (mode & 128u) != 0u, isPrecise = (mode & 512u) != 0u;
-  int bm = int((mode >> 12) & 3u);
   ivec2 s = ivec2(frag);
-  ivec2 d = hrd ? s : s / n;
+  ivec2 d = (hrd ? s : s / n) + ivec2(int((mode >> 14) & 3u), int((mode >> 16) & 3u));
   // The edge functions at the sample, in the CPU raster's units (1/S sample).
   int S = isPrecise ? 16 : 1;
   ivec2 a = p01.xy, b = p01.zw, cc = p2;
@@ -213,6 +221,7 @@ bool hrShade(highp usampler2D vram, vec2 frag, ivec4 p01, ivec2 p2, uvec2 uv, uv
   float areaF = hrEdgeF(af, bf, cf);
   ivec3 c0 = ivec3(int(col.x & 255u), int((col.x >> 8) & 255u), int(col.x >> 16));
   ivec3 c;
+  outw = 0u;
   if (gouraud) {
     ivec3 c1 = ivec3(int(col.y & 255u), int((col.y >> 8) & 255u), int(col.y >> 16));
     ivec3 c2 = ivec3(int(col.z & 255u), int((col.z >> 8) & 255u), int(col.z >> 16));
@@ -222,7 +231,6 @@ bool hrShade(highp usampler2D vram, vec2 frag, ivec4 p01, ivec2 p2, uvec2 uv, uv
   } else {
     c = c0;
   }
-  uint outw;
   if (textured) {
     uint tpage = tex & 0xFFFFu, clut = tex >> 16;
     ivec4 bx = ivec4(int(box & 0xFFu), int((box >> 8) & 0xFFu), int((box >> 16) & 0xFFu),
@@ -270,12 +278,63 @@ bool hrShade(highp usampler2D vram, vec2 frag, ivec4 p01, ivec2 p2, uvec2 uv, uv
   } else {
     outw = hrPack(c, d, false, 0u); // the flat word, exactly
   }
+  return true;
+}
+
+// One sample of a rectangle record: a 1x pixel's N x N samples are all alike
+// (GPU::wideRect), except from the slot copy, which is copied sample by sample.
+bool hrRectShade(highp usampler2D vram, highp sampler2D wide, vec2 frag, ivec4 p01, uvec2 uv,
+                 uint colour, uvec4 attr, int n, out uint outw) {
+  uint mode = attr.y;
+  ivec3 c = ivec3(int(colour & 255u), int((colour >> 8) & 255u), int(colour >> 16));
+  ivec2 k = ivec2(frag) - p01.xy / 16, t = ivec2(int(uv.x & 0xFFFFu), int(uv.x >> 16));
+  outw = 0u;
+  if ((mode & 1u) == 0u) {
+    outw = hrPack(c, ivec2(0), false, 0u);
+    return true;
+  }
+  if ((mode & 2048u) != 0u) {
+    outw = hrWord(vram, t.x + k.x / n, t.y + k.y / n);
+    return true;
+  }
+  if ((mode & 262144u) != 0u) {
+    vec4 px = texelFetch(wide, t + k, 0);
+    uvec3 q = uvec3(floor(px.rgb * 255.0 + 0.5)) >> 3u;
+    outw = q.r | (q.g << 5) | (q.b << 10) | (px.a >= 0.25 ? 0x8000u : 0u);
+  } else {
+    outw = hrFetch(vram, (t.x + k.x / n) & 255, (t.y + k.y / n) & 255, attr.x & 0xFFFFu,
+                   attr.x >> 16, attr.z);
+  }
+  if (outw == 0u)
+    return false;
+  if ((mode & 4u) == 0u)
+    outw = hrPack(hrChannels8(outw) * c / 128, ivec2(0), false, outw & 0x8000u);
+  return true;
+}
+
+bool hrShade(highp usampler2D vram, highp sampler2D wide, vec2 frag, ivec4 p01, ivec2 p2,
+             uvec2 uv, uvec3 col, uvec4 attr, vec3 iz, int n, int pass, out vec4 o) {
+  uint mode = attr.y, outw;
+  bool textured = (mode & 1u) != 0u, blend = (mode & 8u) != 0u;
+  int bm = int((mode >> 12) & 3u);
+  o = vec4(0.0);
+  if ((mode & 1024u) != 0u) {
+    if (!hrRectShade(vram, wide, frag, p01, uv, col.x, attr, n, outw))
+      return false;
+  } else if (!hrTriShade(vram, frag, p01, p2, uv, col, attr, iz, n, outw)) {
+    return false;
+  }
   bool stp = (outw & 0x8000u) != 0u;
+  float bit15 = stp || (mode & 256u) != 0u ? 1.0 : 0.0;
   vec3 F = vec3(hrChannels8(outw));
+  if (pass == 4) { // only bit 15 is written
+    o = vec4(0.0, 0.0, 0.0, bit15);
+    return true;
+  }
   if (pass == 2) { // mode 2, textured: the texels without bit 15
     if (stp)
       return false;
-    o = vec4(F / 255.0, 0.0);
+    o = vec4(F / 255.0, bit15);
     return true;
   }
   if (pass == 3) { // ... and those with it: B - F
@@ -293,7 +352,7 @@ bool hrShade(highp usampler2D vram, vec2 frag, ivec4 p01, ivec2 p2, uvec2 uv, uv
     else
       o = vec4(F / 255.0, 1.0); // B + F, or B - F
   } else {
-    o = vec4(F / 255.0, 0.0);
+    o = vec4(F / 255.0, pass == 1 ? 0.0 : bit15);
   }
   return true;
 }
@@ -306,7 +365,16 @@ vec4 hrWordColor(uint w) {
 // The composed N x picture at output pixel p: a block whose tag equals its
 // word shows its samples (cut to 15 bits), any other the word. wordTag:
 // the display area's (word, tag) per 1x pixel; org: its VRAM position.
-vec4 hrCompose(highp usampler2D wordTag, sampler2D target, ivec2 p, int n, ivec2 org) {
+// direct (widescreen): target is the wide atlas, org the picture's first
+// sample there, and the columns outside [lit.x, lit.y) are black.
+vec3 hrComposed(highp usampler2D wordTag, highp sampler2D target, ivec2 p, int n, ivec2 org,
+                bool direct, ivec2 lit) {
+  if (direct) {
+    if (p.x < lit.x || p.x >= lit.y)
+      return vec3(0.0);
+    uvec3 q = uvec3(floor(texelFetch(target, org + p, 0).rgb * 255.0 + 0.5)) >> 3u;
+    return vec3((q << 3u) | (q >> 2u));
+  }
   ivec2 px = p / n;
   uvec2 wt = texelFetch(wordTag, px, 0).rg;
   uvec3 k;
@@ -317,5 +385,19 @@ vec4 hrCompose(highp usampler2D wordTag, sampler2D target, ivec2 p, int n, ivec2
   } else {
     k = uvec3(wt.x & 31u, (wt.x >> 5) & 31u, (wt.x >> 10) & 31u);
   }
-  return vec4(vec3((k << 3u) | (k >> 2u)) / 255.0, 1.0);
+  return vec3((k << 3u) | (k >> 2u));
+}
+
+// down (the Downsample setting): p is a 1x pixel, the rounded mean of its
+// n x n samples (downsampleRgb).
+vec4 hrCompose(highp usampler2D wordTag, highp sampler2D target, ivec2 p, int n, ivec2 org,
+               bool direct, ivec2 lit, bool down) {
+  if (!down)
+    return vec4(hrComposed(wordTag, target, p, n, org, direct, lit) / 255.0, 1.0);
+  vec3 sum = vec3(0.0);
+  for (int j = 0; j < n; ++j)
+    for (int i = 0; i < n; ++i)
+      sum += hrComposed(wordTag, target, p * n + ivec2(i, j), n, org, direct, lit);
+  float m = float(n * n);
+  return vec4(floor((sum + floor(m * 0.5)) / m + 1e-4) / 255.0, 1.0);
 }

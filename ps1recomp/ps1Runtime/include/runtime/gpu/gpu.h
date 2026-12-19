@@ -85,6 +85,9 @@ struct HiResFrame {
   bool gpu = false;
   uint64_t gpuSeq = 0;
   uint32_t x0 = 0, y0 = 0; // the display area's VRAM position (GPU replay)
+  // With `direct`: the picture's first sample in the wide atlas, and the
+  // columns (in samples) that are lit; the ones outside are black.
+  uint32_t lit0 = 0, lit1 = 0;
 };
 // The N x picture as RGB888, (w*n) x (h*n): a block whose tag still equals
 // its VRAM word shows its shadow samples, any other the 1x pixel.
@@ -762,6 +765,9 @@ private:
   void shadowWaitDisplay(const DisplayState &ds);
   bool hrRetag_ = false;
   bool hrRetagCheck_ = false; // the shadow pass was a Clean-geometry one
+  // The last polygon went to its wide buffer only (shadowTriangle): its 1x
+  // pass leaves the shadow's blocks stale.
+  bool hrWideOnly_ = false;
   std::atomic<bool> pgxp_{false};
   std::atomic<bool> hrDither_{false};
   std::atomic<bool> texFilter_{false};
@@ -793,15 +799,18 @@ private:
       cls_[idx] = 0;
   }
   // GPU replay (hr_gpu.h): the game thread's side.
-  std::atomic<bool> grAvail_{false}, grWant_{false}, grOnPub_{false}, grShots_{false};
+  std::atomic<bool> grAvail_{false}, grWant_{true}, grOnPub_{false}, grShots_{false};
   mutable bool grSnapSealed_ = false; // this snapshot sealed the queue (under snapMutex_)
   bool grOn_ = false;                  // game thread: recording for the GPU
   std::unique_ptr<hrgpu::Queue> grQ_;
   std::vector<uint32_t> grStamp_;      // per 1x pixel: the segment that last drew its block
   std::vector<uint32_t> grVisited_;    // grTriangle: the blocks its samples fall in
   std::vector<uint8_t> grDirty_;       // per 16x16 VRAM tile: written since sent
-  bool grSentAll_ = false;             // the next packet reloads all of VRAM
-  int grPendingReset_ = 0;             // the next packet remakes the target at this scale
+  // The wide buffers: a counter per slot of what was recorded into it, and
+  // the slot (and its counter) the replayer's slot copy holds (-1: none).
+  uint32_t grWideVer_[hrgpu::kWideSlots] = {};
+  int grSrcSlot_ = -1;
+  uint32_t grSrcVer_ = 0;
   mutable std::mutex grShotMu_;
   std::vector<uint8_t> grShot_;
   uint32_t grShotW_ = 0, grShotH_ = 0;
@@ -851,6 +860,21 @@ private:
   void hiResTriangle(const HiResTri &tri);
   // GPU replay: a polygon's display-only N x pass, recorded for the GPU.
   void grTriangle(const HiResTri &tri);
+  struct GrTimer;
+  struct GrGeom { // a polygon's corners in 1/S sample, wound as the raster wants
+    Vertex a, b, c;
+    int S = 1;
+    HiResTri swapped;
+    const HiResTri *tri = nullptr; // the caller's, or `swapped`
+  };
+  bool grGeometry(const HiResTri &in, GrGeom &g) const; // false: nothing to draw
+  hrgpu::Vert grVert(const GrGeom &g) const;
+  uint32_t grWindow() const;
+  // Under the queue's lock: starts over after an overflow; sends the VRAM a
+  // polygon (a CLUT) reads.
+  void grCatchUp();
+  void grTexture(const HiResTri &tri);
+  void grClut(uint32_t depth, uint16_t clut);
   // The shadow pass of `tri` as a worker job (state taken now).
   void shadowQueueTri(const HiResTri &tri);
   // Swaps vertices 1 and 2 with their attributes (the winding).
@@ -1155,8 +1179,12 @@ private:
   // The wide buffers, one per displayed 320-wide buffer (keyed by its VRAM
   // origin; allocated once by setWidescreen/setInternalRes, never resized
   // while the VBlank thread may read them).
-  static constexpr int kWideSlots = 4;
-  static constexpr int kWideRows = 256;
+  static constexpr int kWideSlots = hrgpu::kWideSlots;
+  static constexpr int kWideRows = hrgpu::kWideRows;
+  // VBlanks since the display last changed buffers.
+  std::atomic<int> sinceFlip_{0};
+  // VBlanks a stale slot keeps the last picture on show for at most.
+  static constexpr int kWideHold = 20;
   struct WideSlot {
     std::atomic<uint32_t> key{0}; // 0x80000000 | y << 16 | x while in use
     std::atomic<uint32_t> n3d{0}; // squeezed 3D primitives since it was last hidden
@@ -1172,6 +1200,15 @@ private:
     // or a backdrop) since it was allocated: an offscreen buffer (the glow's
     // at (704,256)) then has no stale margins and may be sampled wide.
     bool cleared = false;
+    // The frame in this buffer before the current one was shown wide.
+    bool wasWide = false;
+    // The high-res pass just moved between the CPU and the GPU (or started
+    // over there), so this buffer's picture is missing or half drawn: while
+    // above 0 the display keeps its last picture. The snapshot counts it
+    // down; a new frame into the buffer ends it.
+    std::atomic<int> hold{0};
+    // The CPU pass's picture (the GPU replay draws into its own atlas
+    // instead: hr_gpu.h).
     std::vector<Color16> pix;     // (wsW_ * N) x (kWideRows * N)
   };
   std::array<WideSlot, kWideSlots> wide_;
@@ -1184,6 +1221,24 @@ private:
   void configureWide();
   int currentSlot();
   RasterTarget wideTarget(int slot) const;
+  // GPU replay of the wide buffers (hr_gpu.cpp).
+  struct GrRect { // in the slot's 1x pixels
+    enum Src { Flat, Texture, Vram, Slot } src = Flat;
+    int x = 0, y = 0, w = 0, h = 0;
+    uint32_t colour = 0;         // r | g << 8 | b << 16
+    bool blend = false, raw = false;
+    bool masked = true;          // E6's mask setting applies (not to fills, copies)
+    int u = 0, v = 0;            // Texture: texel; Vram: its position; Slot: its 1x pixel
+    uint16_t clut = 0;
+    int slot = 0;                // Slot: the source
+  };
+  int grWideW() const;
+  void grWideOp(int slot, hrgpu::Vert v, int x0, int y0, int x1, int y1, bool blend);
+  void grWideTriangle(int slot, const HiResTri &tri, const RasterTarget &t);
+  // `cx0`..: the clip in the slot's samples (inclusive).
+  void grWideRect(int slot, const GrRect &r, int cx0, int cy0, int cx1, int cy1);
+  // Every wide buffer's picture is stale until it is drawn again.
+  void wideHold();
   // The wide X of a 1x vertex (VRAM coordinates) in `slot`'s 1x columns.
   int wideX(int slot, int x, int y) const;
   // HUD anchoring (user decision, 2026-12-07): the shift of a 2D piece with
@@ -1228,6 +1283,8 @@ private:
   // The snapshot's wide slot for `ds`, or -1 (4:3).
   int wideShown(const DisplayState &ds) const;
   void buildWideFrame(const DisplayState &ds, int slot, HiResFrame &f) const;
+  // Counts a stale slot's hold down; true while the display keeps its picture.
+  bool wideHeld(int slot);
   // A black 2D page (credits, text) keeps the side margins black: see .cpp.
   bool blackPage(const DisplayState &ds, int rows) const;
   void blackPageMargins(HiResFrame &f) const;

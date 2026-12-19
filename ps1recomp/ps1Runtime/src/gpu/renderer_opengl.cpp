@@ -403,6 +403,10 @@ RendererOpenGL::Source RendererOpenGL::uploadSnapshot() {
   // it, when this picture isn't a replayed one), so the stream never waits.
   if (hrReplayOk_)
     hrReplay_.drain(gpu_.gpuReplayQueue(), hi && hi->gpu ? hi->gpuSeq : ~uint64_t{0});
+  if (hrReplayOk_ && hrReplay_.failed()) {
+    hrReplayOk_ = false;
+    gpu_.setGpuReplayAvailable(false); // the CPU draws it instead
+  }
   glBindTexture(GL_TEXTURE_2D, vramTexture_);
 #if defined(PS1_GLES)
   // GLES has no 1-5-5-5 REV type: reorder each pixel (PS1: A BBBBB GGGGG
@@ -460,13 +464,16 @@ RendererOpenGL::Source RendererOpenGL::uploadSnapshot() {
   if (!hostPic && hi && hi->gpu) {
     // GPU replay: composed on the GPU. The OSD (painted on the CPU) and the
     // shot path need it read back; otherwise it never leaves the GPU.
-    if (const GLuint tex = hrReplayOk_ ? hrReplay_.compose(*hi) : 0) {
-      const uint32_t cw = hi->w * hi->n, ch = hi->h * hi->n;
+    // Downsample (supersampling): composed at the logical size.
+    const bool down = hi->n > 1 && filterSettings().downsample.load(std::memory_order_relaxed);
+    if (const GLuint tex = hrReplayOk_ ? hrReplay_.compose(*hi, down) : 0) {
+      const uint32_t n = down ? 1 : hi->n;
+      const uint32_t cw = hi->w * n, ch = hi->h * n;
       const bool osdOn =
           ff || banner != OsdBanner::None || osd().hintShown() || osd().noticeShown();
       const bool shot = gpu_.wantGpuReplayShots();
       src = {tex, 0.0f, 0.0f, static_cast<int>(hi->w), static_cast<int>(hi->h), false,
-             static_cast<int>(hi->n), static_cast<int>(GPU::kHiResMaxW),
+             static_cast<int>(n), static_cast<int>(GPU::kHiResMaxW),
              static_cast<int>(GPU::kHiResMaxH)};
       if (osdOn || shot) {
         hrRead_.resize(static_cast<size_t>(cw) * ch * 4);
@@ -491,7 +498,10 @@ RendererOpenGL::Source RendererOpenGL::uploadSnapshot() {
       }
       return src;
     }
-    // (No replayed picture: composeHiResFrame below shows the 1x words.)
+    // (No replayed picture: composeHiResFrame below shows the 1x words; a
+    // widescreen frame has none, so the 1x display is shown.)
+    if (hi->direct)
+      hi.reset();
   }
   if (!hostPic && hi) {
     composeHiResFrame(*hi, rgbBuf_);

@@ -65,6 +65,7 @@ struct PortSettings {
   bool geometryClean = true; // Clean (sub-pixel, perspective) or Original
   int internalRes = 1; // 1..4; applied live
   bool downsample = false; // supersampling: show the N x picture at 1x (live)
+  bool gpuRenderer = true; // the graphics card draws above 1x (false: the CPU; live)
   int aspectRatio = 0; // a gpu::AspectRatio; takes effect on the next start
   bool cutscene43 = true; // 4:3 cutscenes in widescreen (live)
   gpu::texrep::PackList texturePacks; // the packs, in priority order, and which are on (live)
@@ -146,7 +147,7 @@ public:
     // Video
     DisplayMode, Scaling, Overscan, DualScreen, HideMinimap, Filter, Scanlines, Signal, Curvature, Glow, Brightness,
     Gamma, Dither,
-    InternalRes, Downsample, Geometry, TextureFilter, Aspect, Cutscene43, TexturePack, ClassicFramerate, Pal50, FrameCap, Bfi, BfiBoost,
+    InternalRes, Downsample, Renderer, Geometry, TextureFilter, Aspect, Cutscene43, TexturePack, ClassicFramerate, Pal50, FrameCap, Bfi, BfiBoost,
     BfiWarning, // a line, not a setting: shown while black frame insertion is on
     // Audio
     Volume, FastForwardAudio, SoundMode, // SoundMode: the game's stereo / mono

@@ -565,6 +565,8 @@ std::optional<VerifyReport> verifyImageNow(const fs::path &image, const DumpDb &
     const std::string key = imageCacheKey(*disc, image);
     if (auto cached = readCachedVerdict(cacheFile, key))
       return cached;
+    if (options.cachedOnly)
+      return std::nullopt;
     VerifyOptions opt = options;
     opt.sidecarSubchannel = hasSubchannelSidecar(image);
     auto r = verifyDisc(*disc, db, opt);

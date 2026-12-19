@@ -14,23 +14,37 @@
 //     tools/hr_gpu_test.cpp -o hr_gpu_test $B/libps1Runtime_lib.a <the lib's deps> \
 //     -lEGL -l(GLESv2|OpenGL)
 // (tools/hr_gpu_test.sh does this.) Run: hr_gpu_test [--n 2..4] [--frames F]
-// [--polys P] [--seed S] [--shots DIR]. Exit status 0 when every frame is within
+// [--polys P] [--seed S] [--shots DIR] [--wide W] (W 428: 16:9 widescreen, the
+// wide buffers: most polygons tagged as 3D, plus lines, framebuffer copies,
+// uploads into the picture and the mask bit). On Windows the GL context is a
+// hidden SDL window's. Exit status 0 when every frame is within
 // the tolerance (--max-diff-pct, default 0.5% of samples differing).
 #include "runtime/gpu/gpu.h"
+#include "runtime/gpu/vram_dump.h"
+#include "runtime/gpu/widescreen.h"
+#if defined(_WIN32)
+#define SDL_MAIN_HANDLED
+#include <SDL.h>
+#include <SDL_loadso.h>
+#endif
 #if defined(PS1_HR_TEST_VK)
 // The Vulkan replayer instead (hr_replay_vk.h), on the first Vulkan device
 // (Mesa's lavapipe is enough), loaded with dlopen.
 #include "runtime/gpu/hr_replay_vk.h"
 #include "runtime/gpu/presenter_vulkan.h"
+#if !defined(_WIN32)
 #include <dlfcn.h>
+#endif
 #else
 #include "runtime/gpu/hr_replay_gl.h"
 
+#if !defined(_WIN32)
 #if !defined(PS1_GLES)
 extern "C" void glGetTexImage(GLenum, GLint, GLenum, GLenum, void *);
 #endif
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
+#endif
 #endif
 #include <chrono>
 #include <memory>
@@ -47,12 +61,18 @@ namespace {
 
 #if defined(PS1_HR_TEST_VK)
 bool makeVulkan(ps1::gpu::HrReplayVk::Device &d) {
+#if defined(_WIN32)
+  void *lib = SDL_LoadObject("vulkan-1.dll");
+  void *sym = lib ? SDL_LoadFunction(lib, "vkGetInstanceProcAddr") : nullptr;
+#else
   void *lib = dlopen("libvulkan.so.1", RTLD_NOW);
-  if (!lib) {
-    std::fprintf(stderr, "no libvulkan.so.1\n");
+  void *sym = lib ? dlsym(lib, "vkGetInstanceProcAddr") : nullptr;
+#endif
+  if (!sym) {
+    std::fprintf(stderr, "no Vulkan loader\n");
     return false;
   }
-  auto gipa = reinterpret_cast<PFN_vkGetInstanceProcAddr>(dlsym(lib, "vkGetInstanceProcAddr"));
+  auto gipa = reinterpret_cast<PFN_vkGetInstanceProcAddr>(sym);
   auto createInstance =
       reinterpret_cast<PFN_vkCreateInstance>(gipa(VK_NULL_HANDLE, "vkCreateInstance"));
   VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
@@ -114,6 +134,22 @@ bool makeVulkan(ps1::gpu::HrReplayVk::Device &d) {
   d.queueFamily = fam;
   vkGetPhysicalDeviceMemoryProperties(phys, &d.memProps);
   d.maxImageDim = props.limits.maxImageDimension2D;
+  return true;
+}
+#elif defined(_WIN32)
+bool makeContext() {
+  SDL_SetMainReady();
+  SDL_Init(SDL_INIT_VIDEO);
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+  SDL_Window *win = SDL_CreateWindow("hr_gpu_test", 0, 0, 64, 64, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
+  if (!win || !SDL_GL_CreateContext(win) || !ps1::gpu::loadGLFunctions()) {
+    std::fprintf(stderr, "no GL context: %s\n", SDL_GetError());
+    return false;
+  }
+  std::printf("GL: %s / %s\n", reinterpret_cast<const char *>(glGetString(GL_VERSION)),
+              reinterpret_cast<const char *>(glGetString(GL_RENDERER)));
   return true;
 }
 #else
@@ -181,6 +217,8 @@ int main(int argc, char **argv) {
   std::string kinds = "fgtusFU"; // flat, Gouraud, textured, Gouraud-textured, sprite, fill, upload
   int forceSemi = -1, forceTex = -1, size = 0, trace = -1, skip = -1;
   bool tracing = false, mute = false;
+  int wide = 320;
+  bool down = false; // compare the Downsample pictures
   int present = 0; // Vulkan: 1 through the presenter, read back; 2 kept on the GPU (no compare)
   uint32_t lastE2 = 0;
   for (int i = 1; i < argc; ++i) {
@@ -198,6 +236,8 @@ int main(int argc, char **argv) {
     else if (a == "--skip") skip = std::atoi(next()); // leave polygon #k out
     else if (a == "--trace") trace = std::atoi(next()); // print polygon #k's words
     else if (a == "--present") present = std::atoi(next()); // (needs a display: xvfb-run)
+    else if (a == "--wide") wide = std::atoi(next());
+    else if (a == "--down") down = true;
     else if (a == "--size") size = std::atoi(next()); // polygons within this many pixels of a point
   }
 #if defined(PS1_HR_TEST_VK)
@@ -221,6 +261,18 @@ int main(int argc, char **argv) {
   gpu.setShadowThreads(0);
   cpu.setInternalRes(n);
   gpu.setInternalRes(n);
+  const bool ws = wide > 320;
+  const int second = ws ? 256 : 240, clut0 = ws ? 496 : 480; // the second buffer, the CLUT rows
+  if (ws) {
+    if (kinds == "fgtusFU")
+      kinds += "lbcm"; // line, buffer as a texture, copy into the picture, mask set
+    for (GPU *g : {&cpu, &gpu, &base})
+      g->setWidescreen(wide);
+    ps1::gpu::gtetag::setOn(true);
+    ps1::gpu::gtetag::setSqueeze(3, 4);
+  }
+  cpu.setGpuReplay(false);
+  base.setGpuReplay(false);
   gpu.setGpuReplayAvailable(true);
   gpu.setGpuReplay(true);
 #if defined(PS1_HR_TEST_VK)
@@ -286,13 +338,19 @@ int main(int argc, char **argv) {
   upload(512, 0, 256, 256, [&](int) { return static_cast<uint32_t>(r(0, 0xFFFF)); }); // indices
   upload(768, 0, 256, 256, texel);                                                     // 15-bit
   upload(512, 256, 256, 256, [&](int) { return static_cast<uint32_t>(r(0, 0xFFFF)); });
-  for (int row = 480; row < 512; ++row)
-    upload(0, row, 256, 1, texel); // CLUTs (rows 480-511, below the second buffer)
+  for (int row = clut0; row < 512; ++row)
+    upload(0, row, 256, 1, texel); // CLUTs (below the second buffer)
+  if (ws) { // both buffers shown once: they get their wide buffers
+    gp1(0x05000000 | (static_cast<uint32_t>(second) << 10));
+    gp1(0x05000000);
+  }
   int bad = 0;
   for (int f = 0; f < frames; ++f) {
-    const int bufY = (f & 1) * 240;
+    const int bufY = ((f + ws) & 1) * second;
+    if (ws)
+      gp1(0x05000000 | (static_cast<uint32_t>(second - bufY) << 10)); // show the other one
     gp0({0xE1000000 | (1u << 10) | (1u << 9)}); // draw to display allowed, dither on
-    gp0({0xE3000000 | xy(0, bufY >> 0) * 0 | (static_cast<uint32_t>(bufY) << 10)});
+    gp0({0xE3000000 | (static_cast<uint32_t>(bufY) << 10)});
     gp0({0xE4000000 | 319 | (static_cast<uint32_t>(bufY + 239) << 10)});
     gp0({0xE5000000 | (static_cast<uint32_t>(bufY) << 11)});
     // Clear.
@@ -307,7 +365,7 @@ int main(int argc, char **argv) {
           std::printf("peek before #%d: %04x\n", p, now);
         last = now;
       }
-      const int kind = r(0, 99);
+      const int kind = r(0, ws ? 119 : 99);
       const int cx = r(0, 319), cy = r(0, 239);
       auto vx = [&] { return size ? cx + r(-size, size) : r(-20, 340); };
       auto vy = [&] { return size ? cy + r(-size, size) : r(-20, 260); };
@@ -329,12 +387,21 @@ int main(int argc, char **argv) {
       const uint32_t tpY = depth == 1 && r(0, 1) ? 1 : 0;
       const uint32_t tpage = tpX | (tpY << 4) | (static_cast<uint32_t>(r(0, 3)) << 5) |
                              (static_cast<uint32_t>(depth) << 7);
-      const uint32_t clut = static_cast<uint32_t>(r(0, 15)) | (static_cast<uint32_t>(r(480, 511)) << 6);
+      const uint32_t clut = static_cast<uint32_t>(r(0, 15)) | (static_cast<uint32_t>(r(clut0, 511)) << 6);
+      // Widescreen: most vertices come from the GTE, squeezed 3/4 around x 160.
+      const bool tagged = ws && r(0, 4) != 0;
+      auto xy = [&](int x, int y) {
+        const uint32_t w = ::xy(x, y);
+        if (tagged)
+          ps1::gpu::gtetag::record(w, 160 + (x - 160) * 4 / 3);
+        return w;
+      };
       auto uv = [&](uint32_t hi) {
         return static_cast<uint32_t>(r(0, 255)) | (static_cast<uint32_t>(r(0, 255)) << 8) | (hi << 16);
       };
       const char kc = kind < 15 ? 'f' : kind < 35 ? 'g' : kind < 60 ? 't' : kind < 85 ? 'u'
-                      : kind < 92 ? 's' : kind < 96 ? 'F' : 'U';
+                      : kind < 92 ? 's' : kind < 96 ? 'F' : kind < 100 ? 'U'
+                      : kind < 108 ? 'l' : kind < 112 ? 'b' : kind < 116 ? 'c' : 'm';
       if (!on(kc))
         continue;
       mute = p == skip;
@@ -363,10 +430,32 @@ int main(int argc, char **argv) {
              xy(r(1, 64), r(1, 64))});
       } else if (kind < 96) { // a small fill
         gp0({0x02000000 | col(), xy(r(0, 19) * 16, bufY + r(0, 200)), xy(r(1, 4) * 16, r(1, 40))});
-      } else { // a texture upload between polygons (the GPU copy must follow)
+      } else if (kind < 100) { // a texture upload between polygons (the GPU copy must follow)
         upload(768 + r(0, 15) * 16, r(0, 15) * 16, 16, 16, texel);
+      } else if (kind < 108) { // a line, flat or Gouraud
+        if (r(0, 1))
+          gp0({0x40000000 | semi | col(), xy(vx(), vy()), xy(vx(), vy())});
+        else
+          gp0({0x50000000 | semi | col(), xy(vx(), vy()), col(), xy(vx(), vy())});
+      } else if (kind < 112) { // a piece of either buffer as a 15-bit sprite
+        const int from = r(0, 1) * second, page = r(0, 1) * 4, w = r(0, 2) ? r(1, 64) : 256;
+        const int u = w == 256 ? 0 : r(0, page ? 0 : 190), v = r(0, 100), h = r(1, 120);
+        gp0({0xE2000000});
+        gp0({0xE1000000 | (1u << 10) | static_cast<uint32_t>(page) | (from ? 16u : 0u) |
+             (static_cast<uint32_t>(r(0, 3)) << 5) | (2u << 7)});
+        // (A buffer drawn into itself stays in place: shifted onto itself, the
+        // CPU reads back pixels it just drew, the GPU a copy from before.)
+        const bool self = from == bufY;
+        gp0({0x64000000 | semi | raw | col(),
+             self ? ::xy(page * 64 + u, v) : ::xy(w == 256 ? 0 : r(0, 300), r(0, 200)),
+             static_cast<uint32_t>(u | v << 8), ::xy(page ? std::min(w, 64) : w, h)});
+      } else if (kind < 116) { // an upload into the picture
+        upload(r(0, 18) * 16, bufY + r(0, 200), 16, r(1, 32), texel);
+      } else { // the mask bit, on or off
+        gp0({0xE6000000 | static_cast<uint32_t>(r(0, 1))});
       }
     }
+    gp0({0xE6000000});
     if (const char *pk = std::getenv("HR_PEEK")) { // HR_PEEK=x,y: both GPUs' VRAM word there
       const int px = std::atoi(pk), py = std::atoi(std::strchr(pk, ',') + 1);
       std::printf("peek (%d,%d): cpu %04x gpu %04x\n", px, py, cpu.getVRAM()[py * 1024 + px].raw,
@@ -383,13 +472,18 @@ int main(int argc, char **argv) {
       std::fprintf(stderr, "frame %d: no CPU picture\n", f);
       return 2;
     }
+    if (down) {
+      ps1::gpu::downsampleRgb(want, w, h, static_cast<uint32_t>(n));
+      w /= n;
+      h /= n;
+    }
     // GPU picture.
     std::vector<ps1::gpu::Color16> v;
     ps1::gpu::DisplayState ds;
     std::vector<uint8_t> tc;
     std::shared_ptr<const ps1::gpu::HiResFrame> hi;
     gpu.copyDisplaySnapshot(v, ds, tc, hi);
-    if (!hi || !hi->gpu) {
+    if (!hi || !hi->gpu || hi->direct != ws) {
       std::fprintf(stderr, "frame %d: no GPU-replay frame\n", f);
       return 2;
     }
@@ -406,7 +500,7 @@ int main(int argc, char **argv) {
         std::fprintf(stderr, "frame %d: no presented picture (%ux%u)\n", f, gw, gh);
         return 2;
       }
-    } else if (!replay.run(gpu.gpuReplayQueue(), hi->gpuSeq, hi.get(), &got)) {
+    } else if (!replay.run(gpu.gpuReplayQueue(), hi->gpuSeq, hi.get(), &got, down)) {
       std::fprintf(stderr, "frame %d: compose failed\n", f);
       return 2;
     }
@@ -427,7 +521,7 @@ int main(int argc, char **argv) {
       std::printf("vram copy: %d words differ\n", bad);
     }
 #endif
-    if (!replay.compose(*hi)) {
+    if (!replay.compose(*hi, down)) {
       std::fprintf(stderr, "frame %d: compose failed\n", f);
       return 2;
     }

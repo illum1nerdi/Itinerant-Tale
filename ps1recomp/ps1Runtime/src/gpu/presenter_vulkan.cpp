@@ -1613,6 +1613,9 @@ void PresenterVulkan::composeSnapshot(std::vector<uint8_t> &rgb, DisplayState &d
   gpu_.copyDisplaySnapshot(snapVram_, ds, rgb, hi);
   scale = 1;
   const bool replayed = hi && hi->gpu;
+  // Downsample (supersampling): the N x picture averaged to the logical size.
+  const bool down =
+      hi && hi->n > 1 && filterSettings().downsample.load(std::memory_order_relaxed);
   if (hrReplay_) {
     // GPU replay: what the game thread recorded up to this snapshot (or all
     // of it, when this picture isn't a replayed one), so the stream never
@@ -1621,22 +1624,27 @@ void PresenterVulkan::composeSnapshot(std::vector<uint8_t> &rgb, DisplayState &d
     const bool shot = show && gpu_.wantGpuReplayShots();
     const bool read = needRgb || shot;
     if (hrReplay_->run(gpu_.gpuReplayQueue(), replayed ? hi->gpuSeq : ~uint64_t{0},
-                       show ? hi.get() : nullptr, read ? &rgb : nullptr)) {
-      scale = hi->n;
-      w = hi->w * hi->n;
-      h = hi->h * hi->n;
+                       show ? hi.get() : nullptr, read ? &rgb : nullptr, down)) {
+      scale = down ? 1 : hi->n;
+      w = hi->w * scale;
+      h = hi->h * scale;
       gpuOnly = !read;
       if (shot)
         gpu_.putGpuReplayShot(std::vector<uint8_t>(rgb), w, h);
       return;
     }
+    if (hrReplay_->failed()) // out of memory: the CPU draws it instead
+      gpu_.setGpuReplayAvailable(false);
   }
-  if (hi) {
-    // (A replayed frame that could not be composed shows its 1x words.)
+  // (A replayed frame that could not be composed shows its 1x words; a
+  // widescreen one has none, so the 1x display is shown.)
+  if (hi && !(hi->gpu && hi->direct)) {
     composeHiResFrame(*hi, rgb);
-    scale = hi->n;
-    w = hi->w * hi->n;
-    h = hi->h * hi->n;
+    if (down)
+      downsampleRgb(rgb, hi->w * hi->n, hi->h * hi->n, hi->n);
+    scale = down ? 1 : hi->n;
+    w = hi->w * scale;
+    h = hi->h * scale;
     return;
   }
   if (!rgb.empty()) {

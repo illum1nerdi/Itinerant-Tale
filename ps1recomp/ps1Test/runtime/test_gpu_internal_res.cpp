@@ -738,6 +738,18 @@ TEST(Downsample, OneOrMismatchedSizeIsANoOp) {
   EXPECT_EQ(rgb, before);
 }
 
+TEST(Renderer, SettingsFileKeyDefaultsToTheGpu) {
+  FilterSettings s;
+  std::vector<std::string> errors;
+  EXPECT_TRUE(s.gpuRenderer.load());
+  EXPECT_EQ(applyDisplayToml("[display]\nrenderer = \"cpu\"\n", s, errors), 1);
+  EXPECT_FALSE(s.gpuRenderer.load());
+  EXPECT_EQ(applyDisplayToml("[display]\nrenderer = \"gpu\"\n", s, errors), 1);
+  EXPECT_TRUE(s.gpuRenderer.load());
+  EXPECT_EQ(applyDisplayToml("[display]\nrenderer = true\n", s, errors), 0);
+  EXPECT_EQ(errors.size(), 1u);
+}
+
 TEST(Downsample, SettingsFileKey) {
   FilterSettings s;
   std::vector<std::string> errors;

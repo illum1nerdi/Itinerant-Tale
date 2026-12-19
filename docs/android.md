@@ -24,8 +24,13 @@ Never commit an APK, the Android build folders or anything under
   picked with the system picker, the dump check passes through the
   descriptor, First Boot, title; a later launch reopens the saved document
   and goes straight to the title. A save fixture loads into the Wine Cellar.
-  It runs at full speed there (60 VBlanks/s). Not yet tried on an
-  arm64 device (the arm64 build compiles and links).
+  It runs at full speed there (60 VBlanks/s).
+- Runs on an arm64 handheld (AYN Odin 2 Portal, Snapdragon 8 Gen 2, Vulkan on
+  an Adreno 740; 2026-12-18).
+- First Boot never hashes the picked disc itself (a whole CD took 18 s there,
+  on the thread that draws: a black screen). It reads a remembered verdict;
+  otherwise the background check after the disc is mounted tells the player
+  about a bad dump.
 - ABIs: `arm64-v8a` (handhelds) and `x86_64` (the emulator).
 - **Presenter: Vulkan, with GLES 3.0 as the fallback.** The OpenGL
   presenter also builds against GLES 3.0 (`PS1_GLES`): the same screen

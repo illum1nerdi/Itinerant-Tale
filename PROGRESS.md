@@ -4,6 +4,11 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 
 ---
 
+## 2026-12-18: GPU rendering by default, widescreen included; First Boot's black screen on Android (branch claude/project-thread-4mqa8q)
+- **Asked:** on an Odin 2 Portal, 2x internal resolution ran well below 30 fps (16:9, which the GPU path didn't cover); the screen went black after picking the disc in First Boot; and the GPU should draw by default, the CPU only if the player picks it.
+- **Changed:** the GPU replay draws the wide buffers too (Vulkan, GL, GLES), honours Supersampling, and is on by default; Settings > Video "Renderer" GPU / CPU (live, six languages). In widescreen the unseen 4:3 high-res copy is no longer drawn. First Boot's disc check reads only a remembered verdict; the 18 s hash runs in the background after mounting. Details: `docs/notes/hardware-renderer.md` (increment 4), `docs/android.md`.
+- **Evidence:** On the Odin 2 Portal (Adreno, 2x, 16:9, new game, speed max, `PS1_PROFILE`): GPU 9.2-14.5x real time, 1.2-1.8 ms of game thread per VBlank; CPU (`PS1_GPU_REPLAY=0`) 1.7-3.4x in the same scenes (8.9x in the menus before them), 5-9.6 ms. On the PC (RTX 5080), Wine Cellar flat out: CPU 3.6x (`runs/20261218-234638-regress-perf-field-max`), GPU 15.7x (`runs/20261218-234546-regress-perf-field-max`). `hr_gpu_test` matches the CPU exactly without semi-transparency on Vulkan and GL, 4:3 and wide; with it, stacked layers differ by a few 8-bit steps.
+
 
 ## 2026-12-12: Linux build in WSL on the user's PC (unit tests pass; regress not run yet)
 - **Evidence:** Ubuntu 22.04 / WSL 2 / WSLg, 32 cores. Clone of main 2803a7b in `~/it` (ISO/ and extracted/ linked read-only, game_assets/ copied). GCC 12 + SDL 2.32 from source, 609/609 steps; ctest 1950 passed, 2 skipped, 2 disabled. Smoke `runs/20261212-003119-wsl-boot` (WSL clone): title screen (NewGame / Continue / Config), disc verified as a good dump; Vulkan on llvmpipe (no WSL GPU driver in 22.04's Mesa).

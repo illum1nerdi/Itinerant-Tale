@@ -62,10 +62,11 @@ std::vector<Packet> Queue::take(uint64_t upTo) {
   return out;
 }
 
-void Queue::restart(int scale) {
+void Queue::restart(int scale, int wideW) {
   cur = Segment{};
   open.segs.clear();
   open.reset = scale;
+  open.wideW = scale ? wideW : 0;
   if (++segId == 0)
     segId = 1;
 }
@@ -105,17 +106,32 @@ void GPU::grSwitch(bool on) {
   if (on) {
     shadowStop(); // the CPU samples are not drawn while replaying
     grOn_ = true;
+    // (resetHiResTags below starts the stream over: an earlier restart
+    // request is met.)
+    std::lock_guard<std::mutex> l(grQ_->mu);
+    grQ_->clearOverflow();
   } else {
     grOn_ = false;
     std::lock_guard<std::mutex> l(grQ_->mu);
     grQ_->restart(0);
   }
-  // Either way, what the other path drew is gone: every block is stale.
+  // Either way, what the other path drew is gone: every block is stale, and
+  // so is every wide buffer (they are drawn by one path at a time).
   resetHiResTags();
-  if (on) { // (resetHiResTags started the stream over: an earlier restart request is met)
-    std::lock_guard<std::mutex> l(grQ_->mu);
-    grQ_->clearOverflow();
+  wideHold();
+  if (wideActive()) { // what the new path has of them is from its last turn
+    for (int i = 0; i < kWideSlots; ++i)
+      if (on) {
+        GrRect r;
+        r.w = wsW_;
+        r.h = kWideRows;
+        r.masked = false;
+        grWideRect(i, r, 0, 0, wsW_ * hrScale_ - 1, kWideRows * hrScale_ - 1);
+      } else {
+        std::fill(wide_[i].pix.begin(), wide_[i].pix.end(), Color16{0});
+      }
   }
+
   if (!on && hrScale_ > 1 && shadowThreadsWanted_ > 0 && !sq_)
     shadowStart();
   grOnPub_.store(on, std::memory_order_release);
@@ -157,6 +173,7 @@ void GPU::grUpload(int x0, int y0, int x1, int y1) {
                          reinterpret_cast<const uint16_t *>(row) + op.w);
         }
         s.ops.push_back(op);
+        ++s.uploads;
         ++grUploads_;
         tx = ex;
       }
@@ -175,31 +192,36 @@ void GPU::grUpload(int x0, int y0, int x1, int y1) {
               std::min(yr[1], static_cast<int>(VRAM_HEIGHT) - 1));
 }
 
-void GPU::grTriangle(const HiResTri &in) {
-  // PS1_PRESENT_TIMING / PS1_PROFILE: the recording's cost, in the counter
-  // the CPU pass feeds (so the two compare).
-  struct Timer {
-    const GPU &g;
-    std::chrono::steady_clock::time_point t0;
-    ~Timer() {
-      if (g.hrTiming_)
-        g.hrNanos_.fetch_add(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
-                                                       std::chrono::steady_clock::now() - t0)
-                                                       .count()),
-                             std::memory_order_relaxed);
-    }
-  } timer{*this, hrTiming_ ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{}};
-  // The same set-up as rasterShadow (gpu.cpp): vertices in 1/S sample, the
-  // winding, the clip and the three stepped edge functions. The span of each
-  // sample row is computed exactly as there, so the blocks made current
-  // (and their tags) are the CPU pass's, block for block.
+// PS1_PRESENT_TIMING / PS1_PROFILE: the recording's cost, in the counter the
+// CPU pass feeds (so the two compare).
+struct GPU::GrTimer {
+  const GPU &g;
+  std::chrono::steady_clock::time_point t0;
+  explicit GrTimer(const GPU &gpu)
+      : g(gpu), t0(gpu.hrTiming_ ? std::chrono::steady_clock::now()
+                                 : std::chrono::steady_clock::time_point{}) {}
+  ~GrTimer() {
+    if (g.hrTiming_)
+      g.hrNanos_.fetch_add(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                                     std::chrono::steady_clock::now() - t0)
+                                                     .count()),
+                           std::memory_order_relaxed);
+  }
+};
+
+namespace {
+constexpr int kSub = 16;
+}
+
+bool GPU::grGeometry(const HiResTri &in, GrGeom &g) const {
+  // The same set-up as rasterShadow (gpu.cpp): vertices in 1/S sample and
+  // the winding.
   const int n = hrScale_;
-  constexpr int kSub = 16;
-  const int S = in.precise ? kSub : 1;
+  g.S = in.precise ? kSub : 1;
   auto fix = [&](int32_t v16) {
     return static_cast<int>(fdiv((static_cast<int64_t>(v16) - 32768) * n * kSub + 32768, 65536));
   };
-  Vertex a, b, c;
+  Vertex &a = g.a, &b = g.b, &c = g.c;
   if (in.precise) {
     a = {fix(in.px[0]), fix(in.py[0])};
     b = {fix(in.px[1]), fix(in.py[1])};
@@ -211,18 +233,148 @@ void GPU::grTriangle(const HiResTri &in) {
   }
   int64_t area =
       static_cast<int64_t>(c.x - a.x) * (b.y - a.y) - static_cast<int64_t>(c.y - a.y) * (b.x - a.x);
-  HiResTri swapped;
-  const HiResTri *tp = &in;
+  g.tri = &in;
   if (in.precise && area < 0) {
-    swapped = in;
-    swapWinding(swapped);
+    g.swapped = in;
+    swapWinding(g.swapped);
     std::swap(b, c);
     area = -area;
-    tp = &swapped;
+    g.tri = &g.swapped;
   }
-  const HiResTri &tri = *tp;
-  if (area <= 0)
+  return area > 0;
+}
+
+void GPU::grCatchUp() {
+  hrgpu::Queue &q = *grQ_;
+  if (!q.overflowed())
     return;
+  // The presenter dropped packets: start over.
+  q.clearOverflow();
+  q.restart(hrScale_, grWideW());
+  for (size_t i = 0; i < vram_.size(); ++i)
+    hrTag_[i] = static_cast<uint16_t>(~vram_[i].raw);
+  std::fill(grDirty_.begin(), grDirty_.end(), uint8_t{1});
+  wideHold();
+  fmt::print(stderr, "[hr-gpu] the presenter fell behind; the high-res picture restarts\n");
+}
+
+void GPU::grTexture(const HiResTri &tri) {
+  if (!tri.textured)
+    return;
+  // Textures: the VRAM the polygon can sample goes to the GPU first, if the
+  // CPU wrote it since it was last sent.
+  const uint32_t depth = (tri.tpage >> 7) & 3;
+  const int tpX = (tri.tpage & 0xF) * 64, tpY = ((tri.tpage >> 4) & 1) * 256;
+  int uLo = std::min({tri.t[0].u, tri.t[1].u, tri.t[2].u});
+  int uHi = std::max({tri.t[0].u, tri.t[1].u, tri.t[2].u});
+  int vLo = std::min({tri.t[0].v, tri.t[1].v, tri.t[2].v});
+  int vHi = std::max({tri.t[0].v, tri.t[1].v, tri.t[2].v});
+  // (A texture window can reach any texel of the page; filtering's taps
+  // stay inside the polygon's UV box otherwise.)
+  if (texWindowMaskX_) {
+    uLo = 0;
+    uHi = 255;
+  }
+  if (texWindowMaskY_) {
+    vLo = 0;
+    vHi = 255;
+  }
+  const int ppwShift = depth == 0 ? 2 : depth == 1 ? 1 : 0;
+  grUpload(tpX + (uLo >> ppwShift), tpY + vLo, tpX + (uHi >> ppwShift), tpY + vHi);
+  grClut(depth, tri.clut);
+}
+
+void GPU::grClut(uint32_t depth, uint16_t clut) {
+  if (depth >= 2)
+    return;
+  const int clutX = (clut & 0x3F) * 16, clutY = (clut >> 6) & 0x1FF;
+  grUpload(clutX, clutY, clutX + (depth == 0 ? 15 : 255), clutY);
+}
+
+uint32_t GPU::grWindow() const {
+  return static_cast<uint32_t>(texWindowMaskX_ & 0xFF) |
+         static_cast<uint32_t>(texWindowMaskY_ & 0xFF) << 8 |
+         static_cast<uint32_t>(texWindowOffsetX_ & texWindowMaskX_ & 0xFF) << 16 |
+         static_cast<uint32_t>(texWindowOffsetY_ & texWindowMaskY_ & 0xFF) << 24;
+}
+
+hrgpu::Vert GPU::grVert(const GrGeom &g) const {
+  const HiResTri &tri = *g.tri;
+  const Vertex &a = g.a, &b = g.b, &c = g.c;
+  const int S = g.S, n = hrScale_;
+  const bool filt = tri.textured && tri.precise && n > 1 && texFilter_.load(std::memory_order_relaxed);
+  const bool persp = tri.textured && tri.precise && tri.persp;
+  uint32_t mode = 0;
+  if (tri.textured)
+    mode |= hrgpu::FlagTextured;
+  if (tri.gouraud)
+    mode |= hrgpu::FlagGouraud;
+  if (tri.raw)
+    mode |= hrgpu::FlagRaw;
+  if (tri.blend)
+    mode |= hrgpu::FlagBlend;
+  if (ditherEnable_ && ditherActive())
+    mode |= hrgpu::FlagDither;
+  if (hrDither_.load(std::memory_order_relaxed))
+    mode |= hrgpu::FlagHrDither;
+  if (persp)
+    mode |= hrgpu::FlagPersp;
+  if (filt)
+    mode |= hrgpu::FlagFilter;
+  if (maskSet_)
+    mode |= hrgpu::FlagMaskSet;
+  if (S != 1)
+    mode |= hrgpu::FlagPrecise;
+  mode |= static_cast<uint32_t>(blendMode_ & 3) << 12;
+  hrgpu::Vert v{};
+  v.x0 = a.x * (kSub / S);
+  v.y0 = a.y * (kSub / S);
+  v.x1 = b.x * (kSub / S);
+  v.y1 = b.y * (kSub / S);
+  v.x2 = c.x * (kSub / S);
+  v.y2 = c.y * (kSub / S);
+  v.uv01 = static_cast<uint32_t>(tri.t[0].u) | static_cast<uint32_t>(tri.t[0].v) << 8 |
+           static_cast<uint32_t>(tri.t[1].u) << 16 | static_cast<uint32_t>(tri.t[1].v) << 24;
+  v.uv2 = static_cast<uint32_t>(tri.t[2].u) | static_cast<uint32_t>(tri.t[2].v) << 8;
+  for (int k = 0; k < 3; ++k) {
+    // Untextured flat: the 15-bit word, as 8-bit channels (packed back exactly).
+    uint32_t r, gr, bl;
+    if (!tri.textured && !tri.gouraud) {
+      r = (tri.flat.raw & 0x1Fu) << 3;
+      gr = ((tri.flat.raw >> 5) & 0x1Fu) << 3;
+      bl = ((tri.flat.raw >> 10) & 0x1Fu) << 3;
+    } else {
+      const Color24 &col = tri.gouraud ? tri.c[k] : tri.c[0];
+      r = col.r;
+      gr = col.g;
+      bl = col.b;
+    }
+    v.col[k] = r | gr << 8 | bl << 16;
+    v.iz[k] = persp ? 4096.0f / static_cast<float>(tri.z[k]) : 1.0f; // (z > 0 when persp)
+  }
+  v.tex = static_cast<uint32_t>(tri.tpage) | static_cast<uint32_t>(tri.clut) << 16;
+  v.mode = mode;
+  v.win = grWindow();
+  v.box = static_cast<uint32_t>(std::min({tri.t[0].u, tri.t[1].u, tri.t[2].u})) |
+          static_cast<uint32_t>(std::max({tri.t[0].u, tri.t[1].u, tri.t[2].u})) << 8 |
+          static_cast<uint32_t>(std::min({tri.t[0].v, tri.t[1].v, tri.t[2].v})) << 16 |
+          static_cast<uint32_t>(std::max({tri.t[0].v, tri.t[1].v, tri.t[2].v})) << 24;
+  return v;
+}
+
+void GPU::grTriangle(const HiResTri &in) {
+  GrTimer timer(*this);
+  // The set-up, the clip and the three stepped edge functions are
+  // rasterShadow's (gpu.cpp). The span of each sample row is computed
+  // exactly as there, so the blocks made current (and their tags) are the
+  // CPU pass's, block for block.
+  const int n = hrScale_;
+  GrGeom geo;
+  if (!grGeometry(in, geo))
+    return;
+  const int S = geo.S;
+  const Vertex &a = geo.a, &b = geo.b, &c = geo.c;
+  const HiResTri &tri = *geo.tri;
   const int clipX0 = drawAreaX1_ * n, clipY0 = drawAreaY1_ * n;
   const int clipX1 = drawAreaX2_ * n + n - 1, clipY1 = drawAreaY2_ * n + n - 1;
   const int minX = static_cast<int>(std::max<int64_t>(clipX0, fdiv(std::min({a.x, b.x, c.x}), S)));
@@ -247,41 +399,8 @@ void GPU::grTriangle(const HiResTri &in) {
 
   std::lock_guard<std::mutex> lock(grQ_->mu);
   hrgpu::Queue &q = *grQ_;
-  if (q.overflowed()) { // the presenter dropped packets: start over
-    q.clearOverflow();
-    q.restart(n);
-    for (size_t i = 0; i < vram_.size(); ++i)
-      hrTag_[i] = static_cast<uint16_t>(~vram_[i].raw);
-    std::fill(grDirty_.begin(), grDirty_.end(), uint8_t{1});
-    fmt::print(stderr, "[hr-gpu] the presenter fell behind; the high-res picture restarts\n");
-  }
-
-  // Textures: the VRAM the polygon can sample goes to the GPU first, if the
-  // CPU wrote it since it was last sent.
-  if (tri.textured) {
-    const uint32_t depth = (tri.tpage >> 7) & 3;
-    const int tpX = (tri.tpage & 0xF) * 64, tpY = ((tri.tpage >> 4) & 1) * 256;
-    int uLo = std::min({tri.t[0].u, tri.t[1].u, tri.t[2].u});
-    int uHi = std::max({tri.t[0].u, tri.t[1].u, tri.t[2].u});
-    int vLo = std::min({tri.t[0].v, tri.t[1].v, tri.t[2].v});
-    int vHi = std::max({tri.t[0].v, tri.t[1].v, tri.t[2].v});
-    // (A texture window can reach any texel of the page; filtering's taps
-    // stay inside the polygon's UV box otherwise.)
-    if (texWindowMaskX_) {
-      uLo = 0;
-      uHi = 255;
-    }
-    if (texWindowMaskY_) {
-      vLo = 0;
-      vHi = 255;
-    }
-    const int ppwShift = depth == 0 ? 2 : depth == 1 ? 1 : 0;
-    grUpload(tpX + (uLo >> ppwShift), tpY + vLo, tpX + (uHi >> ppwShift), tpY + vHi);
-    if (depth < 2) {
-      const int clutX = (tri.clut & 0x3F) * 16, clutY = (tri.clut >> 6) & 0x1FF;
-      grUpload(clutX, clutY, clutX + (depth == 0 ? 15 : 255), clutY);
-    }
-  }
+  grCatchUp();
+  grTexture(tri);
 
   // The tag pass: the blocks this polygon's samples fall in. A stale one is
   // made current with its 1x word (the GPU fills it first); one already
@@ -348,73 +467,10 @@ void GPU::grTriangle(const HiResTri &in) {
 
   // The polygon, as GPU vertices.
   hrgpu::Segment &s = q.cur;
-  const bool filt = tri.textured && tri.precise && n > 1 && texFilter_.load(std::memory_order_relaxed);
-  const bool persp = tri.textured && tri.precise && tri.persp;
-  uint32_t mode = 0;
-  if (tri.textured)
-    mode |= hrgpu::FlagTextured;
-  if (tri.gouraud)
-    mode |= hrgpu::FlagGouraud;
-  if (tri.raw)
-    mode |= hrgpu::FlagRaw;
-  if (tri.blend)
-    mode |= hrgpu::FlagBlend;
-  if (ditherEnable_ && ditherActive())
-    mode |= hrgpu::FlagDither;
-  if (hrDither_.load(std::memory_order_relaxed))
-    mode |= hrgpu::FlagHrDither;
-  if (persp)
-    mode |= hrgpu::FlagPersp;
-  if (filt)
-    mode |= hrgpu::FlagFilter;
-  if (maskSet_)
-    mode |= hrgpu::FlagMaskSet;
-  mode |= static_cast<uint32_t>(blendMode_ & 3) << 12;
   if (maskCheck_)
     ++grMaskCheck_; // (not emulated in the replay: counted)
-  const uint32_t win = static_cast<uint32_t>(texWindowMaskX_ & 0xFF) |
-                       static_cast<uint32_t>(texWindowMaskY_ & 0xFF) << 8 |
-                       static_cast<uint32_t>(texWindowOffsetX_ & texWindowMaskX_ & 0xFF) << 16 |
-                       static_cast<uint32_t>(texWindowOffsetY_ & texWindowMaskY_ & 0xFF) << 24;
-  const uint32_t box =
-      static_cast<uint32_t>(std::min({tri.t[0].u, tri.t[1].u, tri.t[2].u})) |
-      static_cast<uint32_t>(std::max({tri.t[0].u, tri.t[1].u, tri.t[2].u})) << 8 |
-      static_cast<uint32_t>(std::min({tri.t[0].v, tri.t[1].v, tri.t[2].v})) << 16 |
-      static_cast<uint32_t>(std::max({tri.t[0].v, tri.t[1].v, tri.t[2].v})) << 24;
-  if (S != 1)
-    mode |= hrgpu::FlagPrecise;
-  hrgpu::Vert v{};
-  v.x0 = a.x * (kSub / S);
-  v.y0 = a.y * (kSub / S);
-  v.x1 = b.x * (kSub / S);
-  v.y1 = b.y * (kSub / S);
-  v.x2 = c.x * (kSub / S);
-  v.y2 = c.y * (kSub / S);
-  v.uv01 = static_cast<uint32_t>(tri.t[0].u) | static_cast<uint32_t>(tri.t[0].v) << 8 |
-           static_cast<uint32_t>(tri.t[1].u) << 16 | static_cast<uint32_t>(tri.t[1].v) << 24;
-  v.uv2 = static_cast<uint32_t>(tri.t[2].u) | static_cast<uint32_t>(tri.t[2].v) << 8;
-  for (int k = 0; k < 3; ++k) {
-    // Untextured flat: the 15-bit word, as 8-bit channels (packed back exactly).
-    uint32_t r, g, bl;
-    if (!tri.textured && !tri.gouraud) {
-      r = (tri.flat.raw & 0x1Fu) << 3;
-      g = ((tri.flat.raw >> 5) & 0x1Fu) << 3;
-      bl = ((tri.flat.raw >> 10) & 0x1Fu) << 3;
-    } else {
-      const Color24 &col = tri.gouraud ? tri.c[k] : tri.c[0];
-      r = col.r;
-      g = col.g;
-      bl = col.b;
-    }
-    v.col[k] = r | g << 8 | bl << 16;
-    v.iz[k] = persp ? 4096.0f / static_cast<float>(tri.z[k]) : 1.0f; // (z > 0 when persp)
-  }
-  v.tex = static_cast<uint32_t>(tri.tpage) | static_cast<uint32_t>(tri.clut) << 16;
-  v.mode = mode;
-  v.win = win;
-  v.box = box;
   const uint32_t first = static_cast<uint32_t>(s.verts.size());
-  s.verts.push_back(v);
+  s.verts.push_back(grVert(geo));
   // A draw op: appended to the last one when the state is the same.
   const bool sub2 = tri.blend && tri.textured && (blendMode_ & 3) == 2;
   const hrgpu::Pass pass = !tri.blend ? hrgpu::Pass::Opaque
@@ -446,6 +502,176 @@ void GPU::grTriangle(const HiResTri &in) {
     s.ops.push_back(op);
   }
   ++grTris_;
+}
+
+// ---- The wide buffers (GPU::WideSlot) -----------------------------------
+// Drawn into the wide atlas instead of the slots' own pixels: no blocks, no
+// tags, just draws in order (Segment::wide).
+
+int GPU::grWideW() const { return wsW_ > 320 ? wsW_ : 0; }
+
+void GPU::grWideOp(int slot, hrgpu::Vert v, int x0, int y0, int x1, int y1, bool blend) {
+  // Clip (inclusive, in the slot's samples) and record into the atlas.
+  const int n = hrScale_, band = slot * kWideRows * n;
+  hrgpu::Segment &s = grQ_->cur;
+  v.y0 += band * kSub;
+  v.y1 += band * kSub;
+  v.y2 += band * kSub;
+  const bool textured = v.mode & hrgpu::FlagTextured;
+  const int bm = blendMode_ & 3;
+  if (maskCheck_)
+    ++grMaskCheck_;
+  hrgpu::Op op;
+  op.kind = hrgpu::Op::Draw;
+  op.blendMode = static_cast<uint8_t>(blend ? bm : 0);
+  op.first = static_cast<uint32_t>(s.verts.size());
+  op.count = 1;
+  op.clipX0 = x0;
+  op.clipY0 = y0 + band;
+  op.clipX1 = x1;
+  op.clipY1 = y1 + band;
+  op.epoch = s.uploads;
+  s.verts.push_back(v);
+  ++grTris_;
+  ++grWideVer_[slot];
+  // The passes: see hrgpu::Pass. Records of one state in a row share theirs
+  // (with Alpha last: every record of such a run writes the same bit 15).
+  hrgpu::Pass pass[2] = {hrgpu::Pass::Opaque, hrgpu::Pass::Opaque};
+  size_t np = 1;
+  bool merge = true;
+  if (blend && textured && bm == 2) {
+    pass[0] = hrgpu::Pass::Sub2Opaque;
+    pass[1] = hrgpu::Pass::Sub2Blend;
+    np = 2;
+    merge = false;
+  } else if (blend) {
+    pass[0] = hrgpu::Pass::Blend;
+    if (!textured || maskSet_) {
+      pass[1] = hrgpu::Pass::Alpha;
+      np = 2;
+    }
+  }
+  if (merge && s.wide.size() >= np) {
+    hrgpu::Op *last = &s.wide[s.wide.size() - np];
+    bool same = true;
+    for (size_t i = 0; i < np && same; ++i)
+      same = last[i].kind == hrgpu::Op::Draw && last[i].pass == pass[i] &&
+             last[i].blendMode == op.blendMode && last[i].clipX0 == op.clipX0 &&
+             last[i].clipY0 == op.clipY0 && last[i].clipX1 == op.clipX1 &&
+             last[i].clipY1 == op.clipY1 && last[i].epoch == op.epoch &&
+             last[i].first + last[i].count == op.first;
+    // (A run with the mask bit set and one without differ in what Alpha writes.)
+    if (same && np == 2)
+      same = ((s.verts[last[0].first].mode ^ v.mode) & hrgpu::FlagMaskSet) == 0;
+    if (same) {
+      for (size_t i = 0; i < np; ++i)
+        ++last[i].count;
+      return;
+    }
+  }
+  for (size_t i = 0; i < np; ++i) {
+    op.pass = pass[i];
+    s.wide.push_back(op);
+  }
+}
+
+void GPU::grWideTriangle(int slot, const HiResTri &in, const RasterTarget &t) {
+  GrTimer timer(*this);
+  GrGeom geo;
+  if (!grGeometry(in, geo))
+    return;
+  const Vertex &a = geo.a, &b = geo.b, &c = geo.c;
+  if (std::max<int64_t>(t.clipX0, fdiv(std::min({a.x, b.x, c.x}), geo.S)) >
+          std::min<int64_t>(t.clipX1, fdiv(std::max({a.x, b.x, c.x}), geo.S)) ||
+      std::max<int64_t>(t.clipY0, fdiv(std::min({a.y, b.y, c.y}), geo.S)) >
+          std::min<int64_t>(t.clipY1, fdiv(std::max({a.y, b.y, c.y}), geo.S)))
+    return;
+  std::lock_guard<std::mutex> lock(grQ_->mu);
+  grCatchUp();
+  grTexture(*geo.tri);
+  hrgpu::Vert v = grVert(geo);
+  // The dither goes by the VRAM position (by sample: n times it).
+  const int k = (v.mode & hrgpu::FlagHrDither) ? hrScale_ : 1;
+  v.mode |= static_cast<uint32_t>(t.dOffX * k & 3) << hrgpu::kDitherXShift |
+            static_cast<uint32_t>(t.dOffY * k & 3) << hrgpu::kDitherYShift;
+  grWideOp(slot, v, t.clipX0, t.clipY0, t.clipX1, t.clipY1, geo.tri->blend);
+}
+
+void GPU::grWideRect(int slot, const GrRect &r, int cx0, int cy0, int cx1, int cy1) {
+  const int n = hrScale_;
+  cx0 = std::max(cx0, r.x * n);
+  cy0 = std::max(cy0, r.y * n);
+  cx1 = std::min(cx1, (r.x + r.w) * n - 1);
+  cy1 = std::min(cy1, (r.y + r.h) * n - 1);
+  if (cx0 > cx1 || cy0 > cy1)
+    return;
+  std::lock_guard<std::mutex> lock(grQ_->mu);
+  grCatchUp();
+  hrgpu::Vert v{};
+  v.x0 = r.x * n * kSub;
+  v.y0 = r.y * n * kSub;
+  v.x1 = (r.x + r.w) * n * kSub;
+  v.y1 = (r.y + r.h) * n * kSub;
+  v.col[0] = r.colour;
+  v.mode = hrgpu::FlagRect | static_cast<uint32_t>(blendMode_ & 3) << 12;
+  if (r.blend)
+    v.mode |= hrgpu::FlagBlend;
+  if (r.raw)
+    v.mode |= hrgpu::FlagRaw;
+  if (r.masked && maskSet_)
+    v.mode |= hrgpu::FlagMaskSet;
+  switch (r.src) {
+  case GrRect::Flat: break;
+  case GrRect::Texture: {
+    v.mode |= hrgpu::FlagTextured;
+    v.uv01 = static_cast<uint32_t>(r.u) | static_cast<uint32_t>(r.v) << 16;
+    v.tex = static_cast<uint32_t>(currentTexpage_ & 0xFFFF) | static_cast<uint32_t>(r.clut) << 16;
+    v.win = grWindow();
+    const uint32_t depth = (currentTexpage_ >> 7) & 3;
+    const int sh = depth == 0 ? 2 : depth == 1 ? 1 : 0;
+    const int tpX = (currentTexpage_ & 0xF) * 64, tpY = ((currentTexpage_ >> 4) & 1) * 256;
+    const bool allU = r.u + r.w > 256 || texWindowMaskX_, allV = r.v + r.h > 256 || texWindowMaskY_;
+    grUpload(tpX + ((allU ? 0 : r.u) >> sh), tpY + (allV ? 0 : r.v),
+             tpX + ((allU ? 255 : r.u + r.w - 1) >> sh), tpY + (allV ? 255 : r.v + r.h - 1));
+    grClut(depth, r.clut);
+    break;
+  }
+  case GrRect::Vram:
+    v.mode |= hrgpu::FlagTextured | hrgpu::FlagCopy;
+    v.uv01 = static_cast<uint32_t>(r.u) | static_cast<uint32_t>(r.v) << 16;
+    grUpload(r.u, r.v, r.u + r.w - 1, r.v + r.h - 1);
+    break;
+  case GrRect::Slot: {
+    v.mode |= hrgpu::FlagTextured | hrgpu::FlagWideSrc;
+    v.uv01 = static_cast<uint32_t>(r.u * n) | static_cast<uint32_t>(r.v * n) << 16;
+    // A draw can't sample the image it draws into: the slot is copied first
+    // (once, while it isn't drawn into: the effects draw many tiles of the
+    // buffer on show). A slot drawn into itself: only the tile, every time.
+    if (r.slot == slot || grSrcSlot_ != r.slot || grSrcVer_ != grWideVer_[r.slot]) {
+      const int band = r.slot * kWideRows * n;
+      hrgpu::Op op;
+      op.kind = hrgpu::Op::Copy;
+      op.first = static_cast<uint32_t>(r.slot);
+      op.clipX0 = r.slot == slot ? r.u * n : 0;
+      op.clipY0 = band + (r.slot == slot ? r.v * n : 0);
+      op.clipX1 = (r.slot == slot ? (r.u + r.w) * n : wsW_ * n) - 1;
+      op.clipY1 = band + (r.slot == slot ? (r.v + r.h) * n : kWideRows * n) - 1;
+      op.epoch = grQ_->cur.uploads;
+      grQ_->cur.wide.push_back(op);
+      grSrcSlot_ = r.slot == slot ? -1 : r.slot;
+      grSrcVer_ = grWideVer_[r.slot];
+    }
+    break;
+  }
+  }
+  grWideOp(slot, v, cx0, cy0, cx1, cy1, r.blend);
+}
+
+void GPU::wideHold() {
+  for (WideSlot &w : wide_)
+    if (w.key.load(std::memory_order_relaxed))
+      w.hold.store(kWideHold, std::memory_order_relaxed);
+  grSrcSlot_ = -1;
 }
 
 } // namespace ps1::gpu

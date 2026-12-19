@@ -1008,7 +1008,7 @@ TEST(SettingsMenu, Geometry) {
   const int geo = static_cast<int>(std::find(its.begin(), its.end(), Item::Geometry) - its.begin());
   const int res =
       static_cast<int>(std::find(its.begin(), its.end(), Item::InternalRes) - its.begin());
-  ASSERT_EQ(geo, res + 2);
+  ASSERT_EQ(geo, res + 3);
   EXPECT_TRUE(m.values().geometryClean);
   EXPECT_EQ(m.view({}).rows[geo].value, "Modern");
   while (m.cursor() < geo)
@@ -1049,6 +1049,29 @@ TEST(SettingsMenu, TextureFiltering) {
     SettingsMenu m2(q, SettingsContext{});
     EXPECT_FALSE(m2.view({}).rows[tf].enabled) << k;
   }
+}
+
+// Renderer: GPU (the default) or CPU; greyed at 1x, which the CPU always draws.
+TEST(SettingsMenu, RendererIsTheGpuUntilSwitched) {
+  PortSettings ps;
+  ps.internalRes = 2;
+  SettingsMenu m(ps, SettingsContext{});
+  const auto its = m.items();
+  const int i = static_cast<int>(std::find(its.begin(), its.end(), Item::Renderer) - its.begin());
+  ASSERT_LT(i, static_cast<int>(its.size()));
+  EXPECT_TRUE(m.values().gpuRenderer);
+  EXPECT_TRUE(m.view({}).rows[i].enabled);
+  EXPECT_EQ(m.view({}).rows[i].label, "Renderer");
+  EXPECT_EQ(m.view({}).rows[i].value, "GPU");
+  while (m.cursor() < i)
+    m.handle(Action::Down);
+  m.handle(Action::Right);
+  EXPECT_FALSE(m.values().gpuRenderer);
+  EXPECT_EQ(m.view({}).rows[i].value, "CPU");
+  m.handle(Action::Left);
+  EXPECT_TRUE(m.values().gpuRenderer);
+  SettingsMenu m2(PortSettings{}, SettingsContext{});
+  EXPECT_FALSE(m2.view({}).rows[i].enabled);
 }
 
 // Supersampling (downsample): Off (the default) or On, right after the

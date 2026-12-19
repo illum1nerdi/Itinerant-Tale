@@ -17,7 +17,7 @@ layout(location = 3) flat out uvec3 vCol;
 layout(location = 4) flat out uvec4 vAttr;
 layout(location = 5) flat out vec3 vIz;
 void main() {
-  gl_Position = vec4((hrCorner(aP01, aP2, gl_VertexIndex) + 0.5) / pc.target * 2.0 - 1.0, 0.0, 1.0);
+  gl_Position = vec4((hrCorner(aP01, aP2, aAttr.y, gl_VertexIndex) + 0.5) / pc.target * 2.0 - 1.0, 0.0, 1.0);
   vP01 = aP01;
   vP2 = aP2;
   vUV = aUV;

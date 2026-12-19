@@ -37,6 +37,9 @@ public:
   // 4096 x 2048 images). False: replay is not offered.
   bool init(const Device &d);
   void destroy();
+  // The target could not be made (out of memory): the presenter hands the
+  // high-res pass back to the CPU.
+  bool failed() const { return failed_; }
   bool ready() const { return cmd_ != VK_NULL_HANDLE; }
 
   // Replays every packet sealed up to `upTo` into the target and, with `f`
@@ -45,7 +48,12 @@ public:
   // ((f->w * f->n) x (f->h * f->n)). True when `f` was composed:
   // composedImage() holds it at (0,0) in TRANSFER_SRC_OPTIMAL for any later
   // submit on the same queue (a barrier is recorded after the compose).
-  bool run(hrgpu::Queue &q, uint64_t upTo, const HiResFrame *f, std::vector<uint8_t> *rgb);
+  // `down`: the picture comes box-averaged to f->w x f->h (Downsample).
+  // A frame composed before that can't be again (the target was remade at
+  // another scale, e.g. while the game thread holds the last wide picture)
+  // keeps the composed image, and counts as composed.
+  bool run(hrgpu::Queue &q, uint64_t upTo, const HiResFrame *f, std::vector<uint8_t> *rgb,
+           bool down = false);
   // R8G8B8A8_UNORM, GPU::kHiResMaxW x kHiResMaxH.
   VkImage composedImage() const { return out_.img; }
   // Waits for the last submit (before the device or the queue goes away).
@@ -73,7 +81,7 @@ private:
   int32_t memType(uint32_t bits, VkMemoryPropertyFlags want) const;
   VkShaderModule module(const uint32_t *code, size_t bytes);
   bool makePipelines();
-  bool ensureTarget(int n);
+  bool ensureTarget(int n, int wideW);
   void writeCompSet();
 
 #define PS1_HRVK_FUNCS(X)                                                                          \
@@ -134,6 +142,7 @@ private:
   X(vkCmdDraw)                                                                                     \
   X(vkCmdPipelineBarrier)                                                                          \
   X(vkCmdCopyBufferToImage)                                                                        \
+  X(vkCmdCopyImage)                                                                                \
   X(vkCmdCopyImageToBuffer)                                                                        \
   X(vkCmdClearColorImage)
 #define PS1_HRVK_DECL(fn) PFN_##fn fn = nullptr;
@@ -152,17 +161,28 @@ private:
   VkDescriptorSetLayout dslReplay_ = VK_NULL_HANDLE, dslComp_ = VK_NULL_HANDLE;
   VkDescriptorPool dpool_ = VK_NULL_HANDLE;
   VkDescriptorSet setReplay_ = VK_NULL_HANDLE, setComp_ = VK_NULL_HANDLE;
+  VkDescriptorSet setCompWide_ = VK_NULL_HANDLE; // ... from the wide atlas
   VkPipelineLayout plReplay_ = VK_NULL_HANDLE, plComp_ = VK_NULL_HANDLE;
   // Replay: opaque, add (modes 0, 1, 3), reverse subtract (mode 2).
   VkPipeline pOpaque_ = VK_NULL_HANDLE, pAdd_ = VK_NULL_HANDLE, pSub_ = VK_NULL_HANDLE;
-  VkPipeline pMat_ = VK_NULL_HANDLE, pComp_ = VK_NULL_HANDLE;
+  VkPipeline pMat_ = VK_NULL_HANDLE, pComp_ = VK_NULL_HANDLE, pAlpha_ = VK_NULL_HANDLE;
 
   Image vram_;    // 1024 x 512 R16_UINT: the 1x VRAM copy textures are read from
   Image wordTag_; // 1024 x 512 R16G16_UINT: the display area's (word, tag)
   Image target_;  // (1024 n) x (512 n) RGBA8
   Image out_;     // the composed picture, kHiResMaxW x kHiResMaxH RGBA8
+  // Widescreen: the wide buffers' atlas (wideW n) x (kWideSlots * kWideRows n)
+  // RGBA8 (alpha: bit 15), and the copy of one slot that framebuffer effects
+  // sample (a small unused image without widescreen).
+  Image wide_, slot_;
   bool vramFresh_ = true, targetFresh_ = true, wordTagFresh_ = true;
-  int n_ = 0;
+  bool wideFresh_ = true, slotFresh_ = true;
+  bool failed_ = false;
+  int n_ = 0, wideW_ = 0;
+  // The last frame composed into out_ (its sequence number; 0: none).
+  uint64_t outSeq_ = 0;
+  uint32_t outN_ = 0, outW_ = 0, outH_ = 0;
+  bool outDown_ = false;
   Buffer up_;   // host-visible: this submit's records, block fills, words
   Buffer back_; // host-visible: the read-back picture
 };

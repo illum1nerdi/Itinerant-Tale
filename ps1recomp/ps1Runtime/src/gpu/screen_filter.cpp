@@ -269,6 +269,13 @@ int applyDisplayToml(std::string_view text, FilterSettings &s, std::vector<std::
         continue;
       }
       s.downsample.store(on, std::memory_order_relaxed);
+    } else if (name == "renderer") {
+      const std::string r = v.is_string() ? v.as_string() : std::string();
+      if (r != "gpu" && r != "cpu") {
+        errors.push_back(fmt::format("{}: expected \"gpu\" or \"cpu\"", where));
+        continue;
+      }
+      s.gpuRenderer.store(r == "gpu", std::memory_order_relaxed);
     } else if (name == "aspect_ratio") {
       AspectRatio a;
       if (!v.is_string() || !parseAspect(v.as_string(), a)) {

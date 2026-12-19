@@ -2497,7 +2497,8 @@ static std::optional<ps1::cdrom::DumpDb> loadDumpDb(const std::string &configPat
   return db;
 }
 static std::optional<ps1::cdrom::DumpDb> g_gameFilesDb;
-// Hash a chosen image on the game-files page ([disc] verify = false and PS1_DISC_VERIFY=0 turn it off).
+// Warn on the game-files page about an image already known to be a bad dump
+// ([disc] verify = false and PS1_DISC_VERIFY=0 turn it off).
 static bool g_discVerifyOnChoose = true;
 
 // Why the game-files page is up, and where its browser starts.
@@ -2553,13 +2554,18 @@ static bool runFirstBoot(ps1::gpu::Presenter &renderer,
     hooks.check = [](const std::filesystem::path &p) {
       fmt::print("[disc] checking {}\n", p.string());
       auto check = ps1::cdrom::checkGameFiles(p, g_gameFilesDb ? &*g_gameFilesDb : nullptr);
-      // A readable image of the right game: the dump check (cached per file
-      // in game_assets/disc_verify.txt, else hashed now). A bad dump is a
-      // warning the player can go on past.
+      // A readable image of the right game: the dump check, if this file was
+      // hashed before (game_assets/disc_verify.txt). A bad dump is a warning
+      // the player can go on past. A new image is not hashed here: that reads
+      // the whole disc (18 s on an Odin 2 Portal: a black screen after the
+      // Android file picker). The background check hashes it once the game
+      // has mounted it, and shows the same warning in game.
       if (check.ok && g_gameFilesDb && !g_gameFilesDb->dumps.empty() && check.message.empty() &&
           g_discVerifyOnChoose) {
+        ps1::cdrom::VerifyOptions options;
+        options.cachedOnly = true;
         const auto r = ps1::cdrom::verifyImageNow(
-            p, *g_gameFilesDb, std::filesystem::path("game_assets") / "disc_verify.txt");
+            p, *g_gameFilesDb, std::filesystem::path("game_assets") / "disc_verify.txt", options);
         if (r) {
           fmt::print("[disc] dump check: {}\n", r->summary);
           if (r->verdict == ps1::cdrom::Verdict::BadDump)
@@ -3154,6 +3160,7 @@ static ps1::ui::PortSettings currentPortSettings() {
   s.textureFilter = fs.textureFilter.load(std::memory_order_relaxed);
   s.internalRes = fs.internalRes.load(std::memory_order_relaxed);
   s.downsample = fs.downsample.load(std::memory_order_relaxed);
+  s.gpuRenderer = fs.gpuRenderer.load(std::memory_order_relaxed);
   s.aspectRatio = fs.aspectRatio.load(std::memory_order_relaxed);
   s.cutscene43 = fs.cutscene43.load(std::memory_order_relaxed);
   s.texturePacks = ps1::gpu::texrep::makePackList(
@@ -3329,6 +3336,13 @@ static void applyPortSettings(const ps1::ui::PortSettings &s, const ps1::ui::Por
     // Live: the presenters read it for each new picture.
     fs.downsample.store(s.downsample, std::memory_order_relaxed);
     put("display", "downsample", s.downsample);
+  }
+  if (s.gpuRenderer != was.gpuRenderer) {
+    // Live: the game thread changes over at its next polygon.
+    fs.gpuRenderer.store(s.gpuRenderer, std::memory_order_relaxed);
+    if (g_gpu)
+      g_gpu->setGpuReplay(s.gpuRenderer);
+    put("display", "renderer", std::string(s.gpuRenderer ? "gpu" : "cpu"));
   }
   if (s.aspectRatio != was.aspectRatio) {
     // Startup only: the GTE squeeze and the wide buffers are set before the
@@ -4697,6 +4711,11 @@ int main(int argc, char *argv[]) {
     ps1::gpu::filterSettings().textureFilter.store(std::string_view(e) == "bilinear",
                                                    std::memory_order_relaxed);
   gpu.setTextureFilter(ps1::gpu::filterSettings().textureFilter.load(std::memory_order_relaxed));
+  // What draws the picture above 1x: the graphics card or the CPU.
+  if (const char *e = std::getenv("PS1_GPU_REPLAY"); e && *e) // 0|1 (tests, captures)
+    ps1::gpu::filterSettings().gpuRenderer.store(std::string_view(e) != "0",
+                                                 std::memory_order_relaxed);
+  gpu.setGpuReplay(ps1::gpu::filterSettings().gpuRenderer.load(std::memory_order_relaxed));
   if (const char *e = std::getenv("PS1_DOWNSAMPLE"); e && *e) // 0|1 (tests, captures)
     ps1::gpu::filterSettings().downsample.store(std::string_view(e) == "1",
                                                 std::memory_order_relaxed);

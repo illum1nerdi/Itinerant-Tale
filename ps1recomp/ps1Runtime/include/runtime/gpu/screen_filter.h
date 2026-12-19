@@ -169,6 +169,10 @@ struct FilterSettings {
   /// it is presented (downsampleRgb, vram_dump.h). Smooth polygon edges, the
   /// original pixel size. PS1_DOWNSAMPLE=0/1 overrides it.
   std::atomic<bool> downsample{false};
+  /// What draws the picture above 1x (GPU::setGpuReplay; live): the graphics
+  /// card (the default), or the CPU's own pass. settings.toml [display]
+  /// renderer = "gpu" | "cpu"; PS1_GPU_REPLAY=0/1 overrides it.
+  std::atomic<bool> gpuRenderer{true};
   /// The aspect ratio (an AspectRatio, widescreen.h; 0 = 4:3): read at
   /// start-up only (PS1_ASPECT overrides it).
   std::atomic<int> aspectRatio{0};

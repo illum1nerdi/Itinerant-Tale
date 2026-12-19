@@ -85,6 +85,7 @@ GPU::GPU() {
   grQ_ = std::make_unique<hrgpu::Queue>();
   grDirty_.assign((VRAM_WIDTH / 16) * (VRAM_HEIGHT / 16), 1);
   grStamp_.assign(VRAM_WIDTH * VRAM_HEIGHT, 0);
+  // (On by default where the presenter can replay; the CPU pass otherwise.)
   if (const char *e = std::getenv("PS1_GPU_REPLAY"); e && *e)
     grWant_.store(std::strcmp(e, "0") != 0, std::memory_order_relaxed);
   reset();
@@ -196,6 +197,7 @@ void GPU::reset() {
 void GPU::setInternalRes(int scale) {
   scale = std::clamp(scale, 1, 4);
   const int old = hrScale_;
+  const bool replaying = grOn_; // then the slots' own pixels are out of date
   shadowJoin(); // the worker is idle while the buffers are swapped
   // A live switch keeps what was drawn: every block whose tag is current is
   // resampled (nearest) to the new scale; the rest shows its VRAM word.
@@ -210,6 +212,7 @@ void GPU::setInternalRes(int scale) {
     grOnPub_.store(false, std::memory_order_release);
     std::lock_guard<std::mutex> l(grQ_->mu);
     grQ_->restart(0);
+    wideHold();
   }
   hrScale_ = scale;
   hrRetag_ = false;
@@ -258,6 +261,10 @@ void GPU::setInternalRes(int scale) {
     const size_t nH = static_cast<size_t>(kWideRows) * scale;
     for (WideSlot &w : wide_) {
       std::vector<Color16> np(wideNew);
+      if (replaying) {
+        w.pix = std::move(np);
+        continue;
+      }
       for (size_t y = 0; y < nH; ++y) {
         const Color16 *src = w.pix.data() + (y * old / scale) * oW;
         Color16 *dst = np.data() + y * nW;
@@ -305,8 +312,9 @@ void GPU::resetHiResTags() {
     hrTag_[i] = static_cast<uint16_t>(~vram_[i].raw);
   if (grOn_) { // GPU replay: the target starts over, every tile is sent again
     std::lock_guard<std::mutex> l(grQ_->mu);
-    grQ_->restart(hrScale_);
+    grQ_->restart(hrScale_, grWideW());
     std::fill(grDirty_.begin(), grDirty_.end(), uint8_t{1});
+    wideHold(); // what was recorded for the wide buffers went with it
   }
 }
 
@@ -1040,8 +1048,21 @@ void GPU::shadowTriangle(const HiResTri &in) {
     for (Color24 &c : tri.c)
       c = {255, 0, 255};
   }
-  if (hiResActive()) {
-    grSync(); // GPU replay: on or off, between primitives
+  grSync(); // GPU replay: on or off, between primitives
+  // A widescreen 3D polygon is seen in its wide buffer only, and so is all
+  // that follows it there: a buffer that got one is shown wide (wideShown),
+  // so the VRAM-shaped picture of it would be drawn and never looked at. The
+  // 1x pass then leaves those blocks stale (they show their 1x words, should
+  // anything show them). What comes before the first 3D polygon (the sky) is
+  // judged by the buffer's last frame: wrong once when a scene goes 4:3, and
+  // then that frame's background is at 1x.
+  hrWideOnly_ = false;
+  if (hiResActive() && wideActive() && !modelsOn && !tagOverlay_)
+    if (const int s = currentSlot(); s >= 0)
+      hrWideOnly_ = (prim3D_ && primSqueezed_) || slotWide(s) ||
+                    // (A page drawn in place, without flips, has no last frame.)
+                    (wide_[s].wasWide && sinceFlip_.load(std::memory_order_relaxed) < kWideHold);
+  if (hiResActive() && !hrWideOnly_) {
     if (grOn_)
       grTriangle(tri);
     else if (sq_ && !tri.rep && !modelsOn)
@@ -3090,6 +3111,10 @@ void composeHiResFrame(const HiResFrame &f, std::vector<uint8_t> &rgb) {
   const uint32_t n = f.n, w = f.w * n, h = f.h * n;
   rgb.resize(static_cast<size_t>(w) * h * 3);
   auto x5 = [](uint32_t c) { return static_cast<uint8_t>((c << 3) | (c >> 2)); };
+  if (f.direct && f.gpu) { // only the presenter has it: black here
+    std::fill(rgb.begin(), rgb.end(), uint8_t{0});
+    return;
+  }
   if (f.direct) { // widescreen: the samples are the picture
     uint8_t *out = rgb.data();
     for (size_t i = 0, e = static_cast<size_t>(w) * h; i < e; ++i, out += 3) {
@@ -3378,7 +3403,26 @@ void GPU::snapshotDisplayBuffer() {
   if (!hiAllowed)
     hrSnapBusy_.fetch_sub(1, std::memory_order_seq_cst);
   grSnapSealed_ = false;
-  if (hiAllowed || wsW_ <= 320)
+  // (So does a wide buffer whose picture went when the high-res pass moved
+  // between the CPU and the GPU, until the game draws it again.)
+  sinceFlip_.fetch_add(1, std::memory_order_relaxed);
+  auto overflowed = [&] {
+    std::lock_guard<std::mutex> l(grQ_->mu);
+    return grQ_->overflowed();
+  };
+  bool held = false;
+  if (hiAllowed && wsW_ > 320) {
+    std::shared_ptr<const HiResFrame> last;
+    {
+      std::lock_guard<std::mutex> lock(displayMutex_);
+      last = displayHi_;
+    }
+    // (Nor may a frame be shown whose recording the presenter dropped.)
+    if (const int s = last ? wideShown(liveDisplayState()) : -1; s >= 0)
+      held = wideHeld(s) ||
+             (grOnPub_.load(std::memory_order_acquire) && overflowed());
+  }
+  if ((hiAllowed || wsW_ <= 320) && !held)
     snapshotDisplayBufferImpl(hiAllowed);
   // GPU replay: every snapshot seals what was recorded, also when it shows
   // no replayed frame (widescreen, 1x modes, FMV), so the open packet never
@@ -4796,7 +4840,7 @@ void GPU::rasterizeTriangle(Vertex v0, Vertex v1, Vertex v2, Color16 color,
                    blend, 0, 0});
     if (area == 0)
       return;
-    hrRetag_ = true;
+    hrRetag_ = !hrWideOnly_;
   }
   RetagGuard retag{hrRetag_};
 
@@ -4866,7 +4910,7 @@ void GPU::rasterizeTexturedTriangle(Vertex v0, Vertex v1, Vertex v2,
                    blend, tpage, clut});
     if (area == 0)
       return;
-    hrRetag_ = true;
+    hrRetag_ = !hrWideOnly_;
   }
   RetagGuard retag{hrRetag_};
 
@@ -5639,7 +5683,7 @@ void GPU::rasterizeGouraudTriangle(Vertex v0, Vertex v1, Vertex v2, Color24 c0,
     shadowTriangle({{v0, v1, v2}, {}, {c0, c1, c2}, {}, false, true, false, blend, 0, 0});
     if (area == 0)
       return;
-    hrRetag_ = true;
+    hrRetag_ = !hrWideOnly_;
   }
   RetagGuard retag{hrRetag_};
 
@@ -5711,7 +5755,7 @@ void GPU::rasterizeGouraudTexturedTriangle(Vertex v0, Vertex v1, Vertex v2,
                    tpage, clut});
     if (area == 0)
       return;
-    hrRetag_ = true;
+    hrRetag_ = !hrWideOnly_;
   }
   RetagGuard retag{hrRetag_};
 
@@ -5873,6 +5917,8 @@ void GPU::configureWide() {
     w.p43.store(false, std::memory_order_relaxed);
     w.shown = false;
     w.cleared = false;
+    w.wasWide = false;
+    w.hold.store(0, std::memory_order_relaxed);
     w.pix.assign(size, Color16{0});
     if (!size)
       w.pix.shrink_to_fit();
@@ -6219,12 +6265,16 @@ void GPU::onDisplayArea(uint32_t oldX, uint32_t oldY) {
     // The buffer just hidden is drawn again from now on: its next frame
     // counts its own 3D.
     if (k == oldKey && oldKey != newKey) {
+      wide_[i].wasWide = slotWide(i);
       wide_[i].n3d.store(0, std::memory_order_relaxed);
       wide_[i].ncopy.store(0, std::memory_order_relaxed);
+      wide_[i].hold.store(0, std::memory_order_relaxed);
     }
     if (k == newKey)
       found = i;
   }
+  if (oldKey != newKey)
+    sinceFlip_.store(0, std::memory_order_relaxed);
   if (found < 0) // a new buffer
     found = allocSlot(newKey);
   wide_[found].used = ++wideClock_;
@@ -6249,10 +6299,20 @@ int GPU::allocSlot(uint32_t key) {
   w.shown = false;
   w.cleared = false;
   w.used = 0;
+  w.hold.store(0, std::memory_order_relaxed);
+  w.wasWide = false;
   snowRects_[found] = snowPrev_[found] = 0;
   if (wholeSlot_ == found)
     wholeSlot_ = -1;
-  std::fill(w.pix.begin(), w.pix.end(), Color16{0});
+  if (grOn_) {
+    GrRect r;
+    r.w = wsW_;
+    r.h = kWideRows;
+    r.masked = false;
+    grWideRect(found, r, 0, 0, wsW_ * hrScale_ - 1, kWideRows * hrScale_ - 1);
+  } else {
+    std::fill(w.pix.begin(), w.pix.end(), Color16{0});
+  }
   w.key.store(key, std::memory_order_relaxed);
   curSlot_ = -2;
   return found;
@@ -6291,10 +6351,20 @@ void GPU::wideTriangle(const HiResTri &tri) {
                        static_cast<int64_t>(t.v[2].y - t.v[0].y) * (t.v[1].x - t.v[0].x);
   if (area < 0)
     swapWinding(t);
-  rasterShadow(t, wideTarget(s), liveEnv());
+  if (grOn_)
+    grWideTriangle(s, t, wideTarget(s));
+  else
+    rasterShadow(t, wideTarget(s), liveEnv());
   if (prim3D_ && primSqueezed_)
     wide_[s].n3d.fetch_add(1, std::memory_order_relaxed);
 }
+
+namespace {
+// A 15-bit colour as GrRect's 8-bit channels (packed back exactly).
+uint32_t wordChannels(Color16 c) {
+  return (c.raw & 0x1Fu) << 3 | ((c.raw >> 5) & 0x1Fu) << 11 | ((c.raw >> 10) & 0x1Fu) << 19;
+}
+} // namespace
 
 void GPU::wideBlock(const RasterTarget &t, int X, int Y, Color16 fg, bool blend) {
   const int n = hrScale_;
@@ -6316,6 +6386,7 @@ void GPU::wideBlock(const RasterTarget &t, int X, int Y, Color16 fg, bool blend)
 
 void GPU::wideRect(const Vertex &v, int w, int h, bool textured, bool blend, bool raw,
                    Color16 flat, int cR, int cG, int cB, int uBase, int vBase, uint16_t clut) {
+  grSync();
   const int s = currentSlot();
   if (s < 0)
     return;
@@ -6323,6 +6394,23 @@ void GPU::wideRect(const Vertex &v, int w, int h, bool textured, bool blend, boo
   if (textured && wideFramebufferRect(s, v, w, h, blend, raw, cR, cG, cB, uBase, vBase))
     return;
   const RasterTarget t = wideTarget(s);
+  // A flat rectangle of 1x pixels at wide column X, slot row Y.
+  auto flatRect = [&](int X, int Y, int rw, int rh) {
+    if (grOn_) {
+      GrRect r;
+      r.x = X;
+      r.y = Y;
+      r.w = rw;
+      r.h = rh;
+      r.colour = wordChannels(flat);
+      r.blend = blend;
+      grWideRect(s, r, t.clipX0, t.clipY0, t.clipX1, t.clipY1);
+      return;
+    }
+    for (int dy = 0; dy < rh; ++dy)
+      for (int dx = 0; dx < rw; ++dx)
+        wideBlock(t, X + dx, Y + dy, flat, blend);
+  };
   // Text skips the bottom corners (hudShift), but a tiny flat rectangle
   // inside the last window (a draw area smaller than the screen) is that
   // window's own: Ashley's "+" marker (two 1x3 / 3x1 GP0 60 rectangles
@@ -6339,9 +6427,7 @@ void GPU::wideRect(const Vertex &v, int w, int h, bool textured, bool blend, boo
     // A flat rectangle across the whole picture (a fade, the glow buffer's
     // clear) covers the margins too.
     const int X0 = layerX(s, v.x), X1 = layerX(s, v.x + w), Y0 = v.y - t.dOffY;
-    for (int dy = 0; dy < h; ++dy)
-      for (int x = X0; x < X1; ++x)
-        wideBlock(t, x, Y0 + dy, flat, blend);
+    flatRect(X0, Y0, X1 - X0, h);
     if (!blend && v.y <= t.dOffY && v.y + h >= t.dOffY + 224)
       markCleared(s);
     return;
@@ -6361,9 +6447,7 @@ void GPU::wideRect(const Vertex &v, int w, int h, bool textured, bool blend, boo
     ++snowRects_[s];
     if (snowPrev_[s] >= kSnowMin) {
       const int rel = v.x - ax, SX = rel + wsM_, SY = v.y - t.dOffY;
-      for (int dy = 0; dy < h; ++dy)
-        for (int dx = 0; dx < w; ++dx)
-          wideBlock(t, SX + dx, SY + dy, flat, blend);
+      flatRect(SX, SY, w, h);
       int dX = 0;
       if (rel >= 0 && rel < 320) {
         if (rel + w > 320 - wsM_)
@@ -6373,9 +6457,7 @@ void GPU::wideRect(const Vertex &v, int w, int h, bool textured, bool blend, boo
       }
       if (dX) {
         ++edgeWrapped_;
-        for (int dy = 0; dy < h; ++dy)
-          for (int dx = 0; dx < w; ++dx)
-            wideBlock(t, SX + dx + dX, SY + dy, flat, blend);
+        flatRect(SX + dX, SY, w, h);
       }
       return;
     }
@@ -6388,16 +6470,31 @@ void GPU::wideRect(const Vertex &v, int w, int h, bool textured, bool blend, boo
       wide_[s].n3d.fetch_add(1, std::memory_order_relaxed);
     return;
   }
-  for (int dy = 0; dy < h; ++dy)
-    for (int dx = 0; dx < w; ++dx) {
-      Color16 c = flat;
-      bool b = blend;
-      if (textured) { // as executeRect's 1x pass
+  if (!textured) {
+    flatRect(X0, Y0, w, h);
+  } else if (grOn_) {
+    GrRect r;
+    r.src = GrRect::Texture;
+    r.x = X0;
+    r.y = Y0;
+    r.w = w;
+    r.h = h;
+    r.colour = static_cast<uint32_t>(cR) | static_cast<uint32_t>(cG) << 8 |
+               static_cast<uint32_t>(cB) << 16;
+    r.blend = blend;
+    r.raw = raw;
+    r.u = uBase & 0xFF;
+    r.v = vBase & 0xFF;
+    r.clut = clut;
+    grWideRect(s, r, t.clipX0, t.clipY0, t.clipX1, t.clipY1);
+  } else {
+    for (int dy = 0; dy < h; ++dy)
+      for (int dx = 0; dx < w; ++dx) { // as executeRect's 1x pass
         const Color16 texel =
             sampleTexel((uBase + dx) & 0xFF, (vBase + dy) & 0xFF, currentTexpage_, clut);
         if (texel.raw == 0)
           continue;
-        c = texel;
+        Color16 c = texel;
         if (!raw) {
           const int mR = std::min((((texel.raw & 0x1F) << 3) * cR) / 128, 255);
           const int mG = std::min(((((texel.raw >> 5) & 0x1F) << 3) * cG) / 128, 255);
@@ -6405,10 +6502,9 @@ void GPU::wideRect(const Vertex &v, int w, int h, bool textured, bool blend, boo
           c.raw = static_cast<uint16_t>((mR >> 3) | ((mG >> 3) << 5) | ((mB >> 3) << 10) |
                                         (texel.raw & 0x8000));
         }
-        b = blend && (texel.raw & 0x8000);
+        wideBlock(t, X0 + dx, Y0 + dy, c, blend && (texel.raw & 0x8000));
       }
-      wideBlock(t, X0 + dx, Y0 + dy, c, b);
-    }
+  }
   if (prim3D_ && primSqueezed_)
     wide_[s].n3d.fetch_add(1, std::memory_order_relaxed);
 }
@@ -6510,6 +6606,29 @@ bool GPU::wideFramebufferRect(int dst, const Vertex &v, int w, int h, bool blend
     from = -wsM_;
   if (sx + w == sax + 320 && v.x + w >= dax + 320 - 4)
     to = w + wsM_;
+  if (grOn_) {
+    // The same clipping as below, as one rectangle.
+    const int d0 = std::max({from, -sc, -dc}), d1 = std::min({to, wsW_ - sc, wsW_ - dc});
+    const int r0 = std::max(0, day - v.y), r1 = std::min(h, kWideRows + day - v.y);
+    if (d0 < d1 && r0 < r1) {
+      GrRect r;
+      r.src = GrRect::Slot;
+      r.slot = src;
+      r.x = dc + d0;
+      r.y = v.y + r0 - day;
+      r.w = d1 - d0;
+      r.h = r1 - r0;
+      r.u = sc + d0;
+      r.v = sy + r0 - say;
+      r.colour = static_cast<uint32_t>(cR) | static_cast<uint32_t>(cG) << 8 |
+                 static_cast<uint32_t>(cB) << 16;
+      r.blend = blend;
+      r.raw = raw;
+      grWideRect(dst, r, t.clipX0, t.clipY0, t.clipX1, t.clipY1);
+    }
+    wide_[dst].ncopy.fetch_add(1, std::memory_order_relaxed);
+    return true;
+  }
   const Color16 *sp = wide_[src].pix.data();
   for (int dy = 0; dy < h; ++dy) {
     const int srow = sy + dy - say, drow = v.y + dy - day;
@@ -6556,6 +6675,7 @@ bool GPU::wideFramebufferRect(int dst, const Vertex &v, int w, int h, bool blend
 
 void GPU::wideLine(int x0, int y0, uint32_t c0, int x1, int y1, uint32_t c1, bool gouraud,
                    bool blend) {
+  grSync();
   const int s = currentSlot();
   if (s < 0)
     return;
@@ -6571,6 +6691,34 @@ void GPU::wideLine(int x0, int y0, uint32_t c0, int x1, int y1, uint32_t c1, boo
   const int steps = std::max(dx, -dy);
   int err = dx + dy;
   int x = X0, y = Y0;
+  // GPU replay: pixels of one colour in a row or a column go as one
+  // rectangle (a line never covers a pixel twice).
+  GrRect run;
+  run.blend = blend;
+  auto flush = [&] {
+    if (run.w)
+      grWideRect(s, run, t.clipX0, t.clipY0, t.clipX1, t.clipY1);
+    run.w = 0;
+  };
+  auto record = [&](int X, int Y, uint32_t colour) {
+    if (run.w && run.colour == colour) {
+      if (run.h == 1 && Y == run.y && (X == run.x + run.w || X == run.x - 1)) {
+        run.x = std::min(run.x, X);
+        ++run.w;
+        return;
+      }
+      if (run.w == 1 && X == run.x && (Y == run.y + run.h || Y == run.y - 1)) {
+        run.y = std::min(run.y, Y);
+        ++run.h;
+        return;
+      }
+    }
+    flush();
+    run.x = X;
+    run.y = Y;
+    run.w = run.h = 1;
+    run.colour = colour;
+  };
   for (int i = 0;; ++i) { // drawLineSegment's walk
     Color16 px;
     if (gouraud)
@@ -6579,7 +6727,10 @@ void GPU::wideLine(int x0, int y0, uint32_t c0, int x1, int y1, uint32_t c1, boo
                      : shade(r0, g0, b0, x + t.dOffX, y + t.dOffY, true);
     else
       px.raw = static_cast<uint16_t>((r0 >> 3) | ((g0 >> 3) << 5) | ((b0 >> 3) << 10));
-    wideBlock(t, x, y, px, blend);
+    if (grOn_)
+      record(x, y, wordChannels(px));
+    else
+      wideBlock(t, x, y, px, blend);
     if (x == X1 && y == Y1)
       break;
     const int e2 = 2 * err;
@@ -6592,11 +6743,13 @@ void GPU::wideLine(int x0, int y0, uint32_t c0, int x1, int y1, uint32_t c1, boo
       y += sy;
     }
   }
+  flush();
   if (prim3D_ && primSqueezed_)
     wide_[s].n3d.fetch_add(1, std::memory_order_relaxed);
 }
 
 void GPU::wideFill(int x, int y, int w, int h, Color16 c) {
+  grSync();
   const int n = hrScale_;
   for (WideSlot &ws : wide_) {
     const uint32_t k = ws.key.load(std::memory_order_relaxed);
@@ -6616,6 +6769,17 @@ void GPU::wideFill(int x, int y, int w, int h, Color16 c) {
       if (y <= ay && y + h >= ay + 224)
         markCleared(static_cast<int>(&ws - wide_.data()));
     }
+    if (grOn_) {
+      GrRect r;
+      r.x = X0;
+      r.y = y0 - ay;
+      r.w = X1 - X0;
+      r.h = y1 - y0;
+      r.colour = wordChannels(c);
+      r.masked = false;
+      grWideRect(static_cast<int>(&ws - wide_.data()), r, 0, 0, wsW_ * n - 1, kWideRows * n - 1);
+      continue;
+    }
     for (int sy = (y0 - ay) * n; sy < (y1 - ay) * n; ++sy)
       std::fill_n(ws.pix.begin() + static_cast<size_t>(sy) * wsW_ * n + X0 * n,
                   (X1 - X0) * n, c);
@@ -6623,6 +6787,7 @@ void GPU::wideFill(int x, int y, int w, int h, Color16 c) {
 }
 
 void GPU::wideBlit(int x, int y, int w, int h) {
+  grSync();
   const int n = hrScale_;
   for (WideSlot &ws : wide_) {
     const uint32_t k = ws.key.load(std::memory_order_relaxed);
@@ -6636,6 +6801,20 @@ void GPU::wideBlit(int x, int y, int w, int h) {
     if (y0 >= y1 || x0 >= x1)
       continue;
     const int sh = hudShift(static_cast<int>(&ws - wide_.data()), x0, y0, x1 - 1, y1 - 1);
+    if (grOn_) {
+      GrRect r;
+      r.src = GrRect::Vram;
+      r.x = x0 - ax + wsM_ + sh;
+      r.y = y0 - ay;
+      r.w = x1 - x0;
+      r.h = y1 - y0;
+      r.u = x0;
+      r.v = y0;
+      r.raw = true;
+      r.masked = false;
+      grWideRect(static_cast<int>(&ws - wide_.data()), r, 0, 0, wsW_ * n - 1, kWideRows * n - 1);
+      continue;
+    }
     for (int py = y0; py < y1; ++py)
       for (int px = x0; px < x1; ++px) {
         const Color16 c = vram_[static_cast<size_t>(py) * VRAM_WIDTH + px];
@@ -6663,6 +6842,12 @@ int GPU::wideShown(const DisplayState &ds) const {
   return -1;
 }
 
+bool GPU::wideHeld(int slot) {
+  std::atomic<int> &h = wide_[slot].hold;
+  int left = h.load(std::memory_order_relaxed);
+  return left > 0 && h.compare_exchange_strong(left, left - 1, std::memory_order_relaxed);
+}
+
 void GPU::buildWideFrame(const DisplayState &ds, int slot, HiResFrame &f) const {
   uint32_t dw = 0, dh = 0;
   displaySize(ds, dw, dh);
@@ -6672,6 +6857,25 @@ void GPU::buildWideFrame(const DisplayState &ds, int slot, HiResFrame &f) const 
   f.direct = true;
   f.word.clear();
   f.tag.clear();
+  f.gpu = grOnPub_.load(std::memory_order_acquire);
+  if (f.gpu) {
+    // GPU replay: the picture is in the presenter's atlas. The margin rules
+    // below, as a first column and the lit columns.
+    const bool p43 = wide_[slot].p43.load(std::memory_order_relaxed);
+    f.pix.clear();
+    f.w = p43 ? 320u : static_cast<uint32_t>(wsW_);
+    f.x0 = p43 ? static_cast<uint32_t>(wsM_) * n : 0u;
+    f.y0 = static_cast<uint32_t>(slot * kWideRows) * n;
+    f.lit0 = 0;
+    f.lit1 = f.w * n;
+    if (!p43 && blackPage(ds, static_cast<int>(dh))) {
+      f.lit0 = static_cast<uint32_t>(wsM_) * n;
+      f.lit1 = static_cast<uint32_t>(wsM_ + 320) * n;
+    }
+    f.gpuSeq = grQ_->seal();
+    grSnapSealed_ = true;
+    return;
+  }
   if (wide_[slot].p43.load(std::memory_order_relaxed)) {
     // Drawn while a full-screen menu was up: its centre 4:3 (the wide
     // picture keeps what it copied from wide frames unsqueezed).
