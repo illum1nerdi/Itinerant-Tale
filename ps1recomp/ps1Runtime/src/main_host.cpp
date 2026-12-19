@@ -1380,6 +1380,30 @@ static bool configuredHideMinimap() {
   return on;
 }
 
+// settings.toml [startup] skip_logos / skip_intro_movie (on/off), then
+// PS1_SKIP_LOGOS / PS1_SKIP_INTRO_MOVIE=0/1. Off by default.
+//  - logos: flag "skiplogos" (configs/patches.txt) cuts both of TITLE's
+//    publisher-logo loops to one black frame each; read as the boot reaches
+//    them, so a change shows at the next start.
+//  - movie: START is tapped once the intro movie plays while TITLE is
+//    resident (the game's own skip), so never the ending's movie; also when
+//    the idle title replays it.
+static std::atomic<bool> g_skipLogos{false}, g_skipIntroMovie{false};
+static bool envOnOff(const char *name, bool fallback) {
+  if (const char *e = std::getenv(name); e && *e)
+    return std::string(e) != "0" && std::string(e) != "off";
+  return fallback;
+}
+static void applyStartupSkips() {
+  g_skipLogos.store(envOnOff("PS1_SKIP_LOGOS",
+                             g_settings.getString("startup", "skip_logos", "off") == "on"));
+  g_skipIntroMovie.store(envOnOff(
+      "PS1_SKIP_INTRO_MOVIE", g_settings.getString("startup", "skip_intro_movie", "off") == "on"));
+  recomp_set_flag("skiplogos", g_skipLogos.load());
+  fmt::print("[startup] skip logos: {}, skip intro movie: {}\n", g_skipLogos.load() ? "on" : "off",
+             g_skipIntroMovie.load() ? "on" : "off");
+}
+
 // Full screen (borderless, desktop-sized, on the window's display) or
 // windowed (the PS1_WINDOW_SCALE size set at start-up, which SDL restores on
 // leaving full screen). The presenters re-fit the picture from the drawable
@@ -3249,6 +3273,8 @@ static ps1::ui::PortSettings currentPortSettings() {
   s.language = g_settings.getString("ui", "language", "");
   if (s.language == "auto")
     s.language.clear();
+  s.skipLogos = g_skipLogos.load(std::memory_order_relaxed);
+  s.skipIntroMovie = g_skipIntroMovie.load(std::memory_order_relaxed);
   return s;
 }
 
@@ -3512,6 +3538,15 @@ static void applyPortSettings(const ps1::ui::PortSettings &s, const ps1::ui::Por
     // set, still wins (chooseLanguage logs which).
     put("ui", "language", s.language.empty() ? std::string("auto") : s.language);
     chooseLanguage(g_firstBootDisc);
+  }
+  if (s.skipLogos != was.skipLogos) {
+    g_skipLogos.store(s.skipLogos, std::memory_order_relaxed);
+    recomp_set_flag("skiplogos", s.skipLogos);
+    put("startup", "skip_logos", std::string(s.skipLogos ? "on" : "off"));
+  }
+  if (s.skipIntroMovie != was.skipIntroMovie) {
+    g_skipIntroMovie.store(s.skipIntroMovie, std::memory_order_relaxed);
+    put("startup", "skip_intro_movie", std::string(s.skipIntroMovie ? "on" : "off"));
   }
   if (!(s == was))
     saveSettingsFile();
@@ -4578,6 +4613,7 @@ int main(int argc, char *argv[]) {
   g_baselineBindings = g_bindings;
   loadControls();
   loadSettingsFile(config_path);
+  applyStartupSkips();
   if (const char *s = std::getenv("PS1_VOLUME")) {
     char *end = nullptr;
     const double v = std::strtod(s, &end);
@@ -6959,13 +6995,17 @@ int main(int argc, char *argv[]) {
       }
       // --skipintro, movie part: the game skips the intro FMV on START. Once
       // the MDEC has decoded a few frames' worth, tap START (once a second
-      // until the movie stops) -- only before the title menu has ever shown,
-      // i.e. only for the first movie of the session.
-      if (g_skipIntro) {
+      // until the movie stops), at most 5 taps a session. Settings > System >
+      // Skip intro movie does the same for every movie that plays while TITLE
+      // is resident (the boot one and the idle title's replays; never the
+      // ending's), its tap count starting over with each movie.
+      // A tap under way is always finished (START never stays held).
+      static uint32_t lastDecodes = 0, lastDecodeAt = 0, movieStart = 0, tapAt = 0, taps = 0;
+      const bool skipMovie = g_skipIntro || (g_skipIntroMovie.load(std::memory_order_relaxed) &&
+                                             vs_title_resident(memory.ramPtr()));
+      if (skipMovie || tapAt != 0) {
         // A movie decodes every few VBlanks (15 fps), so "playing" means
         // decodes for 30 VBlanks with no gap over 20.
-        static uint32_t lastDecodes = 0, lastDecodeAt = 0, movieStart = 0, tapAt = 0,
-                        taps = 0;
         const uint32_t d = mdec.decodeCount();
         if (d != lastDecodes) {
           lastDecodes = d;
@@ -6974,8 +7014,14 @@ int main(int argc, char *argv[]) {
             movieStart = newCount;
         } else if (movieStart != 0 && newCount - lastDecodeAt > 20) {
           movieStart = 0;
+          if (!g_skipIntro)
+            taps = 0; // the setting: the next movie gets its own taps
         }
-        if (taps < 5 && movieStart != 0 && newCount - movieStart >= 30 && tapAt == 0) {
+        // --skipintro waits 30 VBlanks of decoding; the setting taps after 2,
+        // before the movie's opening fade to white shows.
+        const uint32_t settle = g_skipIntro ? 30 : 2;
+        if (skipMovie && taps < 5 && movieStart != 0 && newCount - movieStart >= settle &&
+            tapAt == 0) {
           input.press(ps1::input::BTN_START, 0);
           tapAt = newCount;
           ++taps;

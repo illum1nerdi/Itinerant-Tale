@@ -12,6 +12,22 @@
 # addu s2,zero,zero -> addiu s2,zero,331
 flag:skipintro  TITLE  0x8006F634  0x00009021  0x2412014B  # --skipintro: only the fade-out of each logo
 
+# Settings > System > Skip publisher logos (main_host.cpp applyStartupSkips):
+# TITLE func_8006F54C shows the two logos, each a loop of 364 frames (PAL: 314)
+# that draws the logo at 128 - fade. Each loop runs once, fully faded (black):
+# the counter steps by 364 (addiu s2,s2,1 -> addiu s2,s2,364), so the loop
+# ends after its first frame whatever the release's count. Every word here is
+# the same on the PAL releases, so they port together.
+# Logo 1: the fade word is 128 outright (sll a3,a3,16 -> lui a3,0x80; the
+# ori 5 after it stays), also when --skipintro moved its start to 331.
+flag:skiplogos  TITLE  0x8006F678  0x00073C00  0x3C070080  # logo 1: drawn black
+flag:skiplogos  TITLE  0x8006F6E8  0x26520001  0x2652016C  # logo 1: one frame
+# Logo 2: frame 0's fade-in step gives 32 (addiu v0,zero,31 -> 32: fade
+# (32 - 0) * 4 = 128); its counter step sits in a jal's delay slot. The game's
+# own "button skips to the fade-out" test only runs for counts 32-331.
+flag:skiplogos  TITLE  0x8006F724  0x2402001F  0x24020020  # logo 2: drawn black
+flag:skiplogos  TITLE  0x8006F7D8  0x26520001  0x2652016C  # logo 2: one frame
+
 # Test aid, off unless PS1_FLAGS=saveanywhere: BATTLE func_8008A4FC answers
 # "is the player on a save point" with the room's save-location id, 0 if not;
 # MENU7's DATA > SAVE is greyed out on 0. Its three "return 0" paths return

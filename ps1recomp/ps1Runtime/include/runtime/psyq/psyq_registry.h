@@ -179,6 +179,10 @@ std::vector<uint8_t> vs_menubar_label(const char *language);
 std::vector<uint8_t> vs_bestiary_label();
 /// Vagrant Story title screen (src/psyq/vs_title.cpp): the Settings menu.
 void psyq_register_title_settings();
+/// The TITLE overlay is in guest RAM (`ram`: the 2 MB main RAM): its two
+/// signature words (configs/release_addresses.toml vs.title_sig_a/b) match.
+/// False on a release they didn't port to.
+bool vs_title_resident(const uint8_t *ram);
 /// TITLE's main menu wheel is up and waiting for input (drawn within the last
 /// two VBlanks).
 bool vs_title_menu_active();

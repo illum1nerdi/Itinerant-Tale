@@ -532,6 +532,21 @@ void vs_title_test_get(bool *swapped, bool *resync, uint32_t *quietUntil, bool *
   *active = g_entryActive.load(std::memory_order_relaxed);
 }
 
+bool vs_title_resident(const uint8_t *ram) {
+  if (!ram)
+    return false;
+  const uint32_t a = ps1::release::addr("vs.title_sig_a", 0x80071514);
+  const uint32_t b = ps1::release::addr("vs.title_sig_b", 0x8007151C);
+  const uint32_t wa = ps1::release::addr("vs.title_sig_a.value", 0x0C007DB1);
+  const uint32_t wb = ps1::release::addr("vs.title_sig_b.value", 0x8FC3EA88);
+  if (!a || !b || !wa || !wb)
+    return false;
+  uint32_t va, vb;
+  std::memcpy(&va, ram + (a & 0x1FFFFC), 4);
+  std::memcpy(&vb, ram + (b & 0x1FFFFC), 4);
+  return va == wa && vb == wb;
+}
+
 bool vs_title_menu_active() {
   return g_wheelSeen.load(std::memory_order_relaxed) &&
          vsyncNow() - g_wheelVsync.load(std::memory_order_relaxed) <= 2;

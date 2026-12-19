@@ -586,6 +586,38 @@ replacement = "0x2412014B"
 flag = "skipintro"
 
 [[patches]]
+set = "flag:skiplogos"
+module = "TITLE"
+address = "0x8006F678"  # USA 0x8006F678, manual
+expected = "0x00073C00"
+replacement = "0x3C070080"
+flag = "skiplogos"
+
+[[patches]]
+set = "flag:skiplogos"
+module = "TITLE"
+address = "0x8006F6E8"  # USA 0x8006F6E8, manual
+expected = "0x26520001"
+replacement = "0x2652016C"
+flag = "skiplogos"
+
+[[patches]]
+set = "flag:skiplogos"
+module = "TITLE"
+address = "0x8006F724"  # USA 0x8006F724, manual
+expected = "0x2402001F"
+replacement = "0x24020020"
+flag = "skiplogos"
+
+[[patches]]
+set = "flag:skiplogos"
+module = "TITLE"
+address = "0x8006F7D8"  # USA 0x8006F7D8, manual
+expected = "0x26520001"
+replacement = "0x2652016C"
+flag = "skiplogos"
+
+[[patches]]
 set = "flag:saveanywhere"
 module = "BATTLE"
 address = "0x8008A570"  # USA 0x8008A578, unique w16
