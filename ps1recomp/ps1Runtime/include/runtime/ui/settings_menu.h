@@ -9,7 +9,7 @@
 // what it had: every difference is applied at once and written to
 // settings.toml. No SDL; unit-tested in test_menu.cpp.
 //
-// Categories (L1/R1, or Left/Right on the category row at the top):
+// Categories (L1/R1; tabs across the header):
 //   Video     display mode, scaling, filter, scanline strength,
 //             signal, CRT curvature, phosphor glow, brightness, gamma, dithering, internal resolution,
 //             downsample (supersampling), geometry, aspect ratio, overscan,
@@ -119,6 +119,12 @@ struct SettingsContext {
   int activeInternalRes = 1;
   /// The aspect ratio (a gpu::AspectRatio) this run started with.
   int activeAspect = 0;
+  /// The largest resolution the window's display offers (its native size;
+  /// 0 unknown) and the picture's width in PS1 pixels (320, more in
+  /// widescreen): the internal resolution offers no multiple whose picture
+  /// is larger than the display.
+  int displayW = 0, displayH = 0;
+  int pictureW = 320;
   /// The display the window is on: its refresh (Hz, 0 unknown) and whether
   /// it looked variable (VRR). Black frame insertion needs a whole multiple
   /// of 60 Hz and no VRR.
@@ -195,6 +201,9 @@ public:
   /// Framerate show on it as they apply.
   void setClock(uint32_t ticks60) { clock_ = ticks60; }
 
+  /// The highest internal resolution (1..4) whose picture fits the display.
+  int maxInternalRes() const;
+
   Category category() const { return category_; }
   int cursor() const { return cursor_; }
   /// The rows of the category on show, in order.
@@ -220,6 +229,7 @@ private:
   SettingsContext ctx_;
   Category category_ = Category::Video;
   int cursor_ = 0;
+  int helpScroll_ = 0; // lines the help text is scrolled (right stick, wheel, swipe)
   bool finished_ = false, firstBoot_ = false, tone_ = false, controls_ = false, texturePacks_ = false;
   PreviewRequest preview_ = PreviewRequest::None;
 };
