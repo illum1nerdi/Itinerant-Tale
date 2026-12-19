@@ -27,8 +27,8 @@
 //             always keyboard), vibration (the game's own flag, where it
 //             can be reached), rumble strength, Controls (rebinding screen,
 //             runtime/ui/controls_menu.h)
-//   System    language of the port's own text, run the First Boot menu again,
-//             back to the title
+//   System    language of the port's own text, skip the publisher logos and
+//             the intro movie, run the First Boot menu again, back to the title
 // (Motion sits after Gameplay so the older page numbers stay put.)
 
 #include "runtime/gpu/gpu.h"
@@ -107,6 +107,11 @@ struct PortSettings {
   /// The language of the port's own text: "" follows the disc, else a code
   /// of strings::languages() (settings.toml [ui] language; live).
   std::string language;
+  /// Start-up: skip the two publisher logos / the intro movie (settings.toml
+  /// [startup] skip_logos, skip_intro_movie; take effect at the next boot,
+  /// the movie also when it replays on the idle title).
+  bool skipLogos = false;
+  bool skipIntroMovie = false;
 
   bool operator==(const PortSettings &) const = default;
 };
@@ -167,7 +172,7 @@ public:
     Confirm, Chest, ChestLimits, SaveList, ListPaging, ForestMap, HoldMap, HoldMapMs, FastForwardSpeed,
     TouchControls, TouchOpacity, // Android only
     // System
-    Language, RunFirstBoot, BackToTitle,
+    Language, SkipLogos, SkipIntroMovie, RunFirstBoot, BackToTitle,
   };
 #if defined(__ANDROID__) // as input::kFastForwardSpeeds
   static constexpr int kFastForwardSpeeds[] = {2, 3, 4};

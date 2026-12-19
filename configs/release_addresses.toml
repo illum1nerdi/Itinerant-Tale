@@ -115,6 +115,28 @@ data = { BOOT = [0x80060020, 0x8006169D, 0x8005E1D0, 0x8005E238, 0x8005DFDC], BA
 # subMenuRowX: the byte after subMenuPage; its neighbours moved +0x74 here.
 "MAINMENU:0x801023DF" = 0x80102453
 
+# The skiplogos patches (configs/patches.txt): the same words at the USA
+# addresses on the PAL discs, but the logo loops' counts beside them differ
+# (314 frames, not 364), so the signature match refuses them. Checked by hand
+# 2026-12-19; port_release.py still checks each expected word.
+[manual.SLES-02754]
+"patch skiplogos@0x8006F678" = 0x8006F678
+"patch skiplogos@0x8006F6E8" = 0x8006F6E8
+"patch skiplogos@0x8006F724" = 0x8006F724
+"patch skiplogos@0x8006F7D8" = 0x8006F7D8
+
+[manual.SLES-02755]
+"patch skiplogos@0x8006F678" = 0x8006F678
+"patch skiplogos@0x8006F6E8" = 0x8006F6E8
+"patch skiplogos@0x8006F724" = 0x8006F724
+"patch skiplogos@0x8006F7D8" = 0x8006F7D8
+
+[manual.SLES-02756]
+"patch skiplogos@0x8006F678" = 0x8006F678
+"patch skiplogos@0x8006F6E8" = 0x8006F6E8
+"patch skiplogos@0x8006F724" = 0x8006F724
+"patch skiplogos@0x8006F7D8" = 0x8006F7D8
+
 # vs_savelist.cpp (50-slot save list): its overlays' functions and file-menu
 # state, and the pad words it reads.
 [groups.savelist.code]
