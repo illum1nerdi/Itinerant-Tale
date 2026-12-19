@@ -6150,6 +6150,12 @@ int GPU::hudShift(int slot, int x0, int y0, int x1, int y1, bool corners) const 
     return wsM_;
   if (!corners)
     return 0;
+  // A menu row's bar (vs_battle_renderMenuItem: a 126 x 12 gouraud quad; a
+  // scrollable row: 126-wide lines) is no minimap piece, however low its row:
+  // with a main-game row list COMMAND's SETTINGS is at y 146, and its bar
+  // moved out while its label and shadow (sprites) stayed.
+  if (x1 - x0 >= 112 && y1 - y0 <= 12) // (the minimap frame is 98 wide)
+    return 0;
   if (cy >= 140 && cx >= 200) // the minimap, the bottom-right corner
     return wsM_;
   if (cy >= 190 && cx < 80) // Ashley's silhouette (not CAUTION, in its box)
