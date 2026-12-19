@@ -588,9 +588,33 @@ flag = "skipintro"
 [[patches]]
 set = "flag:skiplogos"
 module = "TITLE"
-address = "0x8006F678"  # USA 0x8006F678, unique w16
+address = "0x8006F678"  # USA 0x8006F678, manual
 expected = "0x00073C00"
 replacement = "0x3C070080"
+flag = "skiplogos"
+
+[[patches]]
+set = "flag:skiplogos"
+module = "TITLE"
+address = "0x8006F6E8"  # USA 0x8006F6E8, manual
+expected = "0x26520001"
+replacement = "0x2652016C"
+flag = "skiplogos"
+
+[[patches]]
+set = "flag:skiplogos"
+module = "TITLE"
+address = "0x8006F724"  # USA 0x8006F724, manual
+expected = "0x2402001F"
+replacement = "0x24020020"
+flag = "skiplogos"
+
+[[patches]]
+set = "flag:skiplogos"
+module = "TITLE"
+address = "0x8006F7D8"  # USA 0x8006F7D8, manual
+expected = "0x26520001"
+replacement = "0x2652016C"
 flag = "skiplogos"
 
 [[patches]]
@@ -1138,6 +1162,3 @@ binary_path = "../extracted/SLES-02754/MENU/MENUF.PRG"
 "vs_text_info" = "0x800FFC04: USA-only hook"
 "vs_text_card_print" = "0x801052D0: USA-only hook; 0x8006B364: USA-only hook"
 "vs_text_card_element" = "0x80104DB8: USA-only hook; 0x8006AE70: USA-only hook"
-"patch skiplogos@0x8006F6E8" = "0x8006F6E8: code changed"
-"patch skiplogos@0x8006F724" = "0x8006F724: code changed"
-"patch skiplogos@0x8006F7D8" = "0x8006F7D8: code changed"
