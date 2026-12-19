@@ -1222,7 +1222,7 @@ TEST(SettingsMenu, DitheringAndInternalResolution) {
   ASSERT_LT(dither, static_cast<int>(its.size()));
   ASSERT_EQ(res, dither + 1);
   EXPECT_EQ(m.view({}).rows[dither].value, "Original");
-  EXPECT_EQ(m.view({}).rows[res].value, "2x");
+  EXPECT_EQ(m.view({}).rows[res].value, "2x (640x480)");
   while (m.cursor() < dither)
     m.handle(Action::Down);
   m.handle(Action::Right);
@@ -1233,13 +1233,13 @@ TEST(SettingsMenu, DitheringAndInternalResolution) {
   m.handle(Action::Down);
   m.handle(Action::Right);
   EXPECT_EQ(m.values().internalRes, 3);
-  EXPECT_EQ(m.view({}).rows[res].value, "3x");
+  EXPECT_EQ(m.view({}).rows[res].value, "3x (960x720)");
   m.handle(Action::Right);
   m.handle(Action::Right);
   EXPECT_EQ(m.values().internalRes, 4);
   m.handle(Action::Left);
   m.handle(Action::Left);
-  EXPECT_EQ(m.view({}).rows[res].value, "2x");
+  EXPECT_EQ(m.view({}).rows[res].value, "2x (640x480)");
 }
 
 TEST(SettingsMenu, GameplayRowsAndBack) {
@@ -2102,4 +2102,45 @@ TEST(MenuView, NextRowPeeksOutUnderTheList) {
       differs = true;
     }
   EXPECT_TRUE(differs);
+}
+
+// The internal resolution offers only the multiples whose picture fits the
+// display (its largest mode), and shows the picture's size in pixels.
+TEST(SettingsMenu, InternalResolutionStopsAtTheDisplay) {
+  auto goToRes = [](SettingsMenu &m) {
+    for (int i = 0; i < 40 && m.items()[m.cursor()] != SettingsMenu::Item::InternalRes; ++i)
+      m.handle(Action::Down);
+    ASSERT_EQ(m.items()[m.cursor()], SettingsMenu::Item::InternalRes);
+  };
+  SettingsContext deck;
+  deck.displayW = 1280;
+  deck.displayH = 800;
+  SettingsMenu m(PortSettings{}, deck);
+  EXPECT_EQ(m.maxInternalRes(), 3);
+  goToRes(m);
+  for (int i = 0; i < 5; ++i)
+    m.handle(Action::Right);
+  EXPECT_EQ(m.values().internalRes, 3);
+  const Row r = m.view({}).rows[m.cursor()];
+  EXPECT_FALSE(r.canRight);
+  EXPECT_NE(r.value.find("960x720"), std::string::npos) << r.value;
+  m.handle(Action::Left);
+  EXPECT_EQ(m.values().internalRes, 2);
+
+  SettingsContext wide = deck; // 16:9 on a 1366x768 laptop: 3x is 1281 x 720
+  wide.displayW = 1366;
+  wide.displayH = 768;
+  wide.pictureW = 427;
+  EXPECT_EQ(SettingsMenu(PortSettings{}, wide).maxInternalRes(), 3);
+  wide.displayW = 1280; // ... but not on a 1280 x 768 one
+  EXPECT_EQ(SettingsMenu(PortSettings{}, wide).maxInternalRes(), 2);
+  SettingsContext big;
+  big.displayW = 3840;
+  big.displayH = 2160;
+  EXPECT_EQ(SettingsMenu(PortSettings{}, big).maxInternalRes(), 4);
+  EXPECT_EQ(SettingsMenu(PortSettings{}, SettingsContext{}).maxInternalRes(), 4); // unknown
+  SettingsContext tiny;
+  tiny.displayW = 320;
+  tiny.displayH = 200;
+  EXPECT_EQ(SettingsMenu(PortSettings{}, tiny).maxInternalRes(), 1);
 }

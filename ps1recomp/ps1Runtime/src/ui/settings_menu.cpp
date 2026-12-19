@@ -285,9 +285,13 @@ Row SettingsMenu::row(Item it) const {
          tr(kGeometryIds[v.geometryClean ? 0 : 1]));
     break;
   case Item::InternalRes: {
+    // Only the multiples whose picture fits the display (its largest mode);
+    // the value shows the picture's size in pixels.
     const int i = indexOf(kInternalRes, v.internalRes);
+    const std::string px = fmt::format(" ({}x{})", ctx_.pictureW * v.internalRes, 240 * v.internalRes);
     list("settings.label.internal_res", i, 4,
-         tr("settings.value.internal_res", {{"value", v.internalRes}, {"note", std::string()}}));
+         tr("settings.value.internal_res", {{"value", v.internalRes}, {"note", px}}));
+    r.canRight = r.canRight && v.internalRes < maxInternalRes();
     break;
   }
   case Item::Downsample:
@@ -481,7 +485,10 @@ void SettingsMenu::change(Item it, int d) {
   case Item::Dither: v.dithering = step(kDithers, v.dithering, d); break;
   case Item::TextureFilter: v.textureFilter = right; break;
   case Item::Geometry: v.geometryClean = !right; break;
-  case Item::InternalRes: v.internalRes = step(kInternalRes, v.internalRes, d); break;
+  case Item::InternalRes:
+    if (d < 0 || v.internalRes < maxInternalRes())
+      v.internalRes = step(kInternalRes, v.internalRes, d);
+    break;
   case Item::Downsample: v.downsample = right; break;
   case Item::Aspect: v.aspectRatio = step(kAspects, v.aspectRatio, d); break;
   case Item::Cutscene43: v.cutscene43 = !right; break;
@@ -667,6 +674,16 @@ std::string SettingsMenu::help(Item it) const {
     return FirstBootMenu::chestFootnote();
   }
   return "";
+}
+
+int SettingsMenu::maxInternalRes() const {
+  if (ctx_.displayW <= 0 || ctx_.displayH <= 0)
+    return 4; // unknown: every multiple
+  int most = 1;
+  for (int n : kInternalRes)
+    if (240 * n <= ctx_.displayH && std::max(ctx_.pictureW, 320) * n <= ctx_.displayW)
+      most = n;
+  return most;
 }
 
 View SettingsMenu::view(const FirstBootIcons &icons) const {
