@@ -19,7 +19,6 @@ gamma = "ガンマ"
 volume = "音量"
 
 [prompt]
-category = "カテゴリー"
 change = "変更"
 preview = "プレビュー"
 keep = "決定"

@@ -23,7 +23,6 @@ volume = "Volume"
 
 # The bottom prompt bar.
 [prompt]
-category = "Category"
 change = "Change"
 preview = "Preview"
 keep = "Keep"
