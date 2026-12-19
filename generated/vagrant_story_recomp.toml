@@ -1308,6 +1308,42 @@ note = "--skipintro: only the fade-out of each logo"
 flag = "skipintro"
 
 [[patches]]
+set = "flag:skiplogos"
+module = "TITLE"
+address = "0x8006F678"
+expected = "0x00073C00"
+replacement = "0x3C070080"
+note = "logo 1: drawn black"
+flag = "skiplogos"
+
+[[patches]]
+set = "flag:skiplogos"
+module = "TITLE"
+address = "0x8006F6E8"
+expected = "0x26520001"
+replacement = "0x2652016C"
+note = "logo 1: one frame"
+flag = "skiplogos"
+
+[[patches]]
+set = "flag:skiplogos"
+module = "TITLE"
+address = "0x8006F724"
+expected = "0x2402001F"
+replacement = "0x24020020"
+note = "logo 2: drawn black"
+flag = "skiplogos"
+
+[[patches]]
+set = "flag:skiplogos"
+module = "TITLE"
+address = "0x8006F7D8"
+expected = "0x26520001"
+replacement = "0x2652016C"
+note = "logo 2: one frame"
+flag = "skiplogos"
+
+[[patches]]
 set = "flag:saveanywhere"
 module = "BATTLE"
 address = "0x8008A578"

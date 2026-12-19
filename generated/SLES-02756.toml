@@ -586,6 +586,14 @@ replacement = "0x2412014B"
 flag = "skipintro"
 
 [[patches]]
+set = "flag:skiplogos"
+module = "TITLE"
+address = "0x8006F678"  # USA 0x8006F678, unique w16
+expected = "0x00073C00"
+replacement = "0x3C070080"
+flag = "skiplogos"
+
+[[patches]]
 set = "flag:saveanywhere"
 module = "BATTLE"
 address = "0x8008A570"  # USA 0x8008A578, unique w16
@@ -1130,3 +1138,6 @@ binary_path = "../extracted/SLES-02756/MENU/MENUF.PRG"
 "vs_text_info" = "0x800FFC04: USA-only hook"
 "vs_text_card_print" = "0x801052D0: USA-only hook; 0x8006B364: USA-only hook"
 "vs_text_card_element" = "0x80104DB8: USA-only hook; 0x8006AE70: USA-only hook"
+"patch skiplogos@0x8006F6E8" = "0x8006F6E8: code changed"
+"patch skiplogos@0x8006F724" = "0x8006F724: code changed"
+"patch skiplogos@0x8006F7D8" = "0x8006F7D8: code changed"
