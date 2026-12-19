@@ -42,6 +42,13 @@ struct Rgb {
 struct Canvas {
   int w = kCanvasW, h = kCanvasH;
   std::vector<uint8_t> rgb = std::vector<uint8_t>(static_cast<size_t>(kCanvasW) * kCanvasH * 3);
+  /// Drawing outside this rect (x0, y0 inclusive; x1, y1 exclusive) is
+  /// dropped: a list's cut-off row, a help box's scrolled text.
+  int clipX0 = 0, clipY0 = 0, clipX1 = 1 << 30, clipY1 = 1 << 30;
+  void setClip(int x, int y, int cw, int ch) {
+    clipX0 = x, clipY0 = y, clipX1 = x + cw, clipY1 = y + ch;
+  }
+  void resetClip() { clipX0 = clipY0 = 0, clipX1 = clipY1 = 1 << 30; }
 
   void clear(Rgb c);
   void put(int x, int y, Rgb c);
@@ -168,6 +175,7 @@ enum class Action {
   None, Up, Down, Left, Right, Confirm, Back, PrevPage, NextPage,
   PrevStill, NextStill, // L2 / R2: the preview's picture (First Boot)
   Clear, // Delete / Square: unbind the highlighted input (Controls screen only)
+  HelpUp, HelpDown, // right stick, mouse wheel, a swipe: scroll the help text a line
 };
 
 /// The action for a PS1 pad button (runtime/input/input.h BTN_*). `modern`:
@@ -243,7 +251,33 @@ struct View {
   /// Small print at the bottom of the body window ("* ...").
   std::string footnote;
   std::vector<Prompt> prompts;
+
+  /// Tabs across the header in place of title / heading / pageInfo (the
+  /// Settings categories): their names, the one on show, and the icons of
+  /// the buttons that turn the page, drawn at the header's two ends. Tabs
+  /// that don't fit scroll with the one on show; a < or > marks the side
+  /// with more.
+  std::vector<std::string> tabs;
+  int tab = 0;
+  std::string tabIconL, tabIconR;
+  /// The footnote as a help box of fixed height (kHelpLines4 quarter lines:
+  /// two lines and the top quarter of a third, so a longer text shows it
+  /// goes on), scrolled `helpScroll` lines. The rows above never move with
+  /// the help's length. With maxRows, the row after the last one shown peeks
+  /// out a quarter of its height below the list when the list goes on.
+  bool fixedHelp = false;
+  int helpScroll = 0;
 };
+
+/// The fixed help box: two and a quarter lines.
+constexpr int kHelpLines4 = 9;
+/// How many lines `text` takes in the fixed help box, and how far it can
+/// scroll (lines past the first two).
+int helpLines(const std::string &text);
+int helpMaxScroll(const std::string &text);
+/// With fixedHelp: how many whole rows of `v` fit above the help box (with
+/// the quarter row that peeks out under them).
+int rowsAboveHelp(const View &v);
 
 /// Draws a whole menu screen: backdrop, header, body, rows, preview,
 /// footnote and prompt bar.

@@ -1883,7 +1883,7 @@ static const ps1::ui::IconAtlas &menuIconAtlas(const char *tag) {
 // Runs `menu` until it is finished (true) or the window is closed (false).
 //
 // `scriptEnv` drives it without a person, for captures: comma-separated up,
-// down, left, right, confirm, back, l1, r1, wait, shot[:name] (the window's
+// down, left, right, confirm, back, l1, r1, helpup, helpdown, wait, shot[:name] (the window's
 // picture, through the filter, as <shotsEnv dir>/<name>.png at 640x480) and
 // quit; one step every few frames. A scripted menu never switches the window
 // to full screen, and needs PS1_SETTINGS (a scratch settings file).
@@ -1971,6 +1971,11 @@ static bool runHostMenu(ps1::gpu::Presenter &renderer,
   Action heldDir = Action::None;
   uint64_t heldNextMs = 0;
   int stickX = 0, stickY = 0; // -1, 0, +1 past half tilt
+  // The right stick scrolls the help text a line at a time (held: after
+  // 350 ms, every 120 ms); a finger swipe or the mouse wheel does too.
+  int rstickY = 0;
+  uint64_t rstickNextMs = 0;
+  float swipeLines = 0; // a finger's travel not yet turned into lines
   bool triggerL = false, triggerR = false;
   uint32_t touchPrev = hostTouchButtons(); // held as the menu opened: no press
   uint16_t heldMask = 0; // PS1 buttons held (keyboard, pad): the controller check
@@ -2127,9 +2132,37 @@ static bool runHostMenu(ps1::gpu::Presenter &renderer,
             hold(v < 0 ? Action::Up : Action::Down);
           else if (heldDir == Action::Up || heldDir == Action::Down)
             heldDir = Action::None;
+        } else if (ev.caxis.axis == SDL_CONTROLLER_AXIS_RIGHTY && v != rstickY) {
+          rstickY = v;
+          if (v) {
+            press(v < 0 ? Action::HelpUp : Action::HelpDown);
+            rstickNextMs = now + 350;
+          }
         }
         break;
       }
+      case SDL_MOUSEWHEEL:
+        if (ev.wheel.y)
+          press(ev.wheel.y > 0 ? Action::HelpUp : Action::HelpDown);
+        break;
+      case SDL_FINGERMOTION: {
+        // A drag scrolls the help as a page does: up shows what comes next.
+        // One line per 1/24 of the window's height (a line of the 240-line
+        // picture, at its ten-pixel pitch).
+        swipeLines += -ev.tfinger.dy * 24.0f;
+        while (swipeLines >= 1.0f) {
+          press(Action::HelpDown);
+          swipeLines -= 1.0f;
+        }
+        while (swipeLines <= -1.0f) {
+          press(Action::HelpUp);
+          swipeLines += 1.0f;
+        }
+        break;
+      }
+      case SDL_FINGERUP:
+        swipeLines = 0;
+        break;
       case SDL_CONTROLLERDEVICEADDED: {
         const SDL_JoystickID id = SDL_JoystickGetDeviceInstanceID(ev.cdevice.which);
         if (SDL_GameControllerFromInstanceID(id))
@@ -2182,6 +2215,23 @@ static bool runHostMenu(ps1::gpu::Presenter &renderer,
       press(heldDir);
       heldNextMs = now + 90;
     }
+    if (rstickY && now >= rstickNextMs) {
+      press(rstickY < 0 ? Action::HelpUp : Action::HelpDown);
+      rstickNextMs = now + 120;
+    }
+#if defined(__ANDROID__)
+    // A swipe over the touch buttons' overlay (on no button): it takes every
+    // touch, so it hands the travel over itself.
+    swipeLines += ps1::platform::takeTouchSwipe() * 24.0f;
+    while (swipeLines >= 1.0f) {
+      press(Action::HelpDown);
+      swipeLines -= 1.0f;
+    }
+    while (swipeLines <= -1.0f) {
+      press(Action::HelpUp);
+      swipeLines += 1.0f;
+    }
+#endif
 
     // One script step every 4 frames (a few for the presenter to show it).
     if (scripted && scriptPos < script.size() && frame % 4 == 3) {
@@ -2197,6 +2247,8 @@ static bool runHostMenu(ps1::gpu::Presenter &renderer,
       else if (verb == "l1") press(Action::PrevPage);
       else if (verb == "r1") press(Action::NextPage);
       else if (verb == "l2") press(Action::PrevStill);
+      else if (verb == "helpup") press(Action::HelpUp);
+      else if (verb == "helpdown") press(Action::HelpDown);
       else if (verb == "r2") press(Action::NextStill);
       else if (verb == "quit") live = false;
       else if (verb == "key" || verb == "pad") {

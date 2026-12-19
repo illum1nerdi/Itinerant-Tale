@@ -44,6 +44,12 @@ public class TouchControls extends View {
 
     /** Native: the buttons held now (runtime/platform/android.h touchButtons()). */
     static native void nativeTouchButtons(int mask);
+    /**
+     * Native: a finger dragged over no button moved up by this fraction of
+     * the view's height (negative: down); the Settings menu's help text
+     * scrolls by it (runtime/platform/android.h takeTouchSwipe()).
+     */
+    static native void nativeTouchSwipe(float dy);
 
     private static final class Button {
         final int bit;
@@ -78,6 +84,9 @@ public class TouchControls extends View {
     private final Paint mText = new Paint();
     private final Paint mBlit = new Paint(); // no filtering: hard pixels
     private int mHeld; // what the fingers hold now
+    // The finger that went down on no button (a swipe), and where it was.
+    private int mSwipeId = -1;
+    private float mSwipeY;
     private int mDrawn = -1; // mHeld when the bitmap was last drawn
 
     public TouchControls(Context context) {
@@ -201,6 +210,7 @@ public class TouchControls extends View {
     @Override
     public boolean onTouchEvent(MotionEvent e) {
         final int action = e.getActionMasked();
+        trackSwipe(e, action);
         int held = 0;
         if (action != MotionEvent.ACTION_CANCEL) {
             final int lifted = action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP
@@ -217,6 +227,33 @@ public class TouchControls extends View {
             invalidate();
         }
         return true; // the overlay takes every touch while it is shown
+    }
+
+    /** A finger that went down on no button: hand its vertical travel over. */
+    private void trackSwipe(MotionEvent e, int action) {
+        if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) {
+            final int i = e.getActionIndex();
+            if (mSwipeId < 0 && hit((e.getX(i) - mOffX) / mScale, (e.getY(i) - mOffY) / mScale) == 0) {
+                mSwipeId = e.getPointerId(i);
+                mSwipeY = e.getY(i);
+            }
+            return;
+        }
+        if (mSwipeId < 0)
+            return;
+        final int i = e.findPointerIndex(mSwipeId);
+        if (i < 0 || action == MotionEvent.ACTION_CANCEL) {
+            mSwipeId = -1;
+            return;
+        }
+        if (action == MotionEvent.ACTION_MOVE && getHeight() > 0) {
+            final float y = e.getY(i);
+            nativeTouchSwipe((mSwipeY - y) / getHeight());
+            mSwipeY = y;
+        }
+        if (action == MotionEvent.ACTION_UP
+                || (action == MotionEvent.ACTION_POINTER_UP && e.getActionIndex() == i))
+            mSwipeId = -1;
     }
 
     /** The buttons under a finger at low-res (x, y). */

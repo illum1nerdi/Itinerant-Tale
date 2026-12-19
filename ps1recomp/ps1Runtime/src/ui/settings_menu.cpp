@@ -552,7 +552,14 @@ void SettingsMenu::handle(Action a) {
   case Action::Up:
   case Action::Down:
     cursor_ = moveCursor(rows, cursor_, a == Action::Up ? -1 : +1);
+    helpScroll_ = 0;
     return;
+  case Action::HelpUp:
+  case Action::HelpDown: {
+    const std::string h = cursor_ >= 0 && cursor_ < static_cast<int>(its.size()) ? help(its[cursor_]) : "";
+    helpScroll_ = std::clamp(helpScroll_ + (a == Action::HelpUp ? -1 : 1), 0, helpMaxScroll(h));
+    return;
+  }
   case Action::PrevPage:
   case Action::NextPage: {
     // The next page that has rows.
@@ -563,6 +570,7 @@ void SettingsMenu::handle(Action a) {
       category_ = static_cast<Category>(c);
     } while (items().empty());
     cursor_ = 0;
+    helpScroll_ = 0;
     return;
   }
   case Action::Left:
@@ -666,17 +674,20 @@ View SettingsMenu::view(const FirstBootIcons &icons) const {
   v.title = tr("settings.title");
   v.heading = categoryName(category_);
   {
-    int shown = 0, at = 0;
+    // The pages as tabs across the header (only those with rows), L1/R1's
+    // buttons at its ends.
     SettingsMenu probe = *this;
     for (int c = 0; c < static_cast<int>(Category::Count); ++c) {
       probe.category_ = static_cast<Category>(c);
       if (probe.items().empty())
         continue;
-      ++shown;
       if (static_cast<Category>(c) == category_)
-        at = shown;
+        v.tab = static_cast<int>(v.tabs.size());
+      v.tabs.push_back(categoryName(static_cast<Category>(c)));
     }
-    v.pageInfo = fmt::format("{}/{}", at, shown);
+    v.pageInfo = fmt::format("{}/{}", v.tab + 1, v.tabs.size());
+    v.tabIconL = icons.pageL;
+    v.tabIconR = icons.pageR;
   }
   const std::vector<Item> its = items();
   for (Item it : its)
@@ -684,26 +695,19 @@ View SettingsMenu::view(const FirstBootIcons &icons) const {
   v.cursor = cursor_;
   if (cursor_ >= 0 && cursor_ < static_cast<int>(its.size()))
     v.footnote = help(its[cursor_]);
-  // A long page (Video) scrolls: as many rows as fit above the help text of
-  // the row under the cursor, at a tighter pitch. The window's top keeps a
-  // fixed number of rows above the cursor, so a longer help only hides rows
-  // at the bottom instead of shifting the list.
+  // The help text sits in a box of fixed height (two and a quarter lines,
+  // scrolled with the right stick, the wheel or a swipe), so the rows above
+  // keep one pitch and place whatever the help says. A page with more rows
+  // than fit scrolls, the next row peeking out under the last.
+  v.fixedHelp = true;
+  v.helpScroll = std::clamp(helpScroll_, 0, helpMaxScroll(v.footnote));
   {
-    constexpr int kTextW = 284, kRowsTop = 46, kLimitNoNote = 208, kTightRowH = 12;
     const int n = static_cast<int>(v.rows.size());
-    auto fits = [&](int rowH) {
-      const int lines = static_cast<int>(wrapText(v.footnote, kTextW).size());
-      const int limit = kLimitNoNote - (lines ? lines * kLineH + 4 : 0);
-      return std::max(4, (limit - kRowsTop) / rowH);
-    };
-    if (n > fits(v.rowH)) {
-      v.rowH = kTightRowH;
-      const int visible = fits(v.rowH);
-      if (n > visible) {
-        const int c = std::clamp(cursor_, 0, n - 1);
-        v.maxRows = visible;
-        v.firstRow = std::clamp(c - std::min(3, visible - 2), 0, n - visible);
-      }
+    const int visible = rowsAboveHelp(v);
+    if (n > visible) {
+      const int c = std::clamp(cursor_, 0, n - 1);
+      v.maxRows = visible;
+      v.firstRow = std::clamp(c - std::min(3, visible - 2), 0, n - visible);
     }
   }
   if (category_ == Category::Motion) {
@@ -717,7 +721,6 @@ View SettingsMenu::view(const FirstBootIcons &icons) const {
   }
   const bool picker = cursor_ >= 0 && cursor_ < static_cast<int>(v.rows.size()) &&
                       v.rows[cursor_].kind == Row::Kind::Picker;
-  v.prompts.push_back({{icons.pageL, icons.pageR}, tr("prompt.category")});
   if (picker)
     v.prompts.push_back({{icons.left, icons.right}, tr("prompt.change")});
   if (cursor_ >= 0 && cursor_ < static_cast<int>(its.size()) &&

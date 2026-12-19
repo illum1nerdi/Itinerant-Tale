@@ -1975,3 +1975,131 @@ TEST(MenuView, ScrollBarShowsWhereTheWindowIs) {
   EXPECT_GT(top, 0);
   EXPECT_GT(bottom, top);
 }
+
+// The Settings menu's rows keep one pitch and one place whatever the help
+// text under the cursor says: the help sits in a box of fixed height. Two
+// views that differ only in their help draw the same rows, pixel for pixel.
+TEST(SettingsMenu, RowsDoNotMoveWithTheHelpText) {
+  SettingsMenu m(PortSettings{}, SettingsContext{});
+  for (int page = 0; page < 6; ++page) {
+    for (int step = 0; step < 30; ++step) {
+      View v = m.view({});
+      ASSERT_TRUE(v.fixedHelp);
+      EXPECT_EQ(v.rowH, 13);
+      if (v.maxRows)
+        EXPECT_EQ(v.maxRows, rowsAboveHelp(v));
+      View w = v;
+      w.footnote = "One short line.";
+      View x = v;
+      x.footnote = std::string(400, 'a') + " " + std::string(10, 'b'); // many lines
+      for (int k = 0; k < 40; ++k)
+        x.footnote += " word";
+      Canvas cw, cx;
+      drawView(cw, w, IconAtlas{}, "");
+      drawView(cx, x, IconAtlas{}, "");
+      for (int y = 0; y < 180; ++y)
+        for (int px = 0; px < kCanvasW; ++px)
+          ASSERT_EQ(cw.at(px, y).r, cx.at(px, y).r) << "page " << page << " at " << px << "," << y;
+      m.handle(Action::Down);
+    }
+    m.handle(Action::NextPage);
+  }
+}
+
+// The help scrolls a line at a time (right stick, wheel, swipe), no further
+// than its last line; moving the cursor starts the next help at the top.
+TEST(SettingsMenu, HelpTextScrolls) {
+  SettingsMenu m(PortSettings{}, SettingsContext{});
+  int guard = 0;
+  while (helpMaxScroll(m.view({}).footnote) == 0 && guard++ < 40)
+    m.handle(Action::Down);
+  const int most = helpMaxScroll(m.view({}).footnote);
+  ASSERT_GT(most, 0);
+  EXPECT_EQ(m.view({}).helpScroll, 0);
+  m.handle(Action::HelpUp);
+  EXPECT_EQ(m.view({}).helpScroll, 0);
+  for (int k = 0; k < most + 3; ++k)
+    m.handle(Action::HelpDown);
+  EXPECT_EQ(m.view({}).helpScroll, most);
+  Canvas a, b;
+  drawView(a, m.view({}), IconAtlas{}, "");
+  m.handle(Action::HelpUp);
+  EXPECT_EQ(m.view({}).helpScroll, most - 1);
+  drawView(b, m.view({}), IconAtlas{}, "");
+  EXPECT_NE(a.rgb, b.rgb);
+  m.handle(Action::Down);
+  EXPECT_EQ(m.view({}).helpScroll, 0);
+}
+
+// The pages are tabs across the header, the one on show marked.
+TEST(SettingsMenu, PagesAreTabs) {
+  SettingsMenu m(PortSettings{}, SettingsContext{});
+  FirstBootIcons icons;
+  icons.pageL = "l1";
+  icons.pageR = "r1";
+  View v = m.view(icons);
+  ASSERT_GE(v.tabs.size(), 5u);
+  EXPECT_EQ(v.tab, 0);
+  EXPECT_EQ(v.tabs[0], SettingsMenu::categoryName(SettingsMenu::Category::Video));
+  EXPECT_EQ(v.tabIconL, "l1");
+  EXPECT_EQ(v.tabIconR, "r1");
+  m.handle(Action::NextPage);
+  EXPECT_EQ(m.view(icons).tab, 1);
+  m.handle(Action::PrevPage);
+  m.handle(Action::PrevPage);
+  EXPECT_EQ(m.view(icons).tab, static_cast<int>(v.tabs.size()) - 1);
+}
+
+// Tabs that don't fit scroll with the one on show; an arrow marks each side
+// with tabs out of sight, and only such a side.
+TEST(MenuView, TabsThatOverflowShowArrows) {
+  auto arrows = [](int tab) {
+    View v;
+    for (int i = 0; i < 12; ++i)
+      v.tabs.push_back("Category " + std::to_string(i));
+    v.tab = tab;
+    Canvas c;
+    drawView(c, v, IconAtlas{}, "");
+    // drawArrow's gold, in the strip between the header's ends and the tabs.
+    auto gold = [&](int x0, int x1) {
+      for (int x = x0; x < x1; ++x)
+        for (int y = 10; y < 28; ++y)
+          if (c.at(x, y).r == 236 && c.at(x, y).g == 206)
+            return true;
+      return false;
+    };
+    return std::pair<bool, bool>{gold(13, 20), gold(kCanvasW - 20, kCanvasW - 13)}; // no icons: the arrows at 14 and 302
+  };
+  EXPECT_EQ(arrows(0), (std::pair<bool, bool>{false, true}));
+  EXPECT_EQ(arrows(6), (std::pair<bool, bool>{true, true}));
+  EXPECT_EQ(arrows(11), (std::pair<bool, bool>{true, false}));
+}
+
+// A list that goes on past the rows shown: the next row peeks out a quarter
+// of its height, and nothing of it below that.
+TEST(MenuView, NextRowPeeksOutUnderTheList) {
+  View v;
+  for (int i = 0; i < 30; ++i) {
+    Row r;
+    r.label = "Row " + std::to_string(i);
+    v.rows.push_back(r);
+  }
+  v.fixedHelp = true;
+  v.maxRows = rowsAboveHelp(v);
+  View cut = v;
+  cut.rows.resize(v.maxRows);
+  Canvas a, b;
+  drawView(a, v, IconAtlas{}, "");
+  drawView(b, cut, IconAtlas{}, "");
+  const int rowsTop = 46, peekTop = rowsTop + v.maxRows * v.rowH;
+  bool differs = false;
+  for (int y = 0; y < 240; ++y)
+    for (int x = 0; x < 300; ++x) { // left of the scroll bar
+      if (a.at(x, y).r == b.at(x, y).r && a.at(x, y).g == b.at(x, y).g)
+        continue;
+      EXPECT_GE(y, peekTop) << x << "," << y;
+      EXPECT_LT(y, peekTop + v.rowH / 4) << x << "," << y;
+      differs = true;
+    }
+  EXPECT_TRUE(differs);
+}

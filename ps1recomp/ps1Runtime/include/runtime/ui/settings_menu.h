@@ -9,7 +9,7 @@
 // what it had: every difference is applied at once and written to
 // settings.toml. No SDL; unit-tested in test_menu.cpp.
 //
-// Categories (L1/R1, or Left/Right on the category row at the top):
+// Categories (L1/R1; tabs across the header):
 //   Video     display mode, scaling, filter, scanline strength,
 //             signal, CRT curvature, phosphor glow, brightness, gamma, dithering, internal resolution,
 //             downsample (supersampling), geometry, aspect ratio, overscan,
@@ -220,6 +220,7 @@ private:
   SettingsContext ctx_;
   Category category_ = Category::Video;
   int cursor_ = 0;
+  int helpScroll_ = 0; // lines the help text is scrolled (right stick, wheel, swipe)
   bool finished_ = false, firstBoot_ = false, tone_ = false, controls_ = false, texturePacks_ = false;
   PreviewRequest preview_ = PreviewRequest::None;
 };
