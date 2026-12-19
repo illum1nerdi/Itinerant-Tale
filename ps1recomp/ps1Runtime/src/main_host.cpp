@@ -6942,7 +6942,10 @@ int main(int argc, char *argv[]) {
           if (!g_skipIntro)
             taps = 0; // the setting: the next movie gets its own taps
         }
-        if (skipMovie && taps < 5 && movieStart != 0 && newCount - movieStart >= 30 &&
+        // --skipintro waits 30 VBlanks of decoding; the setting taps after 2,
+        // before the movie's opening fade to white shows.
+        const uint32_t settle = g_skipIntro ? 30 : 2;
+        if (skipMovie && taps < 5 && movieStart != 0 && newCount - movieStart >= settle &&
             tapAt == 0) {
           input.press(ps1::input::BTN_START, 0);
           tapAt = newCount;

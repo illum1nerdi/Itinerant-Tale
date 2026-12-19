@@ -319,7 +319,11 @@ def port_release(serial, write=True, coverage=False):
                 out[dst].append((m, a, why))
     for p in us_meta.get("patches", []):
         ad = int(p["address"], 16)
-        m, a, why = code(f"patch {p.get('flag', p['set'])}@0x{ad:08X}", ad, p.get("module"))
+        key = f"patch {p.get('flag', p['set'])}@0x{ad:08X}"
+        if key in manual and p.get("module") in rel_mods:
+            m, a, why = p["module"], manual[key], "manual"
+        else:
+            m, a, why = code(key, ad, p.get("module"))
         if a is None:
             continue
         if rel_mods[m].word(a) != int(p["expected"], 16):
@@ -327,6 +331,15 @@ def port_release(serial, write=True, coverage=False):
                              f"word at 0x{a:08X} isn't {p['expected']}"))
             continue
         out["patches"].append((p, a, why))
+    # A flag's patches work together (e.g. skiplogos: the fade word and the
+    # loop step): when one of them doesn't port, none of them is applied.
+    broken = {p.get("flag") for p in us_meta.get("patches", []) if p.get("flag")
+              and any(n == f"patch {p['flag']}" or n.startswith(f"patch {p['flag']}@")
+                      for n, _, _ in unported)}
+    for p, a, why in [x for x in out["patches"] if x[0].get("flag") in broken]:
+        out["patches"].remove((p, a, why))
+        unported.append((f"patch {p['flag']}@{p['address']}", p["address"],
+                         "another patch of this flag didn't port"))
     # [[pal60]]: PAL-only constants (addresses are the PAL release's own),
     # switched at run time by the "pal60" flag.
     if RELEASES.get(serial, ("", "", ""))[2] == "pal":
