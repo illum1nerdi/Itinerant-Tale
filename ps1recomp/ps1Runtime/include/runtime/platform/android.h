@@ -82,6 +82,10 @@ std::optional<std::string> pickDiscImage();
 // let go since the last call is included once. Main thread only.
 inline constexpr uint32_t kTouchFastForward = 1u << 16;
 uint32_t touchButtons();
+// A finger dragged over the overlay on no button (the Settings menu's help
+// text scrolls by it): its upward travel since the last call, as a fraction
+// of the view's height (negative: down). Main thread only.
+float takeTouchSwipe();
 // The Settings menu's choices: the overlay on (it still hides itself while a
 // gamepad is connected) and its opacity, 10..100 percent.
 /// `pictureAspectX100`: the picture's width over height times 100 (133 at 4:3),

@@ -27,7 +27,8 @@ namespace ps1::ui {
 void Canvas::clear(Rgb c) { fill(0, 0, w, h, c); }
 
 void Canvas::put(int x, int y, Rgb c) {
-  if (x < 0 || y < 0 || x >= w || y >= h)
+  if (x < 0 || y < 0 || x >= w || y >= h || x < clipX0 || y < clipY0 || x >= clipX1 ||
+      y >= clipY1)
     return;
   uint8_t *p = &rgb[(static_cast<size_t>(y) * w + x) * 3];
   p[0] = c.r;
@@ -819,25 +820,128 @@ std::string ellipsize(const std::string &text, int maxW) {
 }
 } // namespace
 
+namespace {
+// The body window, and the fixed help box at its bottom (View::fixedHelp):
+// 2.25 lines, under a divider, the rows above it.
+constexpr int kBodyX = 8, kBodyY = 36, kBodyH = 176;
+constexpr int kBodyW = kCanvasW - 16, kTextX = kBodyX + 10, kTextW = kBodyW - 20;
+constexpr int kHelpH = (kHelpLines4 * kLineH + 3) / 4;      // 23 px
+constexpr int kHelpTop = kBodyY + kBodyH - 5 - kHelpH;       // 184
+constexpr int kHelpRule = kHelpTop - 3;                      // the divider
+constexpr int kRowsLimit = kHelpTop - 5;                     // rows end above it
+// The part of a row that peeks out under a list that goes on.
+int peekH(int rowH) { return rowH / 4; }
+
+// Where the rows start: under the paragraphs and the column titles.
+int rowsTopOf(const View &v) {
+  int y = kBodyY + 8;
+  for (const auto &para : v.body)
+    y += static_cast<int>(wrapText(para, kTextW).size()) * kLineH + 4;
+  y += 2;
+  if (!v.columnHeads.empty())
+    y += kLineH + 2;
+  return y;
+}
+
+// The header's tabs (View::tabs): the page-turn button icons at both ends,
+// the tabs between them, scrolled so the one on show fits; an arrow on a
+// side with tabs out of sight.
+void drawTabs(Canvas &c, const View &v, const IconAtlas &icons, const std::string &family) {
+  constexpr int kY = 8, kH = 22, kTabY = kY + 3, kTabH = kH - 6, kGap = 1, kArrowW = 7, kPad = 4;
+  auto drawIcon = [&](const std::string &name, int x, bool right) {
+    const auto sz = icons.size(family, name);
+    const int w = sz[0] ? sz[0] : textWidth("[" + name + "]");
+    const int ix = right ? x - w : x;
+    if (sz[0])
+      icons.draw(c, ix, kY + (kH - sz[1]) / 2, family, name);
+    else if (!name.empty())
+      drawText(c, ix, kY + 6, "[" + name + "]", kTextColor);
+    return name.empty() ? 0 : w;
+  };
+  const int x0 = 11 + drawIcon(v.tabIconL, 11, false) + 3;
+  const int x1 = c.w - 11 - drawIcon(v.tabIconR, c.w - 11, true) - 3;
+  const int n = static_cast<int>(v.tabs.size());
+  const int cur = std::clamp(v.tab, 0, n - 1);
+  std::vector<int> tw(n);
+  int total = -kGap;
+  for (int i = 0; i < n; ++i)
+    total += (tw[i] = textWidth(v.tabs[i]) + 2 * kPad) + kGap;
+  int first = 0, last = n - 1, x = x0;
+  if (total <= x1 - x0) {
+    x = x0 + (x1 - x0 - total) / 2; // all fit: centred
+  } else {
+    // Room for an arrow at each end; the tabs from `first` through the one
+    // on show must fit, then as many after it as still do.
+    const int avail = x1 - x0 - 2 * kArrowW;
+    auto span = [&](int a, int b) {
+      int w = -kGap;
+      for (int i = a; i <= b; ++i)
+        w += tw[i] + kGap;
+      return w;
+    };
+    first = 0;
+    while (first < cur && span(first, cur) > avail)
+      ++first;
+    last = cur;
+    while (last + 1 < n && span(first, last + 1) <= avail)
+      ++last;
+    // Room left over after the last: show earlier tabs instead of a gap.
+    while (first > 0 && span(first - 1, last) <= avail)
+      --first;
+    x = x0 + kArrowW;
+    if (first > 0)
+      drawArrow(c, x0, kY + 8, -1, true);
+    if (last < n - 1)
+      drawArrow(c, x1 - 4, kY + 8, +1, true);
+  }
+  for (int i = first; i <= last; ++i) {
+    if (i == cur) {
+      drawHighlight(c, x, kTabY, tw[i], kTabH);
+      drawText(c, x + kPad, kY + 6, v.tabs[i], kHeadColor);
+    } else {
+      c.blend(x, kTabY, tw[i], kTabH, {44, 56, 112}, 90);
+      drawText(c, x + kPad, kY + 6, v.tabs[i], kDimColor);
+    }
+    x += tw[i] + kGap;
+  }
+}
+} // namespace
+
+int helpLines(const std::string &text) {
+  return text.empty() ? 0 : static_cast<int>(wrapText(text, kTextW).size());
+}
+
+int helpMaxScroll(const std::string &text) {
+  return std::max(0, helpLines(text) - kHelpLines4 / 4);
+}
+
+int rowsAboveHelp(const View &v) {
+  return std::max(1, (kRowsLimit - rowsTopOf(v) - peekH(v.rowH)) / v.rowH);
+}
+
 void drawView(Canvas &c, const View &v, const IconAtlas &icons, const std::string &family) {
   drawBackdrop(c);
-  // Header: the menu's name in gold, the page's name, its number on the right.
+  // Header: the menu's name in gold, the page's name, its number on the
+  // right; or the page tabs.
   drawWindow(c, 8, 8, c.w - 16, 22);
-  int hx = 16;
-  hx += drawText(c, hx, 14, v.title, kHeadColor);
-  if (!v.heading.empty()) {
-    hx += 6;
-    drawText(c, hx, 14, v.heading, kTextColor);
+  if (!v.tabs.empty()) {
+    drawTabs(c, v, icons, family);
+  } else {
+    int hx = 16;
+    hx += drawText(c, hx, 14, v.title, kHeadColor);
+    if (!v.heading.empty()) {
+      hx += 6;
+      drawText(c, hx, 14, v.heading, kTextColor);
+    }
+    if (!v.pageInfo.empty())
+      drawText(c, c.w - 16 - textWidth(v.pageInfo), 14, v.pageInfo, kDimColor);
   }
-  if (!v.pageInfo.empty())
-    drawText(c, c.w - 16 - textWidth(v.pageInfo), 14, v.pageInfo, kDimColor);
 
   // Body.
-  constexpr int kBodyX = 8, kBodyY = 36, kBodyH = 176;
-  const int bodyW = c.w - 16;
+  const int bodyW = kBodyW;
   drawWindow(c, kBodyX, kBodyY, bodyW, kBodyH);
-  const int textX = kBodyX + 10;
-  const int textW = bodyW - 20;
+  const int textX = kTextX;
+  const int textW = kTextW;
   int y = kBodyY + 8;
   for (const auto &para : v.body) {
     for (const auto &line : wrapText(para, textW)) {
@@ -881,10 +985,19 @@ void drawView(Canvas &c, const View &v, const IconAtlas &icons, const std::strin
     c.blend(rowsX - 2, pinnedTop - 4, textW - 6, 1, {236, 206, 128}, 90);
   }
   int pinIdx = 0;
+  // A list that goes on past what is shown: the next row peeks out a quarter
+  // of its height (fixed help box pages).
+  const bool peek = v.fixedHelp && v.maxRows > 0 && firstRow + shownRows < static_cast<int>(v.rows.size()) &&
+                    !v.rows[firstRow + shownRows].pinned;
+  const int lastDrawn = firstRow + shownRows + (peek ? 1 : 0);
   for (int i = 0; i < static_cast<int>(v.rows.size()); ++i) {
     const Row &r = v.rows[i];
-    if (!r.pinned && (i < firstRow || i >= firstRow + shownRows))
+    if (!r.pinned && (i < firstRow || i >= lastDrawn))
       continue;
+    if (peek && i == firstRow + shownRows)
+      c.setClip(0, rowsTop, c.w, shownRows * kRowH + peekH(kRowH));
+    else
+      c.resetClip();
     const int ry = r.pinned ? pinnedTop + (pinIdx++) * kRowH : rowsTop + (i - firstRow) * kRowH;
     const int rowsW = r.pinned ? textW - 8 : rowsWNormal;
     // Rows tighter than 13 px (long scrolling pages) sit a pixel higher.
@@ -929,6 +1042,7 @@ void drawView(Canvas &c, const View &v, const IconAtlas &icons, const std::strin
       drawArrow(c, right - 16 - vw, ry + 2 - tight, -1, r.enabled && r.canLeft);
     }
   }
+  c.resetClip();
   {
     // The scroll bar: a track as tall as the rows on show, a thumb sized and
     // placed by the part of the list they are, just inside the window's
@@ -951,7 +1065,8 @@ void drawView(Canvas &c, const View &v, const IconAtlas &icons, const std::strin
     const int py = rowsTop + (shownRows - nPinned) * kRowH + 4;
     const int noteLines =
         v.footnote.empty() ? 0 : static_cast<int>(wrapText(v.footnote, textW).size());
-    const int bottom = (nPinned ? pinnedTop - 6 : kBodyY + kBodyH - 6 - noteLines * kLineH - 4);
+    const int bottom = v.fixedHelp ? kHelpRule - 3
+                       : (nPinned ? pinnedTop - 6 : kBodyY + kBodyH - 6 - noteLines * kLineH - 4);
     v.preview(c, rowsX - 2, py, rowsW + 2, std::max(0, bottom - py));
   } else if (v.preview && v.previewW > 0) {
     const int px = kBodyX + bodyW - 10 - v.previewW;
@@ -960,7 +1075,18 @@ void drawView(Canvas &c, const View &v, const IconAtlas &icons, const std::strin
     v.preview(c, px, rowsTop, v.previewW, std::max(0, ph));
   }
 
-  if (!v.footnote.empty()) {
+  if (v.fixedHelp) {
+    // The help box: always the same size, the text scrolled inside it.
+    c.blend(rowsX - 2, kHelpRule, textW - 6, 1, {236, 206, 128}, 90);
+    const auto lines = wrapText(v.footnote, textW);
+    const int n = static_cast<int>(lines.size());
+    const int scroll = std::clamp(v.helpScroll, 0, std::max(0, n - kHelpLines4 / 4));
+    c.setClip(0, kHelpTop, c.w, kHelpH);
+    for (int k = scroll; k < n && k <= scroll + kHelpLines4 / 4; ++k)
+      drawText(c, textX, kHelpTop + (k - scroll) * kLineH, lines[k], kNoteColor);
+    c.resetClip();
+    drawScrollBar(c, kBodyX + bodyW - 7, kHelpTop, kHelpH, n, scroll, kHelpLines4 / 4);
+  } else if (!v.footnote.empty()) {
     const auto lines = wrapText(v.footnote, textW);
     int fy = kBodyY + kBodyH - 6 - static_cast<int>(lines.size()) * kLineH;
     for (const auto &line : lines) {
@@ -1001,7 +1127,6 @@ void drawRowsPanel(Canvas &c, const std::vector<Row> &rows, int cursor) {
 std::vector<std::string> layoutProblems(const View &v) {
   std::vector<std::string> out;
   // The same numbers as drawView.
-  constexpr int kBodyX = 8, kBodyY = 36, kBodyH = 176;
   const int kRowH = v.rowH;
   const int bodyW = kCanvasW - 16;
   const int textX = kBodyX + 10, textW = bodyW - 20;
@@ -1010,7 +1135,7 @@ std::vector<std::string> layoutProblems(const View &v) {
   if (!v.heading.empty())
     hx += 6 + textWidth(v.heading);
   const int pageW = v.pageInfo.empty() ? 0 : 8 + textWidth(v.pageInfo);
-  if (hx + pageW > kCanvasW - 16)
+  if (v.tabs.empty() && hx + pageW > kCanvasW - 16)
     out.push_back("header too wide: " + v.title + " " + v.heading);
 
   int y = kBodyY + 8;
@@ -1041,10 +1166,15 @@ std::vector<std::string> layoutProblems(const View &v) {
   int nPinned = 0;
   for (const Row &r : v.rows)
     nPinned += r.pinned ? 1 : 0;
-  const int rowsBottom = y + (shownRows - nPinned) * kRowH + (nPinned ? nPinned * kRowH + 8 : 0);
+  int rowsBottom = y + (shownRows - nPinned) * kRowH + (nPinned ? nPinned * kRowH + 8 : 0);
   const int noteLines =
       v.footnote.empty() ? 0 : static_cast<int>(wrapText(v.footnote, textW).size());
-  const int limit = kBodyY + kBodyH - 6 - noteLines * kLineH - (noteLines ? 2 : -2);
+  int limit = kBodyY + kBodyH - 6 - noteLines * kLineH - (noteLines ? 2 : -2);
+  if (v.fixedHelp) { // the help scrolls in its box; the rows end above it
+    limit = kRowsLimit;
+    if (shownRows < static_cast<int>(v.rows.size()))
+      rowsBottom += peekH(kRowH);
+  }
   if (rowsBottom > limit)
     out.push_back("text and rows run " + std::to_string(rowsBottom - limit) +
                   " px past the body window: " + v.heading);

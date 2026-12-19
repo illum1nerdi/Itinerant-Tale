@@ -171,6 +171,39 @@ TEST_F(GpuWidescreenTest, TwoDStaysCentredAndThreeDUnsqueezes) {
   EXPECT_EQ(gpu.getVRAM()[51 * 1024 + 95].raw, 0u);
 }
 
+// The bottom-right corner is the minimap's, but a menu row can reach it: with a
+// main-game row list COMMAND's SETTINGS is at y 146. Its bar (a 126 x 12
+// gouraud quad) stays with its label and shadow; a minimap piece still moves.
+TEST_F(GpuWidescreenTest, LowMenuRowBarStaysCentredMinimapPieceMoves) {
+  start();
+  gtetag::setOn(true);
+  gpu.writeGP0(0x02000000);
+  gpu.writeGP0(xy(0, 0));
+  gpu.writeGP0(xy(320, 240));
+  gtetag::record(xy(100, 50), 50); // (a 3D piece makes it a wide frame)
+  gtetag::record(xy(140, 50), 130);
+  gtetag::record(xy(100, 90), 50);
+  flatTri(gpu, 0x0000F8, xy(100, 50), xy(140, 50), xy(100, 90));
+  for (const auto &[x, y, w, h] : {std::array{194, 146, 126, 12}, std::array{250, 180, 40, 30}}) {
+    gpu.writeGP0(0x38000000 | 0x00F800); // a gouraud quad of one colour
+    gpu.writeGP0(xy(x, y));
+    gpu.writeGP0(0x00F800);
+    gpu.writeGP0(xy(x + w, y));
+    gpu.writeGP0(0x00F800);
+    gpu.writeGP0(xy(x, y + h));
+    gpu.writeGP0(0x00F800);
+    gpu.writeGP0(xy(x + w, y + h));
+  }
+  flip();
+  gpu.snapshotDisplayBuffer();
+  const int m = (428 - 320) / 2;
+  EXPECT_EQ(wideAt(gpu, 194 + m, 150), kGreen);
+  EXPECT_EQ(wideAt(gpu, 319 + m, 150), kGreen);
+  EXPECT_EQ(wideAt(gpu, 321 + m, 150), 0u);
+  EXPECT_EQ(wideAt(gpu, 252 + m, 190), 0u); // the minimap's piece: at the edge
+  EXPECT_EQ(wideAt(gpu, 252 + 2 * m, 190), kGreen);
+}
+
 // A cinematic has no HUD (docs/notes/widescreen-cutscenes.md, D1): 2D pieces
 // near its top corners (the sky's tile mosaic) stay centred, so neighbouring
 // tiles still touch. In the field they anchor to the picture's corners.

@@ -89,6 +89,17 @@ Java_io_github_itineranttale_TouchControls_nativeTouchButtons(JNIEnv *, jclass, 
   g_touchPressed.fetch_or(now & ~before, std::memory_order_acq_rel);
 }
 
+// TouchControls.java: a finger's travel over no button (fractions of the
+// view's height, upward positive), summed until the host takes it.
+static std::atomic<float> g_touchSwipe{0.0f};
+
+extern "C" JNIEXPORT void JNICALL
+Java_io_github_itineranttale_TouchControls_nativeTouchSwipe(JNIEnv *, jclass, jfloat dy) {
+  float cur = g_touchSwipe.load(std::memory_order_relaxed);
+  while (!g_touchSwipe.compare_exchange_weak(cur, cur + dy, std::memory_order_acq_rel))
+    ;
+}
+
 // SecondScreen.java: a tap on the second screen's picture (0..1 of it).
 static std::mutex g_tapMutex;
 static bool g_tapPending = false;
@@ -154,6 +165,8 @@ uint32_t touchButtons() {
   const uint32_t pressed = g_touchPressed.exchange(0, std::memory_order_acq_rel);
   return g_touchButtons.load(std::memory_order_acquire) | pressed;
 }
+
+float takeTouchSwipe() { return g_touchSwipe.exchange(0.0f, std::memory_order_acq_rel); }
 
 void setTouchControls(bool enabled, int opacityPercent, int pictureAspectX100) {
   auto *env = static_cast<JNIEnv *>(SDL_AndroidGetJNIEnv());
