@@ -129,6 +129,9 @@ Order matters here. Reach gameplay first, then do controller support **before an
     - **Done since (audit 2026-12-09):** player position (merge 54: `vs_battle_actors[0]`+0x44, in state.csv and summary.txt), input replay (merge 60: `inputs.txt`, a one-line `PS1_INPUT_SCRIPT`), save states (merge 35).
     - **Done (this branch):** analog axes in `inputs.txt` / `PS1_INPUT_SCRIPT` (`axes=<lxlyrxry>`, written on change); a mid-game report carries `start.state` (rolling raw state every 2.5 min, 3.6 MB each, two kept; ~1.3 MB deflated) and an `inputs.txt` that starts after it; replay with `PS1_REPLAY_CLOCK=1 PS1_STATE_LOAD=start.state PS1_INPUT_SCRIPT=@inputs.txt`. Regress `report-source` / `report-replay` (Wine Cellar position identical).
     - **Left:** the user's playtest (the item stays open until they have used it).
+- [ ] **Crash reports to GitHub (user request, 2026-12-19).** Design and status in `docs/notes/crash-reports.md`.
+  - **Done (branch claude/project-thread-go99xv):** call stack + build line in crash logs; next-launch dialog that opens a prefilled GitHub issue (opt-in, redacted, no game data); issue form; symbol maps beside release packages, `symbolize.py --map`; `claude-crash-fix.yml` (label `claude-fix`, daily cap, PR for a human to merge).
+  - **Left:** try the dialog and the Windows stack on the PC; one-time setup (Claude GitHub App, token secret, labels); a local loop step that runs the regress on open `claude/crash-*` PRs.
 - [x] **Fast forward (user request, 2026-12-05; moved up because it speeds up every test run).**
   - **Closed 2026-12-07:**
     - 8×, 16× and max keep starting notes (KON 120–1060/s); checkpoints sound-at-8x and sound-at-max.

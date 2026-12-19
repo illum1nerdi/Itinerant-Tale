@@ -184,6 +184,9 @@ def main():
     # whoever runs them, whatever their shell exports; only an explicit
     # --env PS1_DISPLAY_MODE=fullscreen (applied below) can.
     env["PS1_DISPLAY_MODE"] = "windowed"
+    # A crash in an earlier run must not leave the next one waiting on the
+    # "report this crash?" dialog (docs/notes/crash-reports.md).
+    env["PS1_NO_CRASH_PROMPT"] = "1"
     # run.log feeds the census, regress.py's regexes and the [Frame N] progress
     # counter: DEBUG (script steps, CD-TRACE, EVT) plus the per-frame counters
     # that the player's default (INFO) hides. The per-transfer [DMA] lines stay

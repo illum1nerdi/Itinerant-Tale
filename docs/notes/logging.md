@@ -44,7 +44,9 @@ On Windows an unhandled-exception filter, `std::terminate`, `SIGABRT` and the
 console-close event; on POSIX `SIGSEGV/SIGBUS/SIGFPE/SIGILL/SIGABRT`. They
 wait about 100 ms for the pump to drain the pipe, then write the ring (in
 1 MB chunks, no allocation, preallocated path) and a `[CRASH]` line with the
-exception code, address and thread id, then let the process die.
+exception code, address and thread id, then let the process die. A second
+`[CRASH] build <commit> <platform> stack: +OFF ...` line holds the call stack
+(docs/notes/crash-reports.md, which also covers reporting a crash on GitHub).
 
 Test it: `PS1_TEST_CRASH=<vblank>[:kind]` with kind `segv` (default),
 `terminate`, `abort`, `thread` (uncaught exception on a worker) or `quit`

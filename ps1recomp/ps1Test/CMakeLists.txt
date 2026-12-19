@@ -91,6 +91,7 @@ add_executable(ps1Runtime_tests
     runtime/test_osd.cpp
     runtime/test_bug_report.cpp
     runtime/test_log_ring.cpp
+    runtime/test_crash_report.cpp
     runtime/test_report_rings.cpp
     runtime/test_log_level.cpp
     runtime/test_mdec.cpp

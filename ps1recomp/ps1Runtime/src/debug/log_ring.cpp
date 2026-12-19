@@ -8,6 +8,8 @@
 // real order of lines (the console and smoke.py already merge them).
 
 #include <runtime/debug/log_ring.h>
+#include <runtime/debug/bug_report.h>
+#include <runtime/debug/crash_report.h>
 #include <runtime/debug/log_level.h>
 #include <runtime/debug/report_rings.h>
 
@@ -33,9 +35,11 @@
 #include <windows.h>
 #else
 #include <fcntl.h>
+#include <link.h>
 #include <pthread.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <unwind.h>
 #endif
 
 namespace ps1::debug {
@@ -409,6 +413,142 @@ unsigned long threadId() {
 #endif
 }
 
+// --- Crash call stack --------------------------------------------------------
+// One extra line in the crash log: "[CRASH] build <commit> <platform> stack:
+// +OFF +OFF ?ADDR ...". +OFF is an offset into our own executable (so it
+// survives ASLR and can be looked up in that build's symbol map,
+// tools/symbolize.py --map); ?ADDR is a frame in another module. Taken in the
+// handler with fixed buffers only.
+
+uintptr_t g_exeLo = 0, g_exeHi = 0, g_exeBase = 0;
+
+void initExeRange() {
+#if defined(_WIN32)
+  const auto base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+  const auto *dos = reinterpret_cast<const IMAGE_DOS_HEADER *>(base);
+  const auto *nt = reinterpret_cast<const IMAGE_NT_HEADERS *>(base + dos->e_lfanew);
+  g_exeBase = g_exeLo = base;
+  g_exeHi = base + nt->OptionalHeader.SizeOfImage;
+#else
+  dl_iterate_phdr(
+      [](struct dl_phdr_info *info, size_t, void *) -> int {
+        // The first entry is the main program.
+        uintptr_t lo = UINTPTR_MAX, hi = 0;
+        for (int i = 0; i < info->dlpi_phnum; ++i) {
+          const auto &ph = info->dlpi_phdr[i];
+          if (ph.p_type != PT_LOAD)
+            continue;
+          const uintptr_t a = info->dlpi_addr + ph.p_vaddr;
+          lo = std::min(lo, a);
+          hi = std::max<uintptr_t>(hi, a + ph.p_memsz);
+        }
+        g_exeBase = info->dlpi_addr;
+        g_exeLo = lo == UINTPTR_MAX ? 0 : lo;
+        g_exeHi = hi;
+        return 1;
+      },
+      nullptr);
+#endif
+}
+
+#if !defined(_WIN32)
+struct UnwindState {
+  uintptr_t *pcs;
+  int n, cap;
+};
+_Unwind_Reason_Code unwindStep(struct _Unwind_Context *ctx, void *arg) {
+  auto *st = static_cast<UnwindState *>(arg);
+  const uintptr_t pc = _Unwind_GetIP(ctx);
+  if (pc == 0 || st->n >= st->cap)
+    return _URC_END_OF_STACK;
+  st->pcs[st->n++] = pc;
+  return _URC_NO_REASON;
+}
+#endif
+
+/// Up to `cap` return addresses of the calling thread, innermost first.
+/// `ctxArg` (Windows): the faulting thread's CONTEXT, so the walk starts at
+/// the crash rather than in the handler.
+int captureStack(uintptr_t *pcs, int cap, void *ctxArg) {
+  int n = 0;
+#if defined(_WIN32)
+#if defined(_M_X64) || defined(__x86_64__)
+  if (ctxArg) {
+    CONTEXT c = *static_cast<const CONTEXT *>(ctxArg);
+    const NT_TIB *tib = reinterpret_cast<const NT_TIB *>(NtCurrentTeb());
+    const auto lo = reinterpret_cast<DWORD64>(tib->StackLimit);
+    const auto hi = reinterpret_cast<DWORD64>(tib->StackBase);
+    for (; n < cap && c.Rip; ++n) {
+      pcs[n] = static_cast<uintptr_t>(c.Rip);
+      if (c.Rsp < lo || c.Rsp + 8 > hi || (c.Rsp & 7))
+        return n + 1;
+      DWORD64 imageBase = 0;
+      PRUNTIME_FUNCTION fn = RtlLookupFunctionEntry(c.Rip, &imageBase, nullptr);
+      if (!fn) { // leaf: the return address is at [rsp]
+        c.Rip = *reinterpret_cast<DWORD64 *>(c.Rsp);
+        c.Rsp += 8;
+        continue;
+      }
+      void *handlerData = nullptr;
+      DWORD64 establisher = 0;
+      RtlVirtualUnwind(UNW_FLAG_NHANDLER, imageBase, c.Rip, fn, &c, &handlerData, &establisher,
+                       nullptr);
+    }
+    return n;
+  }
+#endif
+  void *raw[64];
+  n = RtlCaptureStackBackTrace(1, static_cast<DWORD>(std::min(cap, 64)), raw, nullptr);
+  for (int i = 0; i < n; ++i)
+    pcs[i] = reinterpret_cast<uintptr_t>(raw[i]);
+#else
+  (void)ctxArg;
+  UnwindState st{pcs, 0, cap};
+  _Unwind_Backtrace(unwindStep, &st);
+  n = st.n;
+#endif
+  return n;
+}
+
+/// Appends "[CRASH] build ... stack: ..." to `out` (NUL-terminated, never
+/// past `cap`). `fromSignal` (POSIX signal handlers): the walk starts in the
+/// handler, so the frames up to the kernel's signal trampoline (the first one
+/// outside our exe, within the first few) are dropped; the crash site follows.
+void appendStackLine(char *out, std::size_t cap, void *ctxArg, bool fromSignal = false) {
+  uintptr_t raw[56];
+  const int got = captureStack(raw, 56, ctxArg);
+  const uintptr_t *pcs = raw;
+  int n = got;
+  if (fromSignal) {
+    for (int i = 0; i < got && i < 6; ++i) {
+      if (!(g_exeHi && raw[i] >= g_exeLo && raw[i] < g_exeHi)) {
+        pcs = raw + i + 1;
+        n = got - i - 1;
+        break;
+      }
+    }
+  }
+  n = std::min(n, 48);
+  std::size_t len = std::strlen(out);
+  auto advance = [&](int w) {
+    if (w > 0)
+      len = std::min(cap - 1, len + static_cast<std::size_t>(w));
+  };
+  if (len + 1 < cap)
+    advance(std::snprintf(out + len, cap - len, "%s build %s %s stack:", kCrashStackTag,
+                          buildGitHash(), crashPlatformName()));
+  for (int i = 0; i < n && len + 1 < cap; ++i) {
+    const uintptr_t pc = pcs[i];
+    const bool ours = g_exeHi && pc >= g_exeLo && pc < g_exeHi;
+    advance(std::snprintf(out + len, cap - len, ours ? " +%llX" : " ?%llX",
+                          static_cast<unsigned long long>(ours ? pc - g_exeBase : pc)));
+  }
+  if (len + 1 < cap)
+    advance(std::snprintf(out + len, cap - len, "\n"));
+  else
+    out[cap - 2] = '\n'; // full: still end the line
+}
+
 /// Crash path: writes the state ring and the events ring next to the crash log
 /// as crash_<stamp>.state.csv, .events.log and .inputs.txt (no allocation;
 /// plain text, no game data). `base` is the path without extension.
@@ -575,7 +715,7 @@ void crashDump(const char *reason, const char *line) {
 
 #if defined(_WIN32)
 LONG WINAPI unhandledFilter(EXCEPTION_POINTERS *ep) {
-  char line[256];
+  char line[1536];
   const EXCEPTION_RECORD *r = ep ? ep->ExceptionRecord : nullptr;
   const unsigned long code = r ? r->ExceptionCode : 0;
   void *at = r ? r->ExceptionAddress : nullptr;
@@ -588,6 +728,7 @@ LONG WINAPI unhandledFilter(EXCEPTION_POINTERS *ep) {
   std::snprintf(line, sizeof line,
                 "[CRASH] unhandled exception 0x%08lX%s at %p (address touched %p) on thread %lu\n",
                 code, what, at, reinterpret_cast<void *>(static_cast<uintptr_t>(info1)), threadId());
+  appendStackLine(line, sizeof line, ep ? ep->ContextRecord : nullptr);
   crashDump("crash: unhandled exception", line);
   dieNow(static_cast<int>(code ? code : 3));
 }
@@ -606,8 +747,12 @@ BOOL WINAPI consoleCtrl(DWORD type) {
 }
 #else
 void fatalSignal(int sig) {
-  char line[128];
-  std::snprintf(line, sizeof line, "[CRASH] fatal signal %d on thread %lu\n", sig, threadId());
+  char line[1536];
+  std::snprintf(line, sizeof line, "[CRASH] fatal signal %d (%s) on thread %lu\n", sig,
+                sig == SIGSEGV ? "segmentation fault" : sig == SIGBUS ? "bus error"
+                : sig == SIGFPE ? "arithmetic error" : sig == SIGILL ? "illegal instruction" : "?",
+                threadId());
+  appendStackLine(line, sizeof line, nullptr, true);
   crashDump("crash: signal", line);
   std::signal(sig, SIG_DFL);
   std::raise(sig);
@@ -615,7 +760,7 @@ void fatalSignal(int sig) {
 #endif
 
 void terminateHandler() {
-  char line[512];
+  char line[2048];
   const char *what = "(no active exception)";
   std::string held;
   try {
@@ -627,7 +772,8 @@ void terminateHandler() {
   } catch (...) {
     what = "(non-standard exception)";
   }
-  std::snprintf(line, sizeof line, "[CRASH] std::terminate: %s (thread %lu)\n", what, threadId());
+  std::snprintf(line, sizeof line, "[CRASH] std::terminate: %.400s (thread %lu)\n", what, threadId());
+  appendStackLine(line, sizeof line, nullptr);
   crashDump("crash: std::terminate", line);
 #if defined(_WIN32)
   dieNow(3);
@@ -638,8 +784,13 @@ void terminateHandler() {
 }
 
 void abortSignal(int) {
-  char line[96];
+  char line[1536];
   std::snprintf(line, sizeof line, "[CRASH] abort() on thread %lu\n", threadId());
+#if defined(_WIN32)
+  appendStackLine(line, sizeof line, nullptr);
+#else
+  appendStackLine(line, sizeof line, nullptr, true);
+#endif
   crashDump("crash: abort", line);
   dieNow(3);
 }
@@ -729,6 +880,11 @@ bool startLogCapture(const LogCaptureOptions &opts) {
     (void)std::freopen("NUL", "w", stderr);
 #endif
   ps1::debug::initReportRings();
+  initExeRange();
+  {
+    uintptr_t warm[2]; // loads the unwinder now, not first in a signal handler
+    (void)captureStack(warm, 2, nullptr);
+  }
   g_ring = new LogRing(bytes);
   g_cap = cap;
   setPaths(opts.dir);

@@ -172,6 +172,8 @@ add_library(ps1Runtime_lib STATIC
     src/debug/vs_items.cpp
     src/debug/bug_report.cpp
     src/debug/log_ring.cpp
+    src/debug/crash_report.cpp
+    src/debug/crash_prompt.cpp
     src/debug/report_rings.cpp
     src/debug/log_level.cpp
     src/spu/spu.cpp

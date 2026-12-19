@@ -72,6 +72,7 @@
 #include <runtime/input/load_confirm.h>
 #include <runtime/input/state_chord.h>
 #include <runtime/debug/log_level.h>
+#include <runtime/debug/crash_prompt.h>
 #include <runtime/debug/log_ring.h>
 #include <runtime/debug/cheats.h>
 #include <runtime/gpu/osd.h>
@@ -5147,6 +5148,9 @@ int main(int argc, char *argv[]) {
     fmt::print(stderr, "SDL_Init failed: {}\n", SDL_GetError());
     return 1;
   }
+  // The last run crashed? Offer to report it (opt-in, docs/notes/crash-reports.md).
+  if (const std::string lp = ps1::debug::lastPlayedPath(); !lp.empty())
+    ps1::debug::offerCrashReport(std::filesystem::path(lp).parent_path() / "crashes");
   SDL_AddEventWatch(&appEventWatch, nullptr); // background pause (mobile)
   applyTouchControls();
 

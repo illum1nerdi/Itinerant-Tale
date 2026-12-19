@@ -1,0 +1,36 @@
+name: Crash report
+description: The game crashed. The game fills this in for you after a crash (docs/notes/crash-reports.md).
+title: "Crash: "
+labels: ["crash"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a crash. The details below were filled in by the game: you can read and edit them before you submit.
+
+        **Please don't attach saves, save states, RAM or VRAM dumps, screenshots, videos or disc files.** This repository is public and can't hold Vagrant Story's game data. The text report is enough to start.
+  - type: textarea
+    id: what
+    attributes:
+      label: What were you doing when it crashed?
+      description: Where you were, what you pressed, and whether it happens again if you repeat it.
+      placeholder: "Opening the Status menu in the Wine Cellar, right after a fight. Happened twice."
+  - type: textarea
+    id: report
+    attributes:
+      label: Crash report
+      description: Filled in by the game. If it's empty, open the newest crash_*.report.md in the crashes folder beside your memory cards (or paste from your clipboard).
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Your system (optional)
+      placeholder: "Windows 11, RTX 3060 / Steam Deck / Pixel 8"
+  - type: checkboxes
+    id: no-game-data
+    attributes:
+      label: No game data
+      options:
+        - label: This issue contains no saves, screenshots, dumps or files from the disc.
+          required: true
