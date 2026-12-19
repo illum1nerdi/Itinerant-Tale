@@ -119,6 +119,12 @@ struct SettingsContext {
   int activeInternalRes = 1;
   /// The aspect ratio (a gpu::AspectRatio) this run started with.
   int activeAspect = 0;
+  /// The largest resolution the window's display offers (its native size;
+  /// 0 unknown) and the picture's width in PS1 pixels (320, more in
+  /// widescreen): the internal resolution offers no multiple whose picture
+  /// is larger than the display.
+  int displayW = 0, displayH = 0;
+  int pictureW = 320;
   /// The display the window is on: its refresh (Hz, 0 unknown) and whether
   /// it looked variable (VRR). Black frame insertion needs a whole multiple
   /// of 60 Hz and no VRR.
@@ -194,6 +200,9 @@ public:
   /// page's preview moves by it, so black frame insertion and Classic
   /// Framerate show on it as they apply.
   void setClock(uint32_t ticks60) { clock_ = ticks60; }
+
+  /// The highest internal resolution (1..4) whose picture fits the display.
+  int maxInternalRes() const;
 
   Category category() const { return category_; }
   int cursor() const { return cursor_; }

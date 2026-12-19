@@ -4030,6 +4030,29 @@ static bool runSettingsMenu(ps1::gpu::Presenter &renderer,
   ctx.chestHalf2Saved = chestHalf2Saved();
   ctx.activeInternalRes = g_gpu ? g_gpu->wantedInternalRes() : 1;
   ctx.activeAspect = static_cast<int>(ps1::gpu::widescreen());
+  // The internal resolution stops at the largest multiple whose picture fits
+  // the window's display, at its largest mode (SDL lists it first).
+  if (SDL_Window *w = renderer.window()) {
+    const int idx = SDL_GetWindowDisplayIndex(w);
+    for (int m = 0, n = idx >= 0 ? SDL_GetNumDisplayModes(idx) : 0; m < n; ++m) {
+      SDL_DisplayMode dm{};
+      if (SDL_GetDisplayMode(idx, m, &dm) == 0 && dm.w * dm.h > ctx.displayW * ctx.displayH) {
+        ctx.displayW = dm.w;
+        ctx.displayH = dm.h;
+      }
+    }
+    SDL_DisplayMode dm{};
+    if (ctx.displayW == 0 && idx >= 0 && SDL_GetDesktopDisplayMode(idx, &dm) == 0) {
+      ctx.displayW = dm.w;
+      ctx.displayH = dm.h;
+    }
+    // Rotated (a portrait handheld panel): the picture goes on its long side.
+    if (ctx.displayH > ctx.displayW)
+      std::swap(ctx.displayW, ctx.displayH);
+  }
+  ctx.pictureW = std::max(320, ps1::gpu::wideWidth());
+  fmt::print("[settings] display {}x{}: internal resolution up to {}x\n", ctx.displayW,
+             ctx.displayH, ps1::ui::SettingsMenu(currentPortSettings(), ctx).maxInternalRes());
   ctx.gameFlags = vs_title_game_flags(nullptr, nullptr);
   ctx.discLanguage = g_discLanguage;
   ctx.palDisc = g_palDisc;
