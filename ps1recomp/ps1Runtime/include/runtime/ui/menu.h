@@ -38,8 +38,13 @@ struct Rgb {
   uint8_t r = 0, g = 0, b = 0;
 };
 
-/// An RGB888 picture, top row first.
+/// An RGB888 picture, top row first. 320x240, or wider in widescreen (the
+/// Settings menu takes the wide picture's width, gpu::wideWidth(), so it
+/// fills the screen like the game's wide picture does).
 struct Canvas {
+  Canvas() = default;
+  explicit Canvas(int width, int height = kCanvasH)
+      : w(width), h(height), rgb(static_cast<size_t>(width) * height * 3) {}
   int w = kCanvasW, h = kCanvasH;
   std::vector<uint8_t> rgb = std::vector<uint8_t>(static_cast<size_t>(kCanvasW) * kCanvasH * 3);
   /// Drawing outside this rect (x0, y0 inclusive; x1, y1 exclusive) is
@@ -267,14 +272,20 @@ struct View {
   /// out a quarter of its height below the list when the list goes on.
   bool fixedHelp = false;
   int helpScroll = 0;
+  /// The width of the canvas the view is laid out for (kCanvasW, or the
+  /// wide picture's width in widescreen): the windows span it, so the rows,
+  /// the help text and the tabs get the extra room. drawView goes by the
+  /// canvas itself; layoutProblems() goes by this.
+  int width = kCanvasW;
 };
 
 /// The fixed help box: two and a quarter lines.
 constexpr int kHelpLines4 = 9;
 /// How many lines `text` takes in the fixed help box, and how far it can
 /// scroll (lines past the first two).
-int helpLines(const std::string &text);
-int helpMaxScroll(const std::string &text);
+/// `width`: the canvas width (View::width).
+int helpLines(const std::string &text, int width = kCanvasW);
+int helpMaxScroll(const std::string &text, int width = kCanvasW);
 /// With fixedHelp: how many whole rows of `v` fit above the help box (with
 /// the quarter row that peeks out under them).
 int rowsAboveHelp(const View &v);

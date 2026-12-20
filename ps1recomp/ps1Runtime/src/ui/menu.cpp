@@ -824,7 +824,10 @@ namespace {
 // The body window, and the fixed help box at its bottom (View::fixedHelp):
 // 2.25 lines, under a divider, the rows above it.
 constexpr int kBodyX = 8, kBodyY = 36, kBodyH = 176;
-constexpr int kBodyW = kCanvasW - 16, kTextX = kBodyX + 10, kTextW = kBodyW - 20;
+constexpr int kTextX = kBodyX + 10;
+// The body window's and its text's widths on a canvas `canvasW` wide.
+constexpr int bodyWOf(int canvasW) { return canvasW - 16; }
+constexpr int textWOf(int canvasW) { return bodyWOf(canvasW) - 20; }
 constexpr int kHelpH = (kHelpLines4 * kLineH + 3) / 4;      // 23 px
 constexpr int kHelpTop = kBodyY + kBodyH - 5 - kHelpH;       // 184
 constexpr int kHelpRule = kHelpTop - 3;                      // the divider
@@ -836,7 +839,7 @@ int peekH(int rowH) { return rowH / 4; }
 int rowsTopOf(const View &v) {
   int y = kBodyY + 8;
   for (const auto &para : v.body)
-    y += static_cast<int>(wrapText(para, kTextW).size()) * kLineH + 4;
+    y += static_cast<int>(wrapText(para, textWOf(v.width)).size()) * kLineH + 4;
   y += 2;
   if (!v.columnHeads.empty())
     y += kLineH + 2;
@@ -907,12 +910,12 @@ void drawTabs(Canvas &c, const View &v, const IconAtlas &icons, const std::strin
 }
 } // namespace
 
-int helpLines(const std::string &text) {
-  return text.empty() ? 0 : static_cast<int>(wrapText(text, kTextW).size());
+int helpLines(const std::string &text, int width) {
+  return text.empty() ? 0 : static_cast<int>(wrapText(text, textWOf(width)).size());
 }
 
-int helpMaxScroll(const std::string &text) {
-  return std::max(0, helpLines(text) - kHelpLines4 / 4);
+int helpMaxScroll(const std::string &text, int width) {
+  return std::max(0, helpLines(text, width) - kHelpLines4 / 4);
 }
 
 int rowsAboveHelp(const View &v) {
@@ -938,10 +941,10 @@ void drawView(Canvas &c, const View &v, const IconAtlas &icons, const std::strin
   }
 
   // Body.
-  const int bodyW = kBodyW;
+  const int bodyW = bodyWOf(c.w);
   drawWindow(c, kBodyX, kBodyY, bodyW, kBodyH);
   const int textX = kTextX;
-  const int textW = kTextW;
+  const int textW = textWOf(c.w);
   int y = kBodyY + 8;
   for (const auto &para : v.body) {
     for (const auto &line : wrapText(para, textW)) {
@@ -1128,14 +1131,14 @@ std::vector<std::string> layoutProblems(const View &v) {
   std::vector<std::string> out;
   // The same numbers as drawView.
   const int kRowH = v.rowH;
-  const int bodyW = kCanvasW - 16;
+  const int bodyW = bodyWOf(v.width);
   const int textX = kBodyX + 10, textW = bodyW - 20;
 
   int hx = 16 + textWidth(v.title);
   if (!v.heading.empty())
     hx += 6 + textWidth(v.heading);
   const int pageW = v.pageInfo.empty() ? 0 : 8 + textWidth(v.pageInfo);
-  if (v.tabs.empty() && hx + pageW > kCanvasW - 16)
+  if (v.tabs.empty() && hx + pageW > v.width - 16)
     out.push_back("header too wide: " + v.title + " " + v.heading);
 
   int y = kBodyY + 8;
@@ -1188,7 +1191,7 @@ std::vector<std::string> layoutProblems(const View &v) {
   }
   if (!v.prompts.empty())
     total += 12 * (static_cast<int>(v.prompts.size()) - 1);
-  if (total > kCanvasW - 16)
+  if (total > v.width - 16)
     out.push_back("prompt bar too wide (" + std::to_string(total) + " px): " + v.heading);
   return out;
 }

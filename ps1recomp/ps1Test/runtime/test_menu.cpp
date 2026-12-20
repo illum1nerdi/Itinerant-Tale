@@ -2083,6 +2083,40 @@ TEST(SettingsMenu, HelpTextScrolls) {
   EXPECT_EQ(m.view({}).helpScroll, 0);
 }
 
+// In widescreen the Settings menu is drawn on a canvas as wide as the game's
+// wide picture (16:9: 428): its windows span it (the body window's right
+// edge moves out with the canvas), its help wraps to the wider text, and the
+// page lays out as cleanly as at 4:3.
+TEST(SettingsMenu, WidescreenCanvasFillsTheWidth) {
+  SettingsContext ctx;
+  ctx.canvasW = 428;
+  SettingsMenu wide(PortSettings{}, ctx);
+  SettingsMenu narrow(PortSettings{}, SettingsContext{});
+  const View vw = wide.view({}), vn = narrow.view({});
+  EXPECT_EQ(vw.width, 428);
+  EXPECT_EQ(vn.width, kCanvasW);
+  EXPECT_TRUE(layoutProblems(vw).empty());
+  Canvas cw(428), cn;
+  ASSERT_EQ(cw.w, 428);
+  ASSERT_EQ(cw.rgb.size(), size_t(428) * 240 * 3);
+  drawView(cw, vw, IconAtlas{}, "");
+  drawView(cn, vn, IconAtlas{}, "");
+  const int y = 100;
+  // Something is drawn right of the 4:3 width (the windows reach there).
+  bool drawnRight = false;
+  for (int x = kCanvasW; x < 428 - 4 && !drawnRight; ++x)
+    drawnRight = cw.at(x, y).b > 10;
+  EXPECT_TRUE(drawnRight);
+  // A long help text wraps to no more lines on the wide canvas.
+  int guard = 0;
+  while (helpMaxScroll(narrow.view({}).footnote) == 0 && guard++ < 40) {
+    narrow.handle(Action::Down);
+    wide.handle(Action::Down);
+  }
+  const std::string help = narrow.view({}).footnote;
+  EXPECT_LT(helpLines(help, 428), helpLines(help));
+}
+
 // The pages are tabs across the header, the one on show marked.
 TEST(SettingsMenu, PagesAreTabs) {
   SettingsMenu m(PortSettings{}, SettingsContext{});
