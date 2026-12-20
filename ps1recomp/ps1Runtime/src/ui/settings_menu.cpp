@@ -580,7 +580,7 @@ void SettingsMenu::handle(Action a) {
   case Action::HelpUp:
   case Action::HelpDown: {
     const std::string h = cursor_ >= 0 && cursor_ < static_cast<int>(its.size()) ? help(its[cursor_]) : "";
-    helpScroll_ = std::clamp(helpScroll_ + (a == Action::HelpUp ? -1 : 1), 0, helpMaxScroll(h));
+    helpScroll_ = std::clamp(helpScroll_ + (a == Action::HelpUp ? -1 : 1), 0, helpMaxScroll(h, ctx_.canvasW));
     return;
   }
   case Action::PrevPage:
@@ -707,6 +707,7 @@ int SettingsMenu::maxInternalRes() const {
 
 View SettingsMenu::view(const FirstBootIcons &icons) const {
   View v;
+  v.width = ctx_.canvasW;
   v.title = tr("settings.title");
   v.heading = categoryName(category_);
   {
@@ -736,7 +737,7 @@ View SettingsMenu::view(const FirstBootIcons &icons) const {
   // keep one pitch and place whatever the help says. A page with more rows
   // than fit scrolls, the next row peeking out under the last.
   v.fixedHelp = true;
-  v.helpScroll = std::clamp(helpScroll_, 0, helpMaxScroll(v.footnote));
+  v.helpScroll = std::clamp(helpScroll_, 0, helpMaxScroll(v.footnote, v.width));
   {
     const int n = static_cast<int>(v.rows.size());
     const int visible = rowsAboveHelp(v);

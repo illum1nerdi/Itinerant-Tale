@@ -1872,6 +1872,9 @@ struct HostMenu {
   std::optional<std::string> script;
   /// The menu may write settings.toml: a scripted run needs PS1_SETTINGS.
   bool writesSettings = true;
+  /// The canvas width: 320, or the wide picture's (wideMenuW()) for menus
+  /// that fill the widescreen picture.
+  int canvasW = ps1::ui::kCanvasW;
   /// The Controls screen: while true, a raw key or controller button goes to
   /// rawKey / rawPad (not translated to an Action by the bindings), and the
   /// script's `key:<name>` and `pad:<name>` steps push such a press.
@@ -1921,6 +1924,14 @@ static bool menuPaceBefore(ps1::gpu::Presenter &r, uint32_t &hostV);
 static void menuPaceAfter(ps1::gpu::Presenter &r, uint32_t hostV);
 // The open host menu's 60 Hz clock (the Motion page's preview moves by it).
 static uint32_t g_menuClock = 0;
+
+// The Settings menu's canvas width (and its Controls and Texture packs
+// screens'): the wide picture's in widescreen, so the menu fills the same
+// screen the game's wide picture does instead of sitting pillarboxed in it;
+// 320 at 4:3. The aspect is a start-up setting, so this holds for the run.
+static int wideMenuW() {
+  return ps1::gpu::widescreenOn() ? ps1::gpu::wideWidth() : ps1::ui::kCanvasW;
+}
 
 static bool runHostMenu(ps1::gpu::Presenter &renderer,
                         std::vector<SDL_GameController *> &gamepads, HostMenu &menu) {
@@ -2006,7 +2017,7 @@ static bool runHostMenu(ps1::gpu::Presenter &renderer,
   uint16_t scriptHeld = 0;
   auto capturing = [&] { return menu.capturesButtons && menu.capturesButtons(); };
 
-  ps1::ui::Canvas canvas;
+  ps1::ui::Canvas canvas(menu.canvasW);
   size_t scriptPos = 0;
   int frame = 0, shotNo = 0;
   uint32_t hostV = 0; // the menu's 60 Hz clock
@@ -2423,8 +2434,11 @@ static bool runHostMenu(ps1::gpu::Presenter &renderer,
     g_menuClock = hostV;
     if (menu.draw)
       menu.draw(canvas, icons, atlas, family);
-    else
-      ps1::ui::drawView(canvas, menu.view(icons, atlas, family), atlas, family);
+    else {
+      ps1::ui::View v = menu.view(icons, atlas, family);
+      v.width = canvas.w;
+      ps1::ui::drawView(canvas, v, atlas, family);
+    }
     ps1::gpu::hostScreen().show(canvas.rgb, static_cast<uint32_t>(canvas.w),
                                 static_cast<uint32_t>(canvas.h));
     renderer.renderFrame();
@@ -3770,6 +3784,7 @@ static bool runControlsMenu(ps1::gpu::Presenter &renderer,
   ps1::ui::ControlsMenu cm(g_bindings, g_baselineBindings, g_menuPadFamily, g_menuOnKeyboard);
   HostMenu menu;
   menu.tag = "controls";
+  menu.canvasW = wideMenuW();
   menu.scriptEnv = "PS1_CONTROLS_SCRIPT";
   menu.shotsEnv = "PS1_CONTROLS_SHOTS";
   menu.shotPrefix = "controls";
@@ -3834,6 +3849,7 @@ static bool runTexturePacksMenu(ps1::gpu::Presenter &renderer,
   ps1::ui::TexturePacksMenu tm(list);
   HostMenu menu;
   menu.tag = "texpacks";
+  menu.canvasW = wideMenuW();
   menu.scriptEnv = "PS1_TEXPACKS_SCRIPT";
   menu.shotsEnv = "PS1_TEXPACKS_SHOTS";
   menu.shotPrefix = "texpacks";
@@ -4100,6 +4116,7 @@ static bool runSettingsMenu(ps1::gpu::Presenter &renderer,
       std::swap(ctx.displayW, ctx.displayH);
   }
   ctx.pictureW = std::max(320, ps1::gpu::wideWidth());
+  ctx.canvasW = wideMenuW();
   fmt::print("[settings] display {}x{}: internal resolution up to {}x\n", ctx.displayW,
              ctx.displayH, ps1::ui::SettingsMenu(currentPortSettings(), ctx).maxInternalRes());
   ctx.gameFlags = vs_title_game_flags(nullptr, nullptr);
@@ -4116,6 +4133,7 @@ static bool runSettingsMenu(ps1::gpu::Presenter &renderer,
   bool closed = false;
   HostMenu menu;
   menu.tag = "settings";
+  menu.canvasW = ctx.canvasW;
   menu.scriptEnv = "PS1_SETTINGS_SCRIPT";
   // A script with ';' parts: the Nth opening runs the Nth part (as the debug
   // menu's does); one without runs whole at every opening.

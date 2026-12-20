@@ -131,6 +131,10 @@ struct SettingsContext {
   /// is larger than the display.
   int displayW = 0, displayH = 0;
   int pictureW = 320;
+  /// The width of the canvas the menu is drawn on (ui::Canvas): 320, or the
+  /// wide picture's width when the game runs in widescreen, so the menu
+  /// fills the same wide screen instead of sitting pillarboxed in it.
+  int canvasW = 320;
   /// The display the window is on: its refresh (Hz, 0 unknown) and whether
   /// it looked variable (VRR). Black frame insertion needs a whole multiple
   /// of 60 Hz and no VRR.
