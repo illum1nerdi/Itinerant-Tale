@@ -31,6 +31,7 @@ import os
 import re
 import shutil
 import stat
+import struct
 import subprocess
 import sys
 import tarfile
@@ -98,6 +99,30 @@ def copy_tree(src: Path, dst: Path, skip=lambda p: False) -> None:
             shutil.copy2(p, dst / rel)
 
 
+def write_symbol_map(exe: Path, out: Path, nm: str = "nm") -> None:
+    """Function names by offset from the image base, for the crash stacks in
+    crash reports ("+OFF" frames; tools/symbolize.py --map). The shipped exe is
+    stripped (Linux) and its load address is random, so a released build's
+    crash can only be named from the map made from that very build. Our own
+    runtime's names only: an interpreter-only build holds no game code."""
+    base = 0
+    if exe.suffix.lower() == ".exe":
+        d = exe.read_bytes()[:4096]
+        pe = struct.unpack_from("<I", d, 0x3C)[0]
+        magic = struct.unpack_from("<H", d, pe + 24)[0]
+        base = (struct.unpack_from("<Q", d, pe + 48)[0] if magic == 0x20B
+                else struct.unpack_from("<I", d, pe + 52)[0])
+    r = subprocess.run([nm, "-n", "-C", "--defined-only", str(exe)],
+                       capture_output=True, text=True, check=True)
+    lines = []
+    for line in r.stdout.splitlines():
+        p = line.split(None, 2)
+        if len(p) == 3 and p[1] in "tTwW":
+            lines.append(f"{int(p[0], 16) - base:X} {p[1]} {p[2]}")
+    out.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print(f"{out} ({len(lines)} functions)")
+
+
 def windows(args) -> Path:
     v = version(args.version)
     build = REPO / "build" / "release"
@@ -119,6 +144,8 @@ def windows(args) -> Path:
         shutil.rmtree(stage)
     stage.mkdir()
     shutil.copy2(exe, stage / "ItinerantTale.exe")
+    DIST.mkdir(exist_ok=True)
+    write_symbol_map(exe, DIST / f"{name}-symbols.txt", str(MINGW_BIN / "nm.exe"))
 
     dlls: dict[str, Path] = {}
     dll_deps(exe, dlls)
@@ -233,6 +260,7 @@ def linux(args) -> Path:
         shutil.rmtree(stage)
     stage.mkdir()
     shutil.copy2(exe, stage / "ItinerantTale")
+    write_symbol_map(exe, DIST / f"{name}-symbols.txt")  # before the strip below
     shutil.copy2(sdl.resolve(), stage / "libSDL2-2.0.so.0")  # the real file, not the link
     run(["strip", "--strip-unneeded", stage / "ItinerantTale", stage / "libSDL2-2.0.so.0"])
     copy_tree(REPO / "configs", stage / "configs", lambda p: p.name in SKIP_CONFIGS)

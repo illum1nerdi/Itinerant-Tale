@@ -63,3 +63,4 @@ jobs:
           path: |
             dist/*-linux-x86_64.tar.gz
             dist/*-x86_64.AppImage
+            dist/*-symbols.txt

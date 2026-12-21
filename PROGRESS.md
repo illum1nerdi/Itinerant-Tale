@@ -11,6 +11,12 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 - **Testing rule (user, 2026-12-19):** run only the tests a change can affect, not the full suite for every change or deploy.
 
 
+## 2026-12-19: Crash reports to GitHub (branch claude/project-thread-go99xv)
+- **Asked:** the user asked whether crashes reach GitHub and can start a Claude fix; they picked the "prefilled issue link" design (no server, no token in the game).
+- **What:** crash logs end with `[CRASH] build <commit> <platform> stack: +OFF ...`; the next launch asks Report on GitHub / Show report / Not now / Don't ask again and opens a prefilled issue (redacted, no game data, under 7.5 KB); `.github/ISSUE_TEMPLATE/crash.yml`; release packages get `*-symbols.txt` and `symbolize.py --map` names crash frames; `claude-crash-fix.yml` runs on the `claude-fix` label (daily cap 5, PR opened for a human). Design: `docs/notes/crash-reports.md`.
+- **Evidence (cloud, Linux, no disc):** new unit tests `CrashReport.*` (7) and `CrashReportDeathTest` (a real SIGSEGV: stack starts at `crashForTest`, symbolize.py names all frames from a symbol map).
+- **Not run (needs the PC):** the dialog on Windows/Deck/Android, the Windows CONTEXT unwind, smoke/regress (smoke.py now sets `PS1_NO_CRASH_PROMPT=1`).
+
 ## 2026-12-12: Linux build in WSL on the user's PC (unit tests pass; regress not run yet)
 - **Evidence:** Ubuntu 22.04 / WSL 2 / WSLg, 32 cores. Clone of main 2803a7b in `~/it` (ISO/ and extracted/ linked read-only, game_assets/ copied). GCC 12 + SDL 2.32 from source, 609/609 steps; ctest 1950 passed, 2 skipped, 2 disabled. Smoke `runs/20261212-003119-wsl-boot` (WSL clone): title screen (NewGame / Continue / Config), disc verified as a good dump; Vulkan on llvmpipe (no WSL GPU driver in 22.04's Mesa).
 - **Fixed (merged):** smoke/regress look for `ItinerantTale` without `.exe` on Linux; `android.py fetch` on Python 3.10; CMake refuses SDL < 2.26 with advice; docs/linux.md Ubuntu 22.04 recipe. The user's `~/.bashrc` had a broken .NET PATH line (line 118), which the user removed.
