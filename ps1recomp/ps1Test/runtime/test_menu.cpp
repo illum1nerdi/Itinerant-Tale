@@ -591,7 +591,7 @@ TEST(FirstBoot, FilterPageHoldsSignalAndCurvature) {
   ASSERT_EQ(v.rows.size(), 5u); // + the curvature and glow rows
   EXPECT_EQ(v.rows[2].label, tr("first_boot.curvature.label"));
   EXPECT_EQ(v.rows[3].label, tr("settings.label.glow")); // Settings' own string id
-  EXPECT_EQ(v.rows[3].value, "0.15"); // the default, shown exactly (two decimals, 0.05 steps)
+  EXPECT_EQ(v.rows[3].value, "0.05"); // the default, shown exactly (two decimals, 0.05 steps)
   EXPECT_EQ(v.rows[4].kind, Row::Kind::Action);
   // Signal: all five, left and right, clamped at the ends.
   const char *ids[] = {"video.signal.rgb", "video.signal.component", "video.signal.svideo",
@@ -615,9 +615,9 @@ TEST(FirstBoot, FilterPageHoldsSignalAndCurvature) {
   // Glow: live too, 0..1 in tenths.
   goTo(m, 3);
   m.handle(Action::Right);
-  EXPECT_FLOAT_EQ(m.chosen().crtGlow, 0.2f);
-  EXPECT_FLOAT_EQ(m.live().crtGlow, 0.2f);
-  EXPECT_EQ(m.view({}, nullptr, "").rows[3].value, "0.20");
+  EXPECT_FLOAT_EQ(m.chosen().crtGlow, 0.1f);
+  EXPECT_FLOAT_EQ(m.live().crtGlow, 0.1f);
+  EXPECT_EQ(m.view({}, nullptr, "").rows[3].value, "0.10");
   EXPECT_TRUE(m.takeSaveRequest());
   for (int i = 0; i < 20; ++i)
     m.handle(Action::Right);
@@ -1554,11 +1554,11 @@ TEST(SettingsMenu, GlowAndOverscan) {
   SettingsMenu c(s, SettingsContext{});
   while (c.items()[c.cursor()] != Item::Glow)
     c.handle(Action::Down);
-  // Glow steps in 0.05 and shows two decimals: the 0.15 default reads 0.15.
-  EXPECT_EQ(c.view(FirstBootIcons{}).rows[c.cursor()].value, "0.15");
+  // Glow steps in 0.05 and shows two decimals: the 0.05 default reads 0.05.
+  EXPECT_EQ(c.view(FirstBootIcons{}).rows[c.cursor()].value, "0.05");
   c.handle(Action::Right);
-  EXPECT_FLOAT_EQ(c.values().crtGlow, 0.2f);
-  EXPECT_EQ(c.view(FirstBootIcons{}).rows[c.cursor()].value, "0.20");
+  EXPECT_FLOAT_EQ(c.values().crtGlow, 0.1f);
+  EXPECT_EQ(c.view(FirstBootIcons{}).rows[c.cursor()].value, "0.10");
   for (int i = 0; i < 6; ++i)
     c.handle(Action::Left);
   EXPECT_FLOAT_EQ(c.values().crtGlow, 0.0f);
@@ -1825,10 +1825,10 @@ TEST(FirstBoot, AspectNoteOnlyMidGame) {
             std::string::npos);
 }
 
-// The glow default is the faint 0.15 (0.3 was a bit too bloomy); the menus
+// The glow default is the faint 0.05 (0.3, then 0.15, were too bloomy); the menus
 // start from it, so a user who never touches it stores nothing.
 TEST(FirstBoot, GlowDefaultIsFaint) {
-  EXPECT_FLOAT_EQ(ps1::gpu::kCrtGlowDefault, 0.15f);
+  EXPECT_FLOAT_EQ(ps1::gpu::kCrtGlowDefault, 0.05f);
   EXPECT_FLOAT_EQ(FirstBootChoices{}.crtGlow, ps1::gpu::kCrtGlowDefault);
 }
 
