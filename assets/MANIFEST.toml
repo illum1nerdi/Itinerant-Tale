@@ -427,6 +427,14 @@ created = 2026-12-08
 description = "Android legacy launcher icon 192x192 (circle, stone background baked in)"
 
 [[asset]]
+path = "app_icon/android/res/drawable-xhdpi/banner.png"
+origin = "original"
+author = "Itinerant-Tale project (procedural, tools/make_app_icons.py)"
+license = "GPL-3.0-or-later"
+created = 2026-12-12
+description = "Android TV launcher banner 320x180: iron sigil on weathered stone"
+
+[[asset]]
 path = "app_icon/android/ic_launcher-playstore.png"
 origin = "original"
 author = "Itinerant-Tale project (procedural, tools/make_app_icons.py)"

@@ -79,7 +79,9 @@ python -I tools/package_release.py android --version 0.1.0
 
 Runs `tools/android.py build --release` (arm64-v8a and
 x86_64; needs the toolchain in docs/android.md), checks the APK, and copies it
-to `dist/ItinerantTale-<V>-android.apk`. versionName is the version,
+to `dist/ItinerantTale-<V>-android-universal.apk` (`-universal-debug.apk` when
+it is signed with the debug key). The release workflow attaches only a
+release-key APK: a debug-key one stays a workflow artifact. versionName is the version,
 versionCode is `major*10000 + minor*100 + patch`.
 
 **Signing.** Without configuration the release APK is signed with the debug
@@ -132,6 +134,19 @@ options or file places change.
 - **No self-update.** The game never updates itself, so nothing needs to be
   turned off under the launcher. Keep it that way, or skip it when
   `RECOMPLAUNCHER=1`.
+- **Android.** RecompLauncher (0.95 and later) installs the APK from the same
+  GitHub release: it picks the file with `android` and `arm64` or `universal`
+  in its name, and Android players see the game. It needs the APK signed with
+  the project's own release key, the same one for every release (the
+  `IT_KEYSTORE_*` secrets), and a `versionCode` that goes up, which
+  `package_release.py` derives from the version. The manifest has a
+  `LEANBACK_LAUNCHER` entry and a banner for Android TV, and RecompLauncher's
+  save door (`com.recomplauncher.savedoor.RecompSaveDoor`, copied unchanged,
+  GPL-3.0) lets the launcher back up `memcards/` and `savestates/` from the
+  app's `Android/data` folder. Phone and PC saves are kept apart
+  (no `android_saves_shared`). The APK has no `recomplauncher.json` of its
+  own: the launcher uses the PC release's file, its `inputs` included, to
+  offer the player's disc in Android's file picker.
 - Release file names say the system and processor
   (`-windows-x64.zip`, `-linux-x86_64.tar.gz`, `-linux-x86_64.AppImage`):
   the launcher picks a download by those words.

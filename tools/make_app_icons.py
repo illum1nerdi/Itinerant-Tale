@@ -397,8 +397,8 @@ def build(sheet_path):
     stone = stone_background()
     files = []  # (path relative to REPO, description)
 
-    def rec(path, desc):
-        files.append((path.relative_to(REPO).as_posix(), desc))
+    def rec(path, desc, created="2026-12-08"):
+        files.append((path.relative_to(REPO).as_posix(), desc, created))
 
     # --- desktop PNGs
     for n in (512, 256, 128, 64, 48):
@@ -471,6 +471,17 @@ def build(sheet_path):
             p = RES / f"mipmap-{dens}" / fname
             save(to_size(body, n), p)
             rec(p, f"Android legacy launcher icon {n}x{n} ({'rounded square' if kind == 'rounded' else 'circle'}, stone background baked in)")
+    # --- Android TV home-screen banner (320x180 at xhdpi): sigil on stone, centred
+    bw, bh = 320, 180
+    side = to_size(stone, bw)  # a square stone, then the banner's middle band
+    banner = side.crop((0, (bw - bh) // 2, bw, (bw - bh) // 2 + bh)).convert("RGBA")
+    bs = int(bh * 0.84)
+    banner.alpha_composite(with_shadow(to_size(sig, bs), offset=0.012, blur=0.012, strength=0.5),
+                           ((bw - bs) // 2, (bh - bs) // 2))
+    p = RES / "drawable-xhdpi" / "banner.png"
+    save(banner.convert("RGB"), p)
+    rec(p, "Android TV launcher banner 320x180: iron sigil on weathered stone", "2026-12-12")
+
     ps = ANDROID_MAIN / "ic_launcher-playstore.png"
     save(store, ps)
     rec(ps, "Google Play listing icon 512x512: full square, no rounding, no shadow")
@@ -486,14 +497,14 @@ def build(sheet_path):
 def update_manifest(files):
     begin, end = "# BEGIN tools/make_app_icons.py\n", "# END tools/make_app_icons.py\n"
     block = begin
-    for path, desc in files:
+    for path, desc, created in files:
         rel = path[len("assets/"):]
         block += ("\n[[asset]]\n"
                   f'path = "{rel}"\n'
                   'origin = "original"\n'
                   'author = "Itinerant-Tale project (procedural, tools/make_app_icons.py)"\n'
                   'license = "GPL-3.0-or-later"\n'
-                  "created = 2026-12-08\n"
+                  f"created = {created}\n"
                   f'description = "{desc}"\n')
     block += end
     txt = MANIFEST.read_text(encoding="utf-8")
