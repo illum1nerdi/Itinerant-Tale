@@ -4,6 +4,12 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 
 ---
 
+## 2026-12-30: GTE matches a real PS1 on all of ps1-tests' cases (branch claude/project-thread-49h5ws)
+- **Asked:** check the engine against the original every hour, fix what differs and merge it. Ledger and order of work: `docs/notes/accuracy.md`.
+- **Found and fixed:** 820 of 1,150 console-recorded GTE cases gave a wrong result (lighting added the back colour twice, NCDS/NCDT/CDP ignored the primitive's colour, a mistyped divide table, FLAG overflow rules), and register reads weren't extended. Now 0.
+- **Evidence:** the 1,150 cases replayed outside the repo; 213 of them are the new unit test `GteConsoleVectors`; the GTE, PGXP, model, widescreen, interpreter, save-state and PsyQ unit tests pass on Linux.
+- **Not run:** the game itself (no disc in the cloud). Worth a look on the PC: lit characters and fog/depth-cue shading.
+
 ## 2026-12-18: GPU rendering by default, widescreen included; First Boot's black screen on Android (branch claude/project-thread-4mqa8q)
 - **Asked:** on an Odin 2 Portal, 2x internal resolution ran well below 30 fps (16:9, which the GPU path didn't cover); the screen went black after picking the disc in First Boot; and the GPU should draw by default, the CPU only if the player picks it.
 - **Changed:** the GPU replay draws the wide buffers too (Vulkan, GL, GLES), honours Supersampling, and is on by default; Settings > Video "Renderer" GPU / CPU (live, six languages). In widescreen the unseen 4:3 high-res copy is no longer drawn. First Boot's disc check reads only a remembered verdict; the 18 s hash runs in the background after mounting. Details: `docs/notes/hardware-renderer.md` (increment 4), `docs/android.md`.

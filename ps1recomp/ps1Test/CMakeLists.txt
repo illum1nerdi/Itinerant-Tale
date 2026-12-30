@@ -152,6 +152,9 @@ target_link_libraries(ps1Runtime_tests
         fmt::fmt
 )
 
+target_compile_definitions(ps1Runtime_tests PRIVATE
+    GTE_CONSOLE_VECTORS="${CMAKE_CURRENT_SOURCE_DIR}/runtime/data/gte_console_vectors.txt")
+
 # Several tests keep a ps1::Memory (2 MB of RAM and more) on the stack; Windows'
 # default 1 MB main-thread stack overflows on them.
 if(WIN32)

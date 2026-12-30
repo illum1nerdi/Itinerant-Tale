@@ -11,7 +11,7 @@
  * Key conventions:
  *   - Matrices/vectors are 1.3.12 fixed-point (signed 16-bit).
  *   - Translation vectors are 1.31.0 (signed 32-bit).
- *   - MAC0-MAC3 are 32-bit accumulators with no clamp on overflow.
+ *   - MAC1-MAC3 sum in 44 bits and MAC0 in 32: overflow sets FLAG and wraps.
  *   - IR0-IR3 are 16-bit intermediate results, clamped.
  *   - FLAG (`cop2c[31]`) carries overflow / underflow / divide bits.
  *   - `sf` bit: shift-fraction (`>> 12` when set).
@@ -113,10 +113,10 @@ constexpr uint32_t IR3_SATURATED = (1u << 22);
 constexpr uint32_t IR2_SATURATED = (1u << 23);
 constexpr uint32_t IR1_SATURATED = (1u << 24);
 constexpr uint32_t MAC3_UF = (1u << 25);
-constexpr uint32_t MAC3_OF = (1u << 26);
-constexpr uint32_t MAC2_UF = (1u << 27);
-constexpr uint32_t MAC2_OF = (1u << 28);
-constexpr uint32_t MAC1_UF = (1u << 29);
+constexpr uint32_t MAC3_OF = (1u << 28);
+constexpr uint32_t MAC2_UF = (1u << 26);
+constexpr uint32_t MAC2_OF = (1u << 29);
+constexpr uint32_t MAC1_UF = (1u << 27);
 constexpr uint32_t MAC1_OF = (1u << 30);
 constexpr uint32_t ERROR_FLAG = (1u << 31);
 } // namespace gte_flag
@@ -185,7 +185,10 @@ private:
 
   /// Clamp and set FLAG bits
   static int32_t clampIR(CPUContext *ctx, int32_t val, uint8_t irIdx, bool lm);
-  static void checkMAC(CPUContext *ctx, int64_t val, uint8_t macIdx);
+  static void checkMAC0(CPUContext *ctx, int64_t val);
+
+  /// One 44-bit addition into MAC1-MAC3: flags overflow, returns the wrap
+  static int64_t accumulate(CPUContext *ctx, int64_t val, uint8_t macIdx);
 
   /// Push SXY FIFO (3 stages)
   static void pushSXY(CPUContext *ctx, int32_t sx, int32_t sy);
@@ -200,9 +203,19 @@ private:
   /// GTE unsigned Newton-Raphson division
   static uint32_t divide(CPUContext *ctx, uint16_t h, uint16_t sz3);
 
-  /// Internal: matrix x vector + translation -> MAC/IR
-  static void doMVMVA(CPUContext *ctx, uint8_t mx, uint8_t mv, uint8_t tv,
-                      bool sf, bool lm);
+  /// Internal: matrix x vector + translation -> MAC/IR; returns MAC3 before
+  /// the sf shift
+  static int64_t doMVMVA(CPUContext *ctx, uint8_t mx, uint8_t mv, uint8_t tv,
+                         bool sf, bool lm);
+
+  /// Stages the lighting, colour and interpolation commands share
+  static void pushColorFromMAC(CPUContext *ctx);
+  static void finishColor(CPUContext *ctx, const int64_t mac[3], bool sf, bool lm);
+  static void colorTimesIR(CPUContext *ctx, int64_t mac[3]);
+  static void depthCue(CPUContext *ctx, int64_t mac[3], bool sf, bool lm);
+  static void lightNormal(CPUContext *ctx, uint8_t vecIdx, bool sf, bool lm);
+  static void interpolate(CPUContext *ctx, const int64_t base[3], bool sf, bool lm);
+  static void averageZ(CPUContext *ctx, int16_t scale, uint32_t sum);
 
   /// Internal: single perspective transform (used by RTPS/RTPT)
   static void doRTPS(CPUContext *ctx, uint8_t vecIdx, bool sf, bool lm,

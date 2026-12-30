@@ -17,3 +17,4 @@ Write findings in our own words. Never paste disassembly spans, game code or gam
 - [model-replacement.md](model-replacement.md): weapon model dump (WEP to glTF) and replacement (finding the WEP in RAM, per-bone GTE capture, drawing a glTF in the display-only passes).
 - [performance.md](performance.md): `PS1_PROFILE=1` per-frame host timings (stages, how to read), the 1x/4x baseline and what a multi-core split targets first.
 - [latency.md](latency.md): host-added input and display latency, the `PS1_LATENCY=1` probe, late input polling (`[input] late_poll`) and the Vulkan vs OpenGL baseline table.
+- [accuracy.md](accuracy.md): the hourly accuracy check's ledger: which PS1 parts were compared with real-console results, and what differed.
