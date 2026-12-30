@@ -619,9 +619,9 @@ H(h_mtc0) { I.ctx->cop0[o.rd & 15] = r[o.rt]; }
 // ---- GTE --------------------------------------------------------------------
 H(h_mfc2) { r[o.rt] = ps1::GTE::readData(I.ctx, o.rd); }
 H(h_mfc2_r0) { (void)ps1::GTE::readData(I.ctx, o.rd); }
-H(h_cfc2) { r[o.rt] = I.ctx->cop2c[o.rd]; }
+H(h_cfc2) { r[o.rt] = ps1::GTE::readControl(I.ctx, o.rd); }
 H(h_mtc2) { ps1::GTE::writeData(I.ctx, o.rd, r[o.rt]); }
-H(h_ctc2) { I.ctx->cop2c[o.rd] = r[o.rt]; }
+H(h_ctc2) { ps1::GTE::writeControl(I.ctx, o.rd, r[o.rt]); }
 H(h_lwc2) { ps1::GTE::writeData(I.ctx, o.rt, I.rd32(r[o.rs] + o.imm)); }
 H(h_swc2) { I.wr32(r[o.rs] + o.imm, ps1::GTE::readData(I.ctx, o.rt)); }
 

@@ -44,7 +44,8 @@ TEST(RuntimeMacros, GteReadWriteControl) {
   ctx.reset();
 
   gte_write_control(&ctx, 31, 0x7F87E000); // FLAG
-  EXPECT_EQ(gte_read_control(&ctx, 31), 0x7F87E000u);
+  // Bit 31 is the summary of the error bits, on written values too.
+  EXPECT_EQ(gte_read_control(&ctx, 31), 0xFF87E000u);
 }
 
 TEST(RuntimeMacros, GteRegisterMasking) {

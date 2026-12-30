@@ -5,7 +5,9 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <fstream>
 #include <gtest/gtest.h>
+#include <sstream>
 #include <string>
 #include <runtime/gte.h>
 #include <runtime/gpu/widescreen.h>
@@ -165,11 +167,12 @@ TEST_F(GteOpsTest, ControlRegistersRoundTrip32BitTranslation) {
 
 // RTPS / RTPT
 
-// Exact UNR quotient for divisors whose normalised value indexes the first
-// 47 table entries (indices where the table is verified against psx-spx).
+// Exact UNR quotient over the whole reciprocal table (index = (d-7FC0h)>>7).
 TEST_F(GteOpsTest, RtpsQuotientMatchesUnrDivision) {
   const int32_t divisors[] = {0x8000, 0x8800, 0x9000, 0x9700,
-                              0x4400, 0x2300, 0x1100, 0x0480};
+                              0x4400, 0x2300, 0x1100, 0x0480,
+                              0x9801, 0xA2C0, 0xBFFF, 0xD123, 0xE777,
+                              0xFFFF, 0x6123, 0x3FBC, 0x1D01, 0x0701};
   const uint16_t heights[] = {0x0155, 0x03E8, 0x0400};
   for (int32_t sz3 : divisors) {
     for (uint16_t h : heights) {
@@ -742,3 +745,68 @@ INSTANTIATE_TEST_SUITE_P(
     [](const ::testing::TestParamInfo<GteCommandCase> &info) {
       return std::string(info.param.name);
     });
+
+// The console's own answers (data/gte_console_vectors.txt, from ps1-tests):
+// every register written, one command, every register read back.
+TEST(GteConsoleVectors, EveryRegisterMatchesARealPs1) {
+  std::ifstream file(GTE_CONSOLE_VECTORS);
+  ASSERT_TRUE(file) << GTE_CONSOLE_VECTORS;
+  int cases = 0;
+  for (std::string line; std::getline(file, line);) {
+    if (line.empty() || line[0] == '#')
+      continue;
+    std::istringstream in(line);
+    int number = 0;
+    uint32_t op = 0, input[64], expected[64];
+    in >> number >> std::hex >> op;
+    for (uint32_t &v : input)
+      in >> v;
+    for (uint32_t &v : expected)
+      in >> v;
+    ASSERT_TRUE(in) << "case " << number;
+    ++cases;
+
+    CPUContext ctx;
+    ctx.reset();
+    for (uint8_t r = 0; r < 32; ++r)
+      GTE::writeData(&ctx, r, input[r]);
+    for (uint8_t r = 0; r < 32; ++r)
+      GTE::writeControl(&ctx, r, input[32 + r]);
+
+    const bool sf = (op >> 19) & 1, lm = (op >> 10) & 1;
+    if (op != 0xFFFFFFFFu) {
+      switch (op & 0x3F) {
+      case 0x01: GTE::RTPS(&ctx, sf, lm); break;
+      case 0x06: GTE::NCLIP(&ctx, sf, lm); break;
+      case 0x0C: GTE::OP(&ctx, sf, lm); break;
+      case 0x10: GTE::DPCS(&ctx, sf, lm); break;
+      case 0x11: GTE::INTPL(&ctx, sf, lm); break;
+      case 0x12: GTE::MVMVA(&ctx, (op >> 17) & 3, (op >> 15) & 3, (op >> 13) & 3, sf, lm); break;
+      case 0x13: GTE::NCDS(&ctx, sf, lm); break;
+      case 0x14: GTE::CDP(&ctx, sf, lm); break;
+      case 0x16: GTE::NCDT(&ctx, sf, lm); break;
+      case 0x1B: GTE::NCCS(&ctx, sf, lm); break;
+      case 0x1C: GTE::CC(&ctx, sf, lm); break;
+      case 0x1E: GTE::NCS(&ctx, sf, lm); break;
+      case 0x20: GTE::NCT(&ctx, sf, lm); break;
+      case 0x28: GTE::SQR(&ctx, sf, lm); break;
+      case 0x29: GTE::DCPL(&ctx, sf, lm); break;
+      case 0x2A: GTE::DPCT(&ctx, sf, lm); break;
+      case 0x2D: GTE::AVSZ3(&ctx, sf, lm); break;
+      case 0x2E: GTE::AVSZ4(&ctx, sf, lm); break;
+      case 0x30: GTE::RTPT(&ctx, sf, lm); break;
+      case 0x3D: GTE::GPF(&ctx, sf, lm); break;
+      case 0x3E: GTE::GPL(&ctx, sf, lm); break;
+      case 0x3F: GTE::NCCT(&ctx, sf, lm); break;
+      default: FAIL() << "case " << number << ": unknown command";
+      }
+    }
+    for (uint8_t r = 0; r < 32; ++r) {
+      EXPECT_EQ(GTE::readData(&ctx, r), expected[r])
+          << "case " << number << " op " << std::hex << op << std::dec << " data r" << int(r);
+      EXPECT_EQ(GTE::readControl(&ctx, r), expected[32 + r])
+          << "case " << number << " op " << std::hex << op << std::dec << " control r" << int(r);
+    }
+  }
+  EXPECT_EQ(cases, 213);
+}

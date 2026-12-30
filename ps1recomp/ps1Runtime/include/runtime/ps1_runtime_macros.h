@@ -143,11 +143,11 @@ inline void gte_write_data(ps1::CPUContext *ctx, uint8_t reg, uint32_t val) {
 }
 
 inline uint32_t gte_read_control(ps1::CPUContext *ctx, uint8_t reg) {
-  return ctx->cop2c[reg & 0x1F];
+  return ps1::GTE::readControl(ctx, reg);
 }
 
 inline void gte_write_control(ps1::CPUContext *ctx, uint8_t reg, uint32_t val) {
-  ctx->cop2c[reg & 0x1F] = val;
+  ps1::GTE::writeControl(ctx, reg, val);
 }
 
 // Control flow and System macros
