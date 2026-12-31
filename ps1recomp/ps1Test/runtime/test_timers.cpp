@@ -107,9 +107,9 @@ TEST(Timer, ResetOnTarget) {
   timers.writeRegister(0x1F801104, (1 << 3)); // reset on target
 
   timers.tick(15);
-  // Counter should have reset at 10, so now at 5
+  // 10 at cycle 10, 0 at 11 and 12 (psx-spx "Reset and Wrap"), so now at 3
   uint16_t val = timers.readRegister(0x1F801100);
-  EXPECT_EQ(val, 5);
+  EXPECT_EQ(val, 3);
 }
 
 // VBlank IRQ Test
@@ -129,7 +129,8 @@ TEST(Timer, BulkTickMatchesSingleCycleTicks) {
   auto rnd = [&seed]() { return seed = seed * 1664525u + 1013904223u; };
   for (int trial = 0; trial < 400; ++trial) {
     Timer bulk, step;
-    const uint16_t mode = static_cast<uint16_t>(rnd() & 0x78); // bits 3..6
+    const uint16_t mode = static_cast<uint16_t>(rnd() & 0xF8); // bits 3..7
+    const bool systemClock = trial % 3 != 0;
     const uint16_t target = static_cast<uint16_t>(trial % 5 == 0 ? 0 : rnd());
     const uint16_t start = static_cast<uint16_t>(rnd());
     for (Timer *t : {&bulk, &step}) {
@@ -141,8 +142,8 @@ TEST(Timer, BulkTickMatchesSingleCycleTicks) {
       const uint32_t n = rnd() % 200000;
       bool firedStep = false;
       for (uint32_t i = 0; i < n; ++i)
-        firedStep |= step.tick(1);
-      ASSERT_EQ(bulk.tick(n), firedStep) << "trial " << trial << " chunk " << chunk;
+        firedStep |= step.tick(1, systemClock);
+      ASSERT_EQ(bulk.tick(n, systemClock), firedStep) << "trial " << trial << " chunk " << chunk;
       ASSERT_EQ(bulk.readCounter(), step.readCounter()) << "trial " << trial;
       ASSERT_EQ(bulk.readMode(), step.readMode()) << "trial " << trial;
     }
@@ -317,7 +318,7 @@ TEST(Timer, OneShotIrqFiresOnlyOnceUntilTheModeIsRewritten) {
   timers.writeRegister(modeReg(0), kIrqOnTarget | kResetOnTarget);
 
   const uint32_t first = timers.tick(10);
-  const uint32_t second = timers.tick(10);
+  const uint32_t second = timers.tick(12);
 
   EXPECT_EQ(first, static_cast<uint32_t>(IRQ_TMR0));
   EXPECT_EQ(second, 0u);
@@ -329,7 +330,7 @@ TEST(Timer, RepeatIrqFiresOnEveryTargetHit) {
   timers.writeRegister(modeReg(0), kIrqOnTarget | kResetOnTarget | kIrqRepeat);
 
   timers.tick(10);
-  const uint32_t second = timers.tick(10);
+  const uint32_t second = timers.tick(12); // the period is target + 2
 
   EXPECT_EQ(second, static_cast<uint32_t>(IRQ_TMR0));
 }
@@ -353,6 +354,163 @@ TEST(Timer, OverflowIrqWithRepeatFiresOnEveryWrap) {
   const uint32_t second = timers.tick(0x10000);
 
   EXPECT_EQ(second, static_cast<uint32_t>(IRQ_TMR0));
+}
+
+// Console results: ps1-tests timers/psx.log and timer-dump/psx.log (MIT)
+
+TEST(TimerConsole, SystemClockCounterSpendsTwoCyclesAtZeroAfterTheTarget) {
+  // timers/psx.log, target 10, 10,000 reads: 0 twice as often as 1..10, never
+  // 11, target flag set and FFFFh flag clear.
+  Timers timers;
+  timers.writeRegister(targetReg(2), 10);
+  timers.writeRegister(modeReg(2), kResetOnTarget);
+  int seen[12] = {};
+
+  for (int i = 0; i < 12 * 100; ++i) {
+    timers.tick(1);
+    const uint16_t v = timers.readRegister(counterReg(2));
+    ASSERT_LE(v, 10);
+    ++seen[v];
+  }
+
+  EXPECT_EQ(seen[0], 200);
+  for (int v = 1; v <= 10; ++v)
+    EXPECT_EQ(seen[v], 100) << v;
+  EXPECT_EQ(timers.readRegister(modeReg(2)) & (3u << 11), 1u << 11);
+}
+
+TEST(TimerConsole, ResettingAtTheTargetRaisesNoOverflowIrq) {
+  Timers timers;
+  timers.writeRegister(targetReg(2), 10);
+  timers.writeRegister(modeReg(2), kResetOnTarget | kIrqOnOverflow);
+
+  EXPECT_EQ(timers.tick(1000), 0u);
+}
+
+TEST(TimerConsole, SlowClockCounterRepeatsEveryTargetPulses) {
+  // timer-dump/psx.log: with the clock pin driven by hand and target 4, the
+  // counter shows 4 briefly and is 0 again before the next pulse.
+  Timers timers;
+  timers.writeRegister(targetReg(0), 4);
+  timers.writeRegister(modeReg(0), kResetOnTarget | kSourceAlt);
+
+  for (uint16_t want : {1, 2, 3, 0, 1, 2, 3, 0}) {
+    timers.tick(8, false, true);
+    EXPECT_EQ(timers.readRegister(counterReg(0)), want);
+  }
+}
+
+TEST(TimerConsole, ModeRegisterThroughTwoTargetHits) {
+  // timer-dump/psx.log: mode as written, after the first hit, after reading
+  // it again, and after the second hit.
+  struct Case {
+    uint16_t written, idle, hit1, after1, hit2, after2;
+    bool irq1, irq2;
+  };
+  constexpr Case cases[] = {
+      {0x118, 0x518, 0xD18, 0x518, 0xD18, 0x518, true, false}, // pulse, once
+      {0x198, 0x598, 0x998, 0x198, 0x998, 0x198, true, false}, // toggle, once
+      {0x158, 0x558, 0xD58, 0x558, 0xD58, 0x558, true, true},  // pulse, repeat
+      {0x1D8, 0x5D8, 0x9D8, 0x1D8, 0xDD8, 0x5D8, true, false}, // toggle, repeat
+  };
+  for (const Case &c : cases) {
+    SCOPED_TRACE(c.written);
+    Timers timers;
+    auto pulses = [&timers](int n) {
+      uint32_t irq = 0;
+      for (int i = 0; i < n; ++i)
+        irq |= timers.tick(8, false, true);
+      return irq != 0;
+    };
+    timers.writeRegister(targetReg(0), 5);
+    timers.writeRegister(modeReg(0), c.written);
+    EXPECT_EQ(timers.readRegister(modeReg(0)), c.idle);
+    EXPECT_EQ(pulses(5), c.irq1);
+    EXPECT_EQ(timers.readRegister(modeReg(0)), c.hit1);
+    EXPECT_EQ(timers.readRegister(modeReg(0)), c.after1);
+    EXPECT_EQ(pulses(5), c.irq2);
+    EXPECT_EQ(timers.readRegister(modeReg(0)), c.hit2);
+    EXPECT_EQ(timers.readRegister(modeReg(0)), c.after2);
+  }
+}
+
+TEST(TimerConsole, ReadOnlyModeBitsIgnoreWrites) {
+  // psx-spx: bit 10 is 1 after any write, 11-12 are status, 13-15 are zero.
+  Timers timers;
+
+  timers.writeRegister(modeReg(0), 0xFFFF);
+
+  EXPECT_EQ(timers.readRegister(modeReg(0)), 0x7FF);
+}
+
+TEST(TimerConsole, OverflowFlagComesAtFfff) {
+  // psx-spx: "Reached FFFFh Value".
+  Timers timers;
+  timers.writeRegister(counterReg(0), 0xFFFD);
+  timers.tick(1);
+  EXPECT_EQ(timers.readRegister(modeReg(0)) & (1u << 12), 0u);
+  timers.tick(1);
+  EXPECT_NE(timers.readRegister(modeReg(0)) & (1u << 12), 0u);
+}
+
+TEST(TimerConsole, Timer2SyncModes) {
+  // timers/psx.log: 0 and 3 stop the counter, 1 and 2 leave it running.
+  for (uint16_t sync = 0; sync < 4; ++sync) {
+    Timers timers;
+    timers.writeRegister(modeReg(2), static_cast<uint16_t>((sync << 1) | 1));
+    timers.tick(123);
+    EXPECT_EQ(timers.readRegister(counterReg(2)), sync == 1 || sync == 2 ? 123 : 0)
+        << "sync mode " << sync;
+  }
+}
+
+TEST(TimerConsole, DivideByEightKeepsTheRemainder) {
+  // timers/psx.log: a delay of about 5,011 cycles reads 626 or 627.
+  Timers timers;
+  timers.writeRegister(modeReg(2), kSourceDiv8);
+
+  for (int i = 0; i < 5011; ++i)
+    timers.tick(1);
+
+  EXPECT_EQ(timers.readRegister(counterReg(2)), 626);
+}
+
+TEST(TimerConsole, HblanksPerSystemClock) {
+  // timers/psx.log: a delay of about 5,011 CPU cycles spans 2 or 3 hblanks,
+  // 23 in ten runs. 3,413 per line (the GPU's own clock) would give 15.
+  const uint32_t perLine = cpuCyclesPerLine(33868800 / 60, 263);
+
+  EXPECT_NEAR(10 * 5011.0 / perLine, 23.0, 1.0);
+}
+
+TEST(TimerConsole, EndFrameUpdatesTheLineLength) {
+  Timers timers;
+  uint32_t line = 0;
+  timers.setLineClock([&line] { return line; }, 100);
+  timers.endFrame(1, 200);
+  timers.writeRegister(modeReg(0), 0);
+
+  line = 1;
+
+  EXPECT_EQ(timers.readRegister(counterReg(0)), 200);
+}
+
+TEST(TimerState, LoadingDropsLeftoversFromBeforeTheLoad) {
+  Timers saved;
+  saved.writeRegister(targetReg(0), 5);
+  saved.writeRegister(modeReg(0), kIrqOnTarget | kIrqRepeat);
+  saved.tick(5);
+  state::Writer w;
+  saved.saveState(w);
+  const auto bytes = w.data();
+
+  Timers timers;
+  timers.writeRegister(counterReg(0), 1); // written, not yet compared
+  state::Reader r(bytes.data(), bytes.size());
+  timers.loadState(r);
+
+  EXPECT_EQ(timers.tick(1), 0u) << "the hit was already reported";
+  EXPECT_EQ(timers.readRegister(counterReg(0)), 6);
 }
 
 TEST(InterruptController, MaskKeepsOnlyTheElevenSources) {

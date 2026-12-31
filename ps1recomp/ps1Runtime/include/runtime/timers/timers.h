@@ -78,12 +78,17 @@ public:
   void writeMode(uint16_t val);
   void writeTarget(uint16_t val);
 
-  // Tick by N clock cycles (source-dependent)
-  bool tick(uint32_t cycles); // returns true if IRQ fired
+  // Tick by N pulses of the timer's clock; systemClock says that a pulse is one
+  // CPU cycle (not a dotclock, an hblank or 8 cycles). Returns true if IRQ fired.
+  bool tick(uint32_t cycles, bool systemClock = true);
 
   // Configuration
   void setTimerIndex(uint8_t idx) { timerIndex_ = idx; }
   uint8_t clockSource() const { return (mode_ >> 8) & 3; } // mode bits 8-9
+  // Timer 2 only: with sync on, modes 0 and 3 stop the counter for good.
+  bool stoppedBySync() const {
+    return syncEnable() && (syncMode() == 0 || syncMode() == 3);
+  }
 
   /// Visits the counter state (used by Timers::saveState/loadState).
   template <class Ar> void stateIo(Ar &a) {
@@ -94,8 +99,21 @@ public:
     a.io(reachedOverflow_);
     a.io(irqFired_);
   }
+  /// After a load. States saved before 2026-12-31 kept mode bits 10-15 as the
+  /// game wrote them; INTF_REQUESTED is only ever set after a toggle-mode IRQ.
+  void stateLoaded() {
+    mode_ &= 0x3FF | (irqFired_ && irqToggle() ? INTF_REQUESTED : 0);
+    written_ = false;
+    holdZero_ = false;
+  }
 
 private:
+  // Mode bit 10 as kept in mode_: 1 = interrupt requested (reads inverted).
+  static constexpr uint16_t INTF_REQUESTED = 1 << 10;
+
+  bool requestIrq();   // returns true if the CPU gets an interrupt
+  bool checkReached(); // target / FFFFh flags and their IRQ
+
   uint8_t timerIndex_ = 0; // 0, 1, or 2
   uint16_t counter_ = 0;
   uint16_t target_ = 0;
@@ -104,6 +122,9 @@ private:
   bool reachedTarget_ = false;
   bool reachedOverflow_ = false;
   bool irqFired_ = false;
+  // Not in save states: at most one clock pulse of difference.
+  bool written_ = false;  // counter written, not yet compared
+  bool holdZero_ = false; // second cycle at 0 after a target reset
 
   // Mode register bits
   bool syncEnable() const { return mode_ & (1 << 0); }
@@ -116,6 +137,13 @@ private:
 };
 
 // Timers Manager
+
+/// CPU cycles in one scanline, for a frame of `frameCycles` CPU cycles. (The
+/// 3413/3406 "cycles per scanline" of psx-spx are GPU video clocks, which run
+/// about 11/7 as fast as the CPU's.)
+constexpr uint32_t cpuCyclesPerLine(uint32_t frameCycles, uint32_t lines) {
+  return frameCycles / lines;
+}
 
 class Timers {
 public:
@@ -157,6 +185,9 @@ public:
   void loadState(state::Reader &r) {
     r.begin("TMRS");
     stateIo(r);
+    prescaler_ = 0;
+    for (Timer &t : timers_)
+      t.stateLoaded();
     r.end();
   }
 
@@ -175,6 +206,7 @@ private:
   std::function<uint32_t()> lineClock_;
   uint32_t cyclesPerLine_ = 0;
   uint32_t linesDone_ = 0;  // lines of the current frame already ticked
+  uint32_t prescaler_ = 0;  // timer 2's divide-by-8 remainder (not saved)
   uint32_t pendingIrq_ = 0; // IRQ bits from catch-up ticks, raised at endFrame
 };
 
