@@ -138,6 +138,11 @@ enum OpFn : uint8_t {
   op_gte_GPL,
   op_gte_NCCT,
   op_gte_MVMVA,
+  op_mfc0_delayed,
+  op_mfc2_delayed,
+  op_cfc2_delayed,
+  op_lwl_delayed,
+  op_lwr_delayed,
   op_commit,
   op_lwl,
   op_lwr,
@@ -248,7 +253,7 @@ struct Interpreter::Impl {
   // Latches between an op and its block's terminator (saved across nested calls).
   bool taken = false;
   uint32_t jtarget = 0;
-  uint32_t ldVal = 0;
+  uint32_t ldVal[2] = {}; // two: a delayed load may follow another
   uint32_t retPc = kReturnSentinel; // where the innermost call() returns to
 
   // Block cache.
@@ -341,15 +346,16 @@ struct Interpreter::Impl {
     struct Frame {
       Impl &I;
       bool taken;
-      uint32_t jtarget, ldVal, retPc;
+      uint32_t jtarget, ldVal[2], retPc;
       ~Frame() {
         I.taken = taken;
         I.jtarget = jtarget;
-        I.ldVal = ldVal;
+        I.ldVal[0] = ldVal[0];
+        I.ldVal[1] = ldVal[1];
         I.retPc = retPc;
         --I.depth;
       }
-    } frame{*this, taken, jtarget, ldVal, retPc};
+    } frame{*this, taken, jtarget, {ldVal[0], ldVal[1]}, retPc};
     ZoneGuard zone(kZGuest);
     ++depth;
     const uint32_t ra = r[31];
@@ -490,9 +496,11 @@ struct Interpreter::Impl {
   // log covers the word (then Memory: I/O,
   // watchpoints, logs). Either way a store into cached code drops the blocks
   // it hits; the page test is one byte load on the fast path.
-  template <typename T> void store(uint32_t a, T v) {
+  // `reg` is the whole register: I/O sees all of it (Memory::write8).
+  template <typename T> void store(uint32_t a, uint32_t reg) {
     const uint32_t p = ramIndexFast(a);
     if (p <= kRamSize - sizeof(T) && !mem->ramStoreObserved(p)) [[likely]] {
+      const T v = static_cast<T>(reg);
       std::memcpy(ram + p, &v, sizeof(T));
       std::atomic_thread_fence(std::memory_order_release); // as Memory::write*
       if ((pageHasCode[p >> kPageShift] | pageHasCode[(p + sizeof(T) - 1) >> kPageShift]))
@@ -500,31 +508,32 @@ struct Interpreter::Impl {
         invalidateRange(p, sizeof(T));
       return;
     }
-    storeSlow(a, v);
+    storeSlow<T>(a, reg);
   }
-  template <typename T> [[gnu::noinline]] void storeSlow(uint32_t a, T v) {
+  template <typename T> [[gnu::noinline]] void storeSlow(uint32_t a, uint32_t reg) {
     const uint32_t p = ramIndex(a);
     const uint32_t sp = p - Memory::SCRATCHPAD_BASE;
     if (sp <= Memory::SCRATCHPAD_SIZE - sizeof(T)) {
+      const T v = static_cast<T>(reg);
       std::memcpy(scratch + sp, &v, sizeof(T));
       return;
     }
     {
       ZoneGuard z(kZIo);
       if constexpr (sizeof(T) == 4)
-        mem->write32(a, v);
+        mem->write32(a, reg);
       else if constexpr (sizeof(T) == 2)
-        mem->write16(a, v);
+        mem->write16(a, reg);
       else
-        mem->write8(a, v);
+        mem->write8(a, reg);
     }
     if (p < kRamSize && (pageHasCode[p >> kPageShift] ||
                          pageHasCode[std::min(kRamSize - 1, p + uint32_t(sizeof(T)) - 1) >> kPageShift]))
       invalidateRange(p, sizeof(T));
   }
   void wr32(uint32_t a, uint32_t v) { store<uint32_t>(a, v); }
-  void wr16(uint32_t a, uint16_t v) { store<uint16_t>(a, v); }
-  void wr8(uint32_t a, uint8_t v) { store<uint8_t>(a, v); }
+  void wr16(uint32_t a, uint32_t v) { store<uint16_t>(a, v); }
+  void wr8(uint32_t a, uint32_t v) { store<uint8_t>(a, v); }
 
   // ---- decode -------------------------------------------------------------
 
@@ -613,11 +622,28 @@ H(h_break) {
   I.ctx->pc = o.pc;
   throw ps1::CpuException(ps1::ExceptionCause::Bp);
 }
-H(h_mfc0) { r[o.rt] = I.ctx->cop0[o.rd & 15]; }
-H(h_mtc0) { I.ctx->cop0[o.rd & 15] = r[o.rt]; }
+// psx-spx "COP0 Register Summary": PRID is 2; it, EPC, BadVaddr, TAR and all of
+// CAUSE but bits 8-9 are read-only.
+inline uint32_t readCop0(const Impl &I, uint32_t reg) {
+  return reg == COP0_PRID ? 2u : I.ctx->cop0[reg];
+}
+H(h_mfc0) { r[o.rt] = readCop0(I, o.rd & 15); }
+H(h_mfc0_delayed) { (void)r, I.ldVal[o.sa] = readCop0(I, o.rd & 15); }
+H(h_mtc0) {
+  uint32_t &reg = I.ctx->cop0[o.rd & 15];
+  switch (o.rd & 15) {
+  case COP0_CAUSE: reg = (reg & ~0x300u) | (r[o.rt] & 0x300u); break;
+  case COP0_EPC:
+  case COP0_BADVADDR:
+  case COP0_JUMPDEST: break;
+  default: reg = r[o.rt]; break;
+  }
+}
 
 // ---- GTE --------------------------------------------------------------------
 H(h_mfc2) { r[o.rt] = ps1::GTE::readData(I.ctx, o.rd); }
+H(h_mfc2_delayed) { (void)r, I.ldVal[o.sa] = ps1::GTE::readData(I.ctx, o.rd); }
+H(h_cfc2_delayed) { (void)r, I.ldVal[o.sa] = ps1::GTE::readControl(I.ctx, o.rd); }
 H(h_mfc2_r0) { (void)ps1::GTE::readData(I.ctx, o.rd); }
 H(h_cfc2) { r[o.rt] = ps1::GTE::readControl(I.ctx, o.rd); }
 H(h_mtc2) { ps1::GTE::writeData(I.ctx, o.rd, r[o.rt]); }
@@ -666,35 +692,41 @@ template <int K> inline uint32_t doLoad(Impl &I, uint32_t a) {
 }
 template <int K> H(h_load) { r[o.rt] = doLoad<K>(I, r[o.rs] + o.imm); }
 // Load delay: the next instruction reads the old register; h_commit writes it.
-template <int K> H(h_load_delayed) { I.ldVal = doLoad<K>(I, r[o.rs] + o.imm); }
+template <int K> H(h_load_delayed) { I.ldVal[o.sa] = doLoad<K>(I, r[o.rs] + o.imm); }
 // Load to $zero, or one the next instruction overwrites: the read only.
 template <int K> H(h_load_discard) { (void)doLoad<K>(I, r[o.rs] + o.imm); }
-H(h_commit) { r[o.rt] = I.ldVal; }
+H(h_commit) { r[o.rt] = I.ldVal[o.sa]; }
 
-H(h_lwl) {
+// What they merge into: the register, or (rd = latch + 1, set by compile()) the
+// value of a load that hasn't landed yet.
+inline uint32_t doLwl(Impl &I, const uint32_t *r, const Op &o) {
   const uint32_t addr = r[o.rs] + o.imm;
   const uint32_t word = I.rd32(addr & ~3u);
-  const uint32_t rt = r[o.rt];
+  const uint32_t rt = o.rd ? I.ldVal[o.rd - 1] : r[o.rt];
   switch (addr & 3u) {
-  case 0: r[o.rt] = (rt & 0x00FFFFFFu) | (word << 24); break;
-  case 1: r[o.rt] = (rt & 0x0000FFFFu) | (word << 16); break;
-  case 2: r[o.rt] = (rt & 0x000000FFu) | (word << 8); break;
-  default: r[o.rt] = word; break;
+  case 0: return (rt & 0x00FFFFFFu) | (word << 24);
+  case 1: return (rt & 0x0000FFFFu) | (word << 16);
+  case 2: return (rt & 0x000000FFu) | (word << 8);
+  default: return word;
   }
 }
-H(h_lwr) {
+inline uint32_t doLwr(Impl &I, const uint32_t *r, const Op &o) {
   const uint32_t addr = r[o.rs] + o.imm;
   const uint32_t word = I.rd32(addr & ~3u);
-  const uint32_t rt = r[o.rt];
+  const uint32_t rt = o.rd ? I.ldVal[o.rd - 1] : r[o.rt];
   switch (addr & 3u) {
-  case 0: r[o.rt] = word; break;
-  case 1: r[o.rt] = (rt & 0xFF000000u) | (word >> 8); break;
-  case 2: r[o.rt] = (rt & 0xFFFF0000u) | (word >> 16); break;
-  default: r[o.rt] = (rt & 0xFFFFFF00u) | (word >> 24); break;
+  case 0: return word;
+  case 1: return (rt & 0xFF000000u) | (word >> 8);
+  case 2: return (rt & 0xFFFF0000u) | (word >> 16);
+  default: return (rt & 0xFFFFFF00u) | (word >> 24);
   }
 }
-H(h_sb) { I.wr8(r[o.rs] + o.imm, static_cast<uint8_t>(r[o.rt])); }
-H(h_sh) { I.wr16(r[o.rs] + o.imm, static_cast<uint16_t>(r[o.rt])); }
+H(h_lwl) { r[o.rt] = doLwl(I, r, o); }
+H(h_lwr) { r[o.rt] = doLwr(I, r, o); }
+H(h_lwl_delayed) { I.ldVal[o.sa] = doLwl(I, r, o); }
+H(h_lwr_delayed) { I.ldVal[o.sa] = doLwr(I, r, o); }
+H(h_sb) { I.wr8(r[o.rs] + o.imm, r[o.rt]); }
+H(h_sh) { I.wr16(r[o.rs] + o.imm, r[o.rt]); }
 H(h_sw) { I.wr32(r[o.rs] + o.imm, r[o.rt]); }
 H(h_swl) {
   const uint32_t addr = r[o.rs] + o.imm, aligned = addr & ~3u;
@@ -829,6 +861,11 @@ void execBlock(Impl &I, uint32_t *r, const Op *op, uint32_t n) {
     case op_gte_GPL: h_gte_GPL(I, r, o); break;
     case op_gte_NCCT: h_gte_NCCT(I, r, o); break;
     case op_gte_MVMVA: h_gte_MVMVA(I, r, o); break;
+    case op_mfc0_delayed: h_mfc0_delayed(I, r, o); break;
+    case op_mfc2_delayed: h_mfc2_delayed(I, r, o); break;
+    case op_cfc2_delayed: h_cfc2_delayed(I, r, o); break;
+    case op_lwl_delayed: h_lwl_delayed(I, r, o); break;
+    case op_lwr_delayed: h_lwr_delayed(I, r, o); break;
     case op_commit: h_commit(I, r, o); break;
     case op_lwl: h_lwl(I, r, o); break;
     case op_lwr: h_lwr(I, r, o); break;
@@ -881,7 +918,6 @@ void execOps(Impl &I, uint32_t *r, const Op *op, uint32_t n) { execBlock(I, r, o
 struct Info {
   uint32_t reads = 0; // GPR mask
   int writes = -1;    // GPR written, or -1
-  int load = -1;      // LoadKind for a plain load (lb/lbu/lh/lhu/lw), else -1
   bool lwlr = false;
   bool branch = false; // conditional branch (has a delay slot)
   bool jump = false;   // j / jal / jr / jalr (has a delay slot)
@@ -1088,14 +1124,12 @@ void decode(uint32_t pc, uint32_t w, Op &op, Info &in) {
     op.imm = simm;
     in.reads = bit(rs);
     const int k = opc == 0x20 ? kLB : opc == 0x21 ? kLH : opc == 0x23 ? kLW : opc == 0x24 ? kLBU : kLHU;
-    in.load = k;
     static constexpr OpFn plain[] = {op_load<kLB>, op_load<kLBU>, op_load<kLH>, op_load<kLHU>, op_load<kLW>};
     static constexpr OpFn discard[] = {op_load_discard<kLB>, op_load_discard<kLBU>,
                                        op_load_discard<kLH>, op_load_discard<kLHU>,
                                        op_load_discard<kLW>};
     if (rt == 0) {
       op.fn = discard[k];
-      in.load = -1;
       return;
     }
     in.writes = static_cast<int>(rt);
@@ -1106,6 +1140,7 @@ void decode(uint32_t pc, uint32_t w, Op &op, Info &in) {
     op.imm = simm;
     in.reads = bit(rs) | bit(rt);
     in.lwlr = true;
+    op.rd = 0;
     if (rt == 0) {
       op.fn = op_load_discard<kLW>;
       return;
@@ -1124,15 +1159,20 @@ void decode(uint32_t pc, uint32_t w, Op &op, Info &in) {
   }
 }
 
-OpFn delayedLoad(int k) {
-  static constexpr OpFn f[] = {op_load_delayed<kLB>, op_load_delayed<kLBU>, op_load_delayed<kLH>,
-                               op_load_delayed<kLHU>, op_load_delayed<kLW>};
-  return f[k];
-}
-OpFn discardLoad(int k) {
-  static constexpr OpFn f[] = {op_load_discard<kLB>, op_load_discard<kLBU>, op_load_discard<kLH>,
-                               op_load_discard<kLHU>, op_load_discard<kLW>};
-  return f[k];
+// The form of a load that keeps its value for a later op_commit; op_none for
+// anything else.
+OpFn delayedLoad(OpFn f) {
+  switch (f) {
+  case op_mfc0: return op_mfc0_delayed;
+  case op_mfc2: return op_mfc2_delayed;
+  case op_cfc2: return op_cfc2_delayed;
+  case op_lwl: return op_lwl_delayed;
+  case op_lwr: return op_lwr_delayed;
+  default:
+    if (f >= op_load_base && f < op_load_base + 5)
+      return static_cast<OpFn>(op_load_delayed_base + (f - op_load_base));
+    return op_none;
+  }
 }
 
 void warnOnce(uint32_t pc, const char *what, uint32_t w) {
@@ -1270,37 +1310,39 @@ Block *Interpreter::Impl::compile(uint32_t pc) {
       break;
   }
 
-  // Load delay: a load whose very next instruction reads the loaded
-  // register gives that instruction the old value (lwl/lwr merge instead).
+  // Load delay: when the instruction right after a load (from memory or a
+  // coprocessor) reads the loaded register, it gets the old value.
   // Only inside the block, which is where compiled code would ever do it.
   std::vector<Op> ops;
   ops.reserve(d.size() + 2);
+  int due = -1; // register the previous load writes after this instruction
+  uint8_t latch = 0;
   for (size_t i = 0; i < d.size(); ++i) {
     Dec &x = d[i];
-    int commitReg = -1;
-    if (x.in.load >= 0 && i + 1 < d.size()) {
+    const int prevDue = due;
+    const uint8_t prevLatch = latch;
+    due = -1;
+    const OpFn delayed = delayedLoad(x.op.fn);
+    if (delayed != op_none && i + 1 < d.size()) {
       const Info &nx = d[i + 1].in;
       const uint32_t rt = x.op.rt;
       // LWL/LWR merging into the loaded register see the new value (the
       // hardware forwards it); as a base register it is still the old one.
       const bool merge = nx.lwlr && d[i + 1].op.rt == rt && d[i + 1].op.rs != rt;
       if ((nx.reads & (1u << rt)) && !merge) {
-        if (nx.writes == static_cast<int>(rt)) {
-          x.op.fn = discardLoad(x.in.load); // the next write wins
-        } else {
-          x.op.fn = delayedLoad(x.in.load);
-          commitReg = static_cast<int>(rt);
-        }
+        x.op.fn = delayed;
+        latch ^= 1; // the previous load's value may still be waiting
+        x.op.sa = latch;
+        if (nx.writes != static_cast<int>(rt)) // else the next write wins
+          due = static_cast<int>(rt);
+        else if (nx.lwlr) // lwl v0,3(v0); lwr v0,0(v0): old base, new value
+          d[i + 1].op.rd = static_cast<uint8_t>(latch + 1);
       }
     }
     if (x.op.fn != op_none)
       ops.push_back(x.op);
-    if (commitReg >= 0) {
-      ++i;
-      if (d[i].op.fn != op_none)
-        ops.push_back(d[i].op);
-      ops.push_back(Op{op_commit, 0, d[i].op.pc, 0, static_cast<uint8_t>(commitReg), 0, 0});
-    }
+    if (prevDue >= 0)
+      ops.push_back(Op{op_commit, 0, x.op.pc, 0, static_cast<uint8_t>(prevDue), 0, prevLatch});
   }
 
   const size_t wordsBytes = verify ? words.size() * 4 : 0;
@@ -1613,7 +1655,7 @@ void Interpreter::resume(recomp_context *ctx, uint32_t pc, uint8_t via) {
   ++I.depth;
   I.taken = false;
   I.jtarget = 0;
-  I.ldVal = 0;
+  I.ldVal[0] = I.ldVal[1] = 0;
   I.retPc = kReturnSentinel;
   I.yieldDepth = 0;
   I.run(pc, via <= static_cast<uint8_t>(Via::BranchBack) ? static_cast<Via>(via) : Via::Jump);

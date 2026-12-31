@@ -453,6 +453,10 @@ uint32_t InputController::readRegister(uint32_t addr) const {
     return joyData_;
   case 0x04:
     return joyStat_;
+  case 0x08: // two 16-bit registers in one word
+    return joyMode_ | (static_cast<uint32_t>(joyCtrl_) << 16);
+  case 0x0C:
+    return static_cast<uint32_t>(joyBaud_) << 16;
   }
   return 0;
 }
@@ -463,19 +467,20 @@ void InputController::writeRegister16(uint32_t addr, uint16_t val) {
     fmt::print("[SIO] W16 +{:X} = {:04X}\n", offset, val);
   switch (offset) {
   case 0x08:
-    joyMode_ = val;
+    joyMode_ = val & 0x013F; // the bits there are (psx-spx SIO#_MODE)
     break;
   case 0x0A:
-    joyCtrl_ = val;
+    joyCtrl_ = val & ~0x0050; // acknowledge and reset read back 0
     if (val & (1 << 4)) { // Acknowledge
       irqPending_ = false;
     }
     if (val & (1 << 6)) { // Reset
       sioState_ = SioState::Idle;
       joyStat_ = 0x05;
+      joyCtrl_ = 0; // cleared too (ps1-tests cpu/io-access-bitwidth)
     }
     // Select port (bit 13)
-    selectedPort_ = (val >> 13) & 1;
+    selectedPort_ = (joyCtrl_ >> 13) & 1;
     break;
   case 0x0E:
     joyBaud_ = val;
@@ -486,6 +491,8 @@ void InputController::writeRegister16(uint32_t addr, uint16_t val) {
 uint16_t InputController::readRegister16(uint32_t addr) const {
   uint32_t offset = addr - 0x1F801040;
   switch (offset) {
+  case 0x00:
+    return joyData_ & 0xFF;
   case 0x08:
     return joyMode_;
   case 0x0A:
