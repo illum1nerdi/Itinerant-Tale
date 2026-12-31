@@ -119,6 +119,93 @@ TEST_F(GpuCommandTest, GP1DMADirectionUpdatesGPUSTAT) {
   uint32_t newStat = gpu.readGPUSTAT();
   EXPECT_EQ((newStat >> 29) & 3, 2);
 
-  // Ensure rest of struct is unchanged
-  EXPECT_EQ(newStat & ~(3 << 29), initialStat & ~(3 << 29));
+  // The request bit (25) follows the direction; the rest is unchanged
+  EXPECT_NE(newStat & (1u << 25), 0u);
+  const uint32_t rest = ~(3u << 29 | 1u << 25);
+  EXPECT_EQ(newStat & rest, initialStat & rest);
+}
+
+namespace {
+// The bits of GPUSTAT that GP0(E1h) sets, as ps1-tests' gpu/gp0-e1 masks them.
+uint32_t drawModeBits(const GPU &gpu) { return gpu.readGPUSTAT() & 0x87FF; }
+
+void texturedQuad(GPU &gpu, uint32_t tpage) {
+  for (uint32_t w : {0x2C808080u, 0x00000000u, 0x00000000u, 0x00200000u, tpage << 16 | 0x00FFu,
+                     0x00000020u, 0x0000FF00u, 0x00200020u, 0x0000FFFFu})
+    gpu.writeGP0(w);
+}
+} // namespace
+
+// The console results of ps1-tests' gpu/gp0-e1, in its order.
+TEST_F(GpuCommandTest, ConsoleDrawModeInGpustat) {
+  gpu.writeGP1(0x09000000);
+  gpu.writeGP0(0xE1000000);
+  EXPECT_EQ(drawModeBits(gpu), 0x0000u);
+  gpu.writeGP0(0xE1000FFF);
+  EXPECT_EQ(drawModeBits(gpu), 0x07FFu) << "bit 11 not allowed";
+  gpu.writeGP1(0x09000001);
+  gpu.writeGP0(0xE1000FFF);
+  EXPECT_EQ(drawModeBits(gpu), 0x87FFu);
+
+  gpu.writeGP1(0x09000000);
+  gpu.writeGP0(0xE1000000);
+  texturedQuad(gpu, 0xFFFF);
+  EXPECT_EQ(drawModeBits(gpu), 0x01FFu) << "a polygon leaves bits 9 and 10";
+  gpu.writeGP1(0x09000001);
+  gpu.writeGP0(0xE1000000);
+  texturedQuad(gpu, 0xFFFF);
+  EXPECT_EQ(drawModeBits(gpu), 0x81FFu);
+  gpu.writeGP0(0xE1000FFF);
+  texturedQuad(gpu, 0x0000);
+  EXPECT_EQ(drawModeBits(gpu), 0x0600u);
+
+  gpu.writeGP0(0xE1000800);
+  gpu.writeGP1(0x09000000);
+  EXPECT_EQ(drawModeBits(gpu), 0x8000u) << "kept until the next GP0(E1h)";
+  gpu.writeGP0(0xE1000800);
+  EXPECT_EQ(drawModeBits(gpu), 0x0000u);
+
+  gpu.writeGP1(0x09000001);
+  gpu.writeGP1(0x00000000);
+  EXPECT_EQ(drawModeBits(gpu), 0x0000u);
+  gpu.writeGP0(0xE1000800);
+  EXPECT_EQ(drawModeBits(gpu), 0x8000u) << "GP1(09h) outlives a reset (psx-spx)";
+}
+
+// ps1-tests' gpu/gpustat, while the GPU is idle; the read is psx-spx's.
+TEST_F(GpuCommandTest, ConsoleReadyAndDmaRequestBits) {
+  const auto bits = [&] { return gpu.readGPUSTAT() >> 25 & 0x3F; }; // bits 25-30
+  gpu.writeGP1(0x04000000);
+  EXPECT_EQ(bits(), 0b001010u);
+  gpu.writeGP1(0x04000001);
+  EXPECT_EQ(bits(), 0b011011u);
+  gpu.writeGP1(0x04000002);
+  EXPECT_EQ(bits(), 0b101011u);
+  gpu.writeGP1(0x04000003);
+  EXPECT_EQ(bits(), 0b111010u) << "nothing to read";
+  gpu.writeGP0(0xC0000000); // 4 x 1 pixels: two words
+  gpu.writeGP0(0);
+  gpu.writeGP0(1u << 16 | 4);
+  EXPECT_EQ(bits() & 0b000101u, 0b000101u);
+  gpu.readGPUREAD();
+  EXPECT_EQ(bits() & 0b000101u, 0b000101u);
+  gpu.readGPUREAD();
+  EXPECT_EQ(bits() & 0b000101u, 0u);
+}
+
+// GP1(10h) on a v2 GPU (psx-spx, "Read GPU internal register").
+TEST_F(GpuCommandTest, GpuInfoRegisters) {
+  gpu.writeGP0(0xE20ABCDE);
+  gpu.writeGP1(0x10000002);
+  EXPECT_EQ(gpu.readGPUREAD(), 0xABCDEu);
+  for (uint32_t i : {0x0u, 0x1u, 0x6u, 0x9u, 0xFu}) {
+    gpu.writeGP1(0x10000000 | i);
+    EXPECT_EQ(gpu.readGPUREAD(), 0xABCDEu) << "index " << i << " leaves the old value";
+  }
+  gpu.writeGP1(0x1F000007); // 11h-1Fh are the same command
+  EXPECT_EQ(gpu.readGPUREAD(), 2u);
+  gpu.writeGP1(0x10000008);
+  EXPECT_EQ(gpu.readGPUREAD(), 0u);
+  gpu.writeGP1(0x50000007); // and so is the block from 40h
+  EXPECT_EQ(gpu.readGPUREAD(), 2u);
 }

@@ -13,7 +13,7 @@ Not differences: deliberate enhancements (load turbo, fast forward, widescreen, 
 | GPU: lines, rectangles, clipping | `gpu/` | `gpu/lines`, `gpu/rectangles`, `gpu/clipping` pictures | 2026-12-31: rectangles and clipping matched already; lines fixed, now 0 pixels differ. |
 | GPU: textures, flips, CLUT cache, UV overflow | `gpu/` | `gpu/texture-flip`, `gpu/texture-overflow`, `gpu/clut-cache` pictures, textured half of `gpu/uv-interpolation` | 2026-12-31: overflow matched already; texture coordinates fixed, now 0 pixels of `gpu/uv-interpolation` differ. Left as they are: flips and the CLUT cache, see below. |
 | GPU: transparency, mask bit, VRAM copies | `gpu/` | `gpu/transparency`, `gpu/vram-to-vram-overlap` pictures, `gpu/mask-bit/psx.log`, psx-spx | 2026-12-31: blending and the mask bit matched already; overlapping copies fixed, now 0 pixels differ. Left as it is: fill rounding, see below. |
-| GPU: GPUSTAT and GP0(E1h) | `gpu/` | `gpu/gpustat/psx.log`, `gpu/gp0-e1/psx.log` | not checked |
+| GPU: GPUSTAT and GP0(E1h) | `gpu/` | `gpu/gpustat/psx.log`, `gpu/gp0-e1/psx.log`, psx-spx | 2026-12-31: draw mode, DMA request, read-ready bits and GP1(10h) fixed. Left as they are: four gaps, listed below. |
 | MDEC | `mdec/` | `mdec/*/vram*.png`, `step-by-step-log/psx.log` | not checked |
 | SPU: memory transfer, ADSR, reverb, noise | `spu/` | `spu/memory-transfer/psx.log`, psx-spx | not checked. Known: 1F801DA6h reads back the moving address; a console keeps the written one. |
 | CD-ROM responses and timing | `cdrom/` | `cdrom/*/psx.log`, psx-spx | not checked |
@@ -115,3 +115,19 @@ Known differences, not changed:
 
 - **Fill rounding:** a console starts a GP0(02h) fill at a multiple of 16 and rounds its width up to one (psx-spx). Ours fills exactly what was asked. Our ClearImage uses that command for every width, where PsyQ draws a rectangle for the odd ones, so ClearImage has to change first or it would clear too much.
 - **Copies across VRAM's edge:** no console recording says in which order an overlapping one goes.
+
+## GPU status register, 2026-12-31
+
+Fixed, each with a unit test (`ConsoleDrawModeInGpustat`, `ConsoleReadyAndDmaRequestBits`, `GpuInfoRegisters`):
+
+- **Draw mode:** bits 0-10 always read 0. They now show the last GP0(E1h), and a textured polygon's page changes bits 0-8 (all ten results of `gp0-e1`, with GP1(09h) and bit 15).
+- **DMA request (bit 25)** always read 0; it now follows the direction set with GP1(04h), as in `gpustat`'s idle readings.
+- **Ready to send (bit 27)** never came on during a VRAM read.
+- **GP1(10h):** the texture window read back wrong (each field 8 times too large), and unused indices cleared the last value instead of leaving it. 11h-1Fh and 40h-FFh mirror the lower commands (psx-spx).
+
+Known gaps, not changed:
+
+- **Busy (bits 26 and 28):** our GPU draws at once, so they always read ready, also between a command's words. A console clears them while it draws.
+- **Odd and even lines (bit 31):** in 240-line modes a console flips it every scanline; ours stays 0.
+- **GPU interrupt (bit 24, GP0(1Fh), GP1(02h))** isn't modelled. psx-spx knows of no game that needs it.
+- **GP1(00h)** keeps the display on and its area, because our BIOS stand-in doesn't set them again.
