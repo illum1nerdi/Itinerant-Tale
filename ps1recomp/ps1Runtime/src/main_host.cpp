@@ -1516,7 +1516,6 @@ static uint32_t readConfigU32(const toml::value &table, const char *section,
 // Constants
 static constexpr uint32_t CPU_CLOCK = 33868800;              // 33.8688 MHz
 static constexpr uint32_t CYCLES_PER_FRAME = CPU_CLOCK / 60; // ~564480
-static constexpr uint32_t CYCLES_PER_SCANLINE = 3413; // ~3413 cycles per hblank
 static constexpr uint32_t SCANLINES_PER_FRAME = 263;  // NTSC
 // A PAL disc at 50 Hz (Settings > Motion > PAL 50 Hz, [display] pal_50hz; off
 // by default, so PAL discs run at the NTSC 60 Hz). Only ever true on a PAL
@@ -1536,6 +1535,9 @@ static uint32_t cyclesPerFrame() {
 static int64_t frameUs() { return g_pal50.load(std::memory_order_relaxed) ? 20000 : 16667; }
 static uint32_t linesPerFrame() {
   return g_pal50.load(std::memory_order_relaxed) ? 314u : SCANLINES_PER_FRAME;
+}
+static uint32_t cyclesPerLine() {
+  return ps1::cpuCyclesPerLine(cyclesPerFrame(), linesPerFrame());
 }
 // Once a VBlank on the game thread: the PAL disc's rate, 50 Hz when the player
 // chose it or while the ending runs, else 60 Hz. At 60 Hz the "pal60" patches
@@ -6320,7 +6322,7 @@ int main(int argc, char *argv[]) {
           return static_cast<uint32_t>(
               std::clamp<int64_t>(us * linesPerFrame() / period, 0, linesPerFrame() - 1));
         },
-        CYCLES_PER_SCANLINE);
+        cyclesPerLine());
   }
 
   // Root counters armed through SetRCnt/StartRCnt in interrupt mode deliver
@@ -6752,7 +6754,7 @@ int main(int argc, char *argv[]) {
 
     // Finish the frame's scanlines (register reads may already have ticked
     // some: see the line clock below) and start the next frame's clock.
-    const uint32_t timerIrqs = timers.endFrame(linesPerFrame(), CYCLES_PER_SCANLINE);
+    const uint32_t timerIrqs = timers.endFrame(linesPerFrame(), cyclesPerLine());
     if (timerIrqs & ps1::IRQ_TMR0)
       irqCtrl.raiseInterrupt(ps1::IRQ_TMR0);
     if (timerIrqs & ps1::IRQ_TMR1)

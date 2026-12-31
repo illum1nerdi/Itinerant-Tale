@@ -4,6 +4,11 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 
 ---
 
+## 2026-12-31: Timers match the console (branch claude/project-thread-49h5ws)
+- **Fixed (hourly accuracy check):** system-clock timers ran 1.6 times too fast; resetting at the target raised a false overflow; toggle interrupts, mode bit 10, timer 2's stop modes and its divide-by-8 remainder. Details and gaps: `docs/notes/accuracy.md`.
+- **Evidence:** 10 new console-result unit tests (9 checked to fail on the old code); timer, memory, save-state, interrupt and PsyQ unit tests pass on Linux. The save-state format is unchanged.
+- **Not run:** the game itself (no disc in the cloud).
+
 ## 2026-12-31: DMA registers and SPU reads match the console (branch claude/project-thread-49h5ws)
 - **Fixed (hourly accuracy check):** OTC runs in every sync mode and keeps only its three writable CHCR bits; DMA from sound RAM and from VRAM returns data instead of zeros; MADR/BCR end values; linked lists stop at any address past 8 MB. Details and the differences left alone: `docs/notes/accuracy.md`.
 - **Evidence:** 10 new unit tests (8 checked to fail on the old code); the DMA, GPU, SPU, CD, MDEC, BIOS, PsyQ and save-state unit tests pass on Linux.

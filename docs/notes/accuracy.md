@@ -8,7 +8,7 @@ Not differences: deliberate enhancements (load turbo, fast forward, widescreen, 
 |---|---|---|---|
 | GTE commands and registers | `gte.cpp` | ps1-tests `gte/test-all` (1,150 cases) | 2026-12-30: 0 of 1,150 differ (820 did, plus register reads). |
 | DMA: OTC, DPCR, chopping, chain looping | `dma/`, `gpu/gpu.cpp` (processLinkedList) | `dma/*/psx.log`, psx-spx "DMA Channels" | 2026-12-31: registers, OTC and SPU reads fixed. Left as they are: four differences, listed below. |
-| Timers | `timers/` | `timers/psx.log`, `timer-dump/psx.log` | not checked |
+| Timers | `timers/` | `timers/psx.log`, `timer-dump/psx.log` | 2026-12-31: speed, reset, flags and interrupt modes fixed. Left as they are: three gaps, listed below. |
 | GPU: triangles, quads, fill rules, gouraud | `gpu/` | `gpu/triangle`, `gpu/quad` pictures | not checked |
 | GPU: lines, rectangles, clipping | `gpu/` | `gpu/lines`, `gpu/rectangles`, `gpu/clipping` pictures | not checked |
 | GPU: textures, flips, CLUT cache, UV overflow | `gpu/` | `gpu/texture-flip`, `gpu/texture-overflow`, `gpu/clut-cache` pictures | not checked |
@@ -54,3 +54,22 @@ Known differences, not changed, because only the game itself can show whether a 
 - **DICR:** psx-spx says a channel flag needs bit 23 as well as its own enable, that enables don't count towards bit 31, and that bits 0-6 choose interrupts per slice. The movie and CD code runs on these interrupts.
 - **Transfer time:** transfers take no guest time. `chopping` measured 2,200 to 82,000 cycles for 8 KB on a console.
 - **Endless lists:** a list that points at itself is stopped after 65,536 nodes and reported finished; a console stays busy.
+
+## Timers, 2026-12-31
+
+Fixed, each with a unit test (`TimerConsole` in `test_timers.cpp`):
+
+- **Speed on the system clock:** 1.6 times too fast. A scanline was counted as 3,413 CPU cycles, but that figure is in GPU video clocks; it is 2,146 at our 60 Hz. The hblank count, which the game's VSync waits on, was right.
+- **Reset at the target:** also raised the FFFFh flag and its interrupt. On the system clock the counter now spends two cycles at 0, so the period is target + 2 as measured.
+- **Mode register:** bit 10 (interrupt request) was missing, and bits 13-15 read back what was written.
+- **Toggle mode:** interrupts on every second hit in repeat mode, not every one.
+- **FFFFh flag:** set on reaching FFFFh, not one clock later.
+- **Timer 2:** sync modes 0 and 3 stop it, and its divide-by-8 no longer drops the remainder of each line.
+
+Vagrant Story's music tick doesn't use these counters (it is delivered by `rootCounterEvents` in `main_host.cpp`), so its tempo is unchanged.
+
+Known gaps, not changed; no use of them by the game is known:
+
+- **Timer 0's dot clock** never ticks.
+- **Hblank/vblank sync modes** of timers 0 and 1 are ignored. Mode 3 (wait for one blank, then run free) simply runs at once.
+- **Target 0**, and a target written while the counter already equals it: no console recording says what happens, so they are unmodelled.
