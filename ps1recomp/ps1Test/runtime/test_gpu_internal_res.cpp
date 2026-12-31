@@ -124,11 +124,28 @@ TEST_F(GpuInternalResTest, VramIsIdenticalWithAndWithoutShadow) {
 // Every block is either one 1x pixel blown up, or (on a polygon) holds its
 // 1x pixel at the top-left sample. Gouraud colours may differ by one 15-bit
 // step: 1x steps them with the console's rounding, this display-only pass
-// interpolates exactly.
+// interpolates exactly. Texture coordinates agree at one texel per pixel (a
+// stretched texture's texels start half a texel earlier at 1x).
 TEST_F(GpuInternalResTest, LatticeSamplesMatchOneX) {
   gpu.setInternalRes(2);
   gouraudTri(gpu, 0xFF0000, 0x00FF00, 0x0000FF, 50, 5, 120, 80, 20, 100);
-  texturedScene(gpu);
+  gpu.writeGP0(0xA0000000); // 32 x 32 texels, every one different, some blending
+  gpu.writeGP0(xy(512, 0));
+  gpu.writeGP0(xy(32, 32));
+  for (uint32_t i = 0; i < 512; ++i)
+    gpu.writeGP0((2 * i + 1) * 0x25u | ((2 * i + 2) * 0x25u | 0x8000u) << 16);
+  gpu.writeGP0(0x3E808080); // Gouraud-textured quad, semi-transparent
+  gpu.writeGP0(xy(40, 30));
+  gpu.writeGP0(0x00000000);
+  gpu.writeGP0(0x00406080);
+  gpu.writeGP0(xy(72, 30));
+  gpu.writeGP0(((512 / 64) | (2u << 7)) << 16 | 0x0020);
+  gpu.writeGP0(0x00808020);
+  gpu.writeGP0(xy(40, 62));
+  gpu.writeGP0(0x00002000);
+  gpu.writeGP0(0x00208080);
+  gpu.writeGP0(xy(72, 62));
+  gpu.writeGP0(0x00002020);
   std::vector<uint8_t> rgb;
   uint32_t w = 0, h = 0;
   ASSERT_TRUE(gpu.composeHiResDisplay(rgb, w, h));

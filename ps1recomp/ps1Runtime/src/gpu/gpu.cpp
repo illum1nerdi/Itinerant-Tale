@@ -2893,6 +2893,22 @@ void GPU::rasterShadow(const HiResTri &in, const RasterTarget &t, const RasterEn
       for (int sx = xl; sx <= xr; ++sx, advance()) {
         const int dx = hrDitherOn ? sx + dOffXs : px + dOffX,
                   dy = hrDitherOn ? sy + dOffYs : y + dOffY;
+        // A block is made current once; its other samples on this row skip it.
+        // Transparent samples count: the 1x pass rounds texture coordinates
+        // its own way, so it may draw (and re-tag) a pixel whose samples here
+        // are all holes, and a stale block must not come back to life.
+        const uint32_t idx = pixRow + static_cast<uint32_t>(px);
+        if (tags && idx != lastIdx) {
+          if (env.tags[idx] != vram[idx].raw) { // materializeHiRes, on the env's buffers
+            const uint16_t w = vram[idx].raw;
+            const size_t hwn = static_cast<size_t>(VRAM_WIDTH) * n;
+            const size_t bx = idx % VRAM_WIDTH, by = idx / VRAM_WIDTH;
+            for (int j = 0; j < n; ++j)
+              std::fill_n(env.hrBase + (by * n + j) * hwn + bx * n, n, Color16{w});
+            env.tags[idx] = w;
+          }
+          lastIdx = idx;
+        }
         uint16_t out = flat;
         if constexpr (kTex) {
           // Neighbouring samples mostly share a texel (VRAM can't change
@@ -2984,19 +3000,6 @@ void GPU::rasterShadow(const HiResTri &in, const RasterTarget &t, const RasterEn
           out = pack(std::clamp(static_cast<int>(lr.q), 0, 255),
                      std::clamp(static_cast<int>(lg.q), 0, 255),
                      std::clamp(static_cast<int>(lb.q), 0, 255), dx, dy, 0);
-        }
-        // A block is made current once; its other samples on this row skip it.
-        const uint32_t idx = pixRow + static_cast<uint32_t>(px);
-        if (tags && idx != lastIdx) {
-          if (env.tags[idx] != vram[idx].raw) { // materializeHiRes, on the env's buffers
-            const uint16_t w = vram[idx].raw;
-            const size_t hwn = static_cast<size_t>(VRAM_WIDTH) * n;
-            const size_t bx = idx % VRAM_WIDTH, by = idx / VRAM_WIDTH;
-            for (int j = 0; j < n; ++j)
-              std::fill_n(env.hrBase + (by * n + j) * hwn + bx * n, n, Color16{w});
-            env.tags[idx] = w;
-          }
-          lastIdx = idx;
         }
         if (matOnly)
           continue; // (a replaced model's polygon: its 1x pass re-tags)
@@ -4652,47 +4655,56 @@ static inline bool insideEdge(int w, const Vertex &a, const Vertex &b) {
 }
 
 namespace {
-// Gouraud colour across a triangle, as the console steps it: 12 fraction bits,
-// one gradient per axis cut towards zero, starting half a step up at the
-// leftmost vertex. That reproduces every pixel of ps1-tests' gpu/triangle and
-// of the shaded half of gpu/uv-interpolation; for the start vertex see also
-// SwanStation's gpu_sw_backend.c. The half step outweighs the cut gradients'
-// error over the largest polygon, so the value stays within 0-255.
-class ColorPlane {
+// Vertex values (Gouraud colour, texture coordinates) across a triangle, as the
+// console steps them: 12 fraction bits, one gradient per axis cut towards zero,
+// starting half a step up at the leftmost vertex. That reproduces every pixel
+// of ps1-tests' gpu/triangle and gpu/uv-interpolation; for the start vertex see
+// also SwanStation's gpu_sw_backend.c. The half step outweighs the cut
+// gradients' error over the largest polygon, so a value stays within 0-255.
+template <size_t N> class VertexPlane {
 public:
+  using Values = std::array<int, N>;
   // Vertices in the order the game sent them (it decides ties).
-  ColorPlane(const Vertex &v0, const Vertex &v1, const Vertex &v2, const Color24 &c0,
-             const Color24 &c1, const Color24 &c2) {
+  VertexPlane(const Vertex &v0, const Vertex &v1, const Vertex &v2, const Values &a0,
+              const Values &a1, const Values &a2) {
     const int64_t area = static_cast<int64_t>(v1.x - v0.x) * (v2.y - v1.y) -
                          static_cast<int64_t>(v2.x - v1.x) * (v1.y - v0.y);
     if (area == 0)
       return;
     const int first = v1.x <= v0.x ? (v2.x <= v1.x ? 2 : 1) : (v2.x < v0.x ? 2 : 0);
     const Vertex &o = first == 0 ? v0 : first == 1 ? v1 : v2;
-    const Color24 &oc = first == 0 ? c0 : first == 1 ? c1 : c2;
-    auto channel = [&](int i, int a0, int a1, int a2, int start) {
-      const int64_t nx = static_cast<int64_t>(a1 - a0) * (v2.y - v1.y) -
-                         static_cast<int64_t>(a2 - a1) * (v1.y - v0.y);
-      const int64_t ny = static_cast<int64_t>(v1.x - v0.x) * (a2 - a1) -
-                         static_cast<int64_t>(v2.x - v1.x) * (a1 - a0);
-      dx_[i] = nx * kOne / area;
-      dy_[i] = ny * kOne / area;
-      at0_[i] = start * kOne + kOne / 2 - dx_[i] * o.x - dy_[i] * o.y;
-    };
-    channel(0, c0.r, c1.r, c2.r, oc.r);
-    channel(1, c0.g, c1.g, c2.g, oc.g);
-    channel(2, c0.b, c1.b, c2.b, oc.b);
+    const Values &start = first == 0 ? a0 : first == 1 ? a1 : a2;
+    for (size_t i = 0; i < N; ++i) {
+      const int64_t d10 = a1[i] - a0[i], d21 = a2[i] - a1[i];
+      dx_[i] = (d10 * (v2.y - v1.y) - d21 * (v1.y - v0.y)) * kOne / area;
+      dy_[i] = ((v1.x - v0.x) * d21 - (v2.x - v1.x) * d10) * kOne / area;
+      at0_[i] = start[i] * kOne + kOne / 2 - dx_[i] * o.x - dy_[i] * o.y;
+    }
   }
-  int r(int x, int y) const { return at(0, x, y); }
-  int g(int x, int y) const { return at(1, x, y); }
-  int b(int x, int y) const { return at(2, x, y); }
+  int at(size_t i, int x, int y) const {
+    return static_cast<int>((at0_[i] + dx_[i] * x + dy_[i] * y) >> 12);
+  }
 
 private:
   static constexpr int64_t kOne = 1 << 12;
-  int at(int i, int x, int y) const {
-    return static_cast<int>((at0_[i] + dx_[i] * x + dy_[i] * y) >> 12);
-  }
-  int64_t at0_[3] = {}, dx_[3] = {}, dy_[3] = {};
+  std::array<int64_t, N> at0_{}, dx_{}, dy_{};
+};
+
+struct ColorPlane : VertexPlane<3> {
+  ColorPlane(const Vertex &v0, const Vertex &v1, const Vertex &v2, const Color24 &c0,
+             const Color24 &c1, const Color24 &c2)
+      : VertexPlane(v0, v1, v2, {c0.r, c0.g, c0.b}, {c1.r, c1.g, c1.b}, {c2.r, c2.g, c2.b}) {}
+  int r(int x, int y) const { return at(0, x, y); }
+  int g(int x, int y) const { return at(1, x, y); }
+  int b(int x, int y) const { return at(2, x, y); }
+};
+
+struct TexPlane : VertexPlane<2> {
+  TexPlane(const Vertex &v0, const Vertex &v1, const Vertex &v2, const TexCoord &t0,
+           const TexCoord &t1, const TexCoord &t2)
+      : VertexPlane(v0, v1, v2, {t0.u, t0.v}, {t1.u, t1.v}, {t2.u, t2.v}) {}
+  int u(int x, int y) const { return at(0, x, y); }
+  int v(int x, int y) const { return at(1, x, y); }
 };
 } // namespace
 
@@ -4942,6 +4954,7 @@ void GPU::rasterizeTexturedTriangle(Vertex v0, Vertex v1, Vertex v2,
     return;
   if (polygonTooLarge(v0, v1, v2))
     return;
+  const TexPlane tex(v0, v1, v2, t0, t1, t2);
   if (area < 0) {
     std::swap(v1, v2);
     std::swap(t1, t2);
@@ -4983,8 +4996,8 @@ void GPU::rasterizeTexturedTriangle(Vertex v0, Vertex v1, Vertex v2,
       int w2 = edgeFunction(v0, v1, p);
 
       if (insideEdge(w0, v1, v2) && insideEdge(w1, v2, v0) && insideEdge(w2, v0, v1)) {
-        int u = (w0 * t0.u + w1 * t1.u + w2 * t2.u) / area;
-        int v = (w0 * t0.v + w1 * t1.v + w2 * t2.v) / area;
+        int u = tex.u(x, y);
+        int v = tex.v(x, y);
 
         // Apply Texture Window (E2) masking and offsets
         if (texWindowMaskX_ != 0 || texWindowOffsetX_ != 0) {
@@ -5779,6 +5792,7 @@ void GPU::rasterizeGouraudTexturedTriangle(Vertex v0, Vertex v1, Vertex v2,
     return;
   if (polygonTooLarge(v0, v1, v2))
     return;
+  const TexPlane tex(v0, v1, v2, t0, t1, t2);
   const ColorPlane shading(v0, v1, v2, c0, c1, c2);
   if (area < 0) {
     std::swap(v1, v2);
@@ -5818,8 +5832,8 @@ void GPU::rasterizeGouraudTexturedTriangle(Vertex v0, Vertex v1, Vertex v2,
       int w2 = edgeFunction(v0, v1, p);
 
       if (insideEdge(w0, v1, v2) && insideEdge(w1, v2, v0) && insideEdge(w2, v0, v1)) {
-        int u = (w0 * t0.u + w1 * t1.u + w2 * t2.u) / area;
-        int v = (w0 * t0.v + w1 * t1.v + w2 * t2.v) / area;
+        int u = tex.u(x, y);
+        int v = tex.v(x, y);
 
         // Apply Texture Window
         if (texWindowMaskX_ != 0 || texWindowOffsetX_ != 0) {
