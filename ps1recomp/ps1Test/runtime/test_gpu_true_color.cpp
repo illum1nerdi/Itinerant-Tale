@@ -144,9 +144,10 @@ uint64_t vramHash(const GPU &gpu) {
 // (before: 0x220580a3eae26d04 and 0xba22f35aaf63882e). And once more when
 // Gouraud polygons took the console's rounding (before: 0x476d8572b79985c3
 // and 0xbb89025ad0b0db2a), then lines the console's walk and dithering
-// (before: 0x61ae4d3a585ea29c and 0x65b26a4ae5bd4e5e).
-constexpr uint64_t kDefaultHash = 0x8ccb7e05bf2d9a2aull;
-constexpr uint64_t kUnditheredHash = 0x9e4eaf20c2aff3f4ull;
+// (before: 0x61ae4d3a585ea29c and 0x65b26a4ae5bd4e5e), then texture coordinates
+// its rounding (before: 0x8ccb7e05bf2d9a2a and 0x9e4eaf20c2aff3f4).
+constexpr uint64_t kDefaultHash = 0xf92bd218c481cd95ull;
+constexpr uint64_t kUnditheredHash = 0x6ccf27fe01cc159dull;
 
 TEST(GpuTrueColour, DefaultOutputIsUnchanged) {
   GPU gpu;

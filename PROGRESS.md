@@ -4,6 +4,11 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 
 ---
 
+## 2026-12-31: Texture coordinates match a console picture (branch claude/project-thread-49h5ws)
+- **Fixed (hourly accuracy check):** stretched textures on polygons sat up to half a texel off at 1x. Widescreen and internal resolutions above 1x keep their own sampling; their CPU shadow pass now also refreshes blocks under transparent texels, or the new 1x rounding could have brought old pixels back. Flips and the CLUT cache differ from a console and stay so. Details: `docs/notes/accuracy.md`.
+- **Evidence:** ps1-tests' `gpu/uv-interpolation` matches on every pixel (15,860 differed; new unit test); 319 GPU and save-state unit tests pass on Linux.
+- **Not run:** the game itself (no disc in the cloud).
+
 ## 2026-12-31: Lines match a console picture (branch claude/project-thread-49h5ws)
 - **Fixed (hourly accuracy check):** slanted lines put some pixels one off, flat lines weren't dithered, shaded ones were slightly too dark. Rectangles and clipping already matched. The widescreen buffer draws its own lines, as before. Details: `docs/notes/accuracy.md`.
 - **Evidence:** ps1-tests' `gpu/lines` matches on every pixel (986 differed; new unit test, fails on the old code); 318 GPU and save-state unit tests pass on Linux.

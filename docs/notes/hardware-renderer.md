@@ -43,7 +43,8 @@ Keep the software GPU as the **source of truth at 1x**: every GP0 command still 
   - The shadow pass rasterizes the same triangle with vertices ×N, samples textures from 1x VRAM, and blends against the shadow.
   - A stale block (tag ≠ word) is first filled with its 1x pixel, so a polygon edge drawn into it keeps what was under it.
   - The 1x pass then re-tags the pixels it writes.
-  - The lattice samples (N·x, N·y) see exactly the 1x pixel's edge function, UV and colour. So the shadow never disagrees with VRAM where VRAM has a sample. (Since 2026-12-31 Gouraud colours may differ by one 15-bit step, more where blended layers stack: 1x uses the console's rounding, the display-only passes interpolate exactly.)
+  - The lattice samples (N·x, N·y) see exactly the 1x pixel's edge functions, so both passes cover the same pixels. UV and colour can differ since 2026-12-31: 1x uses the console's rounding (nearest texel, nearest colour step), the display-only passes interpolate exactly and cut down. So a texel boundary can sit half a texel apart, and Gouraud colours one 15-bit step (more where blended layers stack).
+  - Because of that, 1x may draw a pixel whose samples are all transparent texels, or the reverse. The shadow pass therefore makes every block it covers current, transparent samples included; otherwise the 1x re-tag would revive a stale block.
 - **Everything else** (sprites, lines, fills, uploads, copies) writes 1x only. Its plot drops the block back to the 1x pixel. That is always correct, and simply not sharper.
 - **Display:** at VBlank, the display area is composed from the shadow (valid blocks) or VRAM (others) into an N× RGB888 picture.
 

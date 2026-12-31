@@ -11,7 +11,7 @@ Not differences: deliberate enhancements (load turbo, fast forward, widescreen, 
 | Timers | `timers/` | `timers/psx.log`, `timer-dump/psx.log` | 2026-12-31: speed, reset, flags and interrupt modes fixed. Left as they are: three gaps, listed below. |
 | GPU: triangles, quads, fill rules, gouraud | `gpu/` | `gpu/triangle`, `gpu/quad` pictures, shaded half of `gpu/uv-interpolation` | 2026-12-31: shapes and blending matched already; Gouraud shading fixed, now 0 pixels differ. |
 | GPU: lines, rectangles, clipping | `gpu/` | `gpu/lines`, `gpu/rectangles`, `gpu/clipping` pictures | 2026-12-31: rectangles and clipping matched already; lines fixed, now 0 pixels differ. |
-| GPU: textures, flips, CLUT cache, UV overflow | `gpu/` | `gpu/texture-flip`, `gpu/texture-overflow`, `gpu/clut-cache` pictures, textured half of `gpu/uv-interpolation` | not checked. Known: texture coordinates are cut down where a console rounds; 15,860 of 32,640 pixels of the picture differ. |
+| GPU: textures, flips, CLUT cache, UV overflow | `gpu/` | `gpu/texture-flip`, `gpu/texture-overflow`, `gpu/clut-cache` pictures, textured half of `gpu/uv-interpolation` | 2026-12-31: overflow matched already; texture coordinates fixed, now 0 pixels of `gpu/uv-interpolation` differ. Left as they are: flips and the CLUT cache, see below. |
 | GPU: transparency, mask bit, VRAM copies | `gpu/` | `gpu/transparency`, `gpu/vram-to-vram-overlap` pictures, `gpu/mask-bit/psx.log` | not checked |
 | GPU: GPUSTAT and GP0(E1h) | `gpu/` | `gpu/gpustat/psx.log`, `gpu/gp0-e1/psx.log` | not checked |
 | MDEC | `mdec/` | `mdec/*/vram*.png`, `step-by-step-log/psx.log` | not checked |
@@ -92,3 +92,15 @@ Not changed: the display-only passes (internal resolution above 1x, and widescre
   - Shaded lines were up to one 15-bit step too dark, as shaded polygons were.
 
 Not changed: the widescreen buffer walks its lines by itself, so there they look as before.
+
+## Textures, 2026-12-31
+
+- **Right already:** a polygon whose texture runs past the edge of VRAM (`gpu/texture-overflow`: 0 pixels differ).
+- **Fixed: texture coordinates on polygons** were cut down to the texel below; a console rounds to the nearest, with the same steps as Gouraud colour. A stretched or shrunk texture sat up to half a texel off (15,860 pixels of `gpu/uv-interpolation`, now 0; unit test `ConsolePictureTextureCoordinatesOfEveryWidth`). Textures drawn at one texel per pixel, as most menus are, look the same.
+
+Known differences, not changed:
+
+- **Texture flips** (GP0(E1h) bits 12 and 13): ignored. Only later consoles have them (psx-spx), so a game can't rely on them. The picture of `gpu/texture-flip` comes from a console that does.
+- **CLUT cache:** a console keeps using the old palette when one is overwritten without a cache clear, or while a rectangle draws over its own. Ours always reads the live palette (921 pixels of `gpu/clut-cache`, five rows). No use of it by the game is known.
+
+Not changed: the display-only passes (internal resolution above 1x, and widescreen) still cut down. They sample between pixels, where rounding would pull in the texel past a texture's edge.

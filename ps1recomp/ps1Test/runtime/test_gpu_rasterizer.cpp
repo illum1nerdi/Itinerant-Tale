@@ -286,6 +286,30 @@ TEST_F(GpuRasterizerTest, ConsolePictureGouraudRampsOfEveryWidth) {
   EXPECT_EQ(vramHash(gpu, 0, 256, 512, 256), 0x2f86d0a5151ce7d2ull);
 }
 
+// A quad across two texels, red then green, at every width: the console rounds
+// texture coordinates to the nearest texel, so the colour changes half way.
+TEST_F(GpuRasterizerTest, ConsolePictureTextureCoordinatesOfEveryWidth) {
+  consoleScene(gpu, 0);
+  gpu.writeGP0(0xE1000400);
+  gpu.writeGP0(0xA0000000);
+  gpu.writeGP0(xy(512, 0));
+  gpu.writeGP0(xy(2, 1));
+  gpu.writeGP0(0x03E0001F);
+  for (int w = 0; w < 256; ++w) {
+    gpu.writeGP0(0x2C808080);
+    gpu.writeGP0(xy(0, w));
+    gpu.writeGP0(0x00000000);
+    gpu.writeGP0(xy(w, w));
+    gpu.writeGP0(0x01080001); // 15-bit page at (512, 0)
+    gpu.writeGP0(xy(0, w + 1));
+    gpu.writeGP0(0x00000000);
+    gpu.writeGP0(xy(w, w + 1));
+    gpu.writeGP0(0x00000001);
+  }
+
+  EXPECT_EQ(vramHash(gpu, 0, 0, 512, 256), 0xa73168b31f2007c3ull);
+}
+
 TEST_F(GpuRasterizerTest, ConsolePictureLines) {
   consoleScene(gpu, 0xFFFFFF);
   auto flat = [this](uint32_t c, int x0, int y0, int x1, int y1) {
