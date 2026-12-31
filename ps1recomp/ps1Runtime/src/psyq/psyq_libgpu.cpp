@@ -37,6 +37,17 @@ inline PsyqRect readRect(recomp_context *ctx, uint32_t p) {
   return r;
 }
 
+// A transfer's rect cut to VRAM's size, as _dws and _drs do. The GPU cuts the
+// size word by itself, so data words for a larger rect would be left over and
+// taken as commands.
+PsyqRect clampToVram(PsyqRect r) {
+  if (r.w > 1024)
+    r.w = 1024;
+  if (r.h > 512)
+    r.h = 512;
+  return r;
+}
+
 inline void writeGP0(uint32_t w) {
   const auto &cfg = getConfig();
   if (cfg.writeGP0) cfg.writeGP0(w);
@@ -159,9 +170,9 @@ void hle_libgpu_SetDispMask(recomp_context *ctx) {
 // run (2026-07-27).
 // Two deviations from _dws (sys.c:745-783) that this audit did not close, left
 // as behaviour changes with game-visible risk rather than silent fixes:
-//   * sys.c:753-754 clamps rect.w/h against info.w/h and writes the clamped
-//     values back into the CALLER's RECT. We do not write back, so a game
-//     passing an oversized rect keeps its original values.
+//   * sys.c:753-754 clamps rect.w/h against info.w/h (as we do) and writes the
+//     clamped values back into the CALLER's RECT. We do not write back, so a
+//     game passing an oversized rect keeps its original values.
 //   * sys.c:756-758 returns -1 when there is nothing to write. We return early
 //     with V0=0, so an empty rect reports success. Note this deviation is
 //     about _dws's OWN return; LoadImage never propagates it either way,
@@ -178,7 +189,7 @@ void hle_libgpu_SetDispMask(recomp_context *ctx) {
 // full trace. So V0 = 0 on every path, including the empty-rect early return,
 // which the source does not have at all.
 void hle_libgpu_LoadImage(recomp_context *ctx) {
-  PsyqRect r = readRect(ctx, ctx->r[A0]);
+  const PsyqRect r = clampToVram(readRect(ctx, ctx->r[A0]));
   uint32_t src = ctx->r[A1];
   ctx->r[V0] = 0;
   if (r.w <= 0 || r.h <= 0) return;
@@ -203,7 +214,7 @@ void hle_libgpu_LoadImage(recomp_context *ctx) {
 // exactly: leaving words unread would make the next GPUREAD (a GP1(10h) info
 // query) return pixels. Returns 0 like LoadImage (_addque2's immediate path).
 void hle_libgpu_StoreImage(recomp_context *ctx) {
-  PsyqRect r = readRect(ctx, ctx->r[A0]);
+  const PsyqRect r = clampToVram(readRect(ctx, ctx->r[A0]));
   uint32_t dst = ctx->r[A1];
   ctx->r[V0] = 0;
   if (r.w <= 0 || r.h <= 0) return;

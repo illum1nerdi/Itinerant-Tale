@@ -80,3 +80,27 @@ TEST_F(GpuVramTest, VRAMToCPUTransfer) {
   uint32_t val = gpu.readGPUREAD();
   EXPECT_EQ(val, 0xBEEFBABE);
 }
+
+// Transfer sizes are cut to 10 and 9 bits (psx-spx, "Masking for COPY Commands
+// parameters"): 1026 x 513 is 2 x 1.
+TEST_F(GpuVramTest, TransferSizesWrap) {
+  gpu.writeGP0(0xA0000000);
+  gpu.writeGP0(0);
+  gpu.writeGP0((513 << 16) | 1026);
+  gpu.writeGP0(0xBEEFBABE);
+  gpu.writeGP0(0x80000000); // only taken as a command if the upload has ended
+  gpu.writeGP0(0);
+  gpu.writeGP0(100);
+  gpu.writeGP0((513 << 16) | 1026);
+
+  const auto *vram = gpu.getVRAM();
+  EXPECT_EQ(vram[100].raw, 0xBABE);
+  EXPECT_EQ(vram[101].raw, 0xBEEF);
+  EXPECT_EQ(vram[102].raw, 0);
+  EXPECT_EQ(vram[1024 + 100].raw, 0);
+
+  gpu.writeGP0(0xC0000000);
+  gpu.writeGP0(100);
+  gpu.writeGP0((513 << 16) | 1026);
+  EXPECT_EQ(gpu.readGPUREAD(), 0xBEEFBABEu);
+}

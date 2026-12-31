@@ -12,7 +12,7 @@ Not differences: deliberate enhancements (load turbo, fast forward, widescreen, 
 | GPU: triangles, quads, fill rules, gouraud | `gpu/` | `gpu/triangle`, `gpu/quad` pictures, shaded half of `gpu/uv-interpolation` | 2026-12-31: shapes and blending matched already; Gouraud shading fixed, now 0 pixels differ. |
 | GPU: lines, rectangles, clipping | `gpu/` | `gpu/lines`, `gpu/rectangles`, `gpu/clipping` pictures | 2026-12-31: rectangles and clipping matched already; lines fixed, now 0 pixels differ. |
 | GPU: textures, flips, CLUT cache, UV overflow | `gpu/` | `gpu/texture-flip`, `gpu/texture-overflow`, `gpu/clut-cache` pictures, textured half of `gpu/uv-interpolation` | 2026-12-31: overflow matched already; texture coordinates fixed, now 0 pixels of `gpu/uv-interpolation` differ. Left as they are: flips and the CLUT cache, see below. |
-| GPU: transparency, mask bit, VRAM copies | `gpu/` | `gpu/transparency`, `gpu/vram-to-vram-overlap` pictures, `gpu/mask-bit/psx.log` | not checked |
+| GPU: transparency, mask bit, VRAM copies | `gpu/` | `gpu/transparency`, `gpu/vram-to-vram-overlap` pictures, `gpu/mask-bit/psx.log`, psx-spx | 2026-12-31: blending and the mask bit matched already; overlapping copies fixed, now 0 pixels differ. Left as it is: fill rounding, see below. |
 | GPU: GPUSTAT and GP0(E1h) | `gpu/` | `gpu/gpustat/psx.log`, `gpu/gp0-e1/psx.log` | not checked |
 | MDEC | `mdec/` | `mdec/*/vram*.png`, `step-by-step-log/psx.log` | not checked |
 | SPU: memory transfer, ADSR, reverb, noise | `spu/` | `spu/memory-transfer/psx.log`, psx-spx | not checked. Known: 1F801DA6h reads back the moving address; a console keeps the written one. |
@@ -104,3 +104,14 @@ Known differences, not changed:
 - **CLUT cache:** a console keeps using the old palette when one is overwritten without a cache clear, or while a rectangle draws over its own. Ours always reads the live palette (921 pixels of `gpu/clut-cache`, five rows). No use of it by the game is known.
 
 Not changed: the display-only passes (internal resolution above 1x, and widescreen) still cut down. They sample between pixels, where rounding would pull in the texel past a texture's edge.
+
+## Transparency, mask bit and VRAM copies, 2026-12-31
+
+- **Right already:** the four blend modes (`gpu/transparency`: 0 pixels differ) and the mask bit (`gpu/mask-bit`: all five results).
+- **Fixed: overlapping copies.** When a VRAM block is copied a little to its right, over itself, a console copies each row from the right, so the row arrives whole; ours repeated its first pixels (3,335 pixels of `gpu/vram-to-vram-overlap`, now 0; unit test `ConsolePictureOverlappingCopies`). Rows still go top to bottom, so a copy one line down smears, as on the console.
+- **Fixed: transfer sizes** are cut to 1024 x 512 (psx-spx); ours took larger ones as they came. LoadImage and StoreImage cut theirs too, as PsyQ does.
+
+Known differences, not changed:
+
+- **Fill rounding:** a console starts a GP0(02h) fill at a multiple of 16 and rounds its width up to one (psx-spx). Ours fills exactly what was asked. Our ClearImage uses that command for every width, where PsyQ draws a rectangle for the odd ones, so ClearImage has to change first or it would clear too much.
+- **Copies across VRAM's edge:** no console recording says in which order an overlapping one goes.

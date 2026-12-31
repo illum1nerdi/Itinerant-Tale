@@ -5342,17 +5342,17 @@ void GPU::executeFillRect() {
   uint32_t y = (pos >> 16) & 0x1FF;
   // GP0(02h) size semantics differ from the A0h/C0h transfer commands: there a
   // zero dimension means "the full 1024/512", here it means "fill nothing".
-  // Width rounds up to a multiple of 16, height is masked to 9 bits (psx-spx,
-  // Fill Rectangle in VRAM).
+  // Height is masked to 9 bits (psx-spx, Fill Rectangle in VRAM).
   //
   // Treating a zero height as 512 is what erased the game's texture pages: the
   // per-frame clear at (0,12)/(512,12) became 512 rows tall, wrapped past the
   // bottom of VRAM through the `% VRAM_HEIGHT` below, and wiped y=384..511 --
   // exactly where the two 256x128 texture pages are uploaded. Sprites then
   // sampled transparent texels and drew nothing.
-  // Deviation left in place deliberately: psx-spx also rounds the width up to a
-  // multiple of 16. That is not done here because no observed command needs it,
-  // and applying it would widen every small fill (a 5px request becomes 16px).
+  // Deviation left in place: a console also starts at a multiple of 16 and
+  // rounds the width up to one. Our ClearImage (psyq_libgpu.cpp) fills any
+  // width with this command, where PsyQ draws a rectangle, so it would then
+  // clear too much.
   uint32_t w = size & 0x3FF;
   uint32_t h = (size >> 16) & 0x1FF;
   if (w == 0 || h == 0) {
@@ -5422,6 +5422,13 @@ void GPU::executeFillRect() {
       texSrc_.invalidate(wx, wy, static_cast<int>(w), static_cast<int>(h));
 }
 
+namespace {
+// The size word of the A0h, 80h and C0h transfers: cut to 10 and 9 bits, with
+// 0 meaning all 1024 or 512 (psx-spx, "Masking for COPY Commands parameters").
+uint32_t transferWidth(uint32_t size) { return ((size - 1) & 0x3FF) + 1; }
+uint32_t transferHeight(uint32_t size) { return (((size >> 16) - 1) & 0x1FF) + 1; }
+} // namespace
+
 void GPU::executeCPUToVRAM() {
   uint32_t pos = commandQueue_[1];
   uint32_t size = commandQueue_[2];
@@ -5438,13 +5445,7 @@ void GPU::executeCPUToVRAM() {
   vramTransfer_.destX = pos & 0x3FF;
   vramTransfer_.destY = (pos >> 16) & 0x1FF;
 
-  uint32_t w = size & 0xFFFF; // Actual width isn't masked to 0x3FF for
-                              // transfers, but for size calculation
-  if (w == 0)
-    w = 1024;
-  uint32_t h = (size >> 16) & 0xFFFF;
-  if (h == 0)
-    h = 512;
+  const uint32_t w = transferWidth(size), h = transferHeight(size);
 
   vramTransfer_.width = w;
   vramTransfer_.height = h;
@@ -5470,18 +5471,16 @@ void GPU::executeCopyVRAM() {
   uint32_t dx = dstPos & 0x3FF;
   uint32_t dy = (dstPos >> 16) & 0x1FF;
 
-  uint32_t w = size & 0xFFFF;
-  if (w == 0)
-    w = 1024;
-  uint32_t h = (size >> 16) & 0xFFFF;
-  if (h == 0)
-    h = 512;
+  const uint32_t w = transferWidth(size), h = transferHeight(size);
 
-  // The copy can be overlapping, so it's typically safe to do it pixel-by-pixel
-  // (normally left to right, top to bottom, but hardware might handle overlap
-  // differently)
+  // Rows go top to bottom, pixels from the right when the destination is to
+  // the right of the source: so an overlapping copy moves a row whole, but
+  // smears downwards. ps1-tests' gpu/vram-to-vram-overlap, on every pixel (a
+  // copy across VRAM's edge isn't covered).
+  const bool fromRight = sx < dx;
   for (uint32_t py = 0; py < h; ++py) {
-    for (uint32_t px = 0; px < w; ++px) {
+    for (uint32_t i = 0; i < w; ++i) {
+      const uint32_t px = fromRight ? w - 1 - i : i;
       uint32_t s_idx =
           ((sy + py) % VRAM_HEIGHT) * VRAM_WIDTH + ((sx + px) % VRAM_WIDTH);
       uint32_t d_idx =
@@ -5536,12 +5535,7 @@ void GPU::executeVRAMToCPU() {
   vramTransfer_.srcX = pos & 0x3FF;
   vramTransfer_.srcY = (pos >> 16) & 0x1FF;
 
-  uint32_t w = size & 0xFFFF;
-  if (w == 0)
-    w = 1024;
-  uint32_t h = (size >> 16) & 0xFFFF;
-  if (h == 0)
-    h = 512;
+  const uint32_t w = transferWidth(size), h = transferHeight(size);
 
   vramTransfer_.width = w;
   vramTransfer_.height = h;

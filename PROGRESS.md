@@ -4,6 +4,11 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 
 ---
 
+## 2026-12-31: Overlapping VRAM copies match a console picture (branch claude/project-thread-49h5ws)
+- **Fixed (hourly accuracy check):** a VRAM block copied a little to its right, over itself, repeated its first pixels; transfer sizes past 1024 x 512 weren't cut. Blending and the mask bit already matched. Fill rounding still differs, on purpose for now. Details: `docs/notes/accuracy.md`.
+- **Evidence:** ps1-tests' `gpu/vram-to-vram-overlap` matches on every pixel (3,335 differed); the copy and size tests fail on the old code; 572 GPU, texture, PsyQ and save-state unit tests pass on Linux.
+- **Not run:** the game itself (no disc in the cloud).
+
 ## 2026-12-31: Texture coordinates match a console picture (branch claude/project-thread-49h5ws)
 - **Fixed (hourly accuracy check):** stretched textures on polygons sat up to half a texel off at 1x. Widescreen and internal resolutions above 1x keep their own sampling; their CPU shadow pass now also refreshes blocks under transparent texels, or the new 1x rounding could have brought old pixels back. Flips and the CLUT cache differ from a console and stay so. Details: `docs/notes/accuracy.md`.
 - **Evidence:** ps1-tests' `gpu/uv-interpolation` matches on every pixel (15,860 differed; new unit test); 319 GPU and save-state unit tests pass on Linux.
