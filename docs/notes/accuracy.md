@@ -7,7 +7,7 @@ Not differences: deliberate enhancements (load turbo, fast forward, widescreen, 
 | Area | Files (`ps1recomp/ps1Runtime/src/`) | Evidence | State |
 |---|---|---|---|
 | GTE commands and registers | `gte.cpp` | ps1-tests `gte/test-all` (1,150 cases) | 2026-12-30: 0 of 1,150 differ (820 did, plus register reads). |
-| DMA: OTC, DPCR, chopping, chain looping | `dma/` | `dma/*/psx.log` | not checked |
+| DMA: OTC, DPCR, chopping, chain looping | `dma/`, `gpu/gpu.cpp` (processLinkedList) | `dma/*/psx.log`, psx-spx "DMA Channels" | 2026-12-31: registers, OTC and SPU reads fixed. Left as they are: four differences, listed below. |
 | Timers | `timers/` | `timers/psx.log`, `timer-dump/psx.log` | not checked |
 | GPU: triangles, quads, fill rules, gouraud | `gpu/` | `gpu/triangle`, `gpu/quad` pictures | not checked |
 | GPU: lines, rectangles, clipping | `gpu/` | `gpu/lines`, `gpu/rectangles`, `gpu/clipping` pictures | not checked |
@@ -15,7 +15,7 @@ Not differences: deliberate enhancements (load turbo, fast forward, widescreen, 
 | GPU: transparency, mask bit, VRAM copies | `gpu/` | `gpu/transparency`, `gpu/vram-to-vram-overlap` pictures, `gpu/mask-bit/psx.log` | not checked |
 | GPU: GPUSTAT and GP0(E1h) | `gpu/` | `gpu/gpustat/psx.log`, `gpu/gp0-e1/psx.log` | not checked |
 | MDEC | `mdec/` | `mdec/*/vram*.png`, `step-by-step-log/psx.log` | not checked |
-| SPU: memory transfer, ADSR, reverb, noise | `spu/` | `spu/memory-transfer/psx.log`, psx-spx | not checked |
+| SPU: memory transfer, ADSR, reverb, noise | `spu/` | `spu/memory-transfer/psx.log`, psx-spx | not checked. Known: 1F801DA6h reads back the moving address; a console keeps the written one. |
 | CD-ROM responses and timing | `cdrom/` | `cdrom/*/psx.log`, psx-spx | not checked |
 | CPU: exceptions, COP0, load delay, I/O widths | `interp/`, `cpu_exec.cpp` | `cpu/*/psx.log` | not checked |
 | BIOS calls | `bios/` | psx-spx "BIOS Function Summary" | not checked |
@@ -36,3 +36,21 @@ Found by replaying ps1-tests' cases. Its test program passes 1,150 of 1,150 on a
 - **Registers:** 16-bit ones read back sign- or zero-extended, IRGB/ORGB saturate, SXYP mirrors SXY2.
 
 Cost: RTPT went from 54 to 69 ns on the cloud machine.
+
+## DMA, 2026-12-31
+
+Fixed, each with a unit test (`test_dma.cpp`):
+
+- **OTC (channel 6):** always a backward burst. The sync-mode, direction and step bits don't stick, and CHCR reads back `00000002h` as in `otc-test`. Ours skipped the transfer in modes 2 and 3.
+- **SPU reads (channel 4 to RAM):** delivered zeros, now sound RAM (`dpcr` test).
+- **GPU reads (channel 2 to RAM):** delivered zeros, now the VRAM pixels asked for with GP0(C0h). Vagrant Story reads VRAM through the runtime's own StoreImage, so it wasn't affected.
+- **CHCR:** unused bits read 0.
+- **MADR and BCR:** slice mode ends with the end address and a block count of 0, a linked list with its end marker, a chopped burst with a word count of 0. Burst mode ignores BCR's upper half.
+- **Linked lists** end at any address with bit 23 set, not only FFFFFFh.
+
+Known differences, not changed, because only the game itself can show whether a change is safe:
+
+- **DPCR:** channels 2 and 6 are forced on, standing in for the BIOS's start-up; a console honours a game that turns them off.
+- **DICR:** psx-spx says a channel flag needs bit 23 as well as its own enable, that enables don't count towards bit 31, and that bits 0-6 choose interrupts per slice. The movie and CD code runs on these interrupts.
+- **Transfer time:** transfers take no guest time. `chopping` measured 2,200 to 82,000 cycles for 8 KB on a console.
+- **Endless lists:** a list that points at itself is stopped after 65,536 nodes and reported finished; a console stays busy.

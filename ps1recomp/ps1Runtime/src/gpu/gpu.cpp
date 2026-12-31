@@ -3609,7 +3609,7 @@ uint32_t GPU::readGPUREAD() {
     auto takePixel = [&]() -> uint16_t {
       uint32_t x = vramTransfer_.currX;
       uint32_t y = vramTransfer_.currY;
-      uint16_t p = vram_[y * VRAM_WIDTH + x].raw;
+      uint16_t p = vram_[(y % VRAM_HEIGHT) * VRAM_WIDTH + x % VRAM_WIDTH].raw;
 
       vramTransfer_.currX++;
       if (vramTransfer_.currX >= vramTransfer_.srcX + vramTransfer_.width) {
@@ -4123,21 +4123,24 @@ void GPU::writeGP1(uint32_t val) {
   }
 }
 
-void GPU::processLinkedList(uint32_t startAddr, const uint8_t *ram) {
+uint32_t GPU::processLinkedList(uint32_t startAddr, const uint8_t *ram) {
   modelDrawn_.clear(); // model replacement: one instance per ordering table
-  uint32_t currentAddr = startAddr & 0x1FFFFC;
+  // An address with bit 23 set ends the list: FFFFFFh is the usual marker, and
+  // any other is past the 8 MB RAM region (psx-spx "Linked List DMA").
+  constexpr uint32_t kEnd = 0x800000;
+  uint32_t nextAddr = startAddr & 0xFFFFFF;
   uint32_t maxNodes = 0x10000; // safety net to prevent infinite loops
   static int llCallCount = 0;
   int nodeCount = 0;
   int totalWords = 0;
 
-  while (currentAddr != 0x00FFFFFF && currentAddr != 0xFFFFFF &&
-         maxNodes-- > 0) {
+  while (!(nextAddr & kEnd) && maxNodes-- > 0) {
+    const uint32_t currentAddr = nextAddr & 0x1FFFFC;
     uint32_t header =
         (ram[currentAddr] | (ram[currentAddr + 1] << 8) |
          (ram[currentAddr + 2] << 16) | (ram[currentAddr + 3] << 24));
 
-    uint32_t nextAddr = header & 0xFFFFFF;
+    nextAddr = header & 0xFFFFFF;
     uint32_t numWords = header >> 24;
 
     for (uint32_t i = 1; i <= numWords; ++i) {
@@ -4150,11 +4153,6 @@ void GPU::processLinkedList(uint32_t startAddr, const uint8_t *ram) {
       totalWords++;
     }
     nodeCount++;
-
-    if (nextAddr == 0xFFFFFF || nextAddr == 0x00FFFFFF) {
-      break;
-    }
-    currentAddr = nextAddr & 0x1FFFFC;
   }
 
   llCallCount++;
@@ -4162,6 +4160,7 @@ void GPU::processLinkedList(uint32_t startAddr, const uint8_t *ram) {
     fmt::print(stderr, "[GPU] LinkedList #{}: startAddr=0x{:06X}, nodes={}, GP0 words={}\n",
                llCallCount, startAddr, nodeCount, totalWords);
   }
+  return nextAddr;
 }
 
 void GPU::executeGP0Command() {

@@ -156,6 +156,8 @@ public:
   // Transfer (manual via registers)
   void setTransferAddr(uint16_t val);
   void writeTransferData(uint16_t val);
+  /// DMA4 device -> RAM: the next halfword at the transfer address, which moves on
+  uint16_t readTransferData();
 
   // XA-ADPCM input from the CD-ROM decoder: 44.1 kHz stereo, interleaved
   // L/R (`count` int16 values), already through the drive's volume matrix.

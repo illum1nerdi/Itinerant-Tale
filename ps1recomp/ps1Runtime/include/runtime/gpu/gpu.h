@@ -139,7 +139,8 @@ public:
   void writeGP1(uint32_t val);
 
   // Process a DMA linked list (Ordering Table) from main RAM
-  void processLinkedList(uint32_t startAddr, const uint8_t *ram);
+  /// Returns the address that ended the list (normally FFFFFFh).
+  uint32_t processLinkedList(uint32_t startAddr, const uint8_t *ram);
 
   // Read GPU response (GPUREAD)
   uint32_t readGPUREAD();
