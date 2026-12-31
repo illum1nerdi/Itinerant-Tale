@@ -4,6 +4,11 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 
 ---
 
+## 2026-12-31: GPU status register matches the console (branch claude/project-thread-49h5ws)
+- **Fixed (hourly accuracy check):** GPUSTAT now shows the draw mode, the DMA request and a waiting VRAM read, and GP1(10h) returns the texture window as it was set. Busy bits, the scanline bit and the GPU interrupt stay unmodelled. Details: `docs/notes/accuracy.md`.
+- **Evidence:** ps1-tests' `gpu/gp0-e1` results and the idle readings of `gpu/gpustat` are unit tests that fail on the old code; 797 GPU, DMA, memory, BIOS, PsyQ and save-state unit tests pass on Linux. The save-state format is unchanged.
+- **Not run:** the game itself (no disc in the cloud).
+
 ## 2026-12-31: Overlapping VRAM copies match a console picture (branch claude/project-thread-49h5ws)
 - **Fixed (hourly accuracy check):** a VRAM block copied a little to its right, over itself, repeated its first pixels; transfer sizes past 1024 x 512 weren't cut. Blending and the mask bit already matched. Fill rounding still differs, on purpose for now. Details: `docs/notes/accuracy.md`.
 - **Evidence:** ps1-tests' `gpu/vram-to-vram-overlap` matches on every pixel (3,335 differed); the copy and size tests fail on the old code; 572 GPU, texture, PsyQ and save-state unit tests pass on Linux.

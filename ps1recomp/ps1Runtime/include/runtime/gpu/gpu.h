@@ -579,6 +579,11 @@ private:
   // Current texture page from the last GP0(0xE1) draw-mode command. Sprites
   // (GP0 0x64-0x7F) carry no tpage word of their own and sample from this.
   uint16_t currentTexpage_;
+  // GP1(09h): GP0(E1h) bit 11 may switch textures off, which shows in GPUSTAT
+  // bit 15 only. Not in save states: no game is known to use it.
+  bool texDisableAllowed_ = false;
+  // The part of GP0(E1h) that a textured polygon's Texpage sets as well.
+  void setTexpage(uint32_t tpage);
 
   // Set once GP1(0x08) is received; renderer uses defaults until then.
   bool displayModeSet_;

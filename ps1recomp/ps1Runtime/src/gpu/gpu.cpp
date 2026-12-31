@@ -151,6 +151,7 @@ void GPU::reset() {
   maskSet_ = 0;
   maskCheck_ = false;
   currentTexpage_ = 0;
+  texDisableAllowed_ = false;
   texWindowMaskX_ = texWindowMaskY_ = 0;
   texWindowOffsetX_ = texWindowOffsetY_ = 0;
   displayModeSet_ = false;
@@ -3531,7 +3532,7 @@ void GPU::snapshotDisplayBufferImpl(bool hiAllowed) {
 
 DisplayState GPU::liveDisplayState() const {
   DisplayState d;
-  d.stat = readGPUSTAT();
+  d.stat = gpuStat_; // (the display-mode bits; not readGPUSTAT's drawing ones)
   getDisplayArea(d.x0, d.y0);
   getDisplayRange(d.x1, d.x2, d.y1, d.y2);
   d.modeSet = isDisplayModeSet();
@@ -3539,7 +3540,34 @@ DisplayState GPU::liveDisplayState() const {
   return d;
 }
 
-uint32_t GPU::readGPUSTAT() const { return gpuStat_; }
+uint32_t GPU::readGPUSTAT() const {
+  uint32_t s = gpuStat_ & ~(0x3FFu | 1u << 25 | 1u << 27);
+  s |= currentTexpage_ | (ditherEnable_ ? 1u << 9 : 0u); // GP0(E1h)
+  // Every command is done at once, so bits 26 and 28 (ready) are always set.
+  if (vramTransfer_.isReadingFromVRAM)
+    s |= 1u << 27;
+  // The DMA request, by GP1(04h) direction: off, FIFO not full, bit 28, bit 27.
+  switch ((s >> 29) & 3) {
+  case 1:
+    s |= 1u << 25;
+    break;
+  case 2:
+    s |= (s >> 28 & 1) << 25;
+    break;
+  case 3:
+    s |= (s >> 27 & 1) << 25;
+    break;
+  }
+  return s;
+}
+
+void GPU::setTexpage(uint32_t tpage) {
+  currentTexpage_ = tpage & 0x1FF;
+  blendMode_ = (tpage >> 5) & 3;
+  const bool off = texDisableAllowed_ && (tpage & (1u << 11));
+  if (off != ((gpuStat_ >> 15 & 1) != 0))
+    gpuStat_ ^= 1u << 15;
+}
 
 void GPU::onVBlank() {
   constexpr uint32_t kInterlace = 1u << 22, kOdd = 1u << 31, kField = 1u << 13;
@@ -4000,7 +4028,9 @@ void GPU::writeGP0(uint32_t val) {
 void GPU::writeGP1(uint32_t val) {
   if (recording())
     record('Q', &val, 4);
-  uint32_t opcode = val >> 24;
+  uint32_t opcode = (val >> 24) & 0x3F; // 40h-FFh mirror 00h-3Fh
+  if (opcode >= 0x10 && opcode <= 0x1F)
+    opcode = 0x10; // and 11h-1Fh mirror 10h
   switch (opcode) {
   case 0x00: // Reset GPU
     // Full hardware reset, but preserve display enable and area so we always
@@ -4016,7 +4046,9 @@ void GPU::writeGP1(uint32_t val) {
       uint32_t savedY2      = displayY2_;
       bool     savedModeSet = displayModeSet_;
       bool     savedAreaSet = displayAreaSet_;
+      const bool savedTexDisable = texDisableAllowed_;
       reset();
+      texDisableAllowed_ = savedTexDisable; // a reset leaves GP1(09h) alone (psx-spx)
       // Restore display pipeline state so the renderer keeps showing frames.
       gpuStat_           = (gpuStat_ & ~(1u << 23)) | (savedStat & (1u << 23));
       displayVRAMXStart_ = savedX;
@@ -4091,15 +4123,16 @@ void GPU::writeGP1(uint32_t val) {
                (((val >> 6) & 1) << 16) | (((val >> 7) & 1) << 14);
     displayModeSet_ = true;
     break;
+  case 0x09: // Allow texture disable: GP0(E1h) bit 11 reaches GPUSTAT bit 15
+    texDisableAllowed_ = (val & 1) != 0;
+    break;
   case 0x10: // Get GPU Info
   {
-    uint32_t param = val & 0x0F; // Only bits 0-3 matter (mirrored 0-7)
-    switch (param & 0x07) {
+    // As a v2 GPU answers (psx-spx): bits 0-3 pick the register.
+    switch (val & 0x0F) {
     case 2: // Texture Window
-      gpuRead_ = ((uint32_t)texWindowMaskX_) |
-                 ((uint32_t)texWindowMaskY_ << 5) |
-                 ((uint32_t)texWindowOffsetX_ << 10) |
-                 ((uint32_t)texWindowOffsetY_ << 15);
+      gpuRead_ = (texWindowMaskX_ / 8u) | (texWindowMaskY_ / 8u) << 5 |
+                 (texWindowOffsetX_ / 8u) << 10 | (texWindowOffsetY_ / 8u) << 15;
       break;
     case 3: // Draw Area Top Left
       gpuRead_ = ((uint32_t)drawAreaX1_) | ((uint32_t)drawAreaY1_ << 10);
@@ -4114,8 +4147,10 @@ void GPU::writeGP1(uint32_t val) {
     case 7: // GPU Type (usually 2)
       gpuRead_ = 2;
       break;
-    default:
+    case 8:
       gpuRead_ = 0;
+      break;
+    default: // nothing: GPUREAD keeps its old value
       break;
     }
     break;
@@ -4476,10 +4511,10 @@ void GPU::executeGP0Command() {
   // GPU Environment Commands
   case 0xE1: // Draw Mode / Texpage
     ditherEnable_ = (cmd & (1 << 9)) != 0;
-    blendMode_ = (cmd >> 5) & 3;
+    gpuStat_ = (gpuStat_ & ~(1u << 10)) | (cmd & (1u << 10));
     // Bits 0-8 (tex page X/Y base, semi-transparency, color depth) are the
     // current texture page used by textured sprites, which carry no tpage word.
-    currentTexpage_ = cmd & 0x1FF;
+    setTexpage(cmd);
     break;
   case 0xE2: // Set Texture Window
     executeTextureWindow();
@@ -4946,8 +4981,7 @@ void GPU::rasterizeTexturedTriangle(Vertex v0, Vertex v1, Vertex v2,
                                     uint16_t tpage, bool isRaw, bool blend) {
   // The Texpage attribute sets the draw mode (semi-transparency included) as
   // GP0(E1h) does, even if the polygon is then culled.
-  blendMode_ = (tpage >> 5) & 3;
-  currentTexpage_ = tpage & 0x1FF;
+  setTexpage(tpage);
   int area = edgeFunction(v0, v1, v2);
   censusTriangle(v0, v1, v2, area == 0);
   if (area == 0 && !(primPrecise_ && shadowActive()))
@@ -5778,8 +5812,7 @@ void GPU::rasterizeGouraudTexturedTriangle(Vertex v0, Vertex v1, Vertex v2,
                                            bool blend) {
   // The Texpage attribute sets the draw mode (semi-transparency included) as
   // GP0(E1h) does, even if the polygon is then culled.
-  blendMode_ = (tpage >> 5) & 3;
-  currentTexpage_ = tpage & 0x1FF;
+  setTexpage(tpage);
   int area = edgeFunction(v0, v1, v2);
   censusTriangle(v0, v1, v2, area == 0);
   if (area == 0 && !(primPrecise_ && shadowActive()))
