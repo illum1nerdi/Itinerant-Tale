@@ -37,6 +37,20 @@ public:
   uint32_t lastLba = 0xFFFFFFFF;
 };
 
+// Sectors with a real Mode 2 header: position in BCD, mode, subheader.
+class HeaderFs : public VirtualFs {
+public:
+  std::optional<Sector> readSector(uint32_t lba) override {
+    Sector s{};
+    uint8_t m, sec, f;
+    CdromController::lbaToMsf(lba + 150, m, sec, f);
+    const uint8_t header[8] = {CdromController::toBcd(m), CdromController::toBcd(sec),
+                               CdromController::toBcd(f), 2, 1, 7, 0x08, 0x3F};
+    std::memcpy(s.raw + 12, header, 8);
+    return s;
+  }
+};
+
 class CdromCommandTest : public ::testing::Test {
 protected:
   CdromController cd;
@@ -111,10 +125,16 @@ TEST_F(CdromCommandTest, HstsReportsTheBankAndFifoState) {
   cd.writeRegister(kAddr, 2);
   EXPECT_EQ(cd.readRegister(kAddr) & 3, 2);
   cd.writeRegister(kAddr, 0);
+  EXPECT_NE(cd.readRegister(kAddr) & (1u << 3), 0) << "PRMEMPT: empty";
   EXPECT_NE(cd.readRegister(kAddr) & (1u << 4), 0) << "PRMWRDY: room left";
   EXPECT_EQ(cd.readRegister(kAddr) & (1u << 5), 0) << "RSLRRDY: no result";
   send(0x01);
   EXPECT_NE(cd.readRegister(kAddr) & (1u << 5), 0) << "RSLRRDY after INT3";
+}
+
+TEST_F(CdromCommandTest, PrmemptClearsWithAParameterWaiting) {
+  cd.writeRegister(kParam, 0x01);
+  EXPECT_EQ(cd.readRegister(kAddr) & (1u << 3), 0);
 }
 
 TEST_F(CdromCommandTest, FullParameterFifoClearsPrmwrdy) {
@@ -175,6 +195,9 @@ TEST_F(CdromCommandTest, SecondResponseIsDeliveredByTimeWithoutAnAck) {
 
 TEST_F(CdromCommandTest, GetloclReportsTheSeekTargetInBcd) {
   // psx-spx GetlocL -> INT3(amm,ass,asect,mode,file,channel,sm,ci).
+  // ps1-tests cdrom/getloc on a console: "[00:02:16] mode 2" after this seek.
+  HeaderFs fs;
+  cd.attachVirtualFs(&fs);
   setLoc(0x00, 0x02, 0x16);
   send(0x15);
   ack();
@@ -182,11 +205,126 @@ TEST_F(CdromCommandTest, GetloclReportsTheSeekTargetInBcd) {
   ack();
   send(0x10);
   EXPECT_EQ(intType(), INT_ACKNOWLEDGE);
-  const auto r = response();
-  ASSERT_EQ(r.size(), 8u);
-  EXPECT_EQ(r[0], 0x00);
-  EXPECT_EQ(r[1], 0x02);
-  EXPECT_EQ(r[2], 0x16);
+  EXPECT_EQ(response(), (std::vector<uint8_t>{0x00, 0x02, 0x16, 2, 1, 7, 0x08, 0x3F}));
+}
+
+// ps1-tests cdrom/getloc: GetlocL fails (IRQ 5) after power-on and still works
+// after a later Init. psx-spx: error 80h, also while a read seeks.
+TEST_F(CdromCommandTest, GetloclFailsUntilASectorWasRead) {
+  HeaderFs fs;
+  cd.attachVirtualFs(&fs);
+  auto fails = [&] {
+    send(0x10);
+    const uint8_t type = intType();
+    const auto r = response();
+    ack();
+    return type == INT_ERROR && r.size() == 2 && (r[0] & 1) && r[1] == 0x80;
+  };
+  EXPECT_TRUE(fails()) << "power-on";
+  setLoc(0x00, 0x02, 0x10);
+  send(0x06);
+  ack();
+  EXPECT_TRUE(fails()) << "seeking";
+  for (int i = 0; i < 8 && !cd.hasSectorReady(); ++i)
+    cd.tick(33868800 / 75);
+  ASSERT_TRUE(cd.hasSectorReady());
+  ack();
+  EXPECT_FALSE(fails());
+  send(0x10);
+  EXPECT_EQ(response().at(2), 0x10) << "the sector read last";
+  ack();
+  send(0x0A);
+  ack();
+  EXPECT_FALSE(fails()) << "after Init";
+}
+
+// psx-spx "Setloc, Read, Pause".
+TEST_F(CdromCommandTest, ReadWithoutSetlocGoesOnFromTheLastSector) {
+  FilledFs fs;
+  cd.attachVirtualFs(&fs);
+  auto next = [&]() -> uint32_t { // LBA of the next announced sector
+    ack();
+    cd.clearSectorReady();
+    for (int i = 0; i < 12 && !cd.hasSectorReady(); ++i)
+      cd.tick(33868800 / 75);
+    return cd.hasSectorReady() ? cd.getSectorBuffer()[0] : 0xFFFF;
+  };
+  setLoc(0x00, 0x02, 0x20);
+  send(0x06);
+  EXPECT_EQ(next(), 20u);
+  EXPECT_EQ(next(), 21u);
+  send(0x06); // already reading: goes on
+  EXPECT_EQ(next(), 22u);
+  send(0x09);
+  ack();
+  ack();
+  send(0x06); // paused: the last sector once more
+  EXPECT_EQ(next(), 22u);
+  EXPECT_EQ(next(), 23u);
+  setLoc(0x00, 0x02, 0x40); // no effect on the read in progress
+  EXPECT_EQ(next(), 24u);
+  send(0x06);
+  EXPECT_EQ(next(), 40u);
+}
+
+// The sector read last isn't in the save state; loading works it out.
+TEST_F(CdromCommandTest, ALoadedStateKnowsTheSectorReadLast) {
+  HeaderFs fs;
+  cd.attachVirtualFs(&fs);
+  auto reload = [&] {
+    ps1::state::Writer w;
+    cd.saveState(w);
+    CdromController fresh; // clears what isn't saved
+    fresh.attachVirtualFs(&fs);
+    ps1::state::Reader r(w.data().data(), w.data().size());
+    fresh.loadState(r);
+    ASSERT_TRUE(r.ok());
+    fresh.writeRegister(kAddr, 0);
+    fresh.writeRegister(kCmd, 0x10);
+    cd.writeRegister(kAddr, 0);
+    cd.writeRegister(kCmd, 0x10);
+    EXPECT_EQ(fresh.interruptFlag(), cd.interruptFlag());
+    for (int i = 0; i < 8; ++i)
+      EXPECT_EQ(fresh.readRegister(kCmd), cd.readRegister(kCmd)) << "byte " << i;
+    ack();
+  };
+  setLoc(0x00, 0x02, 0x16);
+  send(0x15);
+  ack();
+  ack();
+  reload(); // after a seek: its target
+  setLoc(0x00, 0x03, 0x10);
+  send(0x06);
+  ack();
+  reload(); // a read still seeking: an error
+  for (int i = 0; i < 8 && !cd.hasSectorReady(); ++i)
+    cd.tick(33868800 / 75);
+  ASSERT_TRUE(cd.hasSectorReady());
+  ack();
+  reload(); // reading: the last sector
+}
+
+// psx-spx Setloc: "invalid or out-of-range values return INT5(stat,10h)".
+TEST_F(CdromCommandTest, SetlocRejectsInvalidPositions) {
+  setLoc(0x01, 0x23, 0x45);
+  const std::vector<std::vector<uint8_t>> bad = {
+      {0x0A, 0x00, 0x00}, {0x00, 0x60, 0x00}, {0x00, 0x00, 0x75}, {0x00, 0x1F, 0x00}};
+  for (const auto &p : bad) {
+    send(0x02, {p[0], p[1], p[2]});
+    EXPECT_EQ(intType(), INT_ERROR);
+    const auto r = response();
+    ASSERT_EQ(r.size(), 2u);
+    EXPECT_EQ(r[0] & 1, 1);
+    EXPECT_EQ(r[1], 0x10);
+    ack();
+  }
+  send(0x02, {0x00, 0x02});
+  EXPECT_EQ(response().at(1), 0x20) << "wrong number of parameters";
+  ack();
+  send(0x15); // the last good target still stands
+  ack();
+  send(0x11);
+  EXPECT_EQ(response().at(6), 0x23);
 }
 
 TEST_F(CdromCommandTest, GetlocpReportsTrackIndexAndAbsoluteTime) {
@@ -200,6 +338,11 @@ TEST_F(CdromCommandTest, GetlocpReportsTrackIndexAndAbsoluteTime) {
   ASSERT_EQ(r.size(), 8u);
   EXPECT_EQ(r[0], 0x01); // track 1
   EXPECT_EQ(r[1], 0x01); // index 1
+  // Within the track, which starts at 00:02:00: a console says [00:00:11] for
+  // absolute [00:02:11] (ps1-tests cdrom/getloc).
+  EXPECT_EQ(r[2], 0x01);
+  EXPECT_EQ(r[3], 0x21);
+  EXPECT_EQ(r[4], 0x45);
   EXPECT_EQ(r[5], 0x01);
   EXPECT_EQ(r[6], 0x23);
   EXPECT_EQ(r[7], 0x45);
@@ -235,6 +378,31 @@ TEST_F(CdromCommandTest, SetmodeIsReportedByGetparam) {
   const auto r = response();
   ASSERT_GE(r.size(), 2u);
   EXPECT_EQ(r[1], 0xA0); // psx-spx Getparam: INT3(stat,mode,...)
+}
+
+TEST_F(CdromCommandTest, GetparamReportsTheFilterAfterANullByte) {
+  // psx-spx Getparam -> INT3(stat,mode,null,file,channel).
+  send(0x0D, {0x12, 0x34});
+  ack();
+  send(0x0F);
+  const auto r = response();
+  ASSERT_EQ(r.size(), 5u);
+  EXPECT_EQ(r[2], 0x00);
+  EXPECT_EQ(r[3], 0x12);
+  EXPECT_EQ(r[4], 0x34);
+}
+
+TEST_F(CdromCommandTest, GettdTakesTheTrack) {
+  // psx-spx: 1..NN a track's start, above NN error 10h.
+  send(0x14, {0x01});
+  const auto r = response();
+  ASSERT_EQ(r.size(), 3u);
+  EXPECT_EQ(r[1], 0x00);
+  EXPECT_EQ(r[2], 0x02);
+  ack();
+  send(0x14, {0x02});
+  EXPECT_EQ(intType(), INT_ERROR);
+  EXPECT_EQ(response().at(1), 0x10);
 }
 
 TEST_F(CdromCommandTest, SetfilterAcknowledges) {
@@ -324,7 +492,7 @@ TEST_F(CdromCommandTest, PauseStopsReadingAndCompletes) {
   ack();
   send(0x09);
   EXPECT_EQ(intType(), INT_ACKNOWLEDGE);
-  response();
+  EXPECT_NE(response().at(0) & kStatRead, 0) << "INT3 still shows the read";
   ack();
   EXPECT_EQ(intType(), INT_COMPLETE);
   EXPECT_EQ(cd.getState(), CdromState::Paused);
@@ -337,7 +505,7 @@ TEST_F(CdromCommandTest, StopSpinsDownAndCompletes) {
   ack();
   send(0x08);
   EXPECT_EQ(intType(), INT_ACKNOWLEDGE);
-  response();
+  EXPECT_NE(response().at(0) & kStatMotor, 0) << "INT3 comes before it stops";
   ack();
   EXPECT_EQ(intType(), INT_COMPLETE);
   EXPECT_EQ(response().at(0) & kStatMotor, 0);
@@ -350,7 +518,7 @@ TEST_F(CdromCommandTest, InitRaisesInt3ThenInt2AndResetsTheMode) {
   irqs.clear();
   send(0x0A);
   EXPECT_EQ(irqs, (std::vector<uint8_t>{INT_ACKNOWLEDGE, INT_COMPLETE}));
-  EXPECT_EQ(cd.getMode(), 0x00);
+  EXPECT_EQ(cd.getMode(), 0x20); // psx-spx Init: "Sets mode=20h"
   EXPECT_NE(response().at(0) & kStatMotor, 0);
 }
 
@@ -367,6 +535,7 @@ TEST_F(CdromCommandTest, UnusedCommandFailsWithInvalidCommandError) {
   EXPECT_EQ(intType(), INT_ERROR);
   const auto r = response();
   ASSERT_EQ(r.size(), 2u);
+  EXPECT_EQ(r[0] & 1, 1) << "stat bit 0: error";
   EXPECT_EQ(r[1], 0x40);
 }
 

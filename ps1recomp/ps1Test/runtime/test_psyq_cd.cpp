@@ -127,8 +127,8 @@ TEST_F(PsyqCdTest, CdInitReturnsSuccessAndDrivesStateAndController) {
 
   // Controller transitioned through CdlInit -> state is Idle, motor on.
   EXPECT_EQ(cdrom.getState(), cdrom::CdromState::Idle);
-  // Mode is reset to 0 by cmdInit.
-  EXPECT_EQ(cdrom.getMode(), 0u);
+  // Mode as cmdInit leaves it.
+  EXPECT_EQ(cdrom.getMode(), 0x20u); // Init's mode (psx-spx)
 }
 
 TEST_F(PsyqCdTest, CdInitToleratesMissingBiosGracefully) {

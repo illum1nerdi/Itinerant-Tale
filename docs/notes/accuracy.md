@@ -16,7 +16,7 @@ Not differences: deliberate enhancements (load turbo, fast forward, widescreen, 
 | GPU: GPUSTAT and GP0(E1h) | `gpu/` | `gpu/gpustat/psx.log`, `gpu/gp0-e1/psx.log`, psx-spx | 2026-12-31: draw mode, DMA request, read-ready bits and GP1(10h) fixed. Left as they are: four gaps, listed below. |
 | MDEC | `mdec/` | `mdec/*/vram*.png`, `mdec/8bit`, `mdec/4bit` and `step-by-step-log` logs, psx-spx | 2026-12-31: full blocks without an end code fixed, no macroblock is lost any more. Left as they are: rounding and two status bits, see below. |
 | SPU: registers, sweeps, pitch modulation, ADSR, reverb, noise | `spu/` | `spu/memory-transfer/psx.log`, psx-spx | 2026-12-31: ADSR, noise and reverb formulas matched already; register reads, status bits, volume sweeps and pitch modulation fixed. Left as they are: six gaps, listed below. |
-| CD-ROM responses and timing | `cdrom/` | `cdrom/*/psx.log`, psx-spx | not checked |
+| CD-ROM responses and timing | `cdrom/` | `cdrom/getloc`, `timing` and `disc-swap` logs, psx-spx | 2026-12-31: positions, error replies, Pause/Stop/Init status and reading on without Setloc fixed. Left as they are: seek status, timing, rarer commands, listed below. |
 | CPU: exceptions, COP0, load delay, I/O widths | `interp/`, `cpu_exec.cpp` | `cpu/*/psx.log` | not checked |
 | BIOS calls | `bios/` | psx-spx "BIOS Function Summary" | not checked |
 
@@ -162,3 +162,25 @@ Known gaps, not changed:
 - **Transfers** are instant, so the busy bit never shows, and data goes to sound RAM whatever the transfer mode is.
 - **Reverb:** a reflection volume (vIIR) of -8000h negates its result on a console.
 - **Order of steps:** left and right reverb run in the same tick here, one after the other on a console.
+
+## CD-ROM, 2026-12-31
+
+The game reads files with GetStat, Pause, Setmode, Setloc and ReadN each time, so most of what was wrong doesn't touch it. Fast loading is ours on purpose and unchanged.
+
+Fixed, each with a unit test in `test_cdrom_commands.cpp`:
+
+- **GetlocL** made up a header (mode 1, no subheader, the next sector during a read). It now gives the header and subheader of the last sector read or seeked to, and fails with error 80h before the first one and while a read still seeks (`cdrom/getloc`: IRQ 5 after power-on, mode 2 later, still valid after Init).
+- **GetlocP** repeated the disc time as the track time; a console counts from 00:02:00.
+- **Read without a new Setloc** started over at the old target. A read in progress goes on, a paused one resumes at the last sector (psx-spx "Setloc, Read, Pause").
+- **Errors:** INT5 lacked status bit 0. Setloc refuses invalid positions (10h) and missing parameters (20h). GetTD knows its track parameter, and takes the disc's end from the image.
+- **Status in the first response:** Pause still shows the read, Stop still shows the motor.
+- **Getparam** left out its null byte, **Init** sets mode 20h, and the **parameter-empty bit** (1F801800h bit 3) was inverted.
+
+Known differences, not changed:
+
+- **Seek status:** a console shows bit 6 (42h in `cdrom/getloc`) until a read's seek is done, then bit 5. Ours shows bit 5 at once. The game's library waits for bit 5 before it goes on, so this changes when loads continue and needs the disc.
+- **Timing** (`cdrom/timing`): commands answer at once (a console takes about 45,000 to 58,000 cycles on average), Pause completes in 10,000 cycles (about 1,000,000), a first sector takes 4 sector times. Sector rates match: 445,000 to 446,000 cycles at 1x and 222,300 at 2x, against our 451,584 and 225,792, less than the 2% the test's own counting may be off.
+- **After a seek or Pause** a console's head stands a few sectors off the target ([00:02:11] for [00:02:16]); ours stands on it. Positions before 00:02:00 and past the disc's end aren't modelled, nor is a failed seek.
+- **Rarer commands** answer "invalid": Forward, Backward, MotorOn, SetSession, Reset, GetQ, ReadTOC. Sync (00h) is acknowledged, where psx-spx lists an error. Play makes no sound. The game uses none of them as far as is known.
+- **Opening the lid** and an empty drive aren't modelled.
+- **Reading past the end** of the response or data FIFO gives 0; a console repeats old bytes.
