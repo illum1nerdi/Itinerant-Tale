@@ -310,6 +310,62 @@ TEST_F(GpuRasterizerTest, ConsolePictureTextureCoordinatesOfEveryWidth) {
   EXPECT_EQ(vramHash(gpu, 0, 0, 512, 256), 0xa73168b31f2007c3ull);
 }
 
+TEST_F(GpuRasterizerTest, ConsolePictureTransparencyModes) {
+  consoleScene(gpu, 0xFFFFFF);
+  const uint32_t greys[] = {0x000000, 0x404040, 0x808080, 0xFFFFFF};
+  for (int i = 0; i < 4; ++i) {
+    gpu.writeGP0(0x02000000 | greys[i]);
+    gpu.writeGP0(xy(80 * i, 0));
+    gpu.writeGP0(xy(80, 240));
+  }
+  for (int mode = 0; mode < 4; ++mode) {
+    gpu.writeGP0(0xE1000400 | mode << 5);
+    for (int x = 0; x < 32; ++x) {
+      gpu.writeGP0(0x62000000 | (x & 1) << 7 | (x >> 1 & 1) << 15 | (x >> 2 & 1) << 23);
+      gpu.writeGP0(xy(1 + 10 * x, 64 + 24 * mode));
+      gpu.writeGP0(xy(8, 8));
+    }
+  }
+
+  EXPECT_EQ(vramHash(gpu, 0, 0, 1024, 512), 0x449365d6cc1bc183ull);
+}
+
+// Squares copied onto themselves, 0 to 3 pixels aside and 0 or 1 up or down:
+// one row of cells per size, without the picture's printed labels.
+TEST_F(GpuRasterizerTest, ConsolePictureOverlappingCopies) {
+  constexpr int kCell = 42, kCells = 21;
+  const struct {
+    int size, dx, dy; // dx, dy: how far the copied square is off the drawn one
+    uint64_t hash;
+  } rows[] = {{2, 0, 0, 0x39763ef695b54215ull},  {8, 0, 0, 0x29190d6f60c2863dull},
+              {15, 0, 0, 0xd167c12e3ce7a0d6ull}, {16, 0, 0, 0x519a61232d6b8361ull},
+              {16, 1, 0, 0xd080e2e9a50493ceull}, {16, 0, 1, 0xb8e83978333954bdull},
+              {16, 1, 1, 0xd5840d722b146407ull}};
+  consoleScene(gpu, 0);
+  for (int t = 0; t < 7; ++t) {
+    const auto &row = rows[t];
+    for (int i = 0; i < kCells; ++i) {
+      const int x0 = (i + 1) * kCell, y0 = t * kCell + 4;
+      gpu.writeGP0(0x60FFFFFF); // the grid line
+      gpu.writeGP0(xy(x0, t * kCell));
+      gpu.writeGP0(xy(1, kCell));
+      for (int y = 0; y < row.size; ++y)
+        for (int x = 0; x < row.size; ++x) {
+          gpu.writeGP0(0xA0000000);
+          gpu.writeGP0(xy(x0 + 4 + x, y0 + y));
+          gpu.writeGP0(xy(1, 1));
+          gpu.writeGP0(static_cast<uint32_t>(y * 64 + x * 2));
+        }
+      const int sx = x0 + 4 + row.dx, sy = y0 + row.dy;
+      gpu.writeGP0(0x80000000);
+      gpu.writeGP0(xy(sx, sy));
+      gpu.writeGP0(xy(sx + i % 7 - 3, sy + i / 7 - 1));
+      gpu.writeGP0(xy(row.size, row.size));
+    }
+    EXPECT_EQ(vramHash(gpu, kCell, t * kCell + 1, kCells * kCell, 31), row.hash) << "row " << t;
+  }
+}
+
 TEST_F(GpuRasterizerTest, ConsolePictureLines) {
   consoleScene(gpu, 0xFFFFFF);
   auto flat = [this](uint32_t c, int x0, int y0, int x1, int y1) {

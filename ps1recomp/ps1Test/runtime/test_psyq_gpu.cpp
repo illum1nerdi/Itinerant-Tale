@@ -145,6 +145,17 @@ TEST_F(PsyqGpuTest, LoadImageOddPixelCountRoundsUpDataWords) {
   EXPECT_EQ(gp0[5], 0xDEADBEEFu);
 }
 
+// The GPU cuts a transfer to 1024 x 512, so the data has to stop there too.
+TEST_F(PsyqGpuTest, LoadImageCutsAnOversizedRect) {
+  uint32_t rectP = 0x80100000u;
+  writeRect(rectP, 0, 0, 2, 513);
+  ctx.r[A0] = rectP;
+  ctx.r[A1] = 0x80100100u;
+  hle_libgpu_LoadImage(&ctx);
+  ASSERT_EQ(gp0.size(), 4u + 512u);
+  EXPECT_EQ(gp0[3], (512u << 16) | 2u);
+}
+
 TEST_F(PsyqGpuTest, LoadImageZeroSizeIsNoop) {
   uint32_t rectP = 0x80100000u;
   writeRect(rectP, 0, 0, 0, 0);
