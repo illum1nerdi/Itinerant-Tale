@@ -190,3 +190,97 @@ TEST_F(GpuRasterizerTest, RectBitsAboveBit10IgnoredAndOffsetAfterExtend) {
   EXPECT_EQ(vram[3 * GPU::VRAM_WIDTH + 57].raw, kGreen);
   EXPECT_EQ(vram[3 * GPU::VRAM_WIDTH + 58].raw, 0);
 }
+
+// Console pictures: ps1-tests gpu/triangle, gpu/quad and gpu/uv-interpolation
+// (MIT). Each scene is what the test program draws; the hash is that of the
+// vram.png a real PS1 produced, cut to 15 bits, so every pixel has to match.
+namespace {
+uint64_t vramHash(const GPU &gpu, int x0, int y0, int w, int h) {
+  uint64_t f = 1469598103934665603ull; // FNV-1a
+  for (int y = y0; y < y0 + h; ++y)
+    for (int x = x0; x < x0 + w; ++x) {
+      const uint16_t v = gpu.getVRAM()[y * GPU::VRAM_WIDTH + x].raw & 0x7FFF;
+      f = (f ^ (v & 0xFF)) * 1099511628211ull;
+      f = (f ^ (v >> 8)) * 1099511628211ull;
+    }
+  return f;
+}
+
+void consoleScene(GPU &gpu, uint32_t background) {
+  gpu.writeGP0(0xE3000000);
+  gpu.writeGP0(0xE4000000 | (511 << 10) | 1023);
+  for (int y : {0, 256})
+    for (int x : {0, 512}) {
+      gpu.writeGP0(0x02000000 | background);
+      gpu.writeGP0(static_cast<uint32_t>(y << 16 | x));
+      gpu.writeGP0((256u << 16) | (x && y ? 0x3F1u : 512u));
+    }
+}
+
+void triangleOfSide(GPU &gpu, int cx, int cy, int side) {
+  const float h = side * 0.866025f;
+  gpu.writeGP0(0x300000FF);
+  gpu.writeGP0(xy(cx - side / 2, static_cast<int>(cy + h / 2)));
+  gpu.writeGP0(0x0000FF00);
+  gpu.writeGP0(xy(cx + side / 2, static_cast<int>(cy + h / 2)));
+  gpu.writeGP0(0x00FF0000);
+  gpu.writeGP0(xy(cx, static_cast<int>(cy - h / 2)));
+}
+
+void blendedQuad(GPU &gpu, uint32_t colour, uint32_t a, uint32_t b, uint32_t c, uint32_t d) {
+  gpu.writeGP0(0x2A000000 | colour);
+  for (uint32_t v : {a, b, c, d})
+    gpu.writeGP0(v);
+}
+} // namespace
+
+TEST_F(GpuRasterizerTest, ConsolePictureGouraudTriangles) {
+  consoleScene(gpu, 0xFFFFFF);
+  gpu.writeGP0(0xE1000400);
+  triangleOfSide(gpu, 160, 120, 240);
+  triangleOfSide(gpu, 768, 256, 500);
+  gpu.writeGP0(0xE1000600); // dithered
+  triangleOfSide(gpu, 160, 360, 240);
+
+  EXPECT_EQ(vramHash(gpu, 0, 0, 1024, 512), 0xf0b8a7ef1dcef2d5ull);
+}
+
+TEST_F(GpuRasterizerTest, ConsolePictureQuadSeams) {
+  consoleScene(gpu, 0xFFFFFF);
+  const uint32_t p0 = xy(48, 48), p1 = xy(176, 32), p2 = xy(64, 144), p3 = xy(208, 160);
+  const uint32_t tl = xy(0, 0), tr = xy(320, 0), bl = xy(0, 240), br = xy(320, 240);
+  blendedQuad(gpu, 0x000000, p0, p1, p2, p3);
+  blendedQuad(gpu, 0x0000FF, tl, p0, bl, p2);
+  blendedQuad(gpu, 0x00FF00, tl, tr, p0, p1);
+  blendedQuad(gpu, 0xFF0000, p1, tr, p3, br);
+  blendedQuad(gpu, 0xFF00FF, p2, p3, bl, br);
+  for (int y = 0; y < 2; ++y)
+    for (int x = 0; x < 8; ++x) {
+      const uint32_t c = y ? 0xFF : 0xA0;
+      const int X = 64 + 16 * x, Y = 192 + 16 * y;
+      blendedQuad(gpu, c * (x & 1) | (c * (x >> 1 & 1)) << 8 | (c * (x >> 2 & 1)) << 16, xy(X, Y),
+                  xy(X + 16, Y), xy(X, Y + 16), xy(X + 16, Y + 16));
+    }
+
+  EXPECT_EQ(vramHash(gpu, 0, 0, 1024, 512), 0x1c01113d3d5172c3ull);
+}
+
+TEST_F(GpuRasterizerTest, ConsolePictureGouraudRampsOfEveryWidth) {
+  consoleScene(gpu, 0);
+  for (int dither = 0; dither < 2; ++dither) {
+    gpu.writeGP0(0xE1000400 | dither << 9);
+    const int x = 256 * dither;
+    for (int w = 0; w < 256; ++w) {
+      gpu.writeGP0(0x380000FF);
+      gpu.writeGP0(xy(x, 256 + w));
+      gpu.writeGP0(0x0000FF00);
+      gpu.writeGP0(xy(x + w, 256 + w));
+      gpu.writeGP0(0x000000FF);
+      gpu.writeGP0(xy(x, 257 + w));
+      gpu.writeGP0(0x0000FF00);
+      gpu.writeGP0(xy(x + w, 257 + w));
+    }
+  }
+
+  EXPECT_EQ(vramHash(gpu, 0, 256, 512, 256), 0x2f86d0a5151ce7d2ull);
+}

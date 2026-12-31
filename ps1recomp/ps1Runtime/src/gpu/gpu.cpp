@@ -4651,6 +4651,51 @@ static inline bool insideEdge(int w, const Vertex &a, const Vertex &b) {
   return w > 0 || (w == 0 && (dy > 0 || (dy == 0 && dx < 0)));
 }
 
+namespace {
+// Gouraud colour across a triangle, as the console steps it: 12 fraction bits,
+// one gradient per axis cut towards zero, starting half a step up at the
+// leftmost vertex. That reproduces every pixel of ps1-tests' gpu/triangle and
+// of the shaded half of gpu/uv-interpolation; for the start vertex see also
+// SwanStation's gpu_sw_backend.c. The half step outweighs the cut gradients'
+// error over the largest polygon, so the value stays within 0-255.
+class ColorPlane {
+public:
+  // Vertices in the order the game sent them (it decides ties).
+  ColorPlane(const Vertex &v0, const Vertex &v1, const Vertex &v2, const Color24 &c0,
+             const Color24 &c1, const Color24 &c2) {
+    const int64_t area = static_cast<int64_t>(v1.x - v0.x) * (v2.y - v1.y) -
+                         static_cast<int64_t>(v2.x - v1.x) * (v1.y - v0.y);
+    if (area == 0)
+      return;
+    const int first = v1.x <= v0.x ? (v2.x <= v1.x ? 2 : 1) : (v2.x < v0.x ? 2 : 0);
+    const Vertex &o = first == 0 ? v0 : first == 1 ? v1 : v2;
+    const Color24 &oc = first == 0 ? c0 : first == 1 ? c1 : c2;
+    auto channel = [&](int i, int a0, int a1, int a2, int start) {
+      const int64_t nx = static_cast<int64_t>(a1 - a0) * (v2.y - v1.y) -
+                         static_cast<int64_t>(a2 - a1) * (v1.y - v0.y);
+      const int64_t ny = static_cast<int64_t>(v1.x - v0.x) * (a2 - a1) -
+                         static_cast<int64_t>(v2.x - v1.x) * (a1 - a0);
+      dx_[i] = nx * kOne / area;
+      dy_[i] = ny * kOne / area;
+      at0_[i] = start * kOne + kOne / 2 - dx_[i] * o.x - dy_[i] * o.y;
+    };
+    channel(0, c0.r, c1.r, c2.r, oc.r);
+    channel(1, c0.g, c1.g, c2.g, oc.g);
+    channel(2, c0.b, c1.b, c2.b, oc.b);
+  }
+  int r(int x, int y) const { return at(0, x, y); }
+  int g(int x, int y) const { return at(1, x, y); }
+  int b(int x, int y) const { return at(2, x, y); }
+
+private:
+  static constexpr int64_t kOne = 1 << 12;
+  int at(int i, int x, int y) const {
+    return static_cast<int>((at0_[i] + dx_[i] * x + dy_[i] * y) >> 12);
+  }
+  int64_t at0_[3] = {}, dx_[3] = {}, dy_[3] = {};
+};
+} // namespace
+
 Color16 GPU::shade(int r, int g, int b, int x, int y, bool dither, uint16_t stp) const {
   if (dither && ditherEnable_ && ditherActive()) {
     // psx-spx "Dithering": the 4x4 offsets go onto the 8-bit colour, which
@@ -5673,6 +5718,7 @@ void GPU::rasterizeGouraudTriangle(Vertex v0, Vertex v1, Vertex v2, Color24 c0,
     return;
   if (polygonTooLarge(v0, v1, v2))
     return;
+  const ColorPlane shading(v0, v1, v2, c0, c1, c2);
   if (area < 0) {
     std::swap(v1, v2);
     std::swap(c1, c2);
@@ -5699,15 +5745,9 @@ void GPU::rasterizeGouraudTriangle(Vertex v0, Vertex v1, Vertex v2, Color24 c0,
       int w2 = edgeFunction(v0, v1, p);
 
       if (insideEdge(w0, v1, v2) && insideEdge(w1, v2, v0) && insideEdge(w2, v0, v1)) {
-        // Interpolate RGB per-vertex using barycentric coordinates
-        int r = (w0 * c0.r + w1 * c1.r + w2 * c2.r) / area;
-        int g = (w0 * c0.g + w1 * c1.g + w2 * c2.g) / area;
-        int b = (w0 * c0.b + w1 * c1.b + w2 * c2.b) / area;
-
-        // Clamp
-        r = std::clamp(r, 0, 255);
-        g = std::clamp(g, 0, 255);
-        b = std::clamp(b, 0, 255);
+        const int r = shading.r(x, y);
+        const int g = shading.g(x, y);
+        const int b = shading.b(x, y);
 
         uint32_t idx = (y % VRAM_HEIGHT) * VRAM_WIDTH + (x % VRAM_WIDTH);
         if (trueColor_) {
@@ -5741,6 +5781,7 @@ void GPU::rasterizeGouraudTexturedTriangle(Vertex v0, Vertex v1, Vertex v2,
     return;
   if (polygonTooLarge(v0, v1, v2))
     return;
+  const ColorPlane shading(v0, v1, v2, c0, c1, c2);
   if (area < 0) {
     std::swap(v1, v2);
     std::swap(t1, t2);
@@ -5823,9 +5864,9 @@ void GPU::rasterizeGouraudTexturedTriangle(Vertex v0, Vertex v1, Vertex v2,
           int r = (texColor.raw & 0x1F) << 3, g = ((texColor.raw >> 5) & 0x1F) << 3,
               b = ((texColor.raw >> 10) & 0x1F) << 3;
           if (!isRaw) {
-            r = r * ((w0 * c0.r + w1 * c1.r + w2 * c2.r) / area) / 128;
-            g = g * ((w0 * c0.g + w1 * c1.g + w2 * c2.g) / area) / 128;
-            b = b * ((w0 * c0.b + w1 * c1.b + w2 * c2.b) / area) / 128;
+            r = r * shading.r(x, y) / 128;
+            g = g * shading.g(x, y) / 128;
+            b = b * shading.b(x, y) / 128;
           }
           plotTrue(idx, x, y, r, g, b, !isRaw, blend && (texColor.raw & 0x8000),
                    texColor.raw & 0x8000);
@@ -5839,9 +5880,9 @@ void GPU::rasterizeGouraudTexturedTriangle(Vertex v0, Vertex v1, Vertex v2,
           plot(idx, finalColor);
         } else {
           // Modulate texture color with interpolated vertex color
-          int r = (w0 * c0.r + w1 * c1.r + w2 * c2.r) / area;
-          int g = (w0 * c0.g + w1 * c1.g + w2 * c2.g) / area;
-          int b = (w0 * c0.b + w1 * c1.b + w2 * c2.b) / area;
+          const int r = shading.r(x, y);
+          const int g = shading.g(x, y);
+          const int b = shading.b(x, y);
 
           // Extract texel RGB
           int tR = (texColor.raw & 0x1F) << 3;
