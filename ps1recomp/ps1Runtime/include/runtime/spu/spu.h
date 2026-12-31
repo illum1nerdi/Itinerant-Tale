@@ -110,9 +110,10 @@ public:
 
   /// One 44.1 kHz step of the SPU's envelope generator (ADSR phases and
   /// volume sweeps share it; psx-spx "SPU Envelope Operation"). `shift`
-  /// 0..31 and `step` 0..3 are the register fields; level stays 0..0x7FFF.
+  /// 0..31 and `step` 0..3 are the register fields. `negative` is a sweep's
+  /// phase bit: it runs towards -0x8000 instead of 0x7FFF.
   static void envelopeTick(int32_t &level, uint32_t &counter, int shift, int step,
-                           bool exponential, bool decrease);
+                           bool exponential, bool decrease, bool negative = false);
   /// The volume a VOLL/VOLR/MVOLL/MVOLR register gives this sample: fixed
   /// mode (bit 15 clear) is bits 0-14 as volume/2; sweep mode runs the
   /// envelope from the current level.
@@ -303,6 +304,9 @@ private:
   bool realtime_ = false;
   int64_t lastMixTimeNs_ = 0;
   uint16_t voiceRegShadow_[0xC0] = {}; // what the game last wrote (readback)
+  // The last value written to each register from 0x180 up. Not saved: a load
+  // rebuilds it from the state (rebuildRegShadow).
+  uint16_t globalRegShadow_[(0x400 - 0x180) / 2] = {};
   uint64_t sampleClock_ = 0;
   uint64_t lastKeyOnClock_[24] = {};
   // Key-offs held back because they arrived within one sequencer tick of the
@@ -320,6 +324,7 @@ private:
   uint16_t queuedLatest_[48] = {};
   void applyRegister(uint32_t offset, uint16_t val);
   uint16_t readRegisterLocked(uint32_t addr) const;
+  void rebuildRegShadow();
   void applyPending(size_t count);
   void replayWrite(const PendingWrite &w);
 
@@ -333,8 +338,9 @@ private:
   uint32_t reverbRingPos_ = 0;
 
   // Internal Methods
-  void processVoice(uint32_t voiceIdx, int32_t &outL, int32_t &outR,
-                    int16_t prevVoiceOutput);
+  /// Adds the voice to the mix; returns its output after the envelope.
+  int16_t processVoice(uint32_t voiceIdx, int32_t &outL, int32_t &outR,
+                       int16_t prevVoiceOutput);
   int16_t decodeAdpcmSample(Voice &v);
   void advanceAdpcmBlock(Voice &v);
   static void tickAdsr(Voice &v);

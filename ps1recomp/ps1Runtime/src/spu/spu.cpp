@@ -45,6 +45,7 @@ void SPU::reset() {
   sampleClock_ = 0;
   std::fill(std::begin(lastKeyOnClock_), std::end(lastKeyOnClock_), uint64_t{0});
   std::fill(std::begin(voiceRegShadow_), std::end(voiceRegShadow_), uint16_t{0});
+  std::fill(std::begin(globalRegShadow_), std::end(globalRegShadow_), uint16_t{0});
   noiseOn_ = 0;
   pitchModOn_ = 0;
   reverbOn_ = 0;
@@ -116,6 +117,12 @@ int64_t steadyNowNs() {
 bool queuedRegister(uint32_t offset) {
   return offset < 0x180 || (offset >= 0x188 && offset <= 0x19A);
 }
+// SPUSTAT after SPUCNT is written: the mode bits, the DMA request of the
+// transfer mode, and the IRQ9 flag unless SPUCNT bit 6 acknowledges it.
+uint16_t statusFor(uint16_t ctrl, uint16_t stat) {
+  const uint16_t request = !(ctrl & 0x20) ? 0 : (ctrl & 0x10) ? 0x280 : 0x180;
+  return static_cast<uint16_t>((ctrl & 0x3F) | request | (stat & ctrl & 0x40));
+}
 constexpr size_t kMaxPending = 16384; // no mixer running: stop queueing
 // Index into queuedCount_/queuedLatest_ for a voice's 0x0C or 0x0E, or -1.
 int liveRegSlot(uint32_t offset) {
@@ -158,6 +165,8 @@ void SPU::writeRegister(uint32_t addr, uint16_t val) {
   const uint32_t offset = addr - 0x1F801C00;
   if (trace_)
     trace_('W', offset, val, 0);
+  if (offset >= 0x180 && offset < 0x400)
+    globalRegShadow_[(offset - 0x180) / 2] = val;
   if (!queuedRegister(offset)) {
     applyRegister(offset, val);
     return;
@@ -326,12 +335,9 @@ void SPU::applyRegister(uint32_t offset, uint16_t val) {
     reverbOn_ = (reverbOn_ & 0x0000FFFF) | (static_cast<uint32_t>(val) << 16);
     break;
 
-  // ENDX -- read-only, writing clears
+  // ENDX -- read-only: the hardware overwrites what is written here
   case 0x19C:
-    endxFlags_ &= ~(static_cast<uint32_t>(val));
-    break;
   case 0x19E:
-    endxFlags_ &= ~(static_cast<uint32_t>(val) << 16);
     break;
 
   // Reverb work area start
@@ -362,7 +368,7 @@ void SPU::applyRegister(uint32_t offset, uint16_t val) {
     // On real hardware this happens within a few CPU cycles.
     // Without this, PsyQ SpuInit busy-waits on SPUSTAT forever
     // because generateSamples() (audio callback) hasn't fired yet.
-    spuStat_ = val & 0x3F;
+    spuStat_ = statusFor(val, spuStat_);
     // Noise frequency step from bits 8-13
     noiseStep_ = (val >> 8) & 0x3F;
     break;
@@ -447,33 +453,58 @@ uint16_t SPU::readRegisterLocked(uint32_t addr) const {
   }
 
   switch (offset) {
-  case 0x180:
-    return static_cast<uint16_t>(mainVolL_);
-  case 0x182:
-    return static_cast<uint16_t>(mainVolR_);
   case 0x19C: // a voice with a key-on still queued hasn't ended
     return (endxFlags_ & ~keyOnPendingMask_) & 0xFFFF;
   case 0x19E:
     return ((endxFlags_ & ~keyOnPendingMask_) >> 16) & 0xFFFF;
-  // Transfer address, in 8-byte units -- the same encoding the write takes.
-  //
-  // Crash's SPU driver writes this register and then polls it back until the
-  // readback matches before it asks for DMA transfer mode.  Returning 0 here
-  // made that wait time out (3841 spins), so the driver never set SPUCNT's
-  // transfer-mode bits, the DMA channel was never programmed, and sound RAM
-  // stayed empty -- 16 non-zero bytes out of 512 KB, and total silence.
-  case 0x1A6:
-    return static_cast<uint16_t>(transferAddr_ / 8);
-  case 0x1AA:
-    return spuCtrl_;
   case 0x1AE:
     return spuStat_;
-  case 0x1B0:
-    return static_cast<uint16_t>(cdVolL_);
-  case 0x1B2:
-    return static_cast<uint16_t>(cdVolR_);
+  case 0x1B8: // the main volume a sweep has reached
+    return static_cast<uint16_t>(mainSweepL_);
+  case 0x1BA:
+    return static_cast<uint16_t>(mainSweepR_);
   }
+  if (offset >= 0x200 && offset < 0x200 + NUM_VOICES * 4) {
+    const Voice &v = voices_[(offset - 0x200) / 4];
+    return static_cast<uint16_t>((offset & 2) ? v.sweepRight : v.sweepLeft);
+  }
+  // Everything else reads back as written (psx-spx), also while the write is
+  // still queued. That includes the transfer address, which doesn't move
+  // with the data: Crash's driver writes it and polls until it reads back.
+  if (offset < 0x400)
+    return globalRegShadow_[(offset - 0x180) / 2];
   return 0;
+}
+
+// The registers' last written values aren't in the save state; the state's
+// own fields give them back.
+void SPU::rebuildRegShadow() {
+  std::fill(std::begin(globalRegShadow_), std::end(globalRegShadow_), uint16_t{0});
+  auto set = [this](uint32_t offset, uint32_t val) {
+    globalRegShadow_[(offset - 0x180) / 2] = static_cast<uint16_t>(val);
+  };
+  set(0x180, mainVolL_);
+  set(0x182, mainVolR_);
+  set(0x184, reverb_.volumeLeft);
+  set(0x186, reverb_.volumeRight);
+  set(0x190, pitchModOn_);
+  set(0x192, pitchModOn_ >> 16);
+  set(0x194, noiseOn_);
+  set(0x196, noiseOn_ >> 16);
+  set(0x198, reverbOn_);
+  set(0x19A, reverbOn_ >> 16);
+  set(0x1A2, reverb_.workAreaStart);
+  set(0x1A4, irqAddr_);
+  set(0x1A6, transferAddr_ / 8); // where it has got to: the start isn't saved
+  set(0x1AA, spuCtrl_);
+  set(0x1AC, transferCtrl_);
+  set(0x1B0, cdVolL_);
+  set(0x1B2, cdVolR_);
+  for (uint32_t i = 0; i < 32; i++)
+    set(0x1C0 + i * 2, reverb_.regs[i]);
+  for (const PendingWrite &w : pending_)
+    if (w.offset >= 0x180 && w.offset < 0x400)
+      set(w.offset, w.value);
 }
 
 // Sound RAM Access
@@ -698,8 +729,10 @@ void SPU::advanceAdpcmBlock(Voice &v) {
   // second 8-byte half).
   const uint32_t irqByteAddr = static_cast<uint32_t>(irqAddr_) * 8;
   if ((spuCtrl_ & (1 << 6)) &&
-      (v.currentAddr == irqByteAddr || (v.currentAddr + 8) % SOUND_RAM_SIZE == irqByteAddr))
+      (v.currentAddr == irqByteAddr || (v.currentAddr + 8) % SOUND_RAM_SIZE == irqByteAddr)) {
     irqPending_ = true;
+    spuStat_ |= 0x40; // IRQ9 flag, until SPUCNT bit 6 is cleared
+  }
 
   // Loop Start: the repeat address follows, unless the game set it while
   // the voice was playing.
@@ -882,13 +915,19 @@ uint16_t SPU::projectedEnvelope(uint32_t idx) const {
 // ADSR
 
 void SPU::envelopeTick(int32_t &level, uint32_t &counter, int shift, int step,
-                       bool exponential, bool decrease) {
+                       bool exponential, bool decrease, bool negative) {
   // psx-spx "SPU Envelope Operation": step +7..+4 (or -8..-5 decreasing),
   // scaled up for fast shifts; slow shifts instead advance a counter that
   // applies the step once it overflows 8000h. Exponential increase slows to
   // a quarter above 6000h; exponential decrease scales the step by the level.
+  // A sweep with the negative phase steps the other way. In exponential
+  // decrease psx-spx says both that the phase has no effect and (its
+  // pseudocode) that a positive level snaps to 0; this follows the first.
+  const bool fade = exponential && decrease;
+  if (fade)
+    negative = false;
   int32_t delta = 7 - step;
-  if (decrease)
+  if (decrease != negative)
     delta = ~delta; // +7,+6,+5,+4 -> -8,-7,-6,-5
   delta *= 1 << std::max(0, 11 - shift);
   uint32_t inc = 0x8000u >> std::max(0, shift - 11);
@@ -901,8 +940,8 @@ void SPU::envelopeTick(int32_t &level, uint32_t &counter, int shift, int step,
       delta >>= 1;
       inc >>= 1;
     }
-  } else if (exponential && decrease) {
-    delta = (delta * level) >> 15;
+  } else if (fade) {
+    delta = level < 0 ? -((delta * -level) >> 15) : (delta * level) >> 15;
   }
   if ((step | (shift << 2)) != 0x7F)
     inc = std::max<uint32_t>(inc, 1);
@@ -910,16 +949,20 @@ void SPU::envelopeTick(int32_t &level, uint32_t &counter, int shift, int step,
   if (counter < 0x8000)
     return;
   counter = 0;
-  level = std::clamp(level + delta, 0, 0x7FFF);
+  const bool below = negative || (fade && level < 0); // falls to 0 from below
+  level += delta;
+  if (!decrease)
+    level = std::clamp(level, -0x8000, 0x7FFF);
+  else
+    level = below ? std::clamp(level, -0x8000, 0) : std::max(level, 0);
 }
 
 int32_t SPU::volumeTick(uint16_t reg, int32_t &level, uint32_t &counter) {
   if (!(reg & 0x8000))
     return static_cast<int16_t>(reg << 1); // fixed: bits 0-14 = volume/2
   const bool exponential = reg & 0x4000, decrease = reg & 0x2000, negative = reg & 0x1000;
-  level = std::clamp(level < 0 ? -level : level, 0, 0x7FFF);
-  envelopeTick(level, counter, (reg >> 2) & 0x1F, reg & 3, exponential, decrease);
-  return negative ? -level : level;
+  envelopeTick(level, counter, (reg >> 2) & 0x1F, reg & 3, exponential, decrease, negative);
+  return level;
 }
 
 namespace {
@@ -1039,6 +1082,8 @@ void SPU::tickAdsr(Voice &v) {
                  (v.adsrHi >> 15) & 1, (v.adsrHi >> 14) & 1);
     break;
   case AdsrPhase::Release:
+    if ((v.adsrHi & 0x1F) == 0x1F) // the slowest rate never steps (psx-spx)
+      break;
     envelopeTick(v.adsrVolume, v.adsrCounter, v.adsrHi & 0x1F, 0, (v.adsrHi >> 5) & 1, true);
     if (v.adsrVolume <= 0)
       v.adsrPhase = AdsrPhase::Off;
@@ -1188,14 +1233,14 @@ void SPU::tickNoiseGenerator() {
 
 // Per-Voice Processing
 
-void SPU::processVoice(uint32_t voiceIdx, int32_t &outL, int32_t &outR,
-                       int16_t prevVoiceOutput) {
+int16_t SPU::processVoice(uint32_t voiceIdx, int32_t &outL, int32_t &outR,
+                          int16_t prevVoiceOutput) {
   Voice &v = voices_[voiceIdx];
 
   // A silent voice still walks its sample while IRQ9 is enabled, so it can
   // reach the IRQ address (SwanStation; VS streams cutscene voices on it).
   if (v.adsrPhase == AdsrPhase::Off && !(spuCtrl_ & (1 << 6))) {
-    return;
+    return 0;
   }
 
   // Get sample
@@ -1207,8 +1252,8 @@ void SPU::processVoice(uint32_t voiceIdx, int32_t &outL, int32_t &outR,
     uint16_t pitch = v.pitch;
     if (v.pitchMod && voiceIdx > 0) {
       int32_t factor = prevVoiceOutput + 0x8000;
-      pitch =
-          static_cast<uint16_t>((static_cast<int32_t>(pitch) * factor) >> 15);
+      // The pitch counts as signed here ("hardware glitch on VxPitch>7FFFh").
+      pitch = static_cast<uint16_t>((static_cast<int16_t>(pitch) * factor) >> 15);
     }
     if (pitch > 0x3FFF)
       pitch = 0x4000; // "IF Step>3FFFh then Step=4000h"
@@ -1255,6 +1300,7 @@ void SPU::processVoice(uint32_t voiceIdx, int32_t &outL, int32_t &outR,
 
   outL += left;
   outR += right;
+  return static_cast<int16_t>(envelopedSample);
 }
 
 // Main Sample Generation
@@ -1326,20 +1372,13 @@ void SPU::generateSamples(int16_t *outputBuffer, uint32_t numSamples) {
     int32_t revInL = 0, revInR = 0;
     for (uint32_t i = 0; i < NUM_VOICES; i++) {
       int32_t voiceL = 0, voiceR = 0;
-      processVoice(i, voiceL, voiceR, prevOutput);
+      // Its output (after the envelope) modulates the next voice's pitch.
+      prevOutput = processVoice(i, voiceL, voiceR, prevOutput);
       mixL += voiceL;
       mixR += voiceR;
       if ((reverbOn_ >> i) & 1) {
         revInL += voiceL;
         revInR += voiceR;
-      }
-
-      // Store output for pitch modulation of next voice
-      if (voices_[i].adsrPhase != AdsrPhase::Off) {
-        prevOutput = voices_[i].decodedSamples[voices_[i].decodedIndex %
-                                               ADPCM_SAMPLES_PER_BLOCK];
-      } else {
-        prevOutput = 0;
       }
     }
 
@@ -1416,9 +1455,6 @@ void SPU::generateSamples(int16_t *outputBuffer, uint32_t numSamples) {
     cdDaBuffer_.erase(cdDaBuffer_.begin(), cdDaBuffer_.begin() + cdDaReadPos_);
     cdDaReadPos_ = 0;
   }
-
-  // Update SPU status
-  spuStat_ = spuCtrl_ & 0x3F; // Mirror control bits to status
 
   // `PS1_SPU_STATS=1`: once a second, what the mixer saw. Finds where a
   // silent game breaks: no sound RAM data, no key-ons, SPUCNT off or muted,
@@ -1551,6 +1587,8 @@ void SPU::loadState(state::Reader &r) {
   lastMixTimeNs_ = 0;
   xaReadPos_ = std::min<uint32_t>(xaReadPos_, static_cast<uint32_t>(xaBuffer_.size()));
   cdDaReadPos_ = std::min<uint32_t>(cdDaReadPos_, static_cast<uint32_t>(cdDaBuffer_.size()));
+  spuStat_ = statusFor(spuCtrl_, spuStat_); // older states lack bits 6-9
+  rebuildRegShadow();
 }
 
 } // namespace ps1::spu

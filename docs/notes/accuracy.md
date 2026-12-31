@@ -15,7 +15,7 @@ Not differences: deliberate enhancements (load turbo, fast forward, widescreen, 
 | GPU: transparency, mask bit, VRAM copies | `gpu/` | `gpu/transparency`, `gpu/vram-to-vram-overlap` pictures, `gpu/mask-bit/psx.log`, psx-spx | 2026-12-31: blending and the mask bit matched already; overlapping copies fixed, now 0 pixels differ. Left as it is: fill rounding, see below. |
 | GPU: GPUSTAT and GP0(E1h) | `gpu/` | `gpu/gpustat/psx.log`, `gpu/gp0-e1/psx.log`, psx-spx | 2026-12-31: draw mode, DMA request, read-ready bits and GP1(10h) fixed. Left as they are: four gaps, listed below. |
 | MDEC | `mdec/` | `mdec/*/vram*.png`, `mdec/8bit`, `mdec/4bit` and `step-by-step-log` logs, psx-spx | 2026-12-31: full blocks without an end code fixed, no macroblock is lost any more. Left as they are: rounding and two status bits, see below. |
-| SPU: memory transfer, ADSR, reverb, noise | `spu/` | `spu/memory-transfer/psx.log`, psx-spx | not checked. Known: 1F801DA6h reads back the moving address; a console keeps the written one. |
+| SPU: registers, sweeps, pitch modulation, ADSR, reverb, noise | `spu/` | `spu/memory-transfer/psx.log`, psx-spx | 2026-12-31: ADSR, noise and reverb formulas matched already; register reads, status bits, volume sweeps and pitch modulation fixed. Left as they are: six gaps, listed below. |
 | CD-ROM responses and timing | `cdrom/` | `cdrom/*/psx.log`, psx-spx | not checked |
 | CPU: exceptions, COP0, load delay, I/O widths | `interp/`, `cpu_exec.cpp` | `cpu/*/psx.log` | not checked |
 | BIOS calls | `bios/` | psx-spx "BIOS Function Summary" | not checked |
@@ -140,3 +140,25 @@ Known differences, not changed:
 
 - **Rounding:** with the blocks in place, `mdec/frame` in 24-bit has 67 to 71% of the colour bytes exact, the rest nearly all 1 or 2 levels off (at most 4 of 255); in 15-bit 92% are exact and none is more than 1 of 31 off. About 1,300 combinations of rounding in the two IDCT passes were tried, SwanStation's arithmetic among them. The best reached 78% in 24-bit and none was exact, so the console's arithmetic isn't known yet and ours stays.
 - **Status bits:** we decode a command once all of its words are in, so the input queue never reads full (bit 30) and the current block (bits 16-18) always reads 4. A console shows both while it decodes.
+
+## SPU, 2026-12-31
+
+`spu/memory-transfer` is the only console log for sound (all passes); the rest follows psx-spx. Right already: ADPCM decoding, the Gaussian table, the envelope for each voice, noise, the reverb formula, the transfer mode bits in the status register.
+
+Fixed, each with a unit test in `test_spu.cpp`:
+
+- **Registers read back as written.** Reverb settings, the noise, reverb and pitch-modulation voice masks, the IRQ address and 1F801DACh (`testDtcRegister`) read 0. The transfer address read back the moving position; a console keeps the written one. Current volumes (1F801DB8h, 1F801E00h) read 0 and now show where a sweep is.
+- **Status (1F801DAEh):** the interrupt flag (bit 6, until acknowledged) and the DMA request (bits 7-9).
+- **ENDX** is read-only; writing cleared its bits.
+- **Pitch modulation** used the previous voice's raw sample; a console uses its output after the envelope. The pitch counts as signed there.
+- **Volume sweeps with the negative phase** jumped to the inverted volume; they now run down through zero, and at the stopped rate stay put.
+- **Release at rate 1Fh** never steps.
+
+Known gaps, not changed:
+
+- **SPU off and mute (1F801DAAh bits 15 and 14)** are ignored: voices play either way, and interrupts don't need bit 15. Before changing it, look at the game's value on the PC (`PS1_SPU_STATS=1` prints SPUCNT; bits 15 and 14 should be set), because a wrong guess would silence it.
+- **Interrupts** come from voices only, not from data transfers, reverb or the capture buffers, and a second one can come before the first is acknowledged. The game's cutscene streaming runs on these, so this needs the disc too.
+- **Capture buffers** (the first 4 KB of sound RAM, status bit 11) aren't written.
+- **Transfers** are instant, so the busy bit never shows, and data goes to sound RAM whatever the transfer mode is.
+- **Reverb:** a reflection volume (vIIR) of -8000h negates its result on a console.
+- **Order of steps:** left and right reverb run in the same tick here, one after the other on a console.
