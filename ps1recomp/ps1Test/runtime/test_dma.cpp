@@ -257,9 +257,9 @@ TEST_F(DmaSpuTest, ZeroWordCountMeans10000hWords) {
 
   dma.writeRegister(chcr(4), kFromRam | kStartBusy | kTrigger);
 
-  // 10000h words = 40000h bytes of sound RAM; the address register counts
-  // in 8-byte units.
-  EXPECT_EQ(spu.readRegister(0x1F801DA6), 0x40000 / 8);
+  // 10000h words = 40000h bytes of sound RAM: the next halfword goes there.
+  spu.writeTransferData(0xBEEF);
+  EXPECT_EQ(spu.readSoundRam(0x40000), 0xBEEF);
 }
 
 TEST_F(DmaSpuTest, PendingTransferRunsOnceTheChannelIsEnabled) {

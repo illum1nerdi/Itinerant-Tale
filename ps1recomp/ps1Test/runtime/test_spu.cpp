@@ -465,13 +465,96 @@ TEST(SpuControl, SpuCtrlReadback) {
   EXPECT_EQ(spu.readRegister(0x1F801DAA), 0xC001);
 }
 
-TEST(SpuControl, EndxFlagsClearedOnWrite) {
+// ps1-tests (MIT) spu/memory-transfer, testDtcRegister: passes on a console.
+TEST(SpuControl, ConsoleTransferControlReadsBackAsWritten) {
   SPU spu;
-  spu.reset();
+  for (uint16_t v : {0x0000, 0xFFFF, 0x0000, 0x5555, 0x0000, 0xAAAA}) {
+    spu.writeRegister(0x1F801DAC, v);
+    EXPECT_EQ(spu.readRegister(0x1F801DAC), v);
+  }
+}
 
-  // ENDX is at 0x19C/0x19E offset
-  // Initially 0
-  EXPECT_EQ(spu.readRegister(0x1F801D9C), 0);
+// ps1-tests spu/memory-transfer, testControlBitsAreCopiedToStatusRegister.
+TEST(SpuControl, ConsoleControlBitsReachTheStatusRegister) {
+  SPU spu;
+  for (uint16_t v : {0x3F, 0x00, 0x15, 0x2A}) {
+    spu.writeRegister(0x1F801DAA, v);
+    EXPECT_EQ(spu.readRegister(0x1F801DAE) & 0x3F, v);
+  }
+}
+
+// psx-spx "SPU Voice Flags", "SPU Reverb Registers" (R/W), "SPU Unknown
+// Registers" (general-purpose RAM). libspu changes one voice's noise, reverb
+// or pitch modulation bit by reading the register first.
+TEST(SpuControl, GlobalRegistersReadBackAsWritten) {
+  SPU spu;
+  std::vector<uint32_t> regs = {0x1F801D84, 0x1F801D86, 0x1F801D88, 0x1F801D8A, 0x1F801D8C,
+                                0x1F801D8E, 0x1F801D90, 0x1F801D92, 0x1F801D94, 0x1F801D96,
+                                0x1F801D98, 0x1F801D9A, 0x1F801DA0, 0x1F801DA2, 0x1F801DA4,
+                                0x1F801DA6, 0x1F801DB0, 0x1F801DB2, 0x1F801DB4, 0x1F801DB6,
+                                0x1F801DBC, 0x1F801DBE, 0x1F801E60, 0x1F801E7E};
+  for (uint32_t r = 0x1F801DC0; r < 0x1F801E00; r += 2)
+    regs.push_back(r);
+  for (size_t i = 0; i < regs.size(); ++i)
+    spu.writeRegister(regs[i], static_cast<uint16_t>(0x1201 + i * 3));
+  auto check = [&](const char *when) {
+    for (size_t i = 0; i < regs.size(); ++i)
+      EXPECT_EQ(spu.readRegister(regs[i]), 0x1201 + i * 3) << when << std::hex << regs[i];
+  };
+  check("queued ");
+  int16_t out[8];
+  spu.generateSamples(out, 4);
+  check("mixed ");
+}
+
+TEST(SpuControl, RegistersReadBackAfterLoadingAState) {
+  SPU a, b;
+  const uint32_t regs[] = {0x1F801D80, 0x1F801D86, 0x1F801D92, 0x1F801D94, 0x1F801D9A, 0x1F801DA2,
+                           0x1F801DA4, 0x1F801DA6, 0x1F801DAA, 0x1F801DAC, 0x1F801DB2, 0x1F801DD4};
+  int16_t out[8];
+  auto load = [&] {
+    ps1::state::Writer w;
+    a.saveState(w);
+    ps1::state::Reader r(w.data().data(), w.data().size());
+    b.loadState(r);
+    ASSERT_TRUE(r.ok());
+  };
+  for (uint32_t r : regs)
+    a.writeRegister(r, static_cast<uint16_t>(r & 0x7FF));
+  a.generateSamples(out, 4);
+  a.writeRegister(0x1F801D98, 0x4321); // still queued when saved
+  load();
+  for (uint32_t r : regs)
+    EXPECT_EQ(b.readRegister(r), r & 0x7FF) << std::hex << r;
+  EXPECT_EQ(b.readRegister(0x1F801D98), 0x4321);
+}
+
+// psx-spx STATX: bits 7-9 are the DMA request and its direction.
+TEST(SpuControl, StatusShowsTheDmaRequest) {
+  SPU spu;
+  const std::pair<uint16_t, uint16_t> modes[] = {
+      {0x00, 0x000}, {0x10, 0x010}, {0x20, 0x1A0}, {0x30, 0x2B0}};
+  int16_t out[8];
+  for (auto [mode, status] : modes) {
+    spu.writeRegister(0x1F801DAA, mode);
+    EXPECT_EQ(spu.readRegister(0x1F801DAE), status);
+    spu.generateSamples(out, 4);
+    EXPECT_EQ(spu.readRegister(0x1F801DAE), status) << "after mixing";
+  }
+}
+
+// psx-spx "ENDX": read-only, the hardware overwrites what is written.
+TEST(SpuControl, WritingEndxChangesNothing) {
+  SPU spu;
+  spu.soundRamPtr()[0x1001] = 0x07; // a block that loops onto itself
+  spu.writeRegister(0x1F801C04, 0x1000);
+  spu.writeRegister(0x1F801C06, 0x1000 / 8);
+  spu.writeRegister(0x1F801D88, 1);
+  int16_t out[2 * 64];
+  spu.generateSamples(out, 64);
+  ASSERT_EQ(spu.readRegister(0x1F801D9C), 1);
+  spu.writeRegister(0x1F801D9C, 0xFFFF);
+  EXPECT_EQ(spu.readRegister(0x1F801D9C), 1);
 }
 
 // Sound RAM Transfer Address Tests
@@ -489,7 +572,7 @@ TEST(SpuTransferAddress, ReadsBackTheValueWritten) {
   EXPECT_EQ(spu.readRegister(0x1F801DA6), 0x1234);
 }
 
-TEST(SpuTransferAddress, DataWritesAdvanceTheAddress) {
+TEST(SpuTransferAddress, DataWritesAdvanceOnlyTheInternalAddress) {
   SPU spu;
   spu.reset();
 
@@ -503,8 +586,8 @@ TEST(SpuTransferAddress, DataWritesAdvanceTheAddress) {
   EXPECT_EQ(spu.readSoundRam(0x202), 0xBBBB);
   EXPECT_EQ(spu.readSoundRam(0x204), 0xCCCC);
   EXPECT_EQ(spu.readSoundRam(0x206), 0xDDDD);
-  // Eight bytes written, and the register counts in 8-byte units.
-  EXPECT_EQ(spu.readRegister(0x1F801DA6), 0x41);
+  // psx-spx: the internal address moves on, "the 1F801DA6h value DOESN'T".
+  EXPECT_EQ(spu.readRegister(0x1F801DA6), 0x40);
 }
 
 // Key On / Key Off Latch Tests
@@ -849,6 +932,41 @@ TEST_F(SpuVoiceTest, PitchModulationByALoudVoiceSpeedsUpTheNextOne) {
   EXPECT_GT(voice1AddrAfter(0x0002), voice1AddrAfter(0x0000));
 }
 
+// The factor is VxOUTX, the voice's output after its envelope ("drop the ADSR
+// volume of channel 4" for a smaller sweep): a loud sample at level 0 leaves
+// the next voice's pitch alone.
+TEST_F(SpuVoiceTest, PitchModulationUsesTheOutputAfterTheEnvelope) {
+  auto voice1AddrAfter = [this](uint16_t pmon, uint16_t attack) {
+    spu.reset();
+    loopBlock(0x1000, 0x00, 0x77);
+    keyOnVoice(0, attack, 0x0000, 0x1000 / 8);
+    keyOnVoice(1, 0x0000, 0x0000, 0x8000 / 8);
+    spu.writeRegister(0x1F801D90, pmon);
+    spu.generateSamples(out, 280);
+    return spu.debugVoiceState(1).currentAddr;
+  };
+  EXPECT_EQ(voice1AddrAfter(2, 0x7F00), voice1AddrAfter(0, 0x7F00)); // never rises
+  EXPECT_GT(voice1AddrAfter(2, 0x0000), voice1AddrAfter(0, 0x0000));
+}
+
+// "hardware glitch on VxPitch>7FFFh": the pitch is signed in the modulation.
+TEST_F(SpuVoiceTest, PitchModulationTakesTheVoicePitchAsSigned) {
+  auto voice1AddrAfter = [this](uint16_t pitch) {
+    spu.reset();
+    loopBlock(0x1000, 0x00, 0xCC); // -4000h: a factor of about one half
+    keyOnVoice(0, 0x0000, 0x0000, 0x1000 / 8);
+    keyOnVoice(1, 0x0000, 0x0000, 0x8000 / 8);
+    spu.writeRegister(voiceReg(1, 0x04), pitch);
+    spu.writeRegister(0x1F801D90, 2);
+    spu.generateSamples(out, 512);
+    return spu.debugVoiceState(1).currentAddr;
+  };
+  // Both clip to 4000h: 8002h is -7FFEh, which halves to C001h, not 4001h.
+  // FFFEh is -2 and halves to FFFFh. A pitch of 2002h halves to 1001h.
+  EXPECT_EQ(voice1AddrAfter(0xFFFE), voice1AddrAfter(0x8002));
+  EXPECT_LT(voice1AddrAfter(0x2002), voice1AddrAfter(0x8002));
+}
+
 TEST_F(SpuVoiceTest, PitchModulationBitZeroIsIgnored) {
   // "IF PMON.Bit(x)=1 AND (x>0)": voice 0 has no previous voice.
   auto voice0Addr = [this](uint16_t pmon) {
@@ -875,6 +993,20 @@ TEST_F(SpuVoiceTest, IrqFiresWhenAVoiceReadsTheIrqAddress) {
   EXPECT_TRUE(spu.hasIrq());
   spu.clearIrq();
   EXPECT_FALSE(spu.hasIrq());
+}
+
+// psx-spx STATX bit 6 and ATTR bit 6 (0 = "Disabled/Acknowledge").
+TEST_F(SpuVoiceTest, StatusKeepsTheIrqFlagUntilAcknowledged) {
+  loopBlock(0x100);
+  spu.writeRegister(0x1F801DA4, 0x100 / 8);
+  spu.writeRegister(0x1F801DAA, 0xC040);
+  EXPECT_EQ(spu.readRegister(0x1F801DAE) & 0x40, 0);
+  keyOnVoice(0, 0x0000, 0x0000, 0x100 / 8);
+  step(2);
+  spu.clearIrq(); // the host has passed it on to the interrupt controller
+  EXPECT_EQ(spu.readRegister(0x1F801DAE) & 0x40, 0x40);
+  spu.writeRegister(0x1F801DAA, 0xC000);
+  EXPECT_EQ(spu.readRegister(0x1F801DAE) & 0x40, 0);
 }
 
 TEST_F(SpuVoiceTest, IrqStaysQuietWhenDisabled) {
@@ -1141,6 +1273,68 @@ TEST(SpuEnvelope, SweepModeRampsFromTheCurrentLevel) {
   int32_t level = 0x1000;
   uint32_t counter = 0;
   EXPECT_EQ(ps1::spu::SPU::volumeTick(0x8000, level, counter), 0x1000 + (7 << 11));
+}
+
+// psx-spx "Envelope Operation": the negative phase steps the other way.
+TEST(SpuEnvelope, NegativeSweepRunsThroughZeroToFullInvertedVolume) {
+  int32_t level = 0x4000;
+  uint32_t counter = 0;
+  EXPECT_EQ(SPU::volumeTick(0x9000, level, counter), 0x4000 - 0x4000);
+  EXPECT_EQ(SPU::volumeTick(0x9000, level, counter), -0x4000);
+  EXPECT_EQ(SPU::volumeTick(0x9000, level, counter), -0x8000);
+  EXPECT_EQ(SPU::volumeTick(0x9000, level, counter), -0x8000);
+}
+
+// "Wipeout 3 ... sets a positive volume with an inverted sweep, but since all
+// the rate bits are set to 1, the volume never steps, and it stays positive."
+TEST(SpuEnvelope, NegativeSweepAtTheStoppedRateKeepsItsVolume) {
+  int32_t level = 0x3000;
+  uint32_t counter = 0;
+  for (int t = 0; t < 0x9000; ++t)
+    ASSERT_EQ(SPU::volumeTick(0x907F, level, counter), 0x3000);
+}
+
+TEST(SpuEnvelope, DecreasingSweepsEndAtZero) {
+  uint32_t counter = 0;
+  int32_t level = -0x6000; // linear, negative phase: up to 0 by +7 SHL 11
+  EXPECT_EQ(SPU::volumeTick(0xB000, level, counter), -0x6000 + 0x3800);
+  EXPECT_EQ(SPU::volumeTick(0xB000, level, counter), 0);
+  level = 0x4000; // "when decrementing, then it snaps straight to zero"
+  EXPECT_EQ(SPU::volumeTick(0xB000, level, counter), 0);
+  level = 0x4000; // exponential: "no effect" (psx-spx's pseudocode differs)
+  EXPECT_EQ(SPU::volumeTick(0xF000, level, counter), 0x2000);
+  level = -0x4000;
+  EXPECT_EQ(SPU::volumeTick(0xF000, level, counter), -0x2000);
+}
+
+TEST_F(SpuVoiceTest, CurrentVolumesReadTheSweepLevel) {
+  loopBlock(0);
+  spu.writeRegister(0x1F801D80, 0x0800); // fixed: volume 1000h
+  spu.writeRegister(0x1F801D82, 0x7000); // fixed: volume -2000h
+  spu.writeRegister(voiceReg(3, 0x02), 0x0800);
+  keyOnVoice(3, 0x0000, 0x0000);
+  spu.generateSamples(out, 1);
+  EXPECT_EQ(spu.readRegister(0x1F801DB8), 0x1000);
+  EXPECT_EQ(spu.readRegister(0x1F801DBA), 0xE000);
+  EXPECT_EQ(spu.readRegister(0x1F801E0E), 0x1000);
+  spu.writeRegister(0x1F801D80, 0x8000); // sweep up, +7 SHL 11 a sample
+  spu.writeRegister(voiceReg(3, 0x02), 0x8000);
+  spu.generateSamples(out, 1);
+  EXPECT_EQ(spu.readRegister(0x1F801DB8), 0x4800);
+  EXPECT_EQ(spu.readRegister(0x1F801E0E), 0x4800);
+  EXPECT_EQ(spu.readRegister(0x1F801D80), 0x8000) << "the register itself is as written";
+}
+
+// "all-ones ... 0x7f, or 0x1f for decay/release": the volume never steps.
+TEST_F(SpuVoiceTest, TheSlowestReleaseNeverSteps) {
+  loopBlock(0);
+  keyOnVoice(0, 0x000F, 0x001F);
+  step(3);
+  spu.writeRegister(0x1F801D8C, 1);
+  uint16_t level = 0;
+  for (int i = 0; i < 100; ++i) // 51,200 samples: a step falls due at 32,768
+    level = step(512);
+  EXPECT_EQ(level, 0x7FFF);
 }
 
 // Gaussian interpolation (psx-spx "Pitch Counter").

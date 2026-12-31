@@ -4,6 +4,11 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 
 ---
 
+## 2026-12-31: Sound registers, sweeps and pitch modulation follow the console (branch claude/project-thread-49h5ws)
+- **Fixed (hourly accuracy check):** most sound registers read 0 instead of what was written, status bits were missing, pitch modulation ignored the envelope, and volume sweeps with the negative phase jumped. The SPU's mute and enable bits stay ignored until the game's value is seen on the PC. Details: `docs/notes/accuracy.md`.
+- **Evidence:** ps1-tests' `spu/memory-transfer` register test and the psx-spx rules are unit tests; 13 of them fail on the old code; 251 sound, DMA and save-state unit tests pass on Linux. The save-state format is unchanged.
+- **Not run:** the game itself (no disc in the cloud). If it uses pitch modulation or negative sweeps, those sounds change.
+
 ## 2026-12-31: Movie decoder keeps its place after full blocks (branch claude/project-thread-49h5ws)
 - **Fixed (hourly accuracy check):** a picture block with all 64 coefficients and no end code made the MDEC skip the start of the next block, losing macroblocks. Colours still round up to 4 of 255 levels differently from a console. Details: `docs/notes/accuracy.md`.
 - **Evidence:** ps1-tests' `mdec/frame` now decodes to all 300 macroblocks (296 before); two unit tests fail on the old code; 161 MDEC, DMA and save-state unit tests pass on Linux.
