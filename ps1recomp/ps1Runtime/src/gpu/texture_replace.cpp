@@ -389,6 +389,7 @@ struct Controller::Decoder {
   std::mutex mu;
   std::condition_variable cv;
   std::deque<std::function<void()>> jobs;
+  bool held = false; // under mu
   std::vector<std::thread> th;
   Decoder() {
     const unsigned hw = std::max(2u, std::thread::hardware_concurrency());
@@ -399,13 +400,20 @@ struct Controller::Decoder {
           std::function<void()> job;
           {
             std::unique_lock<std::mutex> lk(mu);
-            cv.wait(lk, [&] { return !jobs.empty(); });
+            cv.wait(lk, [&] { return !held && !jobs.empty(); });
             job = std::move(jobs.front());
             jobs.pop_front();
           }
           job();
         }
       });
+  }
+  void hold(bool on) {
+    {
+      std::lock_guard<std::mutex> lk(mu);
+      held = on;
+    }
+    cv.notify_all();
   }
   void push(std::function<void()> f) {
     {
@@ -860,6 +868,8 @@ const modelrep::Model *Controller::loadIndexed(uint64_t tex, const std::string &
   });
   return nullptr;
 }
+
+void Controller::holdDecodes(bool on) { decoder_->hold(on); }
 
 void Controller::waitDecoded(int timeoutMs) {
   const auto t0 = std::chrono::steady_clock::now();
