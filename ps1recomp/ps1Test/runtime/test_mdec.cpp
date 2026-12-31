@@ -280,6 +280,77 @@ TEST_F(MdecTest, AcRunPastTheLastCoefficientEndsTheBlock) {
   EXPECT_EQ(actual, expected);
 }
 
+// psx-spx: the end code "isn't required if the block was already fully
+// defined". Coefficient 63 ends the block, and the next halfword starts the
+// next one.
+TEST_F(MdecTest, FullBlocksNeedNoEndCode) {
+  std::vector<uint16_t> flat, full;
+  for (int b = 0; b < 6; b++) {
+    const auto dc = static_cast<int16_t>(b * 20);
+    appendBlock(flat, dc, {});
+    full.push_back(static_cast<uint16_t>((1u << 10) | dc));
+    full.insert(full.end(), 63, 0); // 63 AC entries, run 0, level 0
+  }
+  auto expected = decodeAll(mdec, flat);
+  ASSERT_FALSE(expected.empty());
+  EXPECT_EQ(decodeAll(mdec, full), expected);
+
+  // An end code after a full block is padding before the next one.
+  std::vector<uint16_t> ended;
+  for (size_t i = 0; i < full.size(); i += 64) {
+    ended.insert(ended.end(), full.begin() + i, full.begin() + i + 64);
+    ended.push_back(0xFE00);
+  }
+  EXPECT_EQ(decodeAll(mdec, ended), expected);
+}
+
+// ps1-tests (MIT, see THIRD_PARTY.md) mdec/8bit: its test picture, one 8x8
+// block with all 64 coefficients and no end code, and the bytes a console
+// decoded it to. Our IDCT rounds some pixels one level differently.
+TEST_F(MdecTest, ConsoleEightBitBlock) {
+  static const uint8_t quant[64] = {
+      2, 16, 16, 19, 16, 19, 22, 22, 22, 22, 22, 22, 26, 24, 26, 27,
+      27, 27, 26, 26, 26, 26, 27, 27, 27, 29, 29, 29, 34, 34, 34, 29,
+      29, 29, 27, 27, 29, 29, 32, 32, 34, 34, 37, 38, 37, 35, 35, 34,
+      35, 38, 38, 40, 40, 40, 48, 48, 46, 46, 56, 56, 58, 69, 69, 83,
+  };
+  static const uint16_t input[64] = {
+      0x041E, 0x0074, 0x00BD, 0x0393, 0x0024, 0x032B, 0x0015, 0x03F9,
+      0x03E9, 0x03DA, 0x03EE, 0x03FE, 0x002B, 0x003F, 0x03C0, 0x03FE,
+      0x03BE, 0x03FE, 0x03CA, 0x03FD, 0x03F3, 0x03F3, 0x03FD, 0x0007,
+      0x03D7, 0x0000, 0x03E0, 0x03F5, 0x0005, 0x0002, 0x03EC, 0x0007,
+      0x000C, 0x0008, 0x03FE, 0x03F7, 0x03FF, 0x03F9, 0x0001, 0x03DD,
+      0x03D8, 0x0009, 0x0016, 0x0001, 0x0013, 0x03CA, 0x0004, 0x03FA,
+      0x03FC, 0x03FE, 0x0000, 0x0009, 0x000F, 0x0006, 0x03FE, 0x03FC,
+      0x03F2, 0x03FA, 0x03F6, 0x0008, 0x03FA, 0x0015, 0x0001, 0x03F5,
+  };
+  static const uint8_t console[64] = {
+      0x00, 0xFF, 0xFF, 0x00, 0xFF, 0xFF, 0x04, 0x00,
+      0xC9, 0xEC, 0xEF, 0xED, 0xEF, 0xFC, 0xF2, 0x00,
+      0xD5, 0xDB, 0xFA, 0xE8, 0xFE, 0xE8, 0xFF, 0x00,
+      0xB7, 0xF3, 0xEC, 0xEF, 0xEB, 0xFF, 0xE3, 0x00,
+      0x00, 0xFB, 0xFF, 0xF5, 0xF2, 0xFF, 0x03, 0x00,
+      0x00, 0x05, 0xFF, 0xFC, 0xFF, 0x08, 0x1A, 0x00,
+      0x0F, 0x28, 0x1E, 0xFF, 0x05, 0x2A, 0x23, 0x00,
+      0x10, 0x38, 0x40, 0x29, 0x32, 0x32, 0x16, 0x0F,
+  };
+  mdec.writeCommand(2u << 29); // luma table only
+  for (int i = 0; i < 64; i += 4)
+    mdec.writeCommand(quant[i] | quant[i + 1] << 8 | quant[i + 2] << 16 |
+                      static_cast<uint32_t>(quant[i + 3]) << 24);
+  mdec.writeCommand(decodeCmd(1, 32));
+  for (int i = 0; i < 64; i += 2)
+    mdec.writeCommand(input[i] | static_cast<uint32_t>(input[i + 1]) << 16);
+  for (int i = 0; i < 64; i += 4) {
+    ASSERT_FALSE(mdec.dataOutEmpty()) << "pixel " << i;
+    const uint32_t word = mdec.readData();
+    for (int b = 0; b < 4; b++)
+      EXPECT_NEAR(static_cast<int>(word >> (8 * b) & 0xFF), console[i + b], 1)
+          << "pixel " << i + b;
+  }
+  EXPECT_TRUE(mdec.dataOutEmpty());
+}
+
 // Hand-derived decode vectors (psx-spx rl_decode_block, real_idct_core with
 // the standard scale table, yuv_to_rgb). Scale entries are used by their
 // upper 13 bits (value >> 3):

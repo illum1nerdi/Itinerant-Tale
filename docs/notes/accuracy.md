@@ -14,7 +14,7 @@ Not differences: deliberate enhancements (load turbo, fast forward, widescreen, 
 | GPU: textures, flips, CLUT cache, UV overflow | `gpu/` | `gpu/texture-flip`, `gpu/texture-overflow`, `gpu/clut-cache` pictures, textured half of `gpu/uv-interpolation` | 2026-12-31: overflow matched already; texture coordinates fixed, now 0 pixels of `gpu/uv-interpolation` differ. Left as they are: flips and the CLUT cache, see below. |
 | GPU: transparency, mask bit, VRAM copies | `gpu/` | `gpu/transparency`, `gpu/vram-to-vram-overlap` pictures, `gpu/mask-bit/psx.log`, psx-spx | 2026-12-31: blending and the mask bit matched already; overlapping copies fixed, now 0 pixels differ. Left as it is: fill rounding, see below. |
 | GPU: GPUSTAT and GP0(E1h) | `gpu/` | `gpu/gpustat/psx.log`, `gpu/gp0-e1/psx.log`, psx-spx | 2026-12-31: draw mode, DMA request, read-ready bits and GP1(10h) fixed. Left as they are: four gaps, listed below. |
-| MDEC | `mdec/` | `mdec/*/vram*.png`, `step-by-step-log/psx.log` | not checked |
+| MDEC | `mdec/` | `mdec/*/vram*.png`, `mdec/8bit`, `mdec/4bit` and `step-by-step-log` logs, psx-spx | 2026-12-31: full blocks without an end code fixed, no macroblock is lost any more. Left as they are: rounding and two status bits, see below. |
 | SPU: memory transfer, ADSR, reverb, noise | `spu/` | `spu/memory-transfer/psx.log`, psx-spx | not checked. Known: 1F801DA6h reads back the moving address; a console keeps the written one. |
 | CD-ROM responses and timing | `cdrom/` | `cdrom/*/psx.log`, psx-spx | not checked |
 | CPU: exceptions, COP0, load delay, I/O widths | `interp/`, `cpu_exec.cpp` | `cpu/*/psx.log` | not checked |
@@ -131,3 +131,12 @@ Known gaps, not changed:
 - **Odd and even lines (bit 31):** in 240-line modes a console flips it every scanline; ours stays 0.
 - **GPU interrupt (bit 24, GP0(1Fh), GP1(02h))** isn't modelled. psx-spx knows of no game that needs it.
 - **GP1(00h)** keeps the display on and its area, because our BIOS stand-in doesn't set them again.
+
+## MDEC (movie decoder), 2026-12-31
+
+- **Fixed: full blocks.** A block whose 64th coefficient is given ends there and needs no end code (psx-spx). Ours read one more halfword, the start of the next block, and lost its place: `mdec/8bit` and `4bit` gave no picture, `step-by-step-log` 3 of 4 macroblocks and `mdec/frame` 296 of 300. All come out whole now (unit tests `FullBlocksNeedNoEndCode`, `ConsoleEightBitBlock`).
+
+Known differences, not changed:
+
+- **Rounding:** with the blocks in place, `mdec/frame` in 24-bit has 67 to 71% of the colour bytes exact, the rest nearly all 1 or 2 levels off (at most 4 of 255); in 15-bit 92% are exact and none is more than 1 of 31 off. About 1,300 combinations of rounding in the two IDCT passes were tried, SwanStation's arithmetic among them. The best reached 78% in 24-bit and none was exact, so the console's arithmetic isn't known yet and ours stays.
+- **Status bits:** we decode a command once all of its words are in, so the input queue never reads full (bit 30) and the current block (bits 16-18) always reads 4. A console shows both while it decodes.
