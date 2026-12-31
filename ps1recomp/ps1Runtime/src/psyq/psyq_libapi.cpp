@@ -64,7 +64,7 @@ void hle_libapi_ExitCriticalSection(recomp_context *ctx) {
 void hle_libapi_ReturnFromException(recomp_context *ctx) {
   dispatchB(ctx, 0x17);
 }
-// HookEntryInt(*entry) -> C(0x01) SysEnqIntRP -- register a handler in the
+// HookEntryInt(*entry) -> C(0x02) SysEnqIntRP -- register a handler in the
 // priority chain.  PsyQ's HookEntryInt computes priority/handler from the
 // `entry` struct and forwards to SysEnqIntRP; the C0 stub already accepts
 // (priority, handler) but the recompiled binary supplies them via $a0/$a1
@@ -78,7 +78,7 @@ void hle_libapi_HookEntryInt(recomp_context *ctx) {
     dispatchB(ctx, 0x19);
     return;
   }
-  dispatchC(ctx, 0x01);
+  dispatchC(ctx, 0x02);
   ctx->r[V0] = 0;
 }
 void hle_libapi_ChangeClearRCnt(recomp_context *ctx) {
@@ -100,7 +100,7 @@ void hle_libapi__bu_init(recomp_context *ctx)   { dispatchA(ctx, 0x70); }
 // at a garbage LBA and the CD wait loop hung pre-render.
 void hle_libapi_firstfile2(recomp_context *ctx) { dispatchA(ctx, 0x42); }
 void hle_libapi_nextfile(recomp_context *ctx)   { dispatchA(ctx, 0x43); }
-void hle_libapi__96_remove(recomp_context *ctx) { dispatchA(ctx, 0x71); }
+void hle_libapi__96_remove(recomp_context *ctx) { dispatchA(ctx, 0x72); }
 
 // Pad
 void hle_libapi_InitPAD2(recomp_context *ctx)       { dispatchB(ctx, 0x12); }

@@ -12,6 +12,8 @@
 #include "runtime/gpu/gpu.h"
 #include "runtime/input/input.h"
 #include "runtime/memory.h"
+#include "runtime/ps1_runtime_macros.h"
+#include "runtime/timers/timers.h"
 #include "runtime/psyq/psyq_state.h"
 #include <cstring>
 #include <gtest/gtest.h>
@@ -945,6 +947,234 @@ TEST_F(BiosPadTest, PadBufferSmallerThanItsHeaderIsNeverWritten) {
 
   EXPECT_EQ(mem.read8(kBufA + 0), 0x77);
   EXPECT_EQ(mem.read8(kBufA + 1), 0x77);
+}
+
+// Function numbers and results per kernelbios.md "BIOS Function Summary"
+
+TEST_F(BiosSyscallTest, AbsAndLabsAreFunctions0EhAnd0Fh) {
+  for (uint32_t fn : {0x0Eu, 0x0Fu}) {
+    ctx.r[A0] = static_cast<uint32_t>(-42);
+    a0(fn);
+    EXPECT_EQ(ctx.r[V0], 42u) << fn;
+  }
+}
+
+TEST_F(BiosSyscallTest, TodigitKnowsDigitsAndLetters) {
+  const std::pair<char, uint32_t> cases[] = {
+      {'0', 0}, {'9', 9}, {'A', 10}, {'z', 35}, {' ', 9999999}};
+  for (auto [c, want] : cases) {
+    ctx.r[A0] = 0xFFFFFF00u | static_cast<uint8_t>(c); // ANDed with FFh
+    a0(0x0A);
+    EXPECT_EQ(ctx.r[V0], want) << c;
+  }
+}
+
+TEST_F(BiosSyscallTest, NumbersAreParsedWithTheBiosPrefixes) {
+  struct Case { uint32_t fn; const char *text; uint32_t base, value, used; };
+  const Case cases[] = {
+      {0x0D, " \t-12z", 10, static_cast<uint32_t>(-12), 5},
+      {0x0D, "+5", 10, 0, 0}, // "+" is not recognised
+      {0x0D, "0x1F", 10, 0x1F, 4},
+      {0x0D, "0b101", 10, 5, 5},
+      {0x0D, "o17", 10, 15, 3},
+      {0x0D, "017", 10, 17, 3}, // only "o" is octal here
+      {0x0D, "77", 99, 77, 2},  // a base outside 2..36 is decimal
+      {0x0C, "-5", 10, 0, 0},   // strtoul has no sign
+      {0x0C, "42", 10, 42, 2},
+  };
+  for (const Case &c : cases) {
+    writeString(kBufA, c.text);
+    ctx.r[A0] = kBufA; ctx.r[A1] = kBufB; ctx.r[A2] = c.base;
+    a0(c.fn);
+    EXPECT_EQ(ctx.r[V0], c.value) << c.text;
+    EXPECT_EQ(mem.read32(kBufB), kBufA + c.used) << c.text;
+  }
+}
+
+TEST_F(BiosSyscallTest, AtoiTreatsALeadingZeroAsOctal) {
+  for (uint32_t fn : {0x10u, 0x11u}) {
+    writeString(kBufA, "-017");
+    ctx.r[A0] = kBufA;
+    a0(fn);
+    EXPECT_EQ(ctx.r[V0], static_cast<uint32_t>(-15)) << fn;
+  }
+}
+
+TEST_F(BiosSyscallTest, AtobReturnsTheEndAndStoresTheNumber) {
+  writeString(kBufA, "123,");
+  ctx.r[A0] = kBufA; ctx.r[A1] = kBufB;
+  a0(0x12);
+  EXPECT_EQ(ctx.r[V0], kBufA + 3);
+  EXPECT_EQ(mem.read32(kBufB), 123u);
+}
+
+TEST_F(BiosSyscallTest, StrpbrkAndStrstrKeepTheirDocumentedBugs) {
+  writeString(kBufA, "hello");
+  writeString(kBufB, "xl");
+  ctx.r[A0] = kBufA; ctx.r[A1] = kBufB;
+  a0(0x20);
+  EXPECT_EQ(ctx.r[V0], kBufA + 2);
+  writeString(kBufB, "xyz");
+  a0(0x20);
+  EXPECT_EQ(ctx.r[V0], kBufA) << "no match returns src";
+
+  writeString(kBufB, "llo");
+  a0(0x24);
+  EXPECT_EQ(ctx.r[V0], kBufA + 2);
+  writeString(kBufA, "aaab");
+  writeString(kBufB, "aab");
+  a0(0x24);
+  EXPECT_EQ(ctx.r[V0], 0u) << "doesn't step back after a partial match";
+}
+
+TEST_F(BiosSyscallTest, NullPointersAndNegativeLengthsAreRefused) {
+  mem.write32(0, 0x11223344);
+  mem.write32(kBufA, 0x55667788);
+  ctx.r[A0] = 0; ctx.r[A1] = kBufA; ctx.r[A2] = 4;
+  a0(0x2A);
+  EXPECT_EQ(mem.read32(0), 0x11223344u) << "memcpy to 0";
+  a0(0x19);
+  EXPECT_EQ(mem.read32(0), 0x11223344u) << "strcpy to 0";
+  ctx.r[A1] = 4;
+  a0(0x28);
+  EXPECT_EQ(mem.read32(0), 0x11223344u) << "bzero of 0";
+  a0(0x1B);
+  EXPECT_EQ(ctx.r[V0], 0u) << "strlen of 0";
+  ctx.r[A0] = kBufA; ctx.r[A1] = 0; ctx.r[A2] = 0x80000000;
+  a0(0x2B);
+  EXPECT_EQ(mem.read32(kBufA), 0x55667788u) << "memset";
+  EXPECT_EQ(ctx.r[V0], 0u);
+}
+
+TEST_F(BiosSyscallTest, LongjmpPassesZeroThrough) {
+  ctx.r[A0] = kBufA;
+  a0(0x13);
+  ctx.r[A0] = kBufA; ctx.r[A1] = 0;
+  a0(0x14);
+  EXPECT_EQ(ctx.r[V0], 0u);
+}
+
+TEST_F(BiosSyscallTest, CallocAndReallocAreFunctions37hAnd38h) {
+  ctx.r[A0] = kBufA; ctx.r[A1] = 0x1000;
+  a0(0x39);
+  mem.write32(kBufA + 4, 0xFFFFFFFF);
+  ctx.r[A0] = 2; ctx.r[A1] = 4;
+  a0(0x37);
+  const uint32_t first = ctx.r[V0];
+  ASSERT_NE(first, 0u);
+  EXPECT_EQ(mem.read32(first), 0u);
+  EXPECT_EQ(mem.read32(first + 4), 0u);
+  mem.write32(first, 0xCAFEF00D);
+  ctx.r[A0] = first; ctx.r[A1] = 64;
+  a0(0x38);
+  ASSERT_NE(ctx.r[V0], 0u);
+  EXPECT_EQ(mem.read32(ctx.r[V0]), 0xCAFEF00Du);
+}
+
+TEST_F(BiosSyscallTest, PutsAddsNoLineFeedInEitherTable) {
+  writeString(kBufA, "hi");
+  ctx.r[A0] = kBufA;
+  testing::internal::CaptureStdout();
+  a0(0x3E);
+  b0(0x3F);
+  EXPECT_EQ(testing::internal::GetCapturedStdout(), "hihi");
+}
+
+TEST_F(BiosSyscallTest, FileFunctionsOfTableBAreAlsoInTableA) {
+  // A(03h) is write, like B(35h).
+  writeString(kBufA, "abc");
+  ctx.r[A0] = 1; ctx.r[A1] = kBufA; ctx.r[A2] = 3;
+  testing::internal::CaptureStdout();
+  a0(0x03);
+  EXPECT_EQ(testing::internal::GetCapturedStdout(), "abc");
+  EXPECT_EQ(ctx.r[V0], 3u);
+}
+
+TEST_F(BiosGpuSyscallTest, GpuDwAndGpuSendDmaUploadARectangle) {
+  for (uint32_t fn : {0x46u, 0x47u}) {
+    for (uint32_t i = 0; i < 16; ++i)
+      mem.write32(kBufA + i * 4, 0x00010001u * (fn + i));
+    ctx.r[A0] = 100; ctx.r[A1] = 50; ctx.r[A2] = 16; ctx.r[A3] = 2;
+    mem.write32(ctx.r[SP] + 0x10, kBufA);
+    a0(fn);
+    EXPECT_EQ(pixel(100, 50), fn);
+    EXPECT_EQ(pixel(115, 51), fn + 15);
+  }
+}
+
+TEST_F(BiosGpuSyscallTest, SendGp1LeavesR2AndGpuCwReturnsZero) {
+  ctx.r[V0] = 0x1234; ctx.r[A0] = 0x08000001;
+  a0(0x48);
+  EXPECT_EQ(ctx.r[V0], 0x1234u);
+  ctx.r[A0] = 0xE1000000;
+  a0(0x49);
+  EXPECT_EQ(ctx.r[V0], 0u);
+}
+
+TEST_F(BiosSyscallTest, CallbackEventsNeverBecomeReady) {
+  // Mode 1000h: "busy ... stays busy", only the function is called.
+  ctx.r[A0] = 0xF4000001; ctx.r[A1] = 4; ctx.r[A2] = 0x1000; ctx.r[A3] = 0;
+  b0(0x08);
+  const uint32_t id = ctx.r[V0];
+  ctx.r[A0] = id;
+  b0(0x0C);
+  ctx.r[A0] = 0xF4000001; ctx.r[A1] = 4;
+  b0(0x07);
+  ctx.r[A0] = id;
+  b0(0x0B);
+  EXPECT_EQ(ctx.r[V0], 0u);
+}
+
+TEST_F(BiosSyscallTest, EnableDisableAndCloseEventAlwaysReturnOne) {
+  for (uint32_t fn : {0x09u, 0x0Cu, 0x0Du}) {
+    ctx.r[A0] = 31; ctx.r[V0] = 0;
+    b0(fn);
+    EXPECT_EQ(ctx.r[V0], 1u) << fn;
+  }
+}
+
+TEST_F(BiosSyscallTest, CriticalSectionsReportAndSwitchTheInterruptEnable) {
+  ctx.cop0[COP0_SR] = 0x401;
+  ctx.r[A0] = 1;
+  SYSCALL(&ctx);
+  EXPECT_EQ(ctx.r[V0], 1u);
+  EXPECT_EQ(ctx.cop0[COP0_SR] & 0x401u, 0u);
+  SYSCALL(&ctx);
+  EXPECT_EQ(ctx.r[V0], 0u) << "already off";
+  ctx.r[A0] = 2;
+  SYSCALL(&ctx);
+  EXPECT_EQ(ctx.cop0[COP0_SR] & 0x401u, 0x401u);
+}
+
+TEST_F(BiosSyscallTest, TimerFunctionsDriveTheTimerAndInterruptMaskPorts) {
+  // "BIOS Timer Functions", B(02h)..B(06h).
+  InterruptController irq;
+  Timers timers;
+  mem.setInterruptController(&irq);
+  mem.setTimers(&timers);
+  ctx.r[A0] = 2; ctx.r[A1] = 0x1234; ctx.r[A2] = 0x1000;
+  b0(0x02);
+  EXPECT_EQ(ctx.r[V0], 1u);
+  EXPECT_EQ(mem.read16(0x1F801128), 0x1234u);
+  EXPECT_EQ(mem.read16(0x1F801124) & 0x3FFu, 0x158u);
+  mem.write16(0x1F801120, 77);
+  b0(0x03);
+  EXPECT_EQ(ctx.r[V0], 77u);
+  b0(0x06);
+  EXPECT_EQ(mem.read16(0x1F801120), 0u);
+
+  mem.write32(0x1F801074, 0);
+  b0(0x04);
+  EXPECT_EQ(ctx.r[V0], 1u);
+  ctx.r[A0] = 3; // the vertical blank
+  b0(0x04);
+  EXPECT_EQ(ctx.r[V0], 0u);
+  EXPECT_EQ(mem.read32(0x1F801074) & 0x7FFu, 0x41u);
+  b0(0x05);
+  EXPECT_EQ(ctx.r[V0], 1u);
+  EXPECT_EQ(mem.read32(0x1F801074) & 0x7FFu, 0x40u);
+  b0(0x03);
+  EXPECT_EQ(ctx.r[V0], 0u) << "no timer 3";
 }
 
 } // namespace

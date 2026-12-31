@@ -385,12 +385,14 @@ TEST_F(TextureReplaceTest, AsyncDecodeDrawsOriginalUntilReady) {
   auto &c = texrep::controller();
   c.setAsync(true);
   c.setPack((dir / "pack").string());
+  c.holdDecodes(true); // or a quick worker is done before the quad below
   GPU g;
   g.reset();
   drawArea(g, 0, 0, 320, 240);
   g.setInternalRes(2);
   uploadTexture(g, 640); // starts the index
   quad(g, 640, 10, 10);
+  c.holdDecodes(false);
   EXPECT_EQ(g.textureHit(), 0u); // still indexing: the original drew
   c.waitDecoded();
   uploadTexture(g, 640); // the index is in: the upload starts the decode

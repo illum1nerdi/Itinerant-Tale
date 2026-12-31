@@ -167,6 +167,8 @@ public:
   /// results are taken by the next find (tests, measurements); at most
   /// `timeoutMs` if >= 0.
   void waitDecoded(int timeoutMs = -1);
+  /// Tests: queued index and decode jobs don't start until released.
+  void holdDecodes(bool on);
   /// Game-thread nanoseconds spent on pack work since the last call:
   /// indexing, decoding (sync mode) and taking finished decodes.
   uint64_t takePackNs() { return packNs_.exchange(0, std::memory_order_relaxed); }

@@ -18,7 +18,7 @@ Not differences: deliberate enhancements (load turbo, fast forward, widescreen, 
 | SPU: registers, sweeps, pitch modulation, ADSR, reverb, noise | `spu/` | `spu/memory-transfer/psx.log`, psx-spx | 2026-12-31: ADSR, noise and reverb formulas matched already; register reads, status bits, volume sweeps and pitch modulation fixed. Left as they are: six gaps, listed below. |
 | CD-ROM responses and timing | `cdrom/` | `cdrom/getloc`, `timing` and `disc-swap` logs, psx-spx | 2026-12-31: positions, error replies, Pause/Stop/Init status and reading on without Setloc fixed. Left as they are: seek status, timing, rarer commands, listed below. |
 | CPU: exceptions, COP0, load delay, I/O widths | `interp/`, `cpu_exec.cpp`, `include/runtime/memory.h` | `cpu/*/psx.log`, psx-spx | 2026-12-31: I/O access widths, load delays and read-only COP0 registers fixed. Left as they are: exceptions, memory speed, cache, listed below. |
-| BIOS calls | `bios/` | psx-spx "BIOS Function Summary" | not checked |
+| BIOS calls | `bios/` | psx-spx "Kernel (BIOS)" | 2026-12-31: function numbers, missing string, number, timer and GPU functions, null checks and event results fixed. Left as they are: listed below. |
 
 Checks that need the game itself (a DuckStation comparison with `tools/ds_ref.py`, regress) need the disc, so they run only on the user's PC.
 
@@ -207,3 +207,28 @@ Known differences, not changed. The game isn't known to depend on any:
 - **Cache:** the isolate-cache bit does nothing, code changes take effect at once, and memory-control registers read 0.
 - **Code in I/O registers** (`cpu/code-in-io` runs it from the SPU and DMA ports) stops with an error.
 - **Unused halfwords** of timer and interrupt registers read 0, where a console leaves bus garbage.
+
+## BIOS calls, 2026-12-31
+
+There is no console log for these; the source is psx-spx "Kernel (BIOS)". The calls Vagrant Story is known to make through the table (`strlen`, `memcpy`, `memset`, `rand`) already gave the right result for ordinary arguments.
+
+Fixed, each with a unit test (mostly `test_bios_syscalls.cpp`):
+
+- **Function numbers:** abs, labs, calloc, realloc, _exit, puts, SysEnqIntRP, SysDeqIntRP and SysInitMemory sat at another function's number. A(ADh) reset the CD drive; it is `_card_auto`. The runtime's own library wrappers moved along.
+- **Missing functions:** todigit, atoi, atol, atob, strtol, strtoul, strpbrk, strstr, the timer functions B(02h) to B(06h), gpu_send_dma, gpu_abort_dma, card_write_test, the file and console functions in table A, and those that only return 0.
+- **GPU_dw** takes a rectangle and its pixels, not a list of command words.
+- **Null pointers and lengths past 7FFFFFFFh** are refused by the string and memory functions.
+- **Results** of longjmp with 0, GPU_cw, GPU_cwp, SendGP1Command, and Close-, Enable- and DisableEvent (always 1).
+- **Callback events** (mode 1000h) never read as ready.
+- **File handles** start at 2; 0 and 1 are the console's.
+- **Critical sections** entered with the SYSCALL instruction switch SR bits 0 and 10 and report 1 or 0, as the library version did already.
+
+Known differences, not changed:
+
+- **UnDeliverEvent** does nothing. Card calls finish at once here, so a game that starts one and then clears its events would lose the completion. Needs a save and a load with the disc.
+- **A(42h) and A(43h)** are Load and Exec; ours serve firstfile and nextfile there, which the runtime's library wrappers call. Loading programs isn't implemented.
+- **Events:** descriptors count from 0, not F1000000h, and are in save states. WaitEvent returns instead of blocking. A disabled event remembers a delivery until it is enabled.
+- **Bugs left out:** memcmp and bcmp return the difference of the wrong bytes on a console, and memmove garbles some overlaps.
+- **Not implemented:** strspn, strcspn (psx-spx itself is unsure of them), strtok, qsort, lsearch, bsearch, atof, threads, the Kanji font, getc and putc, GetSystemInfo, SetMem and format. ChangeClearRCnt always reports 0 as the old flag.
+- **printf** ignores field widths; it only goes to the log.
+- **Speed:** calls take no guest time.

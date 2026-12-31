@@ -36,7 +36,7 @@ protected:
 
 TEST_F(FileIOTest, OpenFileReturnsValidFd) {
   int32_t fd = file_io->open("cdrom:\\SYSTEM.CNF;1", 0);
-  EXPECT_EQ(fd, 0); // Should be first FD
+  EXPECT_EQ(fd, 2); // 0 and 1 are the console's
 
   int32_t fd2 = file_io->open("INVALID.CNF", 0);
   EXPECT_EQ(fd2, -1);
@@ -100,7 +100,7 @@ TEST_F(FileIOTest, CloseFreesFd) {
 // time"; lseek seektype 0 = from start, 1 = from current, 2 = from end.
 
 TEST_F(FileIOTest, OpeningMoreThanSixteenFilesFails) {
-  for (int i = 0; i < 16; ++i)
+  for (int i = 0; i < 14; ++i) // two of the sixteen are std_in and std_out
     ASSERT_GE(file_io->open("SYSTEM.CNF", 1), 0) << i;
 
   const int32_t fd = file_io->open("SYSTEM.CNF", 1);

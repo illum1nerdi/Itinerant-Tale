@@ -171,12 +171,12 @@ TEST_F(PsyqLibcTest, StrlenDispatchesA0_1B) {
   EXPECT_EQ(ctx.r[V0], 11u);
 }
 
-// Math / RNG -- delegate to bios A0:0x10/0x11/0x1E/0x1F
+// Math / RNG -- delegate to bios A0:0x0E/0x0F/0x2F/0x30
 
-TEST_F(PsyqLibcTest, AbsDispatchesA0_10) {
+TEST_F(PsyqLibcTest, AbsDispatchesA0_0E) {
   ctx.r[A0] = static_cast<uint32_t>(-42);
   hle_libc_abs(&ctx);
-  EXPECT_EQ(ctx.r[T1], 0x10u);
+  EXPECT_EQ(ctx.r[T1], 0x0Eu);
   EXPECT_EQ(ctx.r[V0], 42u);
 }
 

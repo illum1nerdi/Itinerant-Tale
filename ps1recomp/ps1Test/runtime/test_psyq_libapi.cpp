@@ -123,11 +123,11 @@ TEST_F(PsyqLibapiTest, ReturnFromExceptionDispatchesB0_17) {
   EXPECT_EQ(ctx.pc, 0x80012340u);
 }
 
-TEST_F(PsyqLibapiTest, HookEntryIntDispatchesC0_01) {
+TEST_F(PsyqLibapiTest, HookEntryIntDispatchesC0_02) {
   ctx.r[A0] = 0; // priority
   ctx.r[A1] = 0x80100000u; // handler
   hle_libapi_HookEntryInt(&ctx);
-  EXPECT_EQ(ctx.r[T1], 0x01u);
+  EXPECT_EQ(ctx.r[T1], 0x02u);
   EXPECT_EQ(ctx.r[V0], 0u);
 }
 
@@ -152,7 +152,7 @@ TEST_F(PsyqLibapiTest, FileIoApiDispatchTable) {
       {&hle_libapi_firstfile2,  0x42u},
       {&hle_libapi_nextfile,    0x43u},
       {&hle_libapi__bu_init,    0x70u},
-      {&hle_libapi__96_remove,  0x71u},
+      {&hle_libapi__96_remove,  0x72u},
   };
   for (auto &c : cases) {
     ctx.r[A0] = 0;

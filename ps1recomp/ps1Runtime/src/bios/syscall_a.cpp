@@ -1,6 +1,5 @@
 #include "bios_internal.h"
 #include "runtime/bios/bios.h"
-#include "runtime/cdrom/cdrom_controller.h"
 #include "runtime/gpu/gpu.h"
 #include <cctype>
 #include <cstdlib>
@@ -14,37 +13,96 @@ using detail::readString;
 
 namespace {
 uint32_t sRandSeed = 1;
+
+// The fill/copy/scan functions refuse longer lengths (they are signed).
+bool lenOk(uint32_t len) { return len <= 0x7FFFFFFFu; }
+
+// todigit (A(0Ah)); 9999999 when `c` is no digit or letter.
+uint32_t toDigit(uint8_t c) {
+  if (c >= '0' && c <= '9')
+    return c - '0';
+  if (c >= 'A' && c <= 'Z')
+    return c - 'A' + 10;
+  if (c >= 'a' && c <= 'z')
+    return c - 'a' + 10;
+  return 9999999;
+}
+
+// strtol, strtoul, atoi (psx-spx kernelbios.md "BIOS Number/String/Character
+// Conversion"): blanks, "-" for the signed ones, and a prefix that overrides
+// the base: 0b, 0x, and "o" (strtol) or "0" (atoi) for octal. "+" isn't known.
+// `src` ends up at the first character that isn't a digit.
+uint32_t parseNumber(Memory &mem, uint32_t &src, uint32_t base, bool isSigned, bool atoi) {
+  if (base < 2 || base > 36)
+    base = 10;
+  while (mem.read8(src) == ' ' || (mem.read8(src) >= 9 && mem.read8(src) <= 13))
+    ++src;
+  const bool negative = isSigned && mem.read8(src) == '-';
+  if (negative)
+    ++src;
+  const uint8_t c = mem.read8(src), next = mem.read8(src + 1) | 0x20;
+  if (c == '0' && (next == 'b' || next == 'x')) {
+    base = next == 'b' ? 2 : 16;
+    src += 2;
+  } else if (atoi ? c == '0' : (c | 0x20) == 'o') {
+    base = 8;
+    ++src;
+  }
+  uint32_t value = 0;
+  for (uint32_t d; (d = toDigit(mem.read8(src))) < base; ++src)
+    value = value * base + d;
+  return negative ? 0u - value : value;
+}
+
+bool inList(Memory &mem, uint8_t c, uint32_t list) {
+  for (uint8_t l; (l = mem.read8(list)) != 0; ++list)
+    if (l == c)
+      return true;
+  return false;
+}
 }
 
 void Bios::handleA0(uint32_t index) {
+  // The file functions are also in table B, 32h up; the console ones 3Ch up.
+  if (index <= 0x09)
+    return handleB0(index + 0x32);
+  if (index >= 0x3B && index <= 0x3E)
+    return handleB0(index + 1);
+  // A null string or block: refused, with 0 as the result.
+  const bool nullA0 = ctx_.r[A0] == 0, nullA1 = ctx_.r[A1] == 0;
   switch (index) {
+  // Number conversion
+  case 0x0A: // todigit
+    ctx_.r[V0] = toDigit(static_cast<uint8_t>(ctx_.r[A0]));
+    break;
+  case 0x0C:   // strtoul(src, src_end, base)
+  case 0x0D: { // strtol(src, src_end, base)
+    uint32_t src = ctx_.r[A0];
+    ctx_.r[V0] = nullA0 ? 0 : parseNumber(*ctx_.mem, src, ctx_.r[A2], index == 0x0D, false);
+    if (!nullA0 && !nullA1)
+      ctx_.mem->write32(ctx_.r[A1], src);
+    break;
+  }
+  case 0x10:   // atoi(src)
+  case 0x11: { // atol(src)
+    uint32_t src = ctx_.r[A0];
+    ctx_.r[V0] = nullA0 ? 0 : parseNumber(*ctx_.mem, src, 10, true, true);
+    break;
+  }
+  case 0x12: { // atob(src, num_dst): strtol with the two results exchanged
+    uint32_t src = ctx_.r[A0];
+    ctx_.mem->write32(ctx_.r[A1],
+                      nullA0 ? 0 : parseNumber(*ctx_.mem, src, 10, true, false));
+    ctx_.r[V0] = src;
+    break;
+  }
+
   // String functions
-  case 0x0A: { // bzero
-    uint32_t dst = ctx_.r[A0];
-    uint32_t n = ctx_.r[A1];
-    for (uint32_t i = 0; i < n; i++)
-      ctx_.mem->write8(dst + i, 0);
-    break;
-  }
-  case 0x0B: { // bcmp
-    uint32_t s1 = ctx_.r[A0];
-    uint32_t s2 = ctx_.r[A1];
-    uint32_t n = ctx_.r[A2];
-    int res = 0;
-    for (uint32_t i = 0; i < n; i++) {
-      if (ctx_.mem->read8(s1 + i) != ctx_.mem->read8(s2 + i)) {
-        res = 1;
-        break;
-      }
-    }
-    ctx_.r[V0] = res;
-    break;
-  }
-  case 0x10: // abs
+  case 0x0E: // abs
     ctx_.r[V0] =
         static_cast<uint32_t>(std::abs(static_cast<int32_t>(ctx_.r[A0])));
     break;
-  case 0x11: // labs
+  case 0x0F: // labs
     ctx_.r[V0] =
         static_cast<uint32_t>(std::abs(static_cast<int32_t>(ctx_.r[A0])));
     break;
@@ -78,10 +136,14 @@ void Bios::handleA0(uint32_t index) {
     ctx_.r[28] = ctx_.mem->read32(buf + 44); // GP
 
     ctx_.pc = ctx_.r[31]; // Jump to RA
-    ctx_.r[V0] = val ? val : 1;
+    ctx_.r[V0] = val; // 0 isn't made 1, unlike in C
     break;
   }
   case 0x15: { // strcat(dst, src)
+    if (nullA0 || nullA1) {
+      ctx_.r[V0] = 0;
+      break;
+    }
     uint32_t dst = ctx_.r[A0];
     uint32_t src = ctx_.r[A1];
     while (ctx_.mem->read8(dst) != '\0')
@@ -95,6 +157,10 @@ void Bios::handleA0(uint32_t index) {
     break;
   }
   case 0x16: { // strncat(dst, src, n)
+    if (nullA0 || nullA1) {
+      ctx_.r[V0] = 0;
+      break;
+    }
     uint32_t dst = ctx_.r[A0];
     uint32_t src = ctx_.r[A1];
     uint32_t n = ctx_.r[A2];
@@ -111,9 +177,13 @@ void Bios::handleA0(uint32_t index) {
     break;
   }
   case 0x17: { // strcmp
+    if (nullA0 || nullA1) {
+      ctx_.r[V0] = nullA0 && nullA1 ? 0 : nullA0 ? 0xFFFFFFFFu : 1;
+      break;
+    }
     uint32_t s1 = ctx_.r[A0];
     uint32_t s2 = ctx_.r[A1];
-    char c1, c2;
+    int8_t c1, c2; // sign-expanded before the subtraction
     do {
       c1 = ctx_.mem->read8(s1++);
       c2 = ctx_.mem->read8(s2++);
@@ -124,6 +194,10 @@ void Bios::handleA0(uint32_t index) {
     break;
   }
   case 0x18: { // strncmp
+    if (nullA0 || nullA1) {
+      ctx_.r[V0] = nullA0 && nullA1 ? 0 : nullA0 ? 0xFFFFFFFFu : 1;
+      break;
+    }
     uint32_t s1 = ctx_.r[A0];
     uint32_t s2 = ctx_.r[A1];
     uint32_t n = ctx_.r[A2];
@@ -131,7 +205,7 @@ void Bios::handleA0(uint32_t index) {
       ctx_.r[V0] = 0;
       break;
     }
-    char c1, c2;
+    int8_t c1, c2; // sign-expanded before the subtraction
     do {
       c1 = ctx_.mem->read8(s1++);
       c2 = ctx_.mem->read8(s2++);
@@ -142,6 +216,10 @@ void Bios::handleA0(uint32_t index) {
     break;
   }
   case 0x19: { // strcpy
+    if (nullA0 || nullA1) {
+      ctx_.r[V0] = 0;
+      break;
+    }
     uint32_t dst = ctx_.r[A0];
     uint32_t src = ctx_.r[A1];
     char c;
@@ -153,6 +231,10 @@ void Bios::handleA0(uint32_t index) {
     break;
   }
   case 0x1A: { // strncpy
+    if (nullA0 || nullA1) {
+      ctx_.r[V0] = 0;
+      break;
+    }
     uint32_t dst = ctx_.r[A0];
     uint32_t src = ctx_.r[A1];
     uint32_t n = ctx_.r[A2];
@@ -172,7 +254,7 @@ void Bios::handleA0(uint32_t index) {
   case 0x1B: { // strlen
     uint32_t s = ctx_.r[A0];
     uint32_t len = 0;
-    while (ctx_.mem->read8(s++) != '\0')
+    while (s != 0 && ctx_.mem->read8(s++) != '\0')
       len++;
     ctx_.r[V0] = len;
     break;
@@ -183,6 +265,10 @@ void Bios::handleA0(uint32_t index) {
     char c = static_cast<char>(ctx_.r[A1]);
     char curr;
     uint32_t res = 0;
+    if (s == 0) {
+      ctx_.r[V0] = 0;
+      break;
+    }
     while ((curr = ctx_.mem->read8(s)) != '\0') {
       if (curr == c) {
         res = s;
@@ -201,6 +287,10 @@ void Bios::handleA0(uint32_t index) {
     char c = static_cast<char>(ctx_.r[A1]);
     char curr;
     uint32_t res = 0;
+    if (s == 0) {
+      ctx_.r[V0] = 0;
+      break;
+    }
     while ((curr = ctx_.mem->read8(s)) != '\0') {
       if (curr == c)
         res = s;
@@ -211,10 +301,39 @@ void Bios::handleA0(uint32_t index) {
     ctx_.r[V0] = res;
     break;
   }
+  case 0x20: { // strpbrk(src, list): src itself, not 0, when nothing matches
+    uint32_t s = ctx_.r[A0];
+    uint8_t c;
+    while ((c = ctx_.mem->read8(s)) != 0 && !inList(*ctx_.mem, c, ctx_.r[A1]))
+      ++s;
+    ctx_.r[V0] = c != 0 ? s : ctx_.mem->read8(ctx_.r[A0]) != 0 ? ctx_.r[A0] : 0;
+    break;
+  }
+  case 0x24: { // strstr(str, substr): doesn't step back after a partial match
+    uint32_t s = ctx_.r[A0], start = s, sub = ctx_.r[A1];
+    ctx_.r[V0] = 0;
+    for (;;) {
+      const uint8_t want = ctx_.mem->read8(sub), c = ctx_.mem->read8(s);
+      if (want == 0) {
+        ctx_.r[V0] = start;
+        break;
+      }
+      if (c == 0)
+        break;
+      ++s;
+      if (c == want) {
+        ++sub;
+      } else {
+        sub = ctx_.r[A1];
+        start = s;
+      }
+    }
+    break;
+  }
   case 0x2E: { // memchr
     uint32_t s = ctx_.r[A0];
     uint8_t c = ctx_.r[A1] & 0xFF;
-    uint32_t n = ctx_.r[A2];
+    uint32_t n = s != 0 && lenOk(ctx_.r[A2]) ? ctx_.r[A2] : 0;
     uint32_t res = 0;
     for (uint32_t i = 0; i < n; i++) {
       if (ctx_.mem->read8(s + i) == c) {
@@ -242,51 +361,33 @@ void Bios::handleA0(uint32_t index) {
     break;
 
   // Memory functions
-  case 0x27: { // bcopy (src, dst, len) -- note: args reversed from memcpy
-    uint32_t src = ctx_.r[A0];
-    uint32_t dst = ctx_.r[A1];
-    uint32_t n = ctx_.r[A2];
-    for (uint32_t i = 0; i < n; i++)
+  case 0x27: { // bcopy(src, dst, len): memcpy with the arguments, null check and result of src
+    const uint32_t src = ctx_.r[A0], dst = ctx_.r[A1], n = ctx_.r[A2];
+    for (uint32_t i = 0; !nullA0 && lenOk(n) && i < n; i++)
       ctx_.mem->write8(dst + i, ctx_.mem->read8(src + i));
+    ctx_.r[V0] = src;
     break;
   }
-  case 0x28: { // bzero (alias)
-    uint32_t dst = ctx_.r[A0];
-    uint32_t n = ctx_.r[A1];
-    for (uint32_t i = 0; i < n; i++)
-      ctx_.mem->write8(dst + i, 0);
+  case 0x2A: { // memcpy
+    const uint32_t dst = ctx_.r[A0], src = ctx_.r[A1], n = ctx_.r[A2];
+    for (uint32_t i = 0; !nullA0 && lenOk(n) && i < n; i++)
+      ctx_.mem->write8(dst + i, ctx_.mem->read8(src + i));
+    ctx_.r[V0] = dst;
     break;
   }
-  case 0x29: { // bcmp (alias)
-    uint32_t s1 = ctx_.r[A0];
-    uint32_t s2 = ctx_.r[A1];
-    uint32_t n = ctx_.r[A2];
-    int res = 0;
-    for (uint32_t i = 0; i < n; i++) {
-      if (ctx_.mem->read8(s1 + i) != ctx_.mem->read8(s2 + i)) {
-        res = 1;
-        break;
-      }
-    }
-    ctx_.r[V0] = res;
+  case 0x28:   // bzero(dst, len)
+  case 0x2B: { // memset(dst, fillbyte, len)
+    const uint32_t dst = ctx_.r[A0], n = ctx_.r[index == 0x28 ? A1 : A2];
+    const uint8_t fill = index == 0x28 ? 0 : static_cast<uint8_t>(ctx_.r[A1]);
+    for (uint32_t i = 0; !nullA0 && lenOk(n) && i < n; i++)
+      ctx_.mem->write8(dst + i, fill);
+    ctx_.r[V0] = n != 0 && lenOk(n) ? dst : 0;
     break;
   }
-  case 0x2A: // memcpy
-    for (uint32_t i = 0; i < ctx_.r[A2]; i++) {
-      ctx_.mem->write8(ctx_.r[A0] + i, ctx_.mem->read8(ctx_.r[A1] + i));
-    }
-    ctx_.r[V0] = ctx_.r[A0];
-    break;
-  case 0x2B: // memset
-    for (uint32_t i = 0; i < ctx_.r[A2]; i++) {
-      ctx_.mem->write8(ctx_.r[A0] + i, ctx_.r[A1] & 0xFF);
-    }
-    ctx_.r[V0] = ctx_.r[A0];
-    break;
   case 0x2C: { // memmove -- handles overlapping regions
     uint32_t dst = ctx_.r[A0];
     uint32_t src = ctx_.r[A1];
-    uint32_t n = ctx_.r[A2];
+    uint32_t n = dst != 0 && lenOk(ctx_.r[A2]) ? ctx_.r[A2] : 0;
     if (dst < src) {
       for (uint32_t i = 0; i < n; i++)
         ctx_.mem->write8(dst + i, ctx_.mem->read8(src + i));
@@ -297,10 +398,13 @@ void Bios::handleA0(uint32_t index) {
     ctx_.r[V0] = ctx_.r[A0];
     break;
   }
+  // The BIOS returns the difference of the bytes after the mismatch, which
+  // reads as "equal" when those match; the intended result here.
+  case 0x29:   // bcmp
   case 0x2D: { // memcmp
     uint32_t s1 = ctx_.r[A0];
     uint32_t s2 = ctx_.r[A1];
-    uint32_t n = ctx_.r[A2];
+    uint32_t n = nullA0 || nullA1 ? 0 : ctx_.r[A2];
     int32_t res = 0;
     for (uint32_t i = 0; i < n; i++) {
       int d = ctx_.mem->read8(s1 + i) - ctx_.mem->read8(s2 + i);
@@ -320,7 +424,7 @@ void Bios::handleA0(uint32_t index) {
   case 0x34: // free
     heap_.free(ctx_.r[A0]);
     break;
-  case 0x35: { // calloc
+  case 0x37: { // calloc
     uint32_t nmemb = ctx_.r[A0];
     uint32_t size = ctx_.r[A1];
     uint32_t total = nmemb * size;
@@ -332,7 +436,7 @@ void Bios::handleA0(uint32_t index) {
     ctx_.r[V0] = ptr;
     break;
   }
-  case 0x36: { // realloc -- simplified: alloc new + copy + free old
+  case 0x38: { // realloc: alloc new + copy + free old, as the BIOS does
     uint32_t oldPtr = ctx_.r[A0];
     uint32_t newSize = ctx_.r[A1];
     if (newSize == 0) {
@@ -353,7 +457,7 @@ void Bios::handleA0(uint32_t index) {
   case 0x39: // InitHeap
     heap_.initHeap(ctx_.r[A0], ctx_.r[A1]);
     break;
-  case 0x3B: // _exit
+  case 0x3A: // _exit
     BIOS_LOG("[BIOS] _exit({})\n", static_cast<int32_t>(ctx_.r[A0]));
     break;
 
@@ -363,22 +467,20 @@ void Bios::handleA0(uint32_t index) {
     break;
 
   // GPU functions
-  case 0x46: { // GPU_dw -- copy data block to GP0 (used by PutDispEnv init)
-    // A0=src_addr, A1=count (words). Sends each word to GP0.
-    uint32_t addr = ctx_.r[A0];
-    uint32_t count = ctx_.r[A1];
-    BIOS_LOG("[BIOS] GPU_dw(addr: 0x{:08X}, count: {})\n", addr, count);
+  case 0x46:   // GPU_dw(x, y, w, h, src): the CPU writes w*h/2 words
+  case 0x47: { // gpu_send_dma(x, y, w, h, src): DMA sends w*h/32 blocks of 16
+    const uint32_t w = ctx_.r[A2], h = ctx_.r[A3];
+    const uint32_t src = ctx_.mem->read32(ctx_.r[SP] + 0x10);
+    const uint32_t words = index == 0x46 ? w * h / 2 : w * h / 32 * 16;
+    BIOS_LOG("[BIOS] GPU upload({}, {}, {}, {}, 0x{:08X})\n", ctx_.r[A0], ctx_.r[A1], w, h, src);
     if (gpu_) {
-      for (uint32_t i = 0; i < count; i++) {
-        uint32_t word = ctx_.mem->read32(addr + i * 4);
-        gpu_->writeGP0(word);
-      }
+      gpu_->writeGP0(0xA0000000u);
+      gpu_->writeGP0((ctx_.r[A1] << 16) | (ctx_.r[A0] & 0xFFFF));
+      gpu_->writeGP0((h << 16) | (w & 0xFFFF));
+      for (uint32_t i = 0; i < words; i++)
+        gpu_->writeGP0(ctx_.mem->read32(src + i * 4));
     }
-    break;
-  }
-  case 0x47: { // gpu_send_dma -- wait for DMA, then trigger GPU DMA
-    BIOS_LOG("[BIOS] gpu_send_dma() [STUB]\n");
-    ctx_.r[V0] = 0;
+    ctx_.r[V0] = index == 0x46 ? src + words * 4 : 0x1F801810u;
     break;
   }
   case 0x48: { // SendGP1Command -- write single word to GP1 (0x1F801814)
@@ -389,7 +491,6 @@ void Bios::handleA0(uint32_t index) {
     if (gpu_) {
       gpu_->writeGP1(cmd);
     }
-    ctx_.r[V0] = cmd;
     break;
   }
   case 0x4B: { // send_gpu_linked_list -- send GP0 OT via DMA-like walk
@@ -426,6 +527,7 @@ void Bios::handleA0(uint32_t index) {
     if (gpu_) {
       gpu_->writeGP0(cmd);
     }
+    ctx_.r[V0] = 0; // gpu_sync's
     break;
   }
   case 0x4A: { // GPU_cwp -- send multiple GP0 command words from RAM
@@ -438,16 +540,23 @@ void Bios::handleA0(uint32_t index) {
         gpu_->writeGP0(word);
       }
     }
+    ctx_.r[V0] = 0;
     break;
   }
-
-  // Cache
-  case 0x40: // FlushCache -- NOP in recompiler
-  case 0x44: // FlushCache (alternate)
+  case 0x4C: // gpu_abort_dma: GP1(04h), GP1(02h), GP1(01h)
+    ctx_.mem->write32(0x1F8010A8, 0x401);
+    if (gpu_)
+      for (uint32_t cmd : {0x04000000u, 0x02000000u, 0x01000000u})
+        gpu_->writeGP1(cmd);
+    ctx_.r[V0] = 0x1F801814;
     break;
 
-  // A(42h) firstfile / A(43h) nextfile are the B(42h)/B(43h) functions
-  // (psx-spx kernelbios.md).  Crash lists its saves with B(42h) then A(43h).
+  // Cache
+  case 0x44: // FlushCache: code changes are noticed as they are written
+    break;
+
+  // Served as the B(42h)/B(43h) functions: the runtime's libapi HLE calls them
+  // here. On a console A(42h) is Load and A(43h) Exec, which aren't implemented.
   case 0x42: // firstfile(name, *dir_entry)
   case 0x43: // nextfile(*dir_entry)
     handleB0(index);
@@ -457,14 +566,15 @@ void Bios::handleA0(uint32_t index) {
   case 0x70: // _bu_init
     BIOS_LOG("[BIOS] _bu_init() [STUB]\n");
     break;
-  case 0x72: // _96_CdStop
-    BIOS_LOG("[BIOS] _96_CdStop() [STUB]\n");
+  case 0x71: // _96_init
+  case 0x72: // _96_remove
+    BIOS_LOG("[BIOS] _96_init/remove() [STUB]\n");
     break;
-  case 0x78: // _96_CdAutoPause
-    BIOS_LOG("[BIOS] _96_CdAutoPause({}) [STUB]\n", ctx_.r[A0]);
+  case 0x78: // CdAsyncSeekL
+    BIOS_LOG("[BIOS] CdAsyncSeekL({}) [STUB]\n", ctx_.r[A0]);
     break;
-  case 0x7C: // _96_CdReadSector
-    BIOS_LOG("[BIOS] _96_CdReadSector() [STUB]\n");
+  case 0x7C: // CdAsyncGetStatus
+    BIOS_LOG("[BIOS] CdAsyncGetStatus() [STUB]\n");
     ctx_.r[V0] = 0;
     break;
 
@@ -479,27 +589,21 @@ void Bios::handleA0(uint32_t index) {
     cardChangeAcked_ = false;
     break;
 
-  case 0xAD: { // _96_CdReset -- send CdlInit (hardware reset)
-    BIOS_LOG("[BIOS] _96_CdReset() -- HLE CdlInit (synchronous)\n");
-    // Initialize the CDROM controller state without queuing an async response.
-    // We deliver INT3+INT2 synchronously below, so we DON'T want the controller
-    // to fire its own deferred INT3+INT2 later (that would cause double-events,
-    // disrupting games that use SetCustomExitFromException for CD interrupts).
-    if (cdrom_) {
-      cdrom_->writeRegister(0x1F801800, 0);    // index = 0
-      cdrom_->writeRegister(0x1F801801, 0x0A); // CdlInit -> sets controller state
-      // Discard the queued response so tick() doesn't fire a duplicate event.
-      cdrom_->cancelPendingInterrupt();
-    }
-    // Fire INT3+INT2 immediately on the game thread so CdSync/testEvent/
-    // SetCustomExitFromException handlers see the response right away.
-    triggerCdromEvent(3); // INT3 Ack      -> cdSyncByte = 2
-    triggerCdromEvent(2); // INT2 Complete -> cdSyncByte = 2
-    ctx_.r[V0] = 0; // success
+  case 0xAD: // _card_auto(flag): formatting unreadable cards by itself stays off
+    BIOS_LOG("[BIOS] _card_auto({})\n", ctx_.r[A0]);
     break;
-  }
+  case 0xAF: // card_write_test(port): _new_card, then a dummy write to sector 3Fh
+    cardChangeAcked_ = true;
+    ctx_.r[V0] = cardRequest(ctx_.r[A0], CardOp::Write, 0x3F, 0);
+    break;
 
   default:
+    // No function there: simply returns 0.
+    if ((index >= 0x57 && index <= 0x5A) || (index >= 0x73 && index <= 0x8F &&
+         index != 0x7E && index != 0x81) || index == 0xB0 || index == 0xB1 || index == 0xB3) {
+      ctx_.r[V0] = 0;
+      break;
+    }
     BIOS_LOG("[BIOS] Unimplemented A0 call: 0x{:02X} (A0: {:08X}, A1: "
                "{:08X}, A2: {:08X})\n",
                index, ctx_.r[A0], ctx_.r[A1], ctx_.r[A2]);

@@ -153,7 +153,8 @@ uint32_t EventSystem::enableEvent(uint32_t eventId) {
   // Apply any trigger that arrived before EnableEvent was called.
   if (ev.pendingTrigger) {
     ev.pendingTrigger = false;
-    triggeredBits_.fetch_or(1u << eventId, std::memory_order_release);
+    if (ev.mode != 0x1000)
+      triggeredBits_.fetch_or(1u << eventId, std::memory_order_release);
     EVT_LOG("[BIOS] EnableEvent({}): applied pending trigger\n", eventId);
   }
   // Root-counter ticks held while the event was disabled run at the next
@@ -225,9 +226,10 @@ void EventSystem::triggerEvent(uint32_t classId, uint32_t specId, int64_t dueNs)
         }
         continue;
       }
-      // Set bit in atomic bitmask (thread-safe for main->game thread visibility)
-      uint32_t oldBits =
-          triggeredBits_.fetch_or(1u << i, std::memory_order_release);
+      // Set bit in atomic bitmask (thread-safe for main->game thread visibility).
+      // Callback events never become ready (psx-spx "Event modes").
+      if (ev.mode != 0x1000)
+        triggeredBits_.fetch_or(1u << i, std::memory_order_release);
       if (ev.mode == 0x1000 && ev.handler != 0) {
         // Queue for game-thread dispatch instead of calling ps1_guest_call
         // directly (which would be thread-unsafe when called from main thread).

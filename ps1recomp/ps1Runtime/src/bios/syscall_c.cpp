@@ -9,10 +9,14 @@ namespace ps1::bios {
 
 void Bios::handleC0(uint32_t index) {
   switch (index) {
-  case 0x00: // InstallExceptionHandler -- stub
-    BIOS_LOG("[BIOS] InstallExceptionHandler() [STUB]\n");
+  case 0x00: // EnqueueTimerAndVblankIrqs(priority)
+    BIOS_LOG("[BIOS] EnqueueTimerAndVblankIrqs() [STUB]\n");
     break;
-  case 0x01: // SysEnqIntRP
+  case 0x01: // EnqueueSyscallHandler(priority)
+    BIOS_LOG("[BIOS] EnqueueSyscallHandler() [STUB]\n");
+    ctx_.r[V0] = 0;
+    break;
+  case 0x02: // SysEnqIntRP
     // Registers a handler in the interrupt priority chain.
     // On a real PS1 this would add to the exception dispatch chain at
     // the given priority level.  In our HLE, we deliver events directly
@@ -22,21 +26,25 @@ void Bios::handleC0(uint32_t index) {
                ctx_.r[A0], ctx_.r[A1]);
     ctx_.r[V0] = 0;
     break;
-  case 0x02: // SysDeqIntRP
+  case 0x03: // SysDeqIntRP
     // Removes a handler from the interrupt priority chain.
     BIOS_LOG("[BIOS] SysDeqIntRP(priority: {}, handler: 0x{:08X})\n",
                ctx_.r[A0], ctx_.r[A1]);
     ctx_.r[V0] = 0;
     break;
-  case 0x03: // SysInitMemory
+  case 0x08: // SysInitMemory
     BIOS_LOG("[BIOS] SysInitMemory(addr: 0x{:08X}, size: {}) [STUB]\n",
                ctx_.r[A0], ctx_.r[A1]);
     break;
   case 0x07: // InstallExceptionHandlers
     BIOS_LOG("[BIOS] InstallExceptionHandlers() [STUB]\n");
     break;
-  case 0x08: // SysInitKMem
-    BIOS_LOG("[BIOS] SysInitKMem() [STUB]\n");
+  case 0x0E: // no function there: these return 0
+  case 0x0F:
+  case 0x10:
+  case 0x11:
+  case 0x14:
+    ctx_.r[V0] = 0;
     break;
   case 0x0A: // ChangeClearRCnt
     // Controls whether root counter interrupts auto-clear after firing.
