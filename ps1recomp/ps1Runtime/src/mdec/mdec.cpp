@@ -284,6 +284,8 @@ bool MDEC::rleDecode(const uint16_t *&src, const uint16_t *end, int32_t *block,
       val = signed10(n) * 2; // q_scale 0: unquantized, raster order
     val = std::clamp(val, -0x400, 0x3FF);
     block[qScale > 0 ? ZAGZIG[k] : k] = val;
+    if (k == 63)
+      break; // full: no end code needed (one that follows reads as padding)
     if (src >= end)
       return false; // cut off before its end code: no block
     n = *src++;

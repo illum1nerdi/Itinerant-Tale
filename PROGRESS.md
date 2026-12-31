@@ -4,6 +4,11 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 
 ---
 
+## 2026-12-31: Movie decoder keeps its place after full blocks (branch claude/project-thread-49h5ws)
+- **Fixed (hourly accuracy check):** a picture block with all 64 coefficients and no end code made the MDEC skip the start of the next block, losing macroblocks. Colours still round up to 4 of 255 levels differently from a console. Details: `docs/notes/accuracy.md`.
+- **Evidence:** ps1-tests' `mdec/frame` now decodes to all 300 macroblocks (296 before); two unit tests fail on the old code; 161 MDEC, DMA and save-state unit tests pass on Linux.
+- **Not run:** the game itself (no disc in the cloud). Its movies may always send end codes, and then look the same as before.
+
 ## 2026-12-31: GPU status register matches the console (branch claude/project-thread-49h5ws)
 - **Fixed (hourly accuracy check):** GPUSTAT now shows the draw mode, the DMA request and a waiting VRAM read, and GP1(10h) returns the texture window as it was set. Busy bits, the scanline bit and the GPU interrupt stay unmodelled. Details: `docs/notes/accuracy.md`.
 - **Evidence:** ps1-tests' `gpu/gp0-e1` results and the idle readings of `gpu/gpustat` are unit tests that fail on the old code; 797 GPU, DMA, memory, BIOS, PsyQ and save-state unit tests pass on Linux. The save-state format is unchanged.
