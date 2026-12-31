@@ -298,11 +298,103 @@ TEST(MemoryIo, CdromIndexRegisterIsReachedWith8And32BitAccesses) {
 
   d.mem->write8(0x1F801800, 0x02);
   const uint8_t afterByteWrite = d.mem->read8(0x1F801800) & 3;
-  d.mem->write32(0x1F801800, 0x01);
+  d.mem->write32(0x1F801800, 0x01010101);
   const uint32_t afterWordWrite = d.mem->read32(0x1F801800) & 3;
 
   EXPECT_EQ(afterByteWrite, 2u);
   EXPECT_EQ(afterWordWrite, 1u);
+}
+
+// ps1-tests cpu/io-access-bitwidth, psx.log: 12345678h written with SB, SH and
+// SW, read back with LW, LHU and LBU. Bits that hold bus garbage there are left
+// out.
+TEST(MemoryIo, ConsoleAccessWidths) {
+  struct Case {
+    const char *name;
+    uint32_t addr, mask, expected;
+  };
+  const Case cases[] = {
+      {"DMA0_ADDR", 0x1F801080, 0xFFFFFFFF, 0x345678}, {"I_MASK", 0x1F801074, 0xFFFF, 0x678},
+      {"T0_TARGET", 0x1F801108, 0xFFFF, 0x5678},       {"JOY_MODE", 0x1F801048, 0xFFFFFFFF, 0x38},
+      {"JOY_CTRL", 0x1F80104A, 0xFFFF, 0},             {"SPUCNT", 0x1F801DAA, 0xFFFF, 0x5678},
+  };
+  for (const Case &c : cases) {
+    for (int size : {1, 2, 4}) {
+      if (size == 4 && (c.addr & 2))
+        continue; // an address error
+      AttachedDevices d;
+      if (size == 1)
+        d.mem->write8(c.addr, 0x12345678);
+      else if (size == 2)
+        d.mem->write16(c.addr, 0x12345678);
+      else
+        d.mem->write32(c.addr, 0x12345678);
+      SCOPED_TRACE(testing::Message() << c.name << ", " << size << " bytes written");
+      if ((c.addr & 2) == 0)
+        EXPECT_EQ(d.mem->read32(c.addr) & c.mask, c.expected);
+      EXPECT_EQ(d.mem->read16(c.addr), c.expected & 0xFFFF);
+      EXPECT_EQ(d.mem->read8(c.addr), c.expected & 0xFF);
+    }
+  }
+}
+
+// Same log: the CD-ROM's 8-bit port repeats in every byte lane, and a wide
+// write goes to the one port byte by byte (12345678h: 56h, then 12h last, both
+// select bank 2; the lowest byte alone selects bank 0).
+TEST(MemoryIo, WideCdromAccessesRepeatThePort) {
+  AttachedDevices d;
+
+  d.mem->write8(0x1F801800, 0x12345678);
+  EXPECT_EQ(d.mem->read32(0x1F801800), 0x18181818u);
+  EXPECT_EQ(d.mem->read16(0x1F801800), 0x1818u);
+  d.mem->write16(0x1F801800, 0x12345678);
+  EXPECT_EQ(d.mem->read32(0x1F801800), 0x1A1A1A1Au);
+  d.mem->write8(0x1F801800, 0);
+  d.mem->write32(0x1F801800, 0x12345678);
+  EXPECT_EQ(d.mem->read32(0x1F801800), 0x1A1A1A1Au);
+}
+
+TEST(MemoryIo, StatusRegistersReadInAnyWidth) {
+  AttachedDevices d;
+  d.mem->write32(0x1F801824, 0x80000000); // MDEC reset
+  d.irq.raiseInterrupt(IRQ_VBLANK | IRQ_SPU);
+
+  for (uint32_t reg : {0x1F801814u, 0x1F801824u, 0x1F801070u}) {
+    const uint32_t word = d.mem->read32(reg);
+    ASSERT_NE(word, 0u);
+    for (uint32_t i = 0; i < 4; ++i)
+      EXPECT_EQ(d.mem->read8(reg + i), (word >> (8 * i)) & 0xFF) << std::hex << reg + i;
+    EXPECT_EQ(d.mem->read16(reg + 2), word >> 16) << std::hex << reg;
+  }
+}
+
+// psx-spx "I/O Write Datasize": shifted up at an odd address; DMA block counts
+// take only the bytes addressed, the SPU nothing at an odd address.
+TEST(MemoryIo, NarrowWritesAtOddAddresses) {
+  AttachedDevices d;
+
+  d.mem->write8(0x1F801075, 0x03);
+  EXPECT_EQ(d.irq.readIMask(), 0x300u);
+  d.mem->write32(0x1F801084, 0x11112222); // DMA0 BCR
+  d.mem->write8(0x1F801086, 0xAB33);
+  EXPECT_EQ(d.dma.readRegister(0x1F801084), 0x11332222u);
+  d.mem->write8(0x1F8010F6, 0x88); // DICR: channel 3 and the master enable
+  EXPECT_EQ(d.dma.readRegister(0x1F8010F4), 0x00880000u);
+  d.mem->write16(0x1F801D80, 0x1234);
+  d.mem->write8(0x1F801D81, 0x55);
+  EXPECT_EQ(d.mem->read16(0x1F801D80), 0x1234);
+}
+
+TEST(MemoryIo, Expansion2FloatsHigh) {
+  auto mem = std::make_unique<Memory>();
+  mem->write32(0x1F802000, 0x12345678);
+  EXPECT_EQ(mem->read32(0x1F802000), 0xFFFFFFFFu);
+}
+
+TEST(MemoryIo, A16BitWriteToJoyDataSendsAByte) {
+  AttachedDevices d;
+  d.mem->write16(0x1F801040, 0x01);
+  EXPECT_EQ(d.mem->read16(0x1F801040), 0xFFu);
 }
 
 TEST(MemoryIo, UnattachedDevicesReadAsZeroAndIgnoreWrites) {

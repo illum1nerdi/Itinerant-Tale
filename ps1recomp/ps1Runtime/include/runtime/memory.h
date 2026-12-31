@@ -115,12 +115,24 @@ public:
         return static_cast<uint8_t>(dma_->readRegister(phys & ~3u) >> (8 * (phys & 3)));
       return 0;
     }
+    // GPUSTAT, MDECSTAT, interrupt registers: byte lane of the 32-bit register
+    // (ps1-tests cpu/io-access-bitwidth). Not the data ports next to the first
+    // two, where a read takes data away.
+    if (phys - 0x1F801814 < 4u || phys - 0x1F801824 < 4u || phys - 0x1F801070 < 8u)
+      return static_cast<uint8_t>(read32(phys & ~3u) >> (8 * (phys & 3)));
+    // SPU registers: byte lane of the halfword
+    if (phys >= 0x1F801C00 && phys < 0x1F802000)
+      return spu_ ? static_cast<uint8_t>(spu_->readRegister(phys & ~1u) >> (8 * (phys & 1))) : 0;
     // Timer registers are 16-bit: byte lane of the halfword
     if (phys >= 0x1F801100 && phys < 0x1F801130) {
       if (timers_)
         return static_cast<uint8_t>(timers_->readRegister(phys & ~1u) >> (8 * (phys & 1)));
       return 0;
     }
+    // Expansion Region 2 (debug hardware): nothing there on a retail console,
+    // the bus floats high.
+    if (phys >= 0x1F802000 && phys < 0x1F802080)
+      return 0xFF;
     // I/O ports -- return 0 for byte reads not explicitly handled
     return 0;
   }
@@ -161,8 +173,12 @@ public:
       return 0;
     }
 
+    // CD-ROM: an 8-bit bus that doesn't step the address, so a wider access is
+    // several at the same port (psx-spx "Memory Control", CDROM delay bit 13;
+    // ps1-tests cpu/io-access-bitwidth).
+    const uint32_t step = isCdromPort(phys) ? 0 : 1;
     uint8_t lo = read8(addr);
-    uint8_t hi = read8(addr + 1);
+    uint8_t hi = read8(addr + step);
     return static_cast<uint16_t>(lo) | (static_cast<uint16_t>(hi) << 8);
   }
 
@@ -223,11 +239,10 @@ public:
       return 0;
     }
 
-    // CD-ROM (8-bit mapped, return byte in low bits)
-    if (phys >= 0x1F801800 && phys < 0x1F801804) {
-      if (cdrom_)
-        return cdrom_->readRegister(phys);
-      return 0;
+    // CD-ROM: four reads of the same 8-bit port (see read16)
+    if (isCdromPort(phys)) {
+      const uint32_t lo = read16(phys);
+      return lo | (static_cast<uint32_t>(read16(phys)) << 16);
     }
 
     // SPU (16-bit, compose 32-bit from two 16-bit reads)
@@ -267,48 +282,63 @@ public:
   }
 
   // Write
+  //
+  // `val` is the whole CPU register: SB and SH put all 32 bits on the bus and
+  // most I/O registers take them all, shifted up at an odd address (psx-spx
+  // "I/O Write Datasize"; ps1-tests cpu/io-access-bitwidth). RAM, the
+  // scratchpad and 8-bit ports take only the bits addressed.
 
-  void write8(uint32_t addr, uint8_t val) {
+  void write8(uint32_t addr, uint32_t val) {
     uint32_t phys = toPhysical(addr);
 
     if (phys < RAM_SIZE) {
-      ram_[phys] = val;
+      ram_[phys] = static_cast<uint8_t>(val);
       if (phys - writeLogPhys_ < 4u)
-        writeLogCb_(phys, val, 1);
+        writeLogCb_(phys, val & 0xFF, 1);
       return;
     }
     if (phys >= SCRATCHPAD_BASE && phys < SCRATCHPAD_BASE + SCRATCHPAD_SIZE) {
-      scratchpad_[phys - SCRATCHPAD_BASE] = val;
+      scratchpad_[phys - SCRATCHPAD_BASE] = static_cast<uint8_t>(val);
       return;
     }
 
     // CD-ROM (byte-addressed)
     if (phys >= 0x1F801800 && phys < 0x1F801804) {
       if (cdrom_)
-        cdrom_->writeRegister(phys, val);
+        cdrom_->writeRegister(phys, static_cast<uint8_t>(val));
       return;
     }
 
-    // SIO: a byte to JOY_DATA sends it; other registers are 16-bit, so a
-    // byte write merges into its halfword.
+    // SIO: a byte to JOY_DATA sends it; the others take 16 bits.
     if (phys >= 0x1F801040 && phys < 0x1F801050) {
       if (!input_)
         return;
       if (phys == 0x1F801040) {
-        input_->writeRegister(phys, val);
+        input_->writeRegister(phys, val & 0xFF);
       } else {
-        const uint32_t reg = phys & ~1u;
-        const uint32_t sh = 8 * (phys & 1);
-        const uint16_t cur = static_cast<uint16_t>(input_->readRegister16(reg));
-        input_->writeRegister16(reg, static_cast<uint16_t>((cur & ~(0xFFu << sh)) | (val << sh)));
+        input_->writeRegister16(phys & ~1u, static_cast<uint16_t>(val << (8 * (phys & 1))));
       }
       return;
     }
 
-    // DMA registers: write one byte lane (libcd's CD_dma_start toggles the
-    // DICR channel-3 enable with lbu/sb on 0x1F8010F6)
+    // DMA registers (libcd's CD_dma_start toggles the DICR channel-3 enable
+    // with lbu/sb on 0x1F8010F6)
     if (phys >= 0x1F801080 && phys < 0x1F801100) {
-      writeDmaLanes(phys, val, 0xFFu);
+      writeDmaNarrow(phys, val, 0xFFu);
+      return;
+    }
+
+    // Interrupt and timer registers. psx-spx contradicts itself on writes to the
+    // unused upper halfword (no effect, or the shifted value): ignored here.
+    if ((phys & 2) == 0 && (phys - 0x1F801070 < 8u || phys - 0x1F801100 < 0x30u)) {
+      write16(phys & ~1u, val << (8 * (phys & 1)));
+      return;
+    }
+
+    // SPU: a byte at an even address writes 16 bits, at an odd one nothing.
+    if (phys >= 0x1F801C00 && phys < 0x1F802000) {
+      if ((phys & 1) == 0)
+        write16(phys, val);
       return;
     }
 
@@ -316,12 +346,13 @@ public:
     // Other I/O ports -- ignored at byte level
   }
 
-  void write16(uint32_t addr, uint16_t val) {
+  void write16(uint32_t addr, uint32_t reg) {
     uint32_t phys = toPhysical(addr);
+    const uint16_t val = static_cast<uint16_t>(reg);
 
-    // DMA registers: write two byte lanes
+    // DMA registers
     if (phys >= 0x1F801080 && phys < 0x1F801100) {
-      writeDmaLanes(phys, val, 0xFFFFu);
+      writeDmaNarrow(phys, reg, 0xFFFFu);
       return;
     }
 
@@ -339,8 +370,13 @@ public:
       return;
     }
 
-    // Input SIO (16-bit)
-    if (phys >= 0x1F801040 && phys < 0x1F801050) {
+    // Input SIO (16-bit): JOY_DATA sends the low byte
+    if (phys == 0x1F801040) {
+      if (input_)
+        input_->writeRegister(phys, val & 0xFF);
+      return;
+    }
+    if (phys > 0x1F801040 && phys < 0x1F801050) {
       if (input_)
         input_->writeRegister16(phys, val);
       return;
@@ -358,8 +394,9 @@ public:
       return;
     }
 
-    write8(addr, static_cast<uint8_t>(val & 0xFF));
-    write8(addr + 1, static_cast<uint8_t>((val >> 8) & 0xFF));
+    // RAM, scratchpad, and the CD-ROM's 8-bit ports (see read16)
+    write8(addr, val & 0xFF);
+    write8(isCdromPort(phys) ? addr : addr + 1, val >> 8);
   }
 
   void write32(uint32_t addr, uint32_t val) {
@@ -422,17 +459,16 @@ public:
       return;
     }
 
-    // Input SIO (32-bit writes)
+    // Input SIO: only the lower 16 bits are written
     if (phys >= 0x1F801040 && phys < 0x1F801050) {
-      if (input_)
-        input_->writeRegister(phys, val);
+      write16(phys, val);
       return;
     }
 
-    // CD-ROM (byte writes via 32-bit)
-    if (phys >= 0x1F801800 && phys < 0x1F801804) {
-      if (cdrom_)
-        cdrom_->writeRegister(phys, val & 0xFF);
+    // CD-ROM: four writes to the same 8-bit port (see read16)
+    if (isCdromPort(phys)) {
+      write16(phys, val);
+      write16(phys, val >> 16);
       return;
     }
 
@@ -505,19 +541,18 @@ public:
   void setSPU(spu::SPU *spu) { spu_ = spu; }
   void setDMA(DMA *dma) { dma_ = dma; }
 
-  // A partial write to a 32-bit DMA register changes only its own byte lanes.
-  // The other lanes keep their current value -- except DICR's IRQ flags
-  // (bits 24-30, write 1 to acknowledge), which are written as 0 so a write
-  // to another lane doesn't acknowledge pending interrupts.
-  void writeDmaLanes(uint32_t phys, uint32_t val, uint32_t mask) {
+  static bool isCdromPort(uint32_t phys) { return phys - 0x1F801800 < 4u; }
+  // An SB or SH to a DMA register writes all 32 bits, the CPU register shifted
+  // to the address; only BCR takes just the bytes addressed.
+  void writeDmaNarrow(uint32_t phys, uint32_t val, uint32_t mask) {
     if (!dma_)
       return;
     const uint32_t reg = phys & ~3u;
     const uint32_t sh = 8 * (phys & 3);
-    uint32_t cur = dma_->readRegister(reg);
-    if (reg == 0x1F8010F4)
-      cur &= ~0x7F000000u;
-    dma_->writeRegister(reg, (cur & ~(mask << sh)) | ((val & mask) << sh));
+    uint32_t v = val << sh;
+    if ((reg & 0xF) == 4 && reg < 0x1F8010F0)
+      v = (dma_->readRegister(reg) & ~(mask << sh)) | (v & (mask << sh));
+    dma_->writeRegister(reg, v);
   }
   void setCDROM(cdrom::CdromController *cdrom) { cdrom_ = cdrom; }
   cdrom::CdromController *cdrom() const { return cdrom_; }

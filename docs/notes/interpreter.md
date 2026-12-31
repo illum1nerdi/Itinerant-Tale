@@ -97,9 +97,10 @@ code (below).
 * **Same semantics** as the list above, except where hardware differs and the
   recompiler couldn't tell: branch conditions and `jr` targets are read
   before the delay slot runs; `jal`/`bltzal` link before the delay slot;
-  **load delay:** when the instruction right after a load reads the loaded
-  register (not an lwl/lwr merge), it sees the old value and the load lands
-  after it (if it also writes that register, its write wins). Decided at
+  **load delay:** when the instruction right after a load (LWL, LWR, MFC0,
+  MFC2 and CFC2 too) reads the loaded register, it sees the old value and the
+  load lands after it (if it also writes that register, its write wins); an
+  lwl/lwr after it merges into the new value. Decided at
   decode time, inside a block only, so it costs nothing on ordinary code.
 * **Patches:** an unflagged patch decodes the replacement word when RAM holds
   `expected`; a flagged one becomes an op that runs one of two pre-decoded ops

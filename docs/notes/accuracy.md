@@ -17,7 +17,7 @@ Not differences: deliberate enhancements (load turbo, fast forward, widescreen, 
 | MDEC | `mdec/` | `mdec/*/vram*.png`, `mdec/8bit`, `mdec/4bit` and `step-by-step-log` logs, psx-spx | 2026-12-31: full blocks without an end code fixed, no macroblock is lost any more. Left as they are: rounding and two status bits, see below. |
 | SPU: registers, sweeps, pitch modulation, ADSR, reverb, noise | `spu/` | `spu/memory-transfer/psx.log`, psx-spx | 2026-12-31: ADSR, noise and reverb formulas matched already; register reads, status bits, volume sweeps and pitch modulation fixed. Left as they are: six gaps, listed below. |
 | CD-ROM responses and timing | `cdrom/` | `cdrom/getloc`, `timing` and `disc-swap` logs, psx-spx | 2026-12-31: positions, error replies, Pause/Stop/Init status and reading on without Setloc fixed. Left as they are: seek status, timing, rarer commands, listed below. |
-| CPU: exceptions, COP0, load delay, I/O widths | `interp/`, `cpu_exec.cpp` | `cpu/*/psx.log` | not checked |
+| CPU: exceptions, COP0, load delay, I/O widths | `interp/`, `cpu_exec.cpp`, `include/runtime/memory.h` | `cpu/*/psx.log`, psx-spx | 2026-12-31: I/O access widths, load delays and read-only COP0 registers fixed. Left as they are: exceptions, memory speed, cache, listed below. |
 | BIOS calls | `bios/` | psx-spx "BIOS Function Summary" | not checked |
 
 Checks that need the game itself (a DuckStation comparison with `tools/ds_ref.py`, regress) need the disc, so they run only on the user's PC.
@@ -184,3 +184,26 @@ Known differences, not changed:
 - **Rarer commands** answer "invalid": Forward, Backward, MotorOn, SetSession, Reset, GetQ, ReadTOC. Sync (00h) is acknowledged, where psx-spx lists an error. Play makes no sound. The game uses none of them as far as is known.
 - **Opening the lid** and an empty drive aren't modelled.
 - **Reading past the end** of the response or data FIFO gives 0; a console repeats old bytes.
+
+## CPU, 2026-12-31
+
+Arithmetic, division by zero, unaligned loads and stores, and branches matched already.
+
+Fixed, each with a unit test (`test_memory.cpp`, `test_interpreter.cpp`):
+
+- **Byte and halfword writes to I/O:** SB and SH put the whole register on the bus. DMA registers took only the bytes addressed; interrupt mask and status, timers and the SPU ignored bytes (`cpu/io-access-bitwidth`).
+- **Byte and halfword reads** of GPUSTAT, MDECSTAT, I_STAT and I_MASK, and byte reads of the SPU, gave 0.
+- **Wide CD-ROM accesses** hit one port several times (`18181818h`); ours went on to the next port or did one access.
+- **Controller port:** JOY_MODE keeps only its real bits, JOY_CTRL reads 0 after a reset, a halfword write to JOY_DATA sends.
+- **Expansion region 2** reads FFh.
+- **Load delay** also holds for LWL, LWR, MFC0, MFC2 and CFC2, and for a load right after a load.
+- **COP0:** PRID is 2; EPC, BadVaddr, TAR and most of CAUSE can't be written.
+
+Known differences, not changed. The game isn't known to depend on any:
+
+- **Exceptions** are only raised for BREAK. Overflow in ADD, ADDI and SUB wraps, misaligned accesses work, invalid opcodes and disabled coprocessors do nothing (`cpu/cop` expects "coprocessor unusable"), and unmapped addresses read 0. RFE does nothing, because the runtime restores the status itself after an interrupt.
+- **Speed:** instructions and memory accesses take no guest time (`cpu/access-time`); the clock is real time.
+- **Load delay across blocks:** a load in a branch's delay slot is finished before the target runs. What two loads in a row to the same register leave for the third instruction isn't documented.
+- **Cache:** the isolate-cache bit does nothing, code changes take effect at once, and memory-control registers read 0.
+- **Code in I/O registers** (`cpu/code-in-io` runs it from the SPU and DMA ports) stops with an error.
+- **Unused halfwords** of timer and interrupt registers read 0, where a console leaves bus garbage.

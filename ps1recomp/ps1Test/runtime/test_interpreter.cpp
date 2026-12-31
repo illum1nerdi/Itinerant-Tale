@@ -5,6 +5,8 @@
 
 #include <gtest/gtest.h>
 
+#include <runtime/dma/dma.h>
+#include <runtime/gte.h>
 #include <runtime/interp/interpreter.h>
 #include <runtime/memory.h>
 #include <runtime/psyq/psyq_registry.h>
@@ -67,6 +69,11 @@ uint32_t lwl(uint32_t rt, int32_t off, uint32_t base) { return I(0x22, base, rt,
 uint32_t lwr(uint32_t rt, int32_t off, uint32_t base) { return I(0x26, base, rt, off); }
 uint32_t sw(uint32_t rt, int32_t off, uint32_t base) { return I(0x2B, base, rt, off); }
 uint32_t sb(uint32_t rt, int32_t off, uint32_t base) { return I(0x28, base, rt, off); }
+uint32_t sh(uint32_t rt, int32_t off, uint32_t base) { return I(0x29, base, rt, off); }
+uint32_t mfc0(uint32_t rt, uint32_t rd) { return I(0x10, 0, rt, static_cast<int32_t>(rd << 11)); }
+uint32_t mtc0(uint32_t rt, uint32_t rd) { return I(0x10, 4, rt, static_cast<int32_t>(rd << 11)); }
+uint32_t mfc2(uint32_t rt, uint32_t rd) { return I(0x12, 0, rt, static_cast<int32_t>(rd << 11)); }
+uint32_t cfc2(uint32_t rt, uint32_t rd) { return I(0x12, 2, rt, static_cast<int32_t>(rd << 11)); }
 uint32_t swl(uint32_t rt, int32_t off, uint32_t base) { return I(0x2A, base, rt, off); }
 uint32_t swr(uint32_t rt, int32_t off, uint32_t base) { return I(0x2E, base, rt, off); }
 constexpr uint32_t nop = 0;
@@ -193,6 +200,100 @@ TEST_F(InterpTest, LoadDelaySlot) {
   EXPECT_EQ(ctx.r[t1], 0xCAFEBABEu);
   EXPECT_EQ(ctx.r[t2], 0xFFFFFFCAu);
   EXPECT_EQ(ctx.r[t3], 0xBABEu);
+}
+
+// psx-spx "Caution - Load Delay": LWL/LWR and coprocessor reads have the same
+// delay as LW, and one load may follow another.
+TEST_F(InterpTest, LoadDelayOfLwrAndCoprocessorReads) {
+  mem->write32(kData, 0x11223344u);
+  ctx.r[a0] = kData;
+  ctx.r[t0] = ctx.r[t1] = ctx.r[t2] = ctx.r[t3] = 7;
+  ctx.cop0[7] = 0x55;
+  ps1::GTE::writeData(&ctx, 24, 0x66);    // MAC0
+  ps1::GTE::writeControl(&ctx, 24, 0x77); // OFX
+  put(kCode, {
+                 lwr(t0, 0, a0), addu(v0, t0, zero),
+                 mfc0(t1, 7), addu(v1, t1, zero),
+                 mfc2(t2, 24), addu(a1, t2, zero),
+                 cfc2(t3, 24), addu(a2, t3, zero),
+                 jr(ra), nop,
+             });
+  run();
+  EXPECT_EQ(ctx.r[v0], 7u);
+  EXPECT_EQ(ctx.r[v1], 7u);
+  EXPECT_EQ(ctx.r[a1], 7u);
+  EXPECT_EQ(ctx.r[a2], 7u);
+  EXPECT_EQ(ctx.r[t0], 0x11223344u);
+  EXPECT_EQ(ctx.r[t1], 0x55u);
+  EXPECT_EQ(ctx.r[t2], 0x66u);
+  EXPECT_EQ(ctx.r[t3], 0x77u);
+}
+
+// The second of a pair still has the old base, and merges into the first's value.
+TEST_F(InterpTest, UnalignedLoadIntoItsOwnBase) {
+  mem->write32(kData, 0x44332211u);
+  mem->write32(kData + 4, 0x88776655u);
+  ctx.r[t0] = ctx.r[t1] = kData;
+  put(kCode, {
+                 lwl(t0, 4, t0), lwr(t0, 1, t0), nop,
+                 lwr(t1, 1, t1), lwl(t1, 4, t1), nop,
+                 jr(ra), nop,
+             });
+  run();
+  EXPECT_EQ(ctx.r[t0], 0x55443322u);
+  EXPECT_EQ(ctx.r[t1], 0x55443322u);
+}
+
+TEST_F(InterpTest, LoadDelayOfALoadInADelaySlot) {
+  mem->write32(kData, kData + 8);
+  mem->write32(kData + 4, 0xAAAAu);
+  ctx.r[a0] = kData;
+  ctx.r[t0] = kData + 4;
+  ctx.r[t1] = 7;
+  put(kCode, {
+                 lw(t0, 0, a0),      // t0 = kData + 8, one instruction later
+                 lw(t1, 0, t0),      // still from kData + 4
+                 addu(v0, t1, t0),   // the old t1, the new t0
+                 addu(v1, t1, zero), // the new t1
+                 jr(ra), nop,
+             });
+  run();
+  EXPECT_EQ(ctx.r[v0], kData + 8 + 7);
+  EXPECT_EQ(ctx.r[v1], 0xAAAAu);
+}
+
+// psx-spx "COP0 Register Summary" and "cop0r15 - PRID".
+TEST_F(InterpTest, ReadOnlyCop0Registers) {
+  ctx.cop0[13] = 0x400;
+  ctx.cop0[14] = 0x80012345u;
+  ctx.r[a0] = 0xFFFFFFFFu;
+  put(kCode, {
+                 mfc0(v0, 15), mtc0(a0, 13), mtc0(a0, 14), mtc0(a0, 15),
+                 mfc0(v1, 15), jr(ra), nop,
+             });
+  run();
+  EXPECT_EQ(ctx.r[v0], 2u);
+  EXPECT_EQ(ctx.r[v1], 2u);
+  EXPECT_EQ(ctx.cop0[13], 0x700u) << "only the software interrupt bits";
+  EXPECT_EQ(ctx.cop0[14], 0x80012345u);
+}
+
+// ps1-tests cpu/io-access-bitwidth: SB and SH put the whole register on the bus.
+TEST_F(InterpTest, NarrowStoresGiveIoTheWholeRegister) {
+  ps1::DMA dma;
+  mem->setDMA(&dma);
+  ctx.r[a0] = 0x1F801080u; // DMA0 MADR
+  ctx.r[a1] = 0x12345678u;
+  put(kCode, {
+                 sb(a1, 0, a0), lw(v0, 0, a0), sw(zero, 0, a0),
+                 sh(a1, 0, a0), lw(v1, 0, a0),
+                 lui(t0, 0x8010), sb(a1, 0, t0), lw(t1, 0, t0), // RAM: the byte
+                 jr(ra), nop,
+             });
+  run();
+  EXPECT_EQ(ctx.r[v0], 0x345678u);
+  EXPECT_EQ(ctx.r[v1], 0x345678u);
+  EXPECT_EQ(ctx.r[t1], 0x78u);
 }
 
 TEST_F(InterpTest, UnalignedLoadsAndStores) {

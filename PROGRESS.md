@@ -4,6 +4,11 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 
 ---
 
+## 2026-12-31: CPU load delays and I/O widths follow the console (branch claude/project-thread-49h5ws)
+- **Fixed (hourly accuracy check):** byte and halfword accesses to hardware registers, the load delay of LWL/LWR and coprocessor reads, read-only COP0 registers. Exceptions and memory speed still differ. Details: `docs/notes/accuracy.md`.
+- **Evidence:** ps1-tests' `cpu/io-access-bitwidth` log and the psx-spx rules are unit tests; 10 were run on the old code and fail there; 1,003 related unit tests pass on Linux. The interpreter benchmark went from about 485 to 470 MIPS on the cloud machine (calls: 435 to 405). Reviewed. The save-state format is unchanged.
+- **Not run:** the game itself (no disc in the cloud). Worth a look on the PC: boot, intro movie (it writes a DMA register by byte), a battle.
+
 ## 2026-12-31: CD drive answers follow the console (branch claude/project-thread-49h5ws)
 - **Fixed (hourly accuracy check):** GetlocL and GetlocP positions, a read without a new Setloc, error replies, and the status Pause, Stop and Init report. The seek status bit and command timing still differ and need the disc. Details: `docs/notes/accuracy.md`.
 - **Evidence:** ps1-tests' `cdrom/getloc` log and the psx-spx rules are unit tests; 14 fail on the old code; 465 unit tests for the CD, DMA, BIOS and save states pass on Linux. Reviewed: the game's own load sequence (Pause, Setmode, Setloc, ReadN, GetStat) isn't affected. The save-state format is unchanged.
