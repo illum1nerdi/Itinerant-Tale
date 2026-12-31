@@ -4,6 +4,11 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 
 ---
 
+## 2026-12-31: DMA registers and SPU reads match the console (branch claude/project-thread-49h5ws)
+- **Fixed (hourly accuracy check):** OTC runs in every sync mode and keeps only its three writable CHCR bits; DMA from sound RAM and from VRAM returns data instead of zeros; MADR/BCR end values; linked lists stop at any address past 8 MB. Details and the differences left alone: `docs/notes/accuracy.md`.
+- **Evidence:** 10 new unit tests (8 checked to fail on the old code); the DMA, GPU, SPU, CD, MDEC, BIOS, PsyQ and save-state unit tests pass on Linux.
+- **Not run:** the game itself (no disc in the cloud).
+
 ## 2026-12-30: GTE matches a real PS1 on all of ps1-tests' cases (branch claude/project-thread-49h5ws)
 - **Asked:** check the engine against the original every hour, fix what differs and merge it. Ledger and order of work: `docs/notes/accuracy.md`.
 - **Found and fixed:** 820 of 1,150 console-recorded GTE cases gave a wrong result (lighting added the back colour twice, NCDS/NCDT/CDP ignored the primitive's colour, a mistyped divide table, FLAG overflow rules), and register reads weren't extended. Now 0.

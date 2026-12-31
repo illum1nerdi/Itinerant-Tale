@@ -54,6 +54,7 @@ DMA::DMA() { reset(); }
 
 void DMA::reset() {
   std::memset(channels_, 0, sizeof(channels_));
+  channels_[OTC].channelControl = 2; // hardwired: address step -4
   dpcr_ = 0x07654321; // TEST: reverted to check if bit11 was breaking DMA2
   dicr_ = 0;
   completed_ = 0;
@@ -106,7 +107,11 @@ void DMA::writeRegister(uint32_t addr, uint32_t val) {
       channels_[ch].blockControl = val;
       break;
     case 0x8:
-      channels_[ch].channelControl = val;
+      // Unused bits read back as 0. The OTC channel keeps only start, trigger
+      // and bit 30: it always runs as a backward burst, whatever is written
+      // (psx-spx "D#_CHCR"; ps1-tests dma/otc-test on a console).
+      channels_[ch].channelControl =
+          ch == OTC ? (val & 0x51000000u) | 2u : val & 0x71770703u;
       // Debug: log Ch3 trigger attempts
       if (ch == CDROM_CH) {
         static int dma3TrigCount = 0;
@@ -257,7 +262,8 @@ void DMA::executeBlockTransfer(uint32_t ch) {
   uint32_t blockCount = (bcr >> 16) & 0xFFFF;
   if (blockSize == 0)
     blockSize = 0x10000;
-  if (blockCount == 0)
+  const bool slice = getSyncMode(ch) == SLICE;
+  if (!slice || blockCount == 0) // burst mode has no block count
     blockCount = 1;
 
   uint32_t totalWords = blockSize * blockCount;
@@ -327,6 +333,16 @@ void DMA::executeBlockTransfer(uint32_t ch) {
           }
         }
         break;
+      case GPU_CH: // VRAM -> RAM, after GP0(C0h)
+        if (gpu_)
+          word = gpu_->readGPUREAD();
+        break;
+      case SPU_CH:
+        if (spu_) {
+          word = spu_->readTransferData();
+          word |= static_cast<uint32_t>(spu_->readTransferData()) << 16;
+        }
+        break;
       case MDEC_OUT:
         if (mdec_ && mdec_->dmaOutReady())
           word = mdec_->dmaOutRead();
@@ -345,6 +361,14 @@ void DMA::executeBlockTransfer(uint32_t ch) {
   }
   if (!fromRam) // cached interpreter code there is stale (overlays load this way)
     noteRamWritten(channels_[ch].baseAddr, totalWords, step);
+  // Slice mode leaves MADR at the end address and the block count at 0, and a
+  // chopped burst does the same with its word count. A plain burst leaves both
+  // alone (psx-spx "D#_MADR", "D#_BCR").
+  const bool chopped = !slice && ((channels_[ch].channelControl >> 8) & 1);
+  if (slice || chopped) {
+    channels_[ch].baseAddr = addr & 0x00FFFFFC;
+    channels_[ch].blockControl = slice ? bcr & 0xFFFF : bcr & 0xFFFF0000;
+  }
 }
 
 void DMA::executeLinkedListTransfer(uint32_t ch) {
@@ -360,7 +384,8 @@ void DMA::executeLinkedListTransfer(uint32_t ch) {
 
   // GPU linked-list: each node has a header word containing
   // [31:24] = number of words, [23:0] = next node address
-  gpu_->processLinkedList(channels_[ch].baseAddr, mem_->ramPtr());
+  // MADR ends up holding the end marker (psx-spx "D#_MADR").
+  channels_[ch].baseAddr = gpu_->processLinkedList(channels_[ch].baseAddr, mem_->ramPtr());
 }
 
 void DMA::executeOtcTransfer() {

@@ -511,6 +511,12 @@ void SPU::writeTransferData(uint16_t val) {
   }
 }
 
+uint16_t SPU::readTransferData() {
+  const uint16_t val = readSoundRam(transferAddr_);
+  transferAddr_ = (transferAddr_ + 2) % SOUND_RAM_SIZE;
+  return val;
+}
+
 // XA / CD-DA
 
 void SPU::pushXaSamples(const int16_t *samples, uint32_t count) {

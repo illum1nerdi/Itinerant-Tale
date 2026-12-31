@@ -496,3 +496,126 @@ TEST_F(DmaTest, MdecOutDeliversTheSameWordsAsTheDataPort) {
     ASSERT_EQ(mem.read32(0x6000 + 4 * static_cast<uint32_t>(i)), expected[i]) << i;
   EXPECT_FALSE(viaDma.dmaOutReady()) << "the FIFO is drained";
 }
+
+// Checked on a console by ps1-tests dma/otc-test and dma/dpcr (every case
+// "pass" in their psx.log); the rest from psx-spx "DMA Channels".
+
+TEST_F(DmaTest, OtcControlKeepsOnlyStartTriggerAndBit30) {
+  dma.writeRegister(chcr(6), 0x70770703); // every bit but start
+  EXPECT_EQ(dma.readRegister(chcr(6)), 0x50000002u);
+  dma.writeRegister(chcr(6), 0x00000000);
+  EXPECT_EQ(dma.readRegister(chcr(6)), 0x00000002u) << "step is wired to -4";
+  dma.writeRegister(chcr(6), 0x8E88F8FC); // the unused bits
+  EXPECT_EQ(dma.readRegister(chcr(6)), 0x00000002u);
+}
+
+TEST_F(DmaTest, OtcIgnoresDirectionStepAndSyncMode) {
+  dma.writeRegister(kDpcr, kAllEnabled);
+  // From RAM, forward, slice, linked list, reserved: all run the same.
+  for (uint32_t bits : {0x003u, 0x000u, 0x202u, 0x402u, 0x602u}) {
+    for (uint32_t a = 0x100; a <= 0x10C; a += 4)
+      mem.write32(a, 0x11111111);
+    dma.writeRegister(madr(6), 0x10C);
+    dma.writeRegister(bcr(6), 4);
+
+    dma.writeRegister(chcr(6), kStartBusy | kTrigger | bits);
+
+    EXPECT_EQ(mem.read32(0x10C), 0x108u) << std::hex << bits;
+    EXPECT_EQ(mem.read32(0x108), 0x104u) << std::hex << bits;
+    EXPECT_EQ(mem.read32(0x104), 0x100u) << std::hex << bits;
+    EXPECT_EQ(mem.read32(0x100), 0xFFFFFFu) << std::hex << bits;
+    EXPECT_EQ(dma.readRegister(chcr(6)), 0x00000002u) << std::hex << bits;
+  }
+}
+
+TEST_F(DmaTest, UnusedControlBitsReadZero) {
+  dma.writeRegister(chcr(0), 0x8E88F8FC);
+  EXPECT_EQ(dma.readRegister(chcr(0)), 0u);
+}
+
+TEST_F(DmaSpuTest, DeviceToRamReadsSoundRamAtTheTransferAddress) {
+  dma.writeRegister(kDpcr, kAllEnabled);
+  spu.writeSoundRam(0x1000, 0x6548);
+  spu.writeSoundRam(0x1002, 0x6C6C);
+  spu.writeSoundRam(0x1004, 0x206F);
+  spu.writeSoundRam(0x1006, 0x6874);
+  spu.writeRegister(0x1F801DA6, 0x1000 / 8);
+  dma.writeRegister(madr(4), 0x2000);
+  dma.writeRegister(bcr(4), 0x00020001); // 2 blocks of 1 word
+
+  dma.writeRegister(chcr(4), kSlice | kStartBusy);
+
+  EXPECT_EQ(mem.read32(0x2000), 0x6C6C6548u);
+  EXPECT_EQ(mem.read32(0x2004), 0x6874206Fu);
+}
+
+TEST_F(DmaSpuTest, SliceModeEndsWithTheEndAddressAndNoBlocks) {
+  dma.writeRegister(kDpcr, kAllEnabled);
+
+  dma.writeRegister(chcr(4), kFromRam | kSlice | kStartBusy);
+
+  EXPECT_EQ(dma.readRegister(madr(4)), 0x1008u);
+  EXPECT_EQ(dma.readRegister(bcr(4)), 0x00000002u);
+}
+
+TEST_F(DmaSpuTest, BurstModeLeavesAddressAndCountAlone) {
+  dma.writeRegister(kDpcr, kAllEnabled);
+  dma.writeRegister(bcr(4), 0x00030002); // the upper half is not a count here
+  mem.write32(0x1008, 0x66665555);
+
+  dma.writeRegister(chcr(4), kFromRam | kStartBusy | kTrigger);
+
+  EXPECT_EQ(dma.readRegister(madr(4)), 0x1000u);
+  EXPECT_EQ(dma.readRegister(bcr(4)), 0x00030002u);
+  EXPECT_EQ(spu.readSoundRam(6), 0x4444);
+  EXPECT_EQ(spu.readSoundRam(8), 0u) << "two words, once";
+}
+
+TEST_F(DmaSpuTest, ChoppedBurstEndsWithTheEndAddressAndNoWords) {
+  dma.writeRegister(kDpcr, kAllEnabled);
+
+  dma.writeRegister(chcr(4), kFromRam | (1u << 8) | kStartBusy | kTrigger);
+
+  EXPECT_EQ(dma.readRegister(madr(4)), 0x1008u);
+  EXPECT_EQ(dma.readRegister(bcr(4)) & 0xFFFF, 0u);
+  EXPECT_EQ(spu.readSoundRam(6), 0x4444);
+}
+
+TEST_F(DmaGpuTest, VramReadDeliversTheRequestedPixels) {
+  gpu->writeGP0(0x020000FF); // fill 16x1 at (0,0) red
+  gpu->writeGP0(0x00000000);
+  gpu->writeGP0(0x00010010);
+  gpu->writeGP0(0xC0000000); // VRAM -> CPU, 4x1 at (0,0)
+  gpu->writeGP0(0x00000000);
+  gpu->writeGP0(0x00010004);
+  dma.writeRegister(madr(2), 0x2000);
+  dma.writeRegister(bcr(2), 0x00010002);
+
+  dma.writeRegister(chcr(2), kSlice | kStartBusy); // 01000200h
+
+  EXPECT_EQ(mem.read32(0x2000), 0x001F001Fu);
+  EXPECT_EQ(mem.read32(0x2004), 0x001F001Fu);
+}
+
+TEST_F(DmaGpuTest, LinkedListEndsAtAnyAddressPastEightMegabytes) {
+  mem.write32(0x3000, 0x00800100); // "next" = 800100h: not RAM, so the end
+  mem.write32(0x0100, 0x03FFFFFF); // where it would land if masked
+  mem.write32(0x0104, 0x02FF0000);
+  mem.write32(0x0108, 0x00000000);
+  mem.write32(0x010C, 0x00010010);
+  dma.writeRegister(madr(2), 0x3000);
+
+  dma.writeRegister(chcr(2), kFromRam | kLinkedList | kStartBusy);
+
+  EXPECT_EQ(pixel(0), 0u);
+  EXPECT_EQ(dma.readRegister(madr(2)), 0x800100u);
+}
+
+TEST_F(DmaGpuTest, LinkedListLeavesTheEndMarkerInMadr) {
+  mem.write32(0x3000, 0x00FFFFFF);
+  dma.writeRegister(madr(2), 0x3000);
+
+  dma.writeRegister(chcr(2), kFromRam | kLinkedList | kStartBusy);
+
+  EXPECT_EQ(dma.readRegister(madr(2)), 0xFFFFFFu);
+}
