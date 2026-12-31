@@ -1,4 +1,5 @@
 #include "runtime/gpu/gpu.h"
+#include <cmath>
 #include <gtest/gtest.h>
 
 using namespace ps1::gpu;
@@ -191,8 +192,8 @@ TEST_F(GpuRasterizerTest, RectBitsAboveBit10IgnoredAndOffsetAfterExtend) {
   EXPECT_EQ(vram[3 * GPU::VRAM_WIDTH + 58].raw, 0);
 }
 
-// Console pictures: ps1-tests gpu/triangle, gpu/quad and gpu/uv-interpolation
-// (MIT). Each scene is what the test program draws; the hash is that of the
+// Console pictures: ps1-tests gpu/triangle, gpu/quad, gpu/uv-interpolation and
+// gpu/lines (MIT). Each scene is what the test program draws; the hash is that of the
 // vram.png a real PS1 produced, cut to 15 bits, so every pixel has to match.
 namespace {
 uint64_t vramHash(const GPU &gpu, int x0, int y0, int w, int h) {
@@ -283,4 +284,49 @@ TEST_F(GpuRasterizerTest, ConsolePictureGouraudRampsOfEveryWidth) {
   }
 
   EXPECT_EQ(vramHash(gpu, 0, 256, 512, 256), 0x2f86d0a5151ce7d2ull);
+}
+
+TEST_F(GpuRasterizerTest, ConsolePictureLines) {
+  consoleScene(gpu, 0xFFFFFF);
+  auto flat = [this](uint32_t c, int x0, int y0, int x1, int y1) {
+    for (uint32_t w : {0x40000000 | c, xy(x0, y0), xy(x1, y1)})
+      gpu.writeGP0(w);
+  };
+  gpu.writeGP0(0xE1000400);
+  for (int i = 0; i < 10; ++i)
+    flat(0, 16, 16 + i * 8, 96, 16 + i * 9);
+  for (int i = 0; i < 10; ++i)
+    flat(0, 110 + i * 8, 16, 110 + i * 9, 96);
+  for (int i = 0; i < 20; ++i)
+    flat(0, 200, 16 + i * 4, 200 + i, 17 + i * 4);
+  for (int x : {16, 84}) {
+    gpu.writeGP0(x == 16 ? 0xE1000400 : 0xE1000600); // the second set dithered
+    for (int i = 0; i < 64; ++i)
+      flat(0x0000AA, x, 100 + i, x + i, 100 + i);
+    for (int i = 0; i < 64; ++i)
+      for (uint32_t w : {0x50000000u, xy(x, 166 + i), 0xFFu, xy(x + i, 166 + i)})
+        gpu.writeGP0(w);
+  }
+  // Poly-lines, opaque and blended. The program leaves the last colour of the
+  // shaded ones unset; 6400D2 is what the picture shows it was.
+  for (int x : {150, 210}) {
+    const uint32_t blend = x == 210 ? 0x02000000 : 0;
+    for (uint32_t w : {0x480000AA | blend, xy(x, 100), xy(x + 32, 100), xy(x + 32, 132),
+                       xy(x, 100), 0x55555555u})
+      gpu.writeGP0(w);
+    for (uint32_t w : {0x580000FF | blend, xy(x, 140), 0x00FF00u, xy(x + 32, 140), 0xFFFF00u,
+                       xy(x + 32, 172), 0x6400D2u, xy(x, 140), 0x55555555u})
+      gpu.writeGP0(w);
+  }
+  // A 16-sided circle.
+  auto at = [](int angle) {
+    const double a = angle * 3.14159265358979323846 / 2048;
+    return xy(200 + static_cast<int>(std::lround(4096 * std::cos(a))) / 140,
+              200 + static_cast<int>(std::lround(4096 * std::sin(a))) / 140);
+  };
+  for (int i = 0; i < 16; ++i)
+    for (uint32_t w : {0x40000000u, at(256 * i - 128), at(256 * i + 128)})
+      gpu.writeGP0(w);
+
+  EXPECT_EQ(vramHash(gpu, 0, 0, 1024, 512), 0x8c6f3f4f0979c30aull);
 }

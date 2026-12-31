@@ -4,6 +4,11 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 
 ---
 
+## 2026-12-31: Lines match a console picture (branch claude/project-thread-49h5ws)
+- **Fixed (hourly accuracy check):** slanted lines put some pixels one off, flat lines weren't dithered, shaded ones were slightly too dark. Rectangles and clipping already matched. The widescreen buffer draws its own lines, as before. Details: `docs/notes/accuracy.md`.
+- **Evidence:** ps1-tests' `gpu/lines` matches on every pixel (986 differed; new unit test, fails on the old code); 318 GPU and save-state unit tests pass on Linux.
+- **Not run:** the game itself (no disc in the cloud).
+
 ## 2026-12-31: Gouraud shading matches console pictures (branch claude/project-thread-49h5ws)
 - **Fixed (hourly accuracy check):** shaded polygons in VRAM were up to one 15-bit step too dark. Triangle shapes, quad seams and blending already matched. Widescreen and internal resolutions above 1x use their own passes and look as before. Details: `docs/notes/accuracy.md`.
 - **Evidence:** ps1-tests' `gpu/triangle`, `gpu/quad` and the shaded half of `gpu/uv-interpolation` now match on every pixel (three new unit tests; the two shaded ones fail on the old code); 317 GPU and save-state unit tests pass on Linux.

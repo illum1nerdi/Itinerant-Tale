@@ -97,7 +97,7 @@ void composeHiResFrame(const HiResFrame &f, std::vector<uint8_t> &rgb);
 inline constexpr char kGpuRecordMagic[] = "PS1GPUREC1";
 
 // The PS1's 4x4 ordered dither (GP0 E1 bit 9) on Gouraud-shaded and
-// texture-modulated primitives, as a host option.
+// texture-modulated polygons and on lines, as a host option.
 enum class DitherMode : int {
   Auto = 0, // the default: as the game asks in 15-bit colour, off in true colour
   On,       // as the game asks, in either colour depth
@@ -669,7 +669,7 @@ private:
   // Helper methods for rasterization
   // An 8-bit-per-channel colour to 15 bits, with the 4x4 dither added first
   // when `dither` is set and E1 enables it (psx-spx: Gouraud-shaded and
-  // texture-modulated primitives only). `stp` is bit 15 of the result.
+  // texture-modulated polygons, and lines). `stp` is bit 15 of the result.
   Color16 shade(int r, int g, int b, int x, int y, bool dither, uint16_t stp = 0) const;
   // Writes a drawn pixel, honouring the E6 mask settings: never over a pixel
   // whose bit 15 is set when checking, and bit 15 forced on when setting.

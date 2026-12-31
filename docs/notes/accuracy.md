@@ -10,7 +10,7 @@ Not differences: deliberate enhancements (load turbo, fast forward, widescreen, 
 | DMA: OTC, DPCR, chopping, chain looping | `dma/`, `gpu/gpu.cpp` (processLinkedList) | `dma/*/psx.log`, psx-spx "DMA Channels" | 2026-12-31: registers, OTC and SPU reads fixed. Left as they are: four differences, listed below. |
 | Timers | `timers/` | `timers/psx.log`, `timer-dump/psx.log` | 2026-12-31: speed, reset, flags and interrupt modes fixed. Left as they are: three gaps, listed below. |
 | GPU: triangles, quads, fill rules, gouraud | `gpu/` | `gpu/triangle`, `gpu/quad` pictures, shaded half of `gpu/uv-interpolation` | 2026-12-31: shapes and blending matched already; Gouraud shading fixed, now 0 pixels differ. |
-| GPU: lines, rectangles, clipping | `gpu/` | `gpu/lines`, `gpu/rectangles`, `gpu/clipping` pictures | not checked |
+| GPU: lines, rectangles, clipping | `gpu/` | `gpu/lines`, `gpu/rectangles`, `gpu/clipping` pictures | 2026-12-31: rectangles and clipping matched already; lines fixed, now 0 pixels differ. |
 | GPU: textures, flips, CLUT cache, UV overflow | `gpu/` | `gpu/texture-flip`, `gpu/texture-overflow`, `gpu/clut-cache` pictures, textured half of `gpu/uv-interpolation` | not checked. Known: texture coordinates are cut down where a console rounds; 15,860 of 32,640 pixels of the picture differ. |
 | GPU: transparency, mask bit, VRAM copies | `gpu/` | `gpu/transparency`, `gpu/vram-to-vram-overlap` pictures, `gpu/mask-bit/psx.log` | not checked |
 | GPU: GPUSTAT and GP0(E1h) | `gpu/` | `gpu/gpustat/psx.log`, `gpu/gp0-e1/psx.log` | not checked |
@@ -81,4 +81,14 @@ Compared by drawing the test programs' scenes and comparing all of VRAM with the
 - **Right already:** which pixels a triangle or quad covers, seams between quads, and B/2+F/2 blending (`gpu/quad`: 0 pixels differ), and the dither pattern.
 - **Fixed: Gouraud shading** was up to one 15-bit step too dark (26,162 pixels of `gpu/triangle`). A console steps the colour with 12 fraction bits, cuts each gradient towards zero, and starts half a step up at the leftmost vertex.
 
-Not changed: the display-only passes (internal resolution above 1x, and widescreen) interpolate exactly and cut down, so there the colours stay as they were. Gouraud lines belong to the next area.
+Not changed: the display-only passes (internal resolution above 1x, and widescreen) interpolate exactly and cut down, so there the colours stay as they were.
+
+## Lines, rectangles and clipping, 2026-12-31
+
+- **Right already:** every rectangle command, all 32 with the four blend modes, textured and flat (`gpu/rectangles`: 0 pixels differ, once its scene is redrawn as often as its endless loop had done), and which pixels the drawing area cuts off (`gpu/clipping`; its random colours weren't compared).
+- **Fixed: lines** (986 pixels of `gpu/lines` differed, now 0; unit test `ConsolePictureLines`):
+  - A slanted line stepped sideways a pixel early or late in places. A console always walks it from left to right in fixed point.
+  - Flat lines are dithered, unlike flat polygons.
+  - Shaded lines were up to one 15-bit step too dark, as shaded polygons were.
+
+Not changed: the widescreen buffer walks its lines by itself, so there they look as before.
