@@ -4,6 +4,11 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 
 ---
 
+## 2026-12-31: CD drive answers follow the console (branch claude/project-thread-49h5ws)
+- **Fixed (hourly accuracy check):** GetlocL and GetlocP positions, a read without a new Setloc, error replies, and the status Pause, Stop and Init report. The seek status bit and command timing still differ and need the disc. Details: `docs/notes/accuracy.md`.
+- **Evidence:** ps1-tests' `cdrom/getloc` log and the psx-spx rules are unit tests; 14 fail on the old code; 465 unit tests for the CD, DMA, BIOS and save states pass on Linux. Reviewed: the game's own load sequence (Pause, Setmode, Setloc, ReadN, GetStat) isn't affected. The save-state format is unchanged.
+- **Not run:** the game itself (no disc in the cloud). Worth a look on the PC: boot, intro movie, New Game, and a PAL disc.
+
 ## 2026-12-31: Sound registers, sweeps and pitch modulation follow the console (branch claude/project-thread-49h5ws)
 - **Fixed (hourly accuracy check):** most sound registers read 0 instead of what was written, status bits were missing, pitch modulation ignored the envelope, and volume sweeps with the negative phase jumped. The SPU's mute and enable bits stay ignored until the game's value is seen on the PC. Details: `docs/notes/accuracy.md`.
 - **Evidence:** ps1-tests' `spu/memory-transfer` register test and the psx-spx rules are unit tests; 13 of them fail on the old code; 251 sound, DMA and save-state unit tests pass on Linux. The save-state format is unchanged.

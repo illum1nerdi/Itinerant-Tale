@@ -294,8 +294,10 @@ private:
   uint8_t setLocSeconds_ = 0;
   uint8_t setLocSector_ = 0;
   uint32_t currentLba_ = 0;
-  uint32_t seekTarget_ = 0;
-  uint32_t lastReadLba_ = UINT32_MAX; // last sector read since ReadN/ReadS
+  uint32_t seekTarget_ = 0; // Setloc's, until a seek, read or play uses it
+  static constexpr uint32_t kNoSeekTarget = UINT32_MAX;
+  void takeSeekTarget();
+  uint32_t lastReadLba_ = UINT32_MAX; // last sector read or seeked to
   std::set<uint32_t> libcryptSectors_; // sectors whose Q the drive drops
   char regionLetter_ = 'I'; // GetID's "SCEx": I Japan, A America, E Europe
 
@@ -422,6 +424,7 @@ private:
   void cmdPlay();
   void cmdTest();
 
+  void pushError(uint8_t code); // INT5(stat+1, code)
   void pushResponse(CdromInt intType, std::initializer_list<uint8_t> data);
 
   // MSF <-> LBA conversions (public for testing)

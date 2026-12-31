@@ -46,6 +46,14 @@ uint8_t CdromController::fromBcd(uint8_t bcd) {
   return ((bcd >> 4) * 10) + (bcd & 0x0F);
 }
 
+// Error bytes of an INT5 (psx-spx "Status code").
+static constexpr uint8_t kErrBadParam = 0x10;
+static constexpr uint8_t kErrParamCount = 0x20;
+static constexpr uint8_t kErrInvalidCommand = 0x40;
+static constexpr uint8_t kErrNotReady = 0x80;
+
+static bool isBcd(uint8_t v) { return (v & 0x0F) <= 9 && (v >> 4) <= 9; }
+
 // Constructor / Reset
 
 CdromController::CdromController() { reset(); }
@@ -62,6 +70,7 @@ void CdromController::reset() {
   setLocSeconds_ = 2;
   setLocSector_ = 0;
   currentLba_ = 0;
+  lastReadLba_ = UINT32_MAX;
   seekTarget_ = 0;
   mode_ = 0;
   sectorBuffer_.fill(0);
@@ -229,8 +238,8 @@ uint8_t CdromController::readRegister(uint32_t addr) {
   if (port == 0) {
     // Status register
     uint8_t stat = indexReg_ & 3;
-    if (!paramFifo_.empty())
-      stat |= (1 << 3); // Param fifo not empty
+    if (paramFifo_.empty())
+      stat |= (1 << 3); // Param fifo empty
     if (paramFifo_.size() < 16)
       stat |= (1 << 4); // Param fifo not full
     if (!responseFifo_.empty())
@@ -646,6 +655,11 @@ void CdromController::pushResponse(CdromInt intType,
   }
 }
 
+void CdromController::pushError(uint8_t code) {
+  // psx-spx "Status code": stat bit 0 comes with the first response's errors.
+  pushResponse(INT_ERROR, {static_cast<uint8_t>(buildStatusByte() | 0x01), code});
+}
+
 // Command Dispatch
 
 void CdromController::executeCommand(uint8_t cmd) {
@@ -741,7 +755,7 @@ void CdromController::executeCommand(uint8_t cmd) {
     break;
   default:
     CDROM_LOG("[CDROM] Unknown command: 0x{:02X}\n", cmd);
-    pushResponse(INT_ERROR, {buildStatusByte(), 0x40}); // Invalid command
+    pushError(kErrInvalidCommand);
     break;
   }
   paramFifo_.clear();
@@ -771,22 +785,38 @@ void CdromController::cmdGetStat() {
 }
 
 void CdromController::cmdSetLoc() {
-  if (paramFifo_.size() >= 3) {
-    setLocMinutes_ = fromBcd(paramFifo_[0]);
-    setLocSeconds_ = fromBcd(paramFifo_[1]);
-    setLocSector_ = fromBcd(paramFifo_[2]);
-    seekTarget_ = msfToLba(setLocMinutes_, setLocSeconds_, setLocSector_);
-    if (seekTarget_ >= 150)
-      seekTarget_ -= 150; // Subtract 2-second pregap
+  if (paramFifo_.size() < 3) {
+    pushError(kErrParamCount);
+    return;
   }
+  // psx-spx: packed BCD with ass < 60h and asect < 75h, else INT5(stat,10h).
+  if (!isBcd(paramFifo_[0]) || !isBcd(paramFifo_[1]) || !isBcd(paramFifo_[2]) ||
+      paramFifo_[1] >= 0x60 || paramFifo_[2] >= 0x75) {
+    pushError(kErrBadParam);
+    return;
+  }
+  setLocMinutes_ = fromBcd(paramFifo_[0]);
+  setLocSeconds_ = fromBcd(paramFifo_[1]);
+  setLocSector_ = fromBcd(paramFifo_[2]);
+  seekTarget_ = msfToLba(setLocMinutes_, setLocSeconds_, setLocSector_);
+  if (seekTarget_ >= 150)
+    seekTarget_ -= 150; // Subtract 2-second pregap
   pushResponse(INT_ACKNOWLEDGE, {buildStatusByte()});
 }
 
 void CdromController::cmdPlay() {
   state_ = CdromState::Playing;
-  currentLba_ = seekTarget_;
+  takeSeekTarget();
+  lastReadLba_ = UINT32_MAX;
   motorOn_ = true;
   pushResponse(INT_ACKNOWLEDGE, {buildStatusByte()});
+}
+
+// Moves the head to Setloc's target, if one is still unprocessed.
+void CdromController::takeSeekTarget() {
+  if (seekTarget_ != kNoSeekTarget)
+    currentLba_ = seekTarget_;
+  seekTarget_ = kNoSeekTarget;
 }
 
 void CdromController::cmdReadN() { startRead(false); }
@@ -802,11 +832,24 @@ void CdromController::startRead(bool streaming) {
   // of the new read.
   pushResponse(INT_ACKNOWLEDGE, {buildStatusByte()});
 
+  // psx-spx "Setloc, Read, Pause": without an unprocessed Setloc, a read in
+  // progress just goes on, and a paused one resumes at the sector received
+  // last (that sector comes once more).
+  if (seekTarget_ == kNoSeekTarget) {
+    if (state_ == CdromState::ReadingData) {
+      streaming_ = streaming; // ReadS after ReadN or back: the period may change
+      applySectorPeriod();
+      return;
+    }
+    if (lastReadLba_ != UINT32_MAX)
+      currentLba_ = lastReadLba_;
+  }
+  takeSeekTarget();
+
   // Transition to reading data state, tick() will handle INT1
   state_ = CdromState::ReadingData;
   ++readsStarted_;
   streaming_ = streaming; // before applySectorPeriod: streams keep real time
-  currentLba_ = seekTarget_;
   lastReadLba_ = UINT32_MAX;
   // A new read discards the drive's buffered sector. The data FIFO is only
   // reset by the request register, so a handler can still DMA the rest of
@@ -867,8 +910,10 @@ void CdromController::cmdReadS() { startRead(true); }
 
 void CdromController::cmdStop() {
   state_ = CdromState::Idle;
-  motorOn_ = false;
+  // psx-spx: the first response has the read bit clear already, but the
+  // motor bit only drops in the second.
   pushResponse(INT_ACKNOWLEDGE, {buildStatusByte()});
+  motorOn_ = false;
 
   // Secondary response: INT2 (Complete) after the spindle stops.
   // On real hardware this takes a few hundred ms, but we fire it quickly
@@ -880,8 +925,10 @@ void CdromController::cmdStop() {
 }
 
 void CdromController::cmdPause() {
-  state_ = CdromState::Paused;
+  // psx-spx: the first response is "still with bit5 set if a Read command was
+  // active"; the second has it clear.
   pushResponse(INT_ACKNOWLEDGE, {buildStatusByte()});
+  state_ = CdromState::Paused;
 
   // Secondary response: INT2 (Complete) after the drive stops reading.
   hasSecondaryResponse_ = true;
@@ -894,7 +941,7 @@ void CdromController::cmdInit() {
   state_ = CdromState::Idle;
   xaDecoder_.reset();
   xaResampler_.reset();
-  mode_ = 0;
+  mode_ = 0x20; // psx-spx Init: "Sets mode=20h"
   motorOn_ = true;
 
   // Cancel any pending secondary response from a previous command (e.g.,
@@ -961,24 +1008,30 @@ void CdromController::cmdSetMode() {
 
 void CdromController::cmdGetParam() {
   pushResponse(INT_ACKNOWLEDGE,
-               {buildStatusByte(), mode_, xaFilterFile_, xaFilterChannel_});
+               {buildStatusByte(), mode_, 0x00, xaFilterFile_, xaFilterChannel_});
 }
 
 void CdromController::cmdGetLocL() {
-  uint8_t m, s, f;
-  lbaToMsf(currentLba_ + 150, m, s, f);
-  pushResponse(INT_ACKNOWLEDGE,
-               {toBcd(m), toBcd(s), toBcd(f), 0x01, 0x00, 0x00, 0x00, 0x00});
+  // The header and subheader of the sector read last. None since power-on, or
+  // while a new read still seeks: error 80h (psx-spx; ps1-tests cdrom/getloc).
+  std::optional<Sector> sector;
+  if (vfs_ && lastReadLba_ != UINT32_MAX)
+    sector = vfs_->readSector(lastReadLba_);
+  if (!sector) {
+    pushError(kErrNotReady);
+    return;
+  }
+  const uint8_t *h = sector->raw + 12;
+  pushResponse(INT_ACKNOWLEDGE, {h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7]});
 }
 
 void CdromController::cmdGetLocP() {
-  uint32_t lba = currentLba_;
+  // Q is the sector under the head: the one read last.
+  uint32_t lba = lastReadLba_ != UINT32_MAX ? lastReadLba_ : currentLba_;
   if (!libcryptSectors_.empty()) {
-    // LibCrypt: while reading, Q is the sector last read. A modified sector's
-    // Q has a bad CRC, which the drive drops, so it keeps reporting the last
-    // good position (psx-spx "CDROM Protection - LibCrypt").
-    if (state_ == CdromState::ReadingData && lastReadLba_ != UINT32_MAX)
-      lba = lastReadLba_;
+    // LibCrypt: a modified sector's Q has a bad CRC, which the drive drops, so
+    // it keeps reporting the last good position (psx-spx "CDROM Protection -
+    // LibCrypt").
     while (lba > 0 && libcryptSectors_.count(lba))
       --lba;
     // The check reads with ReadS and asks GetlocP at each sector's INT1, but
@@ -996,7 +1049,10 @@ void CdromController::cmdGetLocP() {
   if (s_cdTrace && !libcryptSectors_.empty())
     fmt::print("[CDTRACE] GetlocP lba={} (head {}, last read {})\n", lba, currentLba_,
                int64_t(lastReadLba_ == UINT32_MAX ? -1 : int64_t(lastReadLba_)));
-  pushResponse(INT_ACKNOWLEDGE, {0x01, 0x01, toBcd(m), toBcd(s), toBcd(f),
+  // First the position within track 1, which starts at 00:02:00.
+  uint8_t rm, rs, rf;
+  lbaToMsf(lba, rm, rs, rf);
+  pushResponse(INT_ACKNOWLEDGE, {0x01, 0x01, toBcd(rm), toBcd(rs), toBcd(rf),
                                  toBcd(m), toBcd(s), toBcd(f)});
 }
 
@@ -1005,12 +1061,32 @@ void CdromController::cmdGetTN() {
 }
 
 void CdromController::cmdGetTD() {
-  // Return disc end position (simplified: 74 minutes)
-  pushResponse(INT_ACKNOWLEDGE, {buildStatusByte(), toBcd(74), toBcd(0)});
+  // psx-spx: track 0 is the end of the last track, 1..NN a track's start,
+  // rounded down to the second; anything else is error 10h. One track here
+  // (GetTN).
+  const uint8_t track = paramFifo_.empty() ? 0 : paramFifo_[0];
+  if (track > 1) {
+    pushError(kErrBadParam);
+    return;
+  }
+  uint32_t lba = 0;
+  if (track == 0) {
+    lba = 74 * 60 * 75 - 150; // size unknown (yet): 74 minutes
+    if (vfs_) {
+      const auto lock = vfs_->lockImage();
+      if (const DiscImage *image = vfs_->image(); image && image->resolved())
+        if (const uint32_t total = image->getTotalSectors())
+          lba = total;
+    }
+  }
+  uint8_t m, s, f;
+  lbaToMsf(lba + 150, m, s, f);
+  pushResponse(INT_ACKNOWLEDGE, {buildStatusByte(), toBcd(m), toBcd(s)});
 }
 
 void CdromController::cmdSeekL() {
-  currentLba_ = seekTarget_;
+  takeSeekTarget();
+  lastReadLba_ = currentLba_; // the drive reads headers there from now on
   state_ = CdromState::Seeking;
   pushResponse(INT_ACKNOWLEDGE, {buildStatusByte()});
 
@@ -1131,6 +1207,18 @@ void CdromController::loadState(state::Reader &r) {
   if (realCyclesPerSector_ == 0)
     realCyclesPerSector_ = 33868800 / 75;
   inDeliver_ = false;
+  // lastReadLba_ isn't in the state. The head still at Setloc's position:
+  // a finished seek there, or a read that hasn't had a sector yet. Anywhere
+  // else it is past the sector read last.
+  uint32_t setLoc = msfToLba(setLocMinutes_, setLocSeconds_, setLocSector_);
+  if (setLoc >= 150)
+    setLoc -= 150;
+  if (currentLba_ == 0)
+    lastReadLba_ = UINT32_MAX;
+  else if (currentLba_ != setLoc)
+    lastReadLba_ = currentLba_ - 1;
+  else
+    lastReadLba_ = state_ == CdromState::Idle ? currentLba_ : UINT32_MAX;
   applySectorPeriod(); // the host's fast-load setting decides the delivery period
 }
 
