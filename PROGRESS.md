@@ -4,6 +4,11 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 
 ---
 
+## 2026-12-31: Gouraud shading matches console pictures (branch claude/project-thread-49h5ws)
+- **Fixed (hourly accuracy check):** shaded polygons in VRAM were up to one 15-bit step too dark. Triangle shapes, quad seams and blending already matched. Widescreen and internal resolutions above 1x use their own passes and look as before. Details: `docs/notes/accuracy.md`.
+- **Evidence:** ps1-tests' `gpu/triangle`, `gpu/quad` and the shaded half of `gpu/uv-interpolation` now match on every pixel (three new unit tests; the two shaded ones fail on the old code); 317 GPU and save-state unit tests pass on Linux.
+- **Not run:** the game itself (no disc in the cloud).
+
 ## 2026-12-31: Timers match the console (branch claude/project-thread-49h5ws)
 - **Fixed (hourly accuracy check):** system-clock timers ran 1.6 times too fast; resetting at the target raised a false overflow; toggle interrupts, mode bit 10, timer 2's stop modes and its divide-by-8 remainder. Details and gaps: `docs/notes/accuracy.md`.
 - **Evidence:** 10 new console-result unit tests (9 checked to fail on the old code); timer, memory, save-state, interrupt and PsyQ unit tests pass on Linux. The save-state format is unchanged.

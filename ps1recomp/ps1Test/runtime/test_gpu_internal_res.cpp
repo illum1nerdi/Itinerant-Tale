@@ -122,8 +122,9 @@ TEST_F(GpuInternalResTest, VramIsIdenticalWithAndWithoutShadow) {
 }
 
 // Every block is either one 1x pixel blown up, or (on a polygon) holds its
-// 1x pixel at the top-left sample: the lattice samples are exactly the 1x
-// rasterizer's.
+// 1x pixel at the top-left sample. Gouraud colours may differ by one 15-bit
+// step: 1x steps them with the console's rounding, this display-only pass
+// interpolates exactly.
 TEST_F(GpuInternalResTest, LatticeSamplesMatchOneX) {
   gpu.setInternalRes(2);
   gouraudTri(gpu, 0xFF0000, 0x00FF00, 0x0000FF, 50, 5, 120, 80, 20, 100);
@@ -135,8 +136,10 @@ TEST_F(GpuInternalResTest, LatticeSamplesMatchOneX) {
   ASSERT_EQ(h, 480u);
   for (int y = 0; y < 120; ++y)
     for (int x = 0; x < 130; ++x)
-      ASSERT_EQ(at(rgb, w, 2 * x, 2 * y), rgbOf(gpu.getVRAM()[y * 1024 + x].raw & 0x7FFF))
-          << x << "," << y;
+      for (int c = 0; c < 3; ++c)
+        ASSERT_NEAR(at(rgb, w, 2 * x, 2 * y)[c],
+                    rgbOf(gpu.getVRAM()[y * 1024 + x].raw & 0x7FFF)[c], 9)
+            << x << "," << y;
 }
 
 // A slanted edge is finer than 1x: some 2x2 blocks along it are split

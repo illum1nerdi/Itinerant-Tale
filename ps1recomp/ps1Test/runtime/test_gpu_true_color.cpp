@@ -141,9 +141,11 @@ uint64_t vramHash(const GPU &gpu) {
 // multiples of 8, the stream still gives the old 0x5ba402aa6964c23d: that
 // fix is the only change. Re-pinned again when polygon vertices became
 // 11-bit signed (psx-spx): fuzzDraw's x up to 1183 now wraps negative
-// (before: 0x220580a3eae26d04 and 0xba22f35aaf63882e).
-constexpr uint64_t kDefaultHash = 0x476d8572b79985c3ull;
-constexpr uint64_t kUnditheredHash = 0xbb89025ad0b0db2aull;
+// (before: 0x220580a3eae26d04 and 0xba22f35aaf63882e). And once more when
+// Gouraud polygons took the console's rounding (before: 0x476d8572b79985c3
+// and 0xbb89025ad0b0db2a).
+constexpr uint64_t kDefaultHash = 0x61ae4d3a585ea29cull;
+constexpr uint64_t kUnditheredHash = 0x65b26a4ae5bd4e5eull;
 
 TEST(GpuTrueColour, DefaultOutputIsUnchanged) {
   GPU gpu;
@@ -230,9 +232,10 @@ TEST(GpuTrueColour, DitherOffShadesWithTheCutTo15Bits) {
   gpu.setDither(DitherMode::Off);
   gpu.writeGP0(0xE1000200); // the game asks for dithering
   drawRamp(gpu, 0, 64);
-  // 0..63 over 256 pixels: level v >> 3 for every pixel, no pattern.
+  // 0..64 over 256 pixels, rounded to the nearest level as the console does:
+  // level v >> 3 for every pixel, no pattern.
   for (int x = 0; x < kRampW; ++x)
-    EXPECT_EQ(gpu.getVRAM()[4 * GPU::VRAM_WIDTH + x].raw, ((x / 4) >> 3) * 0x421) << x;
+    EXPECT_EQ(gpu.getVRAM()[4 * GPU::VRAM_WIDTH + x].raw, (((x + 2) / 4) >> 3) * 0x421) << x;
 }
 
 TEST(GpuTrueColour, GouraudRampIsSmooth) {
@@ -240,7 +243,7 @@ TEST(GpuTrueColour, GouraudRampIsSmooth) {
   accurate.setDither(DitherMode::Off);
   drawRamp(accurate, 0, 64);
   const auto banded = shownRow(accurate, 4);
-  EXPECT_EQ(distinct(banded), 8) << "15-bit colour: eight bands";
+  EXPECT_EQ(distinct(banded), 9) << "15-bit colour: eight bands and the last pixels";
   EXPECT_GE(maxStep(banded), 8);
 
   GPU smooth;
@@ -248,11 +251,11 @@ TEST(GpuTrueColour, GouraudRampIsSmooth) {
   smooth.writeGP0(0xE1000200); // dithered by the game; off in true colour (auto)
   drawRamp(smooth, 0, 64);
   const auto row = shownRow(smooth, 4);
-  EXPECT_EQ(distinct(row), 64) << "every 8-bit level shows";
+  EXPECT_EQ(distinct(row), 65) << "every 8-bit level shows";
   EXPECT_LE(maxStep(row), 2);
   EXPECT_TRUE(rising(row));
   EXPECT_EQ(row.front(), 0);
-  EXPECT_EQ(row.back(), 65) << "63 on the display's scale";
+  EXPECT_EQ(row.back(), 66) << "64 on the display's scale";
   // VRAM keeps the 15-bit words: the same as 15-bit colour without dither.
   for (int x = 0; x < kRampW; ++x)
     EXPECT_EQ(smooth.getVRAM()[4 * GPU::VRAM_WIDTH + x].raw,
@@ -323,23 +326,23 @@ TEST(GpuTrueColour, RewritingTheSameWordDropsTheTrueColour) {
   gpu.setTrueColor(true);
   drawRamp(gpu, 0, 64);
   const uint16_t w = gpu.getVRAM()[4 * GPU::VRAM_WIDTH + 13].raw; // 13/4 = 3: level 0
-  const uint16_t w2 = gpu.getVRAM()[4 * GPU::VRAM_WIDTH + 30].raw; // 7: level 0
+  const uint16_t w2 = gpu.getVRAM()[4 * GPU::VRAM_WIDTH + 29].raw; // 7: level 0
   ASSERT_EQ(w, w2);
-  EXPECT_NE(shownRow(gpu, 4)[13], shownRow(gpu, 4)[30]) << "two shades of one 15-bit word";
+  EXPECT_NE(shownRow(gpu, 4)[13], shownRow(gpu, 4)[29]) << "two shades of one 15-bit word";
   gpu.writeGP0(0xA0000000); // re-upload x 12..13 with their own words
   gpu.writeGP0(xy(12, 4));
   gpu.writeGP0(xy(2, 1));
   gpu.writeGP0(static_cast<uint32_t>(w) << 16 | w);
   const uint16_t words[1] = {w2};
-  gpu.writeVramWords(30, 4, 1, 1, words);
+  gpu.writeVramWords(29, 4, 1, 1, words);
   const auto row = shownRow(gpu, 4);
   EXPECT_EQ(row[13], 0) << "the upload's colour (level 0)";
-  EXPECT_EQ(row[30], 0) << "the host write's colour";
-  EXPECT_EQ(row[31], shownRow(gpu, 5)[31]) << "the rest keep theirs";
+  EXPECT_EQ(row[29], 0) << "the host write's colour";
+  EXPECT_EQ(row[30], shownRow(gpu, 5)[30]) << "the rest keep theirs";
   std::vector<uint8_t> vram(GPU::VRAM_WIDTH * GPU::VRAM_HEIGHT * 2);
   std::memcpy(vram.data(), gpu.getVRAM(), vram.size());
   gpu.loadVram(vram.data());
-  EXPECT_EQ(distinct(shownRow(gpu, 4)), 8) << "a whole-VRAM load leaves 15-bit colours";
+  EXPECT_EQ(distinct(shownRow(gpu, 4)), 9) << "a whole-VRAM load leaves 15-bit colours";
 }
 
 TEST(GpuTrueColour, LiveDisplayDumpShowsTheTrueColour) {
@@ -386,7 +389,7 @@ TEST(GpuTrueColour, CopiesKeepTheTrueColour) {
   gpu.writeGP0(xy(0, 100));
   gpu.writeGP0(xy(kRampW, 1));
   EXPECT_EQ(shownRow(gpu, 100), shownRow(gpu, 4));
-  EXPECT_EQ(distinct(shownRow(gpu, 100)), 64);
+  EXPECT_EQ(distinct(shownRow(gpu, 100)), 65);
 }
 
 TEST(GpuTrueColour, TwentyFourBitDisplayIsUntouched) {
@@ -414,5 +417,5 @@ TEST(GpuTrueColour, MaskBitsStillApply) {
   EXPECT_TRUE(gpu.getVRAM()[4 * GPU::VRAM_WIDTH + 10].raw & 0x8000);
   gpu.writeGP0(0xE6000002); // don't draw over bit-15 pixels
   drawRamp(gpu, 200, 200);
-  EXPECT_EQ(distinct(shownRow(gpu, 4)), 64) << "the ramp is still there";
+  EXPECT_EQ(distinct(shownRow(gpu, 4)), 65) << "the ramp is still there";
 }

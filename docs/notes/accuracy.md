@@ -9,9 +9,9 @@ Not differences: deliberate enhancements (load turbo, fast forward, widescreen, 
 | GTE commands and registers | `gte.cpp` | ps1-tests `gte/test-all` (1,150 cases) | 2026-12-30: 0 of 1,150 differ (820 did, plus register reads). |
 | DMA: OTC, DPCR, chopping, chain looping | `dma/`, `gpu/gpu.cpp` (processLinkedList) | `dma/*/psx.log`, psx-spx "DMA Channels" | 2026-12-31: registers, OTC and SPU reads fixed. Left as they are: four differences, listed below. |
 | Timers | `timers/` | `timers/psx.log`, `timer-dump/psx.log` | 2026-12-31: speed, reset, flags and interrupt modes fixed. Left as they are: three gaps, listed below. |
-| GPU: triangles, quads, fill rules, gouraud | `gpu/` | `gpu/triangle`, `gpu/quad` pictures | not checked |
+| GPU: triangles, quads, fill rules, gouraud | `gpu/` | `gpu/triangle`, `gpu/quad` pictures, shaded half of `gpu/uv-interpolation` | 2026-12-31: shapes and blending matched already; Gouraud shading fixed, now 0 pixels differ. |
 | GPU: lines, rectangles, clipping | `gpu/` | `gpu/lines`, `gpu/rectangles`, `gpu/clipping` pictures | not checked |
-| GPU: textures, flips, CLUT cache, UV overflow | `gpu/` | `gpu/texture-flip`, `gpu/texture-overflow`, `gpu/clut-cache` pictures | not checked |
+| GPU: textures, flips, CLUT cache, UV overflow | `gpu/` | `gpu/texture-flip`, `gpu/texture-overflow`, `gpu/clut-cache` pictures, textured half of `gpu/uv-interpolation` | not checked. Known: texture coordinates are cut down where a console rounds; 15,860 of 32,640 pixels of the picture differ. |
 | GPU: transparency, mask bit, VRAM copies | `gpu/` | `gpu/transparency`, `gpu/vram-to-vram-overlap` pictures, `gpu/mask-bit/psx.log` | not checked |
 | GPU: GPUSTAT and GP0(E1h) | `gpu/` | `gpu/gpustat/psx.log`, `gpu/gp0-e1/psx.log` | not checked |
 | MDEC | `mdec/` | `mdec/*/vram*.png`, `step-by-step-log/psx.log` | not checked |
@@ -73,3 +73,12 @@ Known gaps, not changed; no use of them by the game is known:
 - **Timer 0's dot clock** never ticks.
 - **Hblank/vblank sync modes** of timers 0 and 1 are ignored. Mode 3 (wait for one blank, then run free) simply runs at once.
 - **Target 0**, and a target written while the counter already equals it: no console recording says what happens, so they are unmodelled.
+
+## Triangles and quads, 2026-12-31
+
+Compared by drawing the test programs' scenes and comparing all of VRAM with the pictures a console produced; three of these comparisons are unit tests (`ConsolePicture*` in `test_gpu_rasterizer.cpp`).
+
+- **Right already:** which pixels a triangle or quad covers, seams between quads, and B/2+F/2 blending (`gpu/quad`: 0 pixels differ), and the dither pattern.
+- **Fixed: Gouraud shading** was up to one 15-bit step too dark (26,162 pixels of `gpu/triangle`). A console steps the colour with 12 fraction bits, cuts each gradient towards zero, and starts half a step up at the leftmost vertex.
+
+Not changed: the display-only passes (internal resolution above 1x, and widescreen) interpolate exactly and cut down, so there the colours stay as they were. Gouraud lines belong to the next area.
