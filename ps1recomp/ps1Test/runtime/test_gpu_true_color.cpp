@@ -143,9 +143,10 @@ uint64_t vramHash(const GPU &gpu) {
 // 11-bit signed (psx-spx): fuzzDraw's x up to 1183 now wraps negative
 // (before: 0x220580a3eae26d04 and 0xba22f35aaf63882e). And once more when
 // Gouraud polygons took the console's rounding (before: 0x476d8572b79985c3
-// and 0xbb89025ad0b0db2a).
-constexpr uint64_t kDefaultHash = 0x61ae4d3a585ea29cull;
-constexpr uint64_t kUnditheredHash = 0x65b26a4ae5bd4e5eull;
+// and 0xbb89025ad0b0db2a), then lines the console's walk and dithering
+// (before: 0x61ae4d3a585ea29c and 0x65b26a4ae5bd4e5e).
+constexpr uint64_t kDefaultHash = 0x8ccb7e05bf2d9a2aull;
+constexpr uint64_t kUnditheredHash = 0x9e4eaf20c2aff3f4ull;
 
 TEST(GpuTrueColour, DefaultOutputIsUnchanged) {
   GPU gpu;

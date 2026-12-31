@@ -5078,52 +5078,50 @@ void GPU::drawLineSegment(int x0, int y0, uint32_t c0, int x1, int y1,
   if (wideActive())
     wideLine(x0, y0, c0, x1, y1, c1, gouraud, blend);
 
-  auto to16 = [](int r, int g, int b) {
-    Color16 c;
-    c.raw = static_cast<uint16_t>((r >> 3) | ((g >> 3) << 5) | ((b >> 3) << 10));
-    return c;
+  // The console's walk, always from left to right: one pixel per step along
+  // the longer axis, with x and y in 32 fraction bits (steps rounded away from
+  // zero, starting a hair under half a pixel in) and the colour in 12 (as
+  // ColorPlane). It reproduces every pixel of ps1-tests' gpu/lines whose
+  // colours its program sets; the constants are Mednafen's, by way of
+  // SwanStation's gpu_sw_backend.c.
+  const int steps = std::max(std::abs(x1 - x0), std::abs(y1 - y0));
+  if (steps > 0 && x0 >= x1) {
+    std::swap(x0, x1);
+    std::swap(y0, y1);
+    std::swap(c0, c1);
+  }
+  auto posStep = [steps](int d) -> int64_t {
+    const int64_t v = d * (int64_t{1} << 32);
+    return steps == 0 ? 0 : (v + (v > 0 ? steps - 1 : v < 0 ? 1 - steps : 0)) / steps;
   };
-  const int r0 = c0 & 0xFF, g0 = (c0 >> 8) & 0xFF, b0 = (c0 >> 16) & 0xFF;
-  const int r1 = c1 & 0xFF, g1 = (c1 >> 8) & 0xFF, b1 = (c1 >> 16) & 0xFF;
-
-  const int dx = std::abs(x1 - x0), sx = x0 < x1 ? 1 : -1;
-  const int dy = -std::abs(y1 - y0), sy = y0 < y1 ? 1 : -1;
-  const int steps = std::max(dx, -dy);
-  int err = dx + dy;
-  int x = x0, y = y0;
-  for (int n = 0;; ++n) {
+  const int64_t xStep = posStep(x1 - x0), yStep = posStep(y1 - y0);
+  int64_t xf = x0 * (int64_t{1} << 32) + (int64_t{1} << 31) - 1024;
+  int64_t yf = y0 * (int64_t{1} << 32) + (int64_t{1} << 31) - (yStep < 0 ? 1024 : 0);
+  int col[3], colStep[3];
+  for (int i = 0; i < 3; ++i) {
+    const int from = (c0 >> (8 * i)) & 0xFF, to = (c1 >> (8 * i)) & 0xFF;
+    col[i] = (from << 12) + (1 << 11);
+    colStep[i] = gouraud && steps > 0 ? (to - from) * 4096 / steps : 0;
+  }
+  for (int n = 0; n <= steps; ++n) {
+    const int x = static_cast<int>(xf >> 32), y = static_cast<int>(yf >> 32);
     if (x >= drawAreaX1_ && x <= drawAreaX2_ && y >= drawAreaY1_ && y <= drawAreaY2_) {
       const uint32_t idx = (y % VRAM_HEIGHT) * VRAM_WIDTH + (x % VRAM_WIDTH);
+      const int r = col[0] >> 12, g = col[1] >> 12, b = col[2] >> 12;
+      // Flat lines are dithered too, unlike flat polygons (psx-spx).
       if (trueColor_) {
-        if (gouraud && steps > 0)
-          plotTrue(idx, x, y, r0 + (r1 - r0) * n / steps, g0 + (g1 - g0) * n / steps,
-                   b0 + (b1 - b0) * n / steps, true, blend, 0);
-        else
-          plotTrue(idx, x, y, r0, g0, b0, gouraud, blend, 0);
+        plotTrue(idx, x, y, r, g, b, true, blend, 0);
       } else {
-        Color16 px;
-        if (gouraud) // shaded lines are dithered, flat ones aren't
-          px = steps > 0 ? shade(r0 + (r1 - r0) * n / steps, g0 + (g1 - g0) * n / steps,
-                                 b0 + (b1 - b0) * n / steps, x, y, true)
-                         : shade(r0, g0, b0, x, y, true);
-        else
-          px = to16(r0, g0, b0);
+        Color16 px = shade(r, g, b, x, y, true);
         if (blend)
           px = applyBlend(px, vram_[idx]);
         plot(idx, px);
       }
     }
-    if (x == x1 && y == y1)
-      break;
-    const int e2 = 2 * err;
-    if (e2 >= dy) {
-      err += dy;
-      x += sx;
-    }
-    if (e2 <= dx) {
-      err += dx;
-      y += sy;
-    }
+    xf += xStep;
+    yf += yStep;
+    for (int i = 0; i < 3; ++i)
+      col[i] += colStep[i];
   }
 }
 
@@ -6765,7 +6763,9 @@ void GPU::wideLine(int x0, int y0, uint32_t c0, int x1, int y1, uint32_t c1, boo
     run.w = run.h = 1;
     run.colour = colour;
   };
-  for (int i = 0;; ++i) { // drawLineSegment's walk
+  // (Its own exact walk, and flat lines undithered: dithering would break the
+  // recorded runs into single pixels.)
+  for (int i = 0;; ++i) {
     Color16 px;
     if (gouraud)
       px = steps > 0 ? shade(r0 + (r1 - r0) * i / steps, g0 + (g1 - g0) * i / steps,
