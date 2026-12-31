@@ -153,15 +153,16 @@ inline void gte_write_control(ps1::CPUContext *ctx, uint8_t reg, uint32_t val) {
 // Control flow and System macros
 #define BREAK(ctx) throw ps1::CpuException(ps1::ExceptionCause::Bp)
 
-// SYSCALL: EnterCritical ($a0=1) returns old SR IE bit in $v0,
-//          ExitCritical  ($a0=2) is a NOP in HLE.
+// SYSCALL (psx-spx SYS(01h)/SYS(02h)): EnterCriticalSection ($a0=1) returns 1
+// if interrupts were on and turns them off, ExitCriticalSection ($a0=2) turns
+// them on. The kernel changes SR bits 2 and 10; its return moves 2 to 0.
 #define SYSCALL(ctx)                                                           \
   do {                                                                         \
     if ((ctx)->r4 == 1) { /* EnterCritical */                                  \
-      (ctx)->r2 = (ctx)->cop0[ps1::COP0_SR] & 0x404;                          \
-      (ctx)->cop0[ps1::COP0_SR] &= ~0x404u;                                   \
+      (ctx)->r2 = ((ctx)->cop0[ps1::COP0_SR] & 0x401u) == 0x401u;             \
+      (ctx)->cop0[ps1::COP0_SR] &= ~0x401u;                                   \
     } else if ((ctx)->r4 == 2) { /* ExitCritical */                            \
-      (ctx)->cop0[ps1::COP0_SR] |= 0x404u;                                    \
+      (ctx)->cop0[ps1::COP0_SR] |= 0x401u;                                    \
     }                                                                          \
   } while (0)
 

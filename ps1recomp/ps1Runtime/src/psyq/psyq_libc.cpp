@@ -170,8 +170,8 @@ void hle_libc_strncpy(recomp_context *ctx) { dispatchA(ctx, 0x1A); }
 void hle_libc_strlen(recomp_context *ctx)  { dispatchA(ctx, 0x1B); }
 
 // Math / RNG
-void hle_libc_abs(recomp_context *ctx)  { dispatchA(ctx, 0x10); }
-void hle_libc_labs(recomp_context *ctx) { dispatchA(ctx, 0x11); }
+void hle_libc_abs(recomp_context *ctx)  { dispatchA(ctx, 0x0E); }
+void hle_libc_labs(recomp_context *ctx) { dispatchA(ctx, 0x0F); }
 void hle_libc_rand(recomp_context *ctx) { dispatchA(ctx, 0x2F); }
 void hle_libc_srand(recomp_context *ctx) { dispatchA(ctx, 0x30); }
 

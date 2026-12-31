@@ -4,6 +4,11 @@ Newest entry first. One entry per work session or loop iteration. State what cha
 
 ---
 
+## 2026-12-31: BIOS calls follow the documentation (branch claude/project-thread-49h5ws)
+- **Fixed (hourly accuracy check):** several BIOS functions answered at another function's number, about 20 simple ones were missing, null pointers weren't refused, and callback events read as ready. UnDeliverEvent stays a stub until a card save and load can be tried with the disc. This was the last unchecked area of the ledger. Details: `docs/notes/accuracy.md`.
+- **Evidence:** psx-spx's rules are unit tests; 20 fail on the old code; 766 related unit tests pass on Linux. Reviewed. The save-state format is unchanged.
+- **Not run:** the game itself (no disc in the cloud). Worth a look on the PC: boot, a card save and load.
+
 ## 2026-12-31: CPU load delays and I/O widths follow the console (branch claude/project-thread-49h5ws)
 - **Fixed (hourly accuracy check):** byte and halfword accesses to hardware registers, the load delay of LWL/LWR and coprocessor reads, read-only COP0 registers. Exceptions and memory speed still differ. Details: `docs/notes/accuracy.md`.
 - **Evidence:** ps1-tests' `cpu/io-access-bitwidth` log and the psx-spx rules are unit tests; 10 were run on the old code and fail there; 1,003 related unit tests pass on Linux. The interpreter benchmark went from about 485 to 470 MIPS on the cloud machine (calls: 435 to 405). Reviewed. The save-state format is unchanged.

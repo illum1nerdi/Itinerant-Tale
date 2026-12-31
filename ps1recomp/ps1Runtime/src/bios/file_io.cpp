@@ -18,7 +18,8 @@ int32_t FileIO::open(const char *path, int32_t mode) {
   fmt::print("[BIOS] open('{}', {})\n", pathStr, mode);
 
   int32_t fdIdx = -1;
-  for (int32_t i = 0; i < MAX_FDS; i++) {
+  // Handles 0 and 1 are the console's (std_io).
+  for (int32_t i = 2; i < MAX_FDS; i++) {
     if (!fds_[i].inUse) {
       fdIdx = i;
       break;

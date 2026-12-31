@@ -31,7 +31,7 @@ protected:
 TEST_F(BiosIntegrationTest, BareMetalPrintAndMemoryAllocationSequence) {
   // Simulate a sequence where a homebrew initializes the heap,
   // allocates memory, formats a string (mocked by manual write),
-  // prints it using std_out_puts, and then frees the memory.
+  // prints it using puts, and then frees the memory.
 
   // 1. InitHeap (Table A: 0x39)
   ctx.r[A0] = 0x80010000; // Heap start
@@ -51,9 +51,9 @@ TEST_F(BiosIntegrationTest, BareMetalPrintAndMemoryAllocationSequence) {
   // 3. Write "Hello PS1 World!\n" to the allocated address
   writeString(allocatedAddr, "Hello PS1 World!");
 
-  // 4. std_out_puts (Table B: 0x3E)
+  // 4. puts (Table B: 0x3F)
   ctx.r[A0] = allocatedAddr;
-  ctx.r[T1] = 0x3E;
+  ctx.r[T1] = 0x3F;
   bios->executeB0();
 
   // 5. free (Table A: 0x34)

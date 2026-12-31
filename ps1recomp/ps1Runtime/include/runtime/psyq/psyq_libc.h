@@ -44,8 +44,8 @@ void hle_libc_strncpy(recomp_context *ctx);  ///< A0:0x1A -- strncpy(dst, src, n
 void hle_libc_strlen(recomp_context *ctx);   ///< A0:0x1B -- strlen(s)
 
 // Math / RNG
-void hle_libc_abs(recomp_context *ctx);      ///< A0:0x10 -- abs(x)
-void hle_libc_labs(recomp_context *ctx);     ///< A0:0x11 -- labs(x)
+void hle_libc_abs(recomp_context *ctx);      ///< A0:0x0E -- abs(x)
+void hle_libc_labs(recomp_context *ctx);     ///< A0:0x0F -- labs(x)
 void hle_libc_rand(recomp_context *ctx);     ///< A0:0x2F -- rand()
 void hle_libc_srand(recomp_context *ctx);    ///< A0:0x30 -- srand(seed)
 

@@ -18,6 +18,35 @@ void Bios::handleB0(uint32_t index) {
     BIOS_LOG("[BIOS] alloc_kernel_memory({}) [STUB]\n", ctx_.r[A0]);
     ctx_.r[V0] = 0;
     break;
+  // Timers (psx-spx "BIOS Timer Functions"); t = 3 is the vertical blank.
+  case 0x02: { // init_timer(t, reload, flags)
+    const uint32_t t = ctx_.r[A0], flags = ctx_.r[A2];
+    if (t < 3) {
+      const uint32_t mode = 0x1F801104 + t * 16;
+      ctx_.mem->write16(mode, 0);
+      ctx_.mem->write16(mode + 4, ctx_.r[A1]);
+      ctx_.mem->write16(mode, ((flags & 0x10) ? 0x49u : 0x48u) | ((flags & 1) ? 0 : 0x100u) |
+                                  ((flags & 0x1000) ? 0x10u : 0));
+    }
+    ctx_.r[V0] = t < 3;
+    break;
+  }
+  case 0x03: // get_timer(t)
+    ctx_.r[V0] = ctx_.r[A0] < 3 ? ctx_.mem->read16(0x1F801100 + ctx_.r[A0] * 16) : 0;
+    break;
+  case 0x04:   // enable_timer_irq(t)
+  case 0x05: { // disable_timer_irq(t)
+    const uint32_t t = ctx_.r[A0], bit = t < 3 ? 0x10u << t : t == 3 ? 1u : 0;
+    const uint32_t mask = ctx_.mem->read32(0x1F801074);
+    ctx_.mem->write32(0x1F801074, index == 0x04 ? mask | bit : mask & ~bit);
+    ctx_.r[V0] = index == 0x05 || t < 3;
+    break;
+  }
+  case 0x06: // restart_timer(t)
+    if (ctx_.r[A0] < 3)
+      ctx_.mem->write16(0x1F801100 + ctx_.r[A0] * 16, 0);
+    ctx_.r[V0] = ctx_.r[A0] < 3;
+    break;
   case 0x07: // DeliverEvent
     eventSystem_.triggerEvent(ctx_.r[A0], ctx_.r[A1]);
     break;
@@ -26,7 +55,8 @@ void Bios::handleB0(uint32_t index) {
         eventSystem_.openEvent(ctx_.r[A0], ctx_.r[A1], ctx_.r[A2], ctx_.r[A3]);
     break;
   case 0x09: // closeEvent
-    ctx_.r[V0] = eventSystem_.closeEvent(ctx_.r[A0]);
+    eventSystem_.closeEvent(ctx_.r[A0]);
+    ctx_.r[V0] = 1; // also for an invalid event
     break;
   case 0x0A: // waitEvent
     // Drain pending callbacks (game-thread yield point)
@@ -46,10 +76,12 @@ void Bios::handleB0(uint32_t index) {
     break;
   }
   case 0x0C: // enableEvent
-    ctx_.r[V0] = eventSystem_.enableEvent(ctx_.r[A0]);
+    eventSystem_.enableEvent(ctx_.r[A0]);
+    ctx_.r[V0] = 1; // also for an invalid event
     break;
   case 0x0D: // disableEvent
-    ctx_.r[V0] = eventSystem_.disableEvent(ctx_.r[A0]);
+    eventSystem_.disableEvent(ctx_.r[A0]);
+    ctx_.r[V0] = 1; // also for an invalid event
     break;
   case 0x12: { // InitPAD -- store pad buffer addresses for VBlank polling
     padBuf1Addr_ = ctx_.r[A0];
@@ -114,6 +146,8 @@ void Bios::handleB0(uint32_t index) {
     break;
   }
   case 0x20: // UnDeliverEvent
+    // Not done: card calls finish at once here, so a game that starts one and
+    // then clears its events would lose the completion. Needs the disc to check.
     BIOS_LOG("[BIOS] UnDeliverEvent(class: 0x{:X}, spec: 0x{:X}) [STUB]\n",
                ctx_.r[A0], ctx_.r[A1]);
     break;
@@ -161,7 +195,7 @@ void Bios::handleB0(uint32_t index) {
         fmt::print("{}", c);
       }
     }
-    ctx_.r[V0] = ctx_.r[A2];
+    ctx_.r[V0] = ctx_.r[A0] == 1 ? ctx_.r[A2] : 0; // the CD-ROM can't be written
     break;
   case 0x36: // close
     if (isCardFd(ctx_.r[A0])) {
@@ -173,16 +207,11 @@ void Bios::handleB0(uint32_t index) {
       ctx_.r[V0] = fileIo_.close(ctx_.r[A0]);
     }
     break;
-  case 0x3D: // std_out_putchar
+  case 0x3D: // putchar
     fmt::print("{}", static_cast<char>(ctx_.r[A0]));
     break;
-  case 0x3E: // std_out_puts
-  {
-    std::string s = readString(*ctx_.mem, ctx_.r[A0]);
-    fmt::print("{}\n", s);
-  } break;
-  case 0x3F: // printf
-    stub_printf();
+  case 0x3F: // puts(src): no line feed added
+    fmt::print("{}", ctx_.r[A0] ? readString(*ctx_.mem, ctx_.r[A0]) : "<NULL>");
     break;
   case 0x47: // AddDevice
     BIOS_LOG("[BIOS] AddDevice(device_info: 0x{:08X}) [STUB]\n", ctx_.r[A0]);
